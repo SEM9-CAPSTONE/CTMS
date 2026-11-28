@@ -26,7 +26,7 @@ import type {
 	TripRecommendationsResponseDto,
 } from "./dto/trip-recommendations-response.dto";
 import type { RecommendationRunResult } from "./entities/trip-recommendation-run.entity";
-import { HEALTH_STATUS_ORDER, assessTripHealth, healthBasis } from "./trip-health-assessment";
+import { assessTripHealth, compareTripHealthPriority, healthBasis } from "./trip-health-assessment";
 import { buildExplanation } from "./trip-recommendation-explanation";
 import { summarizeRecommendation } from "./trip-recommendation-summary";
 import {
@@ -360,7 +360,10 @@ export class TripRecommendationsService {
 		ordered: RankedCandidate[],
 		health: HealthSignal
 	): Promise<TripRecommendationItemDto[]> {
-		const accepted: TripRecommendationItemDto[] = [];
+		const accepted: Array<{
+			dto: TripRecommendationItemDto;
+			facts: CandidateFacts;
+		}> = [];
 		for (
 			let offset = 0, batch = 0;
 			offset < ordered.length &&
@@ -394,26 +397,31 @@ export class TripRecommendationsService {
 			for (const item of slice) {
 				const summary = summaries.get(item.candidate.facts.tripId);
 				if (!summary || accepted.length >= MAX_RECOMMENDATIONS) continue;
-				const healthAssessment = assessTripHealth(
-					freshById.get(summary.id) ?? item.candidate.facts,
-					health
-				);
+				const facts = freshById.get(summary.id) ?? item.candidate.facts;
+				const healthAssessment = assessTripHealth(facts, health);
 				const reasons: RecommendationReason[] = item.reasons.filter(
 					(reason) => reason !== "fitness_match"
 				);
 				if (healthAssessment.status === "suitable") reasons.unshift("fitness_match");
 				accepted.push({
-					healthAssessment,
-					trip: this.withTripDateWeather(summary, forecasts.get(summary.id) ?? null),
-					reasons: reasons.slice(0, 2),
+					facts,
+					dto: {
+						healthAssessment,
+						trip: this.withTripDateWeather(summary, forecasts.get(summary.id) ?? null),
+						reasons: reasons.slice(0, 2),
+					},
 				});
 			}
 		}
-		return accepted.sort(
-			(a, b) =>
-				HEALTH_STATUS_ORDER[a.healthAssessment.status] -
-				HEALTH_STATUS_ORDER[b.healthAssessment.status]
-		);
+		return accepted
+			.sort((a, b) =>
+				compareTripHealthPriority(
+					{ assessment: a.dto.healthAssessment, trip: a.facts },
+					{ assessment: b.dto.healthAssessment, trip: b.facts },
+					health
+				)
+			)
+			.map((entry) => entry.dto);
 	}
 
 	/** Same badge as the search list: the forecast for the Trip's own dates, never Route weather. */

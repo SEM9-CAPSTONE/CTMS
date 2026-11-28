@@ -90,14 +90,101 @@ describe("health-first Trip assessment", () => {
 		expect(result.status).toBe("insufficient_data");
 		expect(result.missingInformation).toContain("Chuyến chưa có chiều dài cung đường.");
 	});
-	it("does not compare a multi-day Route total as if it were one day's walking", () => {
-		const result = assessTripHealth(
-			trip({ tripType: TripType.OVERNIGHT, durationNights: 2, routeLengthMeters: 12000 }),
+	it("estimates average daily walking for multi-day Trips instead of comparing the total as one day", () => {
+		const suitableOvernight = assessTripHealth(
+			trip({
+				tripType: TripType.OVERNIGHT,
+				durationNights: 2,
+				routeLengthMeters: 12000,
+				routeDurationMinutes: 360,
+			}),
 			health
 		);
-		expect(result.status).toBe("insufficient_data");
-		expect(result.comparisons.find((item) => item.label.includes("Quãng đường"))?.result).toBe(
-			"unknown"
+		expect(suitableOvernight.status).toBe("suitable");
+		expect(
+			suitableOvernight.comparisons.find((item) => item.label.includes("Quãng đường"))
+		).toMatchObject({
+			tripValue: "~4 km/ngày (12 km / 3 ngày)",
+			result: "match",
+		});
+
+		const strenuousOvernight = assessTripHealth(
+			trip({
+				tripType: TripType.OVERNIGHT,
+				durationNights: 1,
+				routeLengthMeters: 16000,
+				routeDurationMinutes: 500,
+			}),
+			health
+		);
+		expect(strenuousOvernight.status).toBe("needs_review");
+		expect(
+			strenuousOvernight.comparisons.find((item) => item.label.includes("Quãng đường"))
+		).toMatchObject({
+			tripValue: "~8 km/ngày (16 km / 2 ngày)",
+			result: "caution",
+		});
+	});
+
+	it("still ranks lighter Trips ahead of strenuous ones when medical conditions place all Trips in needs_review", () => {
+		const medicalHealth: HealthSignal = { ...health, hasMedicalConditions: true };
+		const result = prioritizeHealth(
+			[
+				ranked(
+					trip({
+						tripId: "expert-long",
+						difficulty: TrekkingRouteDifficulty.EXPERT,
+						routeLengthMeters: 18000,
+						routeDurationMinutes: 480,
+					}),
+					1
+				),
+				ranked(
+					trip({
+						tripId: "moderate-over-distance",
+						difficulty: TrekkingRouteDifficulty.MODERATE,
+						routeLengthMeters: 10000,
+						routeDurationMinutes: 240,
+					}),
+					0.8
+				),
+				ranked(
+					trip({
+						tripId: "easy-short",
+						difficulty: TrekkingRouteDifficulty.EASY,
+						routeLengthMeters: 4000,
+						routeDurationMinutes: 120,
+					}),
+					0.1
+				),
+			],
+			medicalHealth
+		);
+		expect(result.every((item) => item.healthAssessment?.status === "needs_review")).toBe(true);
+		expect(result.map((item) => item.candidate.facts.tripId)).toEqual([
+			"easy-short",
+			"moderate-over-distance",
+			"expert-long",
+		]);
+	});
+
+	it("flags unusually long routes when the Camper has not declared daily walking limits", () => {
+		const beginnerNoActivity: HealthSignal = {
+			fitnessLevel: FitnessLevel.BEGINNER,
+			hasMedicalConditions: false,
+			activityProfile: null,
+		};
+		const longEasy = assessTripHealth(
+			trip({
+				difficulty: TrekkingRouteDifficulty.EASY,
+				routeLengthMeters: 18000,
+				routeDurationMinutes: 540,
+			}),
+			beginnerNoActivity
+		);
+		expect(longEasy.status).toBe("needs_review");
+		expect(longEasy.comparisons.find((item) => item.label === "Thể lực và độ khó")?.result).toBe(
+			"caution"
 		);
 	});
 

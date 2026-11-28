@@ -306,12 +306,17 @@ describe("TripRecommendationsBanner", () => {
 		expect(client.getQueryData(["trip-recommendations", "camper-1", "list"])).toBeDefined();
 	});
 
-	it("keeps health assessments and preference summaries out of the results popup", async () => {
+	it("shows a concise health basis line and status badge without verbose comparison panels", async () => {
 		service.list.mockResolvedValue(
 			ready({
 				healthBasis: {
 					fitnessLevel: "Trung bình",
-					activityProfile: null,
+					activityProfile: {
+						comfortableDistanceKm: 8,
+						comfortableWalkingMinutes: 180,
+						activityNotes: null,
+						confirmedAt: null,
+					},
 					hasMedicalConditions: false,
 				},
 				items: [
@@ -340,7 +345,12 @@ describe("TripRecommendationsBanner", () => {
 		renderBanner();
 		openModal();
 		await screen.findByText("Săn mây đỉnh Bà Nà");
-		expect(screen.queryByText("Hồ sơ sức khỏe đã dùng")).not.toBeInTheDocument();
+		expect(screen.getByText("Thể lực: Trung bình · 8 km/ngày · 180 phút/ngày")).toBeInTheDocument();
+		expect(screen.getByText("Phù hợp thể lực")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Cập nhật hồ sơ sức khỏe" })).toHaveAttribute(
+			"href",
+			"/camper/profile?tab=health_fitness"
+		);
 		expect(screen.queryByText("Thể lực và độ khó")).not.toBeInTheDocument();
 		expect(screen.queryByText("Sở thích bổ sung")).not.toBeInTheDocument();
 		expect(service.getPreferences).not.toHaveBeenCalled();

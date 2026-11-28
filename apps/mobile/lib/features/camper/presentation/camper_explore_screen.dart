@@ -120,8 +120,9 @@ class _CamperExploreScreenState extends ConsumerState<CamperExploreScreen> {
               // Suggestions are generated only when the Camper asks for them.
               onOpen: () => showTripRecommendationsSheet(
                 context,
-                tripCardBuilder: (trip) => _ExploreTripCard(
+                tripCardBuilder: (trip, healthBadge) => _ExploreTripCard(
                   trip: trip,
+                  healthBadge: healthBadge,
                   fromRecommendation: true,
                   // Back from the detail or booking flow: seats may have changed.
                   onDetailsClosed: () =>
@@ -314,11 +315,13 @@ class _ExploreTripCard extends StatelessWidget {
   const _ExploreTripCard({
     super.key,
     required this.trip,
+    this.healthBadge,
     this.onDetailsClosed,
     this.fromRecommendation = false,
   });
 
   final PublishedTrip trip;
+  final Widget? healthBadge;
   final VoidCallback? onDetailsClosed;
 
   /// Opened from the suggestions: the detail explains why it was suggested.
@@ -362,6 +365,10 @@ class _ExploreTripCard extends StatelessWidget {
             'Khởi hành ${_dateLabel(trip.startsAt)} · ${_durationLabel(trip)}',
           ),
           Text(_availabilityLabel(trip), style: AppTypography.caption),
+          if (healthBadge != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            healthBadge!,
+          ],
           const SizedBox(height: AppSpacing.sm),
           const Divider(),
           Wrap(

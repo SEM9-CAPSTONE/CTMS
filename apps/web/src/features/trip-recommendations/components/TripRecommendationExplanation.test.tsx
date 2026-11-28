@@ -79,6 +79,9 @@ function renderPanel() {
 	);
 }
 
+const togglePanel = () =>
+	fireEvent.click(screen.getByRole("button", { name: /Vì sao gợi ý chuyến này cho bạn/ }));
+
 describe("TripRecommendationExplanation", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -89,9 +92,18 @@ describe("TripRecommendationExplanation", () => {
 	});
 	afterEach(() => localStorage.clear());
 
-	it("shows every server-written section with its tone and no internal id", async () => {
+	it("starts collapsed and shows every server-written section when expanded", async () => {
 		service.getExplanation.mockResolvedValue(explanation());
 		renderPanel();
+		await waitFor(() =>
+			expect(service.getExplanation).toHaveBeenCalledWith(TRIP_ID, expect.anything())
+		);
+		const trigger = screen.getByRole("button", { name: /Vì sao gợi ý chuyến này cho bạn/ });
+		expect(trigger).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByRole("list", { name: "Lý do gợi ý chi tiết" })).not.toBeInTheDocument();
+
+		togglePanel();
+		expect(trigger).toHaveAttribute("aria-expanded", "true");
 		const list = await screen.findByRole("list", { name: "Lý do gợi ý chi tiết" });
 		const items = within(list).getAllByRole("listitem");
 		expect(items).toHaveLength(4);
@@ -120,8 +132,11 @@ describe("TripRecommendationExplanation", () => {
 		expect(within(items[3]).queryByText(/^→/)).not.toBeInTheDocument();
 		expect(screen.getByText("Kết luận")).toBeInTheDocument();
 		expect(screen.getByText(explanation().summary)).toBeInTheDocument();
-		expect(service.getExplanation).toHaveBeenCalledWith(TRIP_ID, expect.anything());
 		expect(document.body.textContent).not.toContain(TRIP_ID.slice(0, 8));
+
+		togglePanel();
+		expect(trigger).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByRole("list", { name: "Lý do gợi ý chi tiết" })).not.toBeInTheDocument();
 	});
 
 	it("groups known conclusions while hiding the incomplete summary and unknown criteria", async () => {
@@ -153,6 +168,7 @@ describe("TripRecommendationExplanation", () => {
 			})
 		);
 		renderPanel();
+		togglePanel();
 		expect(await screen.findByRole("heading", { name: "Thể lực và độ khó" })).toBeInTheDocument();
 		expect(screen.getByText("Có hoạt động bạn yêu thích: săn mây")).toBeInTheDocument();
 		const conclusion = screen.getByRole("region", { name: "Kết luận" });
@@ -178,6 +194,7 @@ describe("TripRecommendationExplanation", () => {
 	it("suggests sharing the health profile when it was not considered", async () => {
 		service.getExplanation.mockResolvedValue(explanation({ healthConsidered: false }));
 		renderPanel();
+		togglePanel();
 		expect(
 			await screen.findByText(/Bật chia sẻ hồ sơ sức khỏe để gợi ý xét thêm thể lực/)
 		).toBeInTheDocument();
@@ -211,6 +228,7 @@ describe("TripRecommendationExplanation", () => {
 		expect(alert).toHaveTextContent("Không tải được lý do gợi ý.");
 		expect(alert).not.toHaveTextContent("Internal server error");
 		fireEvent.click(within(alert).getByRole("button", { name: "Thử lại" }));
+		togglePanel();
 		expect(await screen.findByText("Vừa sức với thể lực của bạn")).toBeInTheDocument();
 	});
 });

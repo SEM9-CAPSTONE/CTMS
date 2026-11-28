@@ -38,6 +38,7 @@ class _Adapter implements HttpClientAdapter {
   /// Until the Camper saves preferences the server has nothing to personalize.
   bool needsPreferences = false;
   bool needsHealthConsent = false;
+  bool includeHealthBadge = false;
   String recommendedTitle = 'Săn mây đỉnh Bà Nà';
 
   int get regenerationCalls => requests
@@ -111,6 +112,14 @@ class _Adapter implements HttpClientAdapter {
       },
       '/api/trip-recommendations' => <String, Object?>{
         'status': 'ready',
+        if (includeHealthBadge)
+          'healthBasis': {
+            'fitnessLevel': 'Trung bình',
+            'activityProfile': {
+              'comfortableDistanceKm': 8,
+              'comfortableWalkingMinutes': 180,
+            },
+          },
         'items': [
           {
             'trip': {
@@ -118,6 +127,13 @@ class _Adapter implements HttpClientAdapter {
               'title': recommendedTitle,
             },
             'reasons': ['preferred_price', 'booked_region', 'unknown_code'],
+            if (includeHealthBadge)
+              'healthAssessment': {
+                'status': 'suitable',
+                'summary': 'Yêu cầu vận động trong mức khai báo.',
+                'comparisons': <Object?>[],
+                'missingInformation': <Object?>[],
+              },
           },
         ],
         'generatedAt': '2026-11-14T03:00:00.000Z',
@@ -235,6 +251,19 @@ void main() {
     await tester.pumpAndSettle();
     await _openSuggestions(tester);
     expect(adapter.recommendationCalls, 2);
+  });
+
+  testWidgets('shows concise health basis and fit badge on suggested cards', (
+    tester,
+  ) async {
+    final adapter = _Adapter()..includeHealthBadge = true;
+    await _pump(tester, adapter: adapter);
+    await _openSuggestions(tester);
+    expect(
+      find.text('Thể lực: Trung bình · 8 km/ngày · 180 phút/ngày'),
+      findsOneWidget,
+    );
+    expect(find.text('Phù hợp thể lực'), findsOneWidget);
   });
 
   testWidgets('asks for preferences first, then suggests after saving', (
@@ -425,6 +454,9 @@ void main() {
     await tester.tap(sheetDetails);
     await tester.pumpAndSettle();
     expect(find.text('Vì sao gợi ý chuyến này cho bạn'), findsOneWidget);
+    expect(find.text('Kết luận'), findsNothing);
+    await tester.tap(find.text('Vì sao gợi ý chuyến này cho bạn'));
+    await tester.pumpAndSettle();
     expect(find.text('Phù hợp mức giá bạn chọn · Phù hợp'), findsOneWidget);
     expect(
       find.text('Bạn đã cung cấp · Sở thích chuyến đi · Mức giá'),

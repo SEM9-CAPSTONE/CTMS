@@ -50,6 +50,7 @@ describe("Master seed entry point", () => {
 		"--porter-lifecycle-only",
 		"--da-nang-only",
 		"--health-profile-only",
+		"--health-recommendations-only",
 		"--financial-adjustments-only",
 		"--bank-accounts-only",
 		"--group-bookings-only",

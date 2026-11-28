@@ -1,4 +1,5 @@
 import { AlertCircle, Loader2, RefreshCw, Save, Undo2 } from "lucide-react";
+import { useEffect } from "react";
 import { Button } from "../../../shared/components/Button";
 import { useHealthProfile } from "../hooks/useHealthProfile";
 import { ActivityProfileFields } from "./ActivityProfileFields";
@@ -7,7 +8,11 @@ import { MedicalConditionsList } from "./MedicalConditionsList";
 import { SharingConsentCard } from "./SharingConsentCard";
 import { UnauthorizedViewGuard } from "./UnauthorizedViewGuard";
 
-export function HealthProfileContainer() {
+export interface HealthProfileContainerProps {
+	onDirtyChange?: (dirty: boolean) => void;
+}
+
+export function HealthProfileContainer({ onDirtyChange }: HealthProfileContainerProps = {}) {
 	const {
 		profile,
 		isLoading,
@@ -24,6 +29,13 @@ export function HealthProfileContainer() {
 		handleReset,
 		handleSubmit,
 	} = useHealthProfile();
+
+	useEffect(() => {
+		onDirtyChange?.(isDirty);
+		return () => {
+			onDirtyChange?.(false);
+		};
+	}, [isDirty, onDirtyChange]);
 
 	if (isLoading) {
 		return (
