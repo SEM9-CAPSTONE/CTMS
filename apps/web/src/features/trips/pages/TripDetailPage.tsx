@@ -260,14 +260,7 @@ export function TripDetailPage({
 							<ArrowLeft className="size-5" />
 						</button>
 
-						<div>
-							<h1 className="text-lg font-extrabold text-[#10221b] sm:text-xl">
-								Chi tiết chuyến đi
-							</h1>
-							<p className="text-xs font-semibold text-[#667a6d]">
-								Thông tin lộ trình, thời gian và điều khoản tham gia
-							</p>
-						</div>
+						<h1 className="text-lg font-extrabold text-[#10221b] sm:text-xl">Chi tiết chuyến đi</h1>
 					</div>
 				</div>
 			</header>

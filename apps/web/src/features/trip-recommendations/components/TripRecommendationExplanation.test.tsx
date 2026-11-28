@@ -59,6 +59,14 @@ const explanation = (overrides: Partial<Explanation> = {}): Explanation => ({
 			conclusion: "Vì vậy hãy hỏi ý kiến bác sĩ và báo trước cho chủ chuyến.",
 		},
 		{
+			kind: "route",
+			tone: "info",
+			title: "Cung đường",
+			quote: null,
+			detail: "Dài 8,5 km, đi bộ khoảng 4 giờ 30 phút.",
+			conclusion: null,
+		},
+		{
 			kind: "timing",
 			tone: "info",
 			title: "Lịch khởi hành",
@@ -111,11 +119,10 @@ describe("TripRecommendationExplanation", () => {
 		expect(within(fitness).getByText("Vừa sức với thể lực của bạn")).toBeInTheDocument();
 		expect(within(fitness).getByText("Phù hợp")).toBeInTheDocument();
 		expect(
-			within(fitness).getByText("Bạn đã cung cấp · Hồ sơ sức khỏe · Mức thể lực")
-		).toBeInTheDocument();
-		expect(
 			within(fitness).getByText("“Nâng cao (Trekking đèo dốc thường xuyên)”")
 		).toBeInTheDocument();
+		expect(within(fitness).queryByText(/Hồ sơ sức khỏe:/)).not.toBeInTheDocument();
+		expect(screen.getByText("2 phù hợp · 1 cần lưu ý · 1 thông tin")).toBeInTheDocument();
 		expect(
 			within(fitness).queryByText("Vì vậy bạn có thể đi trọn cung đường mà không bị quá sức.")
 		).not.toBeInTheDocument();
@@ -127,9 +134,10 @@ describe("TripRecommendationExplanation", () => {
 		expect(within(conclusion).queryByRole("list")).not.toBeInTheDocument();
 		expect(within(items[1]).getByText("“Cuối tuần mình mê săn mây trên núi”")).toBeInTheDocument();
 		expect(within(items[2]).getByText("Cần lưu ý")).toBeInTheDocument();
-		// A trip-only fact has no quote and no conclusion.
+		// A trip-only fact has no quote and no conclusion; redundant timing is omitted.
 		expect(within(items[3]).queryByText(/Bạn đã cung cấp/)).not.toBeInTheDocument();
 		expect(within(items[3]).queryByText(/^→/)).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: "Lịch khởi hành" })).not.toBeInTheDocument();
 		expect(screen.getByText("Kết luận")).toBeInTheDocument();
 		expect(screen.getByText(explanation().summary)).toBeInTheDocument();
 		expect(document.body.textContent).not.toContain(TRIP_ID.slice(0, 8));
