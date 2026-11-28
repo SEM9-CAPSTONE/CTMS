@@ -61,10 +61,18 @@ export function TripHealthAssessmentPanel({
 	const sections = healthComparisonSections(assessment, compact);
 	if (sections.length === 0) return null;
 	return (
-		<section className="mt-4" aria-label="Đối chiếu hồ sơ sức khỏe với chuyến đi">
-			<ul className={`grid gap-4 ${compact ? "" : "md:grid-cols-2"}`}>
-				{sections.map((section) => (
-					<TripExplanationSection key={section.title} section={section} />
+		<section className="mt-3" aria-label="Đối chiếu hồ sơ sức khỏe với chuyến đi">
+			<ul className={`grid grid-cols-1 gap-x-6 ${compact ? "" : "md:grid-cols-2"}`}>
+				{sections.map((section, index) => (
+					<TripExplanationSection
+						key={section.title}
+						section={section}
+						className={
+							!compact && index === sections.length - 1 && sections.length % 2 === 1
+								? "md:col-span-2"
+								: ""
+						}
+					/>
 				))}
 			</ul>
 		</section>

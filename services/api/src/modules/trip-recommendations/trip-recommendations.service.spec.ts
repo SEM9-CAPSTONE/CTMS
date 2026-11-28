@@ -692,8 +692,9 @@ describe("TripRecommendationsService", () => {
 			expect(explanation.tripTitle).toBe("Khám phá bán đảo Sơn Trà");
 			expect(explanation.healthConsidered).toBe(true);
 			expect(explanation.sections.map((section) => section.kind)).toEqual(
-				expect.arrayContaining(["fitness", "price", "timing"])
+				expect.arrayContaining(["fitness", "price"])
 			);
+			expect(explanation.sections.map((section) => section.kind)).not.toContain("timing");
 			expect(explanation.summary).toBe(
 				"Chuyến đi phù hợp với ngân sách của bạn. Độ khó nằm trong mức bạn khai báo."
 			);

@@ -128,20 +128,11 @@ const INTERESTS: Array<{ label: string; words: string[]; ignore?: string[] }> = 
 ];
 const MAX_INTERESTS = 2;
 const MAX_QUOTE_LENGTH = 140;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const SENIOR_AGE = 60;
 
 const vnd = (amount: number) => `${new Intl.NumberFormat("vi-VN").format(amount)} đ`;
 const km = (meters: number) =>
 	`${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(meters / 1000)} km`;
-const date = (value: Date) =>
-	new Intl.DateTimeFormat("vi-VN", {
-		timeZone: "Asia/Ho_Chi_Minh",
-		weekday: "long",
-		day: "2-digit",
-		month: "2-digit",
-		year: "numeric",
-	}).format(value);
 const quoted = (values: string[]) => values.map((value) => `“${value}”`).join(", ");
 
 function duration(minutes: number): string {
@@ -618,21 +609,6 @@ function routeSection(trip: ExplanationTripRow): ExplanationSection | null {
 	};
 }
 
-function timingSection(trip: ExplanationTripRow, now: Date): ExplanationSection {
-	const days = Math.max(0, Math.ceil((trip.startsAt.getTime() - now.getTime()) / DAY_MS));
-	const when = days <= 1 ? "trong vòng 1 ngày tới" : `sau ${days} ngày`;
-	const seats =
-		trip.capacityMax === null ? "" : ` Còn ${Math.max(0, trip.capacityMax - trip.seatsTaken)} chỗ.`;
-	return {
-		kind: "timing",
-		tone: "info",
-		title: "Lịch khởi hành",
-		quote: null,
-		detail: `Khởi hành ${date(trip.startsAt)} (${when}).${seats} Hạn đặt chỗ: ${date(trip.bookingDeadline)}.`,
-		conclusion: null,
-	};
-}
-
 function availabilitySection(trip: ExplanationTripRow, now: Date): ExplanationSection | null {
 	if (trip.heldByCamper) {
 		return {
@@ -701,7 +677,6 @@ export function buildExplanation(input: ExplanationInput): Explanation {
 		ageSection(trip, profile, now),
 		// The fitness point already states the Route figures when it is shown.
 		fitness ? null : routeSection(trip),
-		timingSection(trip, now),
 	].filter((section): section is ExplanationSection => section !== null);
 	return { sections, summary: summarize(sections) };
 }

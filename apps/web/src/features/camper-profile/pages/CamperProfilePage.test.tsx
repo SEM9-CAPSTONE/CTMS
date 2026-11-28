@@ -302,4 +302,50 @@ describe("CamperProfilePage", () => {
 			avatarUrl: "https://cloudinary.com/test-avatar.jpg",
 		});
 	});
+
+	it("shows a confirmation modal when leaving with unsaved changes", async () => {
+		const user = userEvent.setup();
+		const onNavigateToBookings = vi.fn();
+		getProfileMock.mockResolvedValueOnce(PROFILE);
+
+		render(<CamperProfilePage onNavigateToBookings={onNavigateToBookings} />);
+
+		const nameInput = await screen.findByDisplayValue("Nguyen Van B");
+		await user.clear(nameInput);
+		await user.type(nameInput, "Nguyen Van B Draft");
+
+		await user.click(screen.getByRole("button", { name: /Đơn đặt chỗ/i }));
+
+		expect(onNavigateToBookings).not.toHaveBeenCalled();
+		expect(screen.getByText("Bạn có thay đổi chưa lưu")).toBeInTheDocument();
+
+		// Staying preserves the draft and closes the modal
+		await user.click(screen.getByTestId("confirm-modal-cancel"));
+		expect(screen.queryByText("Bạn có thay đổi chưa lưu")).not.toBeInTheDocument();
+		expect(screen.getByDisplayValue("Nguyen Van B Draft")).toBeInTheDocument();
+		expect(onNavigateToBookings).not.toHaveBeenCalled();
+
+		// Confirming leave proceeds with navigation
+		await user.click(screen.getByRole("button", { name: /Đơn đặt chỗ/i }));
+		await user.click(screen.getByTestId("confirm-modal-submit"));
+		expect(onNavigateToBookings).toHaveBeenCalledTimes(1);
+	});
+
+	it("intercepts HomeLink logo click with the shared ConfirmModal when dirty", async () => {
+		const user = userEvent.setup();
+		getProfileMock.mockResolvedValueOnce(PROFILE);
+
+		render(<CamperProfilePage />);
+
+		const nameInput = await screen.findByDisplayValue("Nguyen Van B");
+		await user.clear(nameInput);
+		await user.type(nameInput, "Nguyen Van B Unsaved");
+
+		await user.click(screen.getByRole("link", { name: /Về trang chủ DiTrek/i }));
+		expect(screen.getByTestId("confirm-modal")).toBeInTheDocument();
+		expect(screen.getByText("Bạn có thay đổi chưa lưu")).toBeInTheDocument();
+
+		await user.click(screen.getByTestId("confirm-modal-cancel"));
+		expect(screen.queryByTestId("confirm-modal")).not.toBeInTheDocument();
+	});
 });

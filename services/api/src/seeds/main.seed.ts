@@ -5478,6 +5478,13 @@ export async function seedCamperHealthProfile(ds: DataSource = dataSource): Prom
 			activityNotes: null,
 			confirmedAt: new Date().toISOString(),
 		});
+		const medicalConditions = JSON.stringify([
+			{
+				id: "00000000-0000-4000-8000-000000000501",
+				name: "Hen phế quản nhẹ khi gặp không khí lạnh",
+				medication: "Thuốc xịt Ventolin (Salbutamol 100mcg)",
+			},
+		]);
 		await manager.query(
 			`INSERT INTO health_profiles
 			 (user_id, blood_type, physical_fitness_level, activity_profile,
@@ -5485,12 +5492,13 @@ export async function seedCamperHealthProfile(ds: DataSource = dataSource): Prom
 			  is_consent_granted, consent_granted_at)
 			 VALUES ($1, 'O+', 'INTERMEDIATE', $2::jsonb,
 			  'Có tiền sử hạ đường huyết nhẹ khi vận động cường độ cao liên tục',
-			  '[]'::jsonb, true, now())
+			  $3::jsonb, true, now())
 			 ON CONFLICT (user_id) DO UPDATE SET
 			 blood_type = EXCLUDED.blood_type,
 			 physical_fitness_level = EXCLUDED.physical_fitness_level,
 			 activity_profile = EXCLUDED.activity_profile,
 			 emergency_notes = EXCLUDED.emergency_notes,
+			 medical_conditions = EXCLUDED.medical_conditions,
 			 version = health_profiles.version + 1, updated_at = now()
 			 WHERE health_profiles.activity_profile IS NULL
 			 AND health_profiles.blood_type = 'UNKNOWN'
@@ -5499,15 +5507,20 @@ export async function seedCamperHealthProfile(ds: DataSource = dataSource): Prom
 			 AND health_profiles.emergency_notes IS NULL
 			 AND health_profiles.allergies = '[]'::jsonb
 			 AND health_profiles.medical_conditions = '[]'::jsonb`,
-			[camper.id, activity]
+			[camper.id, activity, medicalConditions]
 		);
-		// Supply only missing activity facts, retaining existing health notes.
+		// Supply only missing activity facts and default chronic condition, retaining existing edits.
 		await manager.query(
 			`UPDATE health_profiles SET
 			 activity_profile = COALESCE(activity_profile, $2::jsonb),
+			 medical_conditions = CASE
+			   WHEN medical_conditions IS NULL OR medical_conditions = '[]'::jsonb THEN $3::jsonb
+			   ELSE medical_conditions
+			 END,
 			 version = version + 1, updated_at = now()
-			 WHERE user_id = $1 AND activity_profile IS NULL`,
-			[camper.id, activity]
+			 WHERE user_id = $1
+			 AND (activity_profile IS NULL OR medical_conditions IS NULL OR medical_conditions = '[]'::jsonb)`,
+			[camper.id, activity, medicalConditions]
 		);
 	});
 	console.log("Đã bổ sung hồ sơ sức khỏe cho camper@ctms.local.");
@@ -5568,6 +5581,250 @@ export async function seedCamperTripPreferences(ds: DataSource = dataSource): Pr
 			"trekking_experience_details" = COALESCE("trekking_experience_details", $2)
 		 WHERE "id" = $1`,
 		[camper.id, "Đã trekking bán đảo Sơn Trà, đèo Hải Vân và cắm trại qua đêm ở Bà Nà hai lần."]
+	);
+}
+
+/**
+ * CTMS-106. Additive published Da Nang Trips spanning easy/moderate/overnight/expert effort tiers
+ * so the main Camper (camper@ctms.local) can verify health-based ranking, overnight daily averages,
+ * and health-fit badges without creating extra accounts or overwriting operational history.
+ */
+export async function seedHealthRecommendationTrips(ds: DataSource = dataSource): Promise<void> {
+	if (process.env.NODE_ENV === "production") {
+		throw new Error("Health recommendation seed is development-only");
+	}
+	if (!ds.isInitialized) await ds.initialize();
+	await ds.transaction(async (manager) => {
+		const [host]: Array<{ id: string }> = await manager.query(
+			"SELECT id FROM users WHERE email = $1 AND role = 'host' AND status = 'active'",
+			["host@ctms.local"]
+		);
+		if (!host) throw new Error("Cần có tài khoản host@ctms.local đang hoạt động.");
+
+		const [rule]: Array<{ id: string }> = await manager.query(
+			'SELECT "id" FROM "weather_risk_rules" ORDER BY "created_at" DESC LIMIT 1'
+		);
+		const ruleVersionId = rule?.id ?? null;
+
+		const fixtures = [
+			{
+				key: "son-tra-bai-but",
+				routeName: "Đường mòn ven biển Bãi Bụt – Sơn Trà",
+				routeDescription:
+					"Tuyến đường mòn ven biển dễ đi quanh khu vực Bãi Bụt, bóng cây mát và độ dốc nhẹ.",
+				routeGeom:
+					"SRID=4326;LINESTRING(108.2620 16.1010, 108.2680 16.1045, 108.2740 16.1080, 108.2800 16.1060)",
+				meetingPoint: "SRID=4326;POINT(108.2620 16.1010)",
+				lengthMeters: 4500,
+				difficulty: "easy",
+				durationMinutes: 120,
+				tripTitle: "Dạo bộ rừng ven biển Bãi Bụt – Sơn Trà",
+				tripDescription:
+					"Đi bộ nhẹ nhàng qua tán rừng ven biển Bãi Bụt, dừng ngắm vịnh Đà Nẵng và thư giãn bên bãi đá tự nhiên.",
+				coverImageUrl:
+					"https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80",
+				tripType: TripType.DAY_TRIP,
+				durationNights: 0,
+				startDaysFromNow: 9,
+				durationHours: 6,
+				capacityMin: 4,
+				capacityMax: 16,
+				seatsTaken: 4,
+				pricePerPerson: 490000,
+				itinerarySummary:
+					"07:00 tập trung gần Bãi Bụt, 07:30 đi bộ ven rừng Sơn Trà, 10:30 nghỉ chân ngắm biển, 13:00 kết thúc.",
+			},
+			{
+				key: "ba-na-suon-rung-thong",
+				routeName: "Sườn rừng thông Bà Nà – Suối Mơ",
+				routeDescription:
+					"Cung đường kết hợp đi bộ qua rừng thông và bãi trại ven suối trên sườn Bà Nà.",
+				routeGeom:
+					"SRID=4326;LINESTRING(107.9880 15.9950, 107.9940 15.9990, 108.0010 16.0040, 108.0060 16.0080)",
+				meetingPoint: "SRID=4326;POINT(107.9880 15.9950)",
+				lengthMeters: 11000,
+				difficulty: "moderate",
+				durationMinutes: 280,
+				tripTitle: "Cắm trại đón bình minh trên sườn Bà Nà",
+				tripDescription:
+					"Cắm trại qua đêm giữa rừng thông sườn Bà Nà, săn mây và đón bình minh buổi sớm cùng nhóm nhỏ.",
+				coverImageUrl:
+					"https://images.unsplash.com/photo-1504280390367-361c6d9f38f4?auto=format&fit=crop&w=1200&q=80",
+				tripType: TripType.OVERNIGHT,
+				durationNights: 1,
+				startDaysFromNow: 12,
+				durationHours: 28,
+				capacityMin: 4,
+				capacityMax: 14,
+				seatsTaken: 3,
+				pricePerPerson: 1350000,
+				itinerarySummary:
+					"Ngày 1: 13:00 xuất phát lên bãi trại, dựng lều và ăn tối. Ngày 2: 05:30 đón bình minh, 11:00 xuống núi.",
+			},
+			{
+				key: "hoa-bac-thuong-nguon",
+				routeName: "Tuyến suối thượng nguồn Hòa Bắc",
+				routeDescription:
+					"Đường mòn xuyên rừng dọc khe suối thượng nguồn Hòa Bắc, quãng đường dài với nhiều đoạn lội suối.",
+				routeGeom:
+					"SRID=4326;LINESTRING(107.9520 16.1210, 107.9460 16.1280, 107.9390 16.1350, 107.9320 16.1420)",
+				meetingPoint: "SRID=4326;POINT(107.9520 16.1210)",
+				lengthMeters: 12500,
+				difficulty: "moderate",
+				durationMinutes: 290,
+				tripTitle: "Vượt suối khám phá rừng sâu Hòa Bắc",
+				tripDescription:
+					"Hành trình đi bộ đường dài dọc khe suối thượng nguồn Hòa Bắc, xuyên qua rừng tự nhiên và dừng nghỉ ven thác.",
+				coverImageUrl:
+					"https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=1200&q=80",
+				tripType: TripType.DAY_TRIP,
+				durationNights: 0,
+				startDaysFromNow: 15,
+				durationHours: 9,
+				capacityMin: 4,
+				capacityMax: 12,
+				seatsTaken: 2,
+				pricePerPerson: 790000,
+				itinerarySummary:
+					"06:30 tập trung cầu Phò Nam, 07:00 băng rừng theo khe suối, 12:00 nghỉ trưa ven thác, 15:30 quay về.",
+			},
+			{
+				key: "nui-chua-song-lung",
+				routeName: "Sống lưng núi Chúa – Đỉnh Tây Bắc",
+				routeDescription:
+					"Tuyến leo dốc dài và gắt dọc sống lưng núi Chúa, nhiều đoạn đá trơn và chênh cao lớn.",
+				routeGeom:
+					"SRID=4326;LINESTRING(107.9750 15.9820, 107.9680 15.9890, 107.9600 15.9960, 107.9520 16.0040)",
+				meetingPoint: "SRID=4326;POINT(107.9750 15.9820)",
+				lengthMeters: 18000,
+				difficulty: "expert",
+				durationMinutes: 480,
+				tripTitle: "Chinh phục sống lưng núi Chúa – Hòa Vang",
+				tripDescription:
+					"Cung đường dốc liên tục dọc sống lưng núi Chúa với địa hình đá và nhiều đoạn leo kéo dài dành cho người giàu kinh nghiệm.",
+				coverImageUrl:
+					"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1200&q=80",
+				tripType: TripType.DAY_TRIP,
+				durationNights: 0,
+				startDaysFromNow: 18,
+				durationHours: 11,
+				capacityMin: 4,
+				capacityMax: 10,
+				seatsTaken: 2,
+				pricePerPerson: 1850000,
+				itinerarySummary:
+					"05:30 xuất phát chân núi Chúa, vượt 3 chặng dốc sống lưng, 12:00 chạm đỉnh, 16:30 về điểm tập kết.",
+			},
+		];
+
+		for (const item of fixtures) {
+			const routeId = porterLifecycleFixtureId(`ctms-106-health-rec:route:${item.key}`);
+			const tripId = porterLifecycleFixtureId(`ctms-106-health-rec:trip:${item.key}`);
+			const startsAt = new Date();
+			startsAt.setDate(startsAt.getDate() + item.startDaysFromNow);
+			startsAt.setHours(7, 0, 0, 0);
+			const endsAt = new Date(startsAt.getTime() + item.durationHours * 3_600_000);
+			const meetingAt = new Date(startsAt.getTime() - 30 * 60_000);
+			const bookingDeadline = new Date(startsAt.getTime() - 48 * 3_600_000);
+
+			await manager.query(
+				`INSERT INTO "trekking_routes"
+				 (id, host_id, name, description, route_geom, length_meters, difficulty, expected_duration_minutes, status)
+				 VALUES ($1::uuid, $2::uuid, $3, $4, ST_GeogFromText($5), $6, $7, $8, 'active')
+				 ON CONFLICT (id) DO UPDATE SET
+				   name = EXCLUDED.name,
+				   length_meters = EXCLUDED.length_meters,
+				   difficulty = EXCLUDED.difficulty,
+				   expected_duration_minutes = EXCLUDED.expected_duration_minutes,
+				   status = 'active',
+				   updated_at = NOW()`,
+				[
+					routeId,
+					host.id,
+					item.routeName,
+					item.routeDescription,
+					item.routeGeom,
+					item.lengthMeters,
+					item.difficulty,
+					item.durationMinutes,
+				]
+			);
+
+			if (ruleVersionId) {
+				const existingWeather: Array<{ id: string }> = await manager.query(
+					'SELECT "id" FROM "weather_risk_assessments" WHERE "route_id" = $1::uuid LIMIT 1',
+					[routeId]
+				);
+				if (existingWeather.length === 0) {
+					const [snapshot]: Array<{ id: string }> = await manager.query(
+						`INSERT INTO "weather_snapshots"
+						 (route_id, status, observed_at, rainfall_mm, wind_kph, temperature_c, visibility_m, thunderstorm)
+						 VALUES ($1::uuid, 'success', NOW(), 0, 12, 24, 10000, false)
+						 RETURNING id`,
+						[routeId]
+					);
+					await manager.query(
+						`INSERT INTO "weather_risk_assessments"
+						 (route_id, snapshot_id, rule_version_id, risk_level, composite_score, criteria_scores, created_by)
+						 VALUES ($1::uuid, $2::uuid, $3::uuid, 'green', 0.15, $4::jsonb, $5::uuid)`,
+						[
+							routeId,
+							snapshot.id,
+							ruleVersionId,
+							JSON.stringify({
+								rainfall: { value: 0, level: "green", weight: 0.3, score: 0 },
+								wind: { value: 12, level: "green", weight: 0.25, score: 0 },
+								temperature: { value: 24, level: "green", weight: 0.15, score: 0 },
+								visibility: { value: 10000, level: "green", weight: 0.15, score: 0 },
+								thunderstorm: { value: false, level: "green", weight: 0.15, score: 0 },
+							}),
+							host.id,
+						]
+					);
+				}
+			}
+
+			await manager.query(
+				`INSERT INTO "trips" (
+					id, host_id, route_id, title, description, cover_image_url,
+					trip_type, duration_nights, starts_at, ends_at,
+					meeting_point, meeting_at, booking_deadline,
+					capacity_min, capacity_max, seats_taken, price_per_person,
+					itinerary, cancellation_policy, status
+				) VALUES (
+					$1::uuid, $2::uuid, $3::uuid, $4, $5, $6,
+					$7, $8, $9, $10,
+					ST_GeogFromText($11), $12, $13,
+					$14, $15, $16, $17,
+					$18::jsonb, $19::jsonb, 'published'
+				)
+				ON CONFLICT (id) DO NOTHING`,
+				[
+					tripId,
+					host.id,
+					routeId,
+					item.tripTitle,
+					item.tripDescription,
+					item.coverImageUrl,
+					item.tripType,
+					item.durationNights,
+					startsAt.toISOString(),
+					endsAt.toISOString(),
+					item.meetingPoint,
+					meetingAt.toISOString(),
+					bookingDeadline.toISOString(),
+					item.capacityMin,
+					item.capacityMax,
+					item.seatsTaken,
+					item.pricePerPerson,
+					JSON.stringify({ summary: item.itinerarySummary }),
+					JSON.stringify(DEFAULT_CANCELLATION_POLICY),
+				]
+			);
+		}
+	});
+	console.log(
+		"[seed:health-recommendations] Đã bổ sung 4 chuyến đi Đà Nẵng theo các mức vận động cho luồng gợi ý sức khỏe."
 	);
 }
 
@@ -9981,6 +10238,16 @@ export async function runMasterSeed(): Promise<void> {
 		}
 		return;
 	}
+	if (process.argv.includes("--health-recommendations-only")) {
+		try {
+			await seedCamperHealthProfile(dataSource);
+			await seedCamperTripPreferences(dataSource);
+			await seedHealthRecommendationTrips(dataSource);
+		} finally {
+			if (dataSource.isInitialized) await dataSource.destroy();
+		}
+		return;
+	}
 	const standaloneSeed = process.argv.includes("--health-profile-only")
 		? seedCamperHealthProfile
 		: process.argv.includes("--financial-adjustments-only")
@@ -10237,9 +10504,12 @@ export async function runMasterSeed(): Promise<void> {
 		await seedPerformanceReportsScenarios(dataSource);
 		console.log("✅ Step 13 completed.\n");
 
-		// Step 14: Camper trip preferences for personalized recommendations (CTMS-106)
-		console.log("👉 [14/14] Seeding Camper trip preferences (CTMS-106)...");
+		// Step 14: Camper trip preferences & diverse trips for health-based recommendations (CTMS-106)
+		console.log(
+			"👉 [14/14] Seeding Camper trip preferences & health recommendation trips (CTMS-106)..."
+		);
 		await seedCamperTripPreferences(dataSource);
+		await seedHealthRecommendationTrips(dataSource);
 		console.log("✅ Step 14 completed.\n");
 
 		// Step 15: Revenue analytics history and Trip area snapshots (CTMS-110). Runs after the

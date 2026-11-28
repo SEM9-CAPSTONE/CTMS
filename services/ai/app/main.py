@@ -40,6 +40,11 @@ from app.weather_risk_review_service import (
 from app.trip_recommendation_service import (
     TripRecommendationRequest, TripRecommendationResponse, TripRecommendationService,
 )
+from app.trip_recommendation_explanation_service import (
+    TripRecommendationExplanationRequest,
+    TripRecommendationExplanationResponse,
+    TripRecommendationExplanationService,
+)
 from app.guide_card_extraction_service import (
     GuideCardExtractionRequest, GuideCardExtractionResponse, GuideCardExtractionService, InvalidGuideCardOutput,
 )
@@ -341,6 +346,50 @@ def rank_trip_recommendations(payload: TripRecommendationRequest, service: TripR
         raise HTTPException(status_code=422, detail={"code": "invalid_model"})
     try:
         return service.rank(payload)
+    except HTTPException:
+        raise
+    except ReviewProviderRefusal:
+        raise HTTPException(status_code=422, detail={"code": "provider_refusal"}) from None
+    except InvalidReviewOutput:
+        raise HTTPException(status_code=422, detail={"code": "invalid_output"}) from None
+    except (APITimeoutError, APIConnectionError):
+        raise HTTPException(status_code=504, detail={"code": "provider_transport"}) from None
+    except APIStatusError as error:
+        status = error.status_code
+        raise HTTPException(status_code=status if status == 429 or 400 <= status < 500 else 502, detail={"code": "provider_failure"}) from None
+    except Exception:
+        raise HTTPException(status_code=502, detail={"code": "provider_failure"}) from None
+
+
+@lru_cache
+def get_trip_recommendation_explanation_service() -> TripRecommendationExplanationService:
+    provider = os.environ.get("TRIP_RECOMMENDATION_PROVIDER", "gemini")
+    key = os.environ.get("GEMINI_API_KEY")
+    if provider != "gemini" or not key:
+        raise HTTPException(status_code=503, detail={"code": "provider_not_configured"})
+    return TripRecommendationExplanationService(OpenAI(
+        api_key=key,
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        timeout=18.0,
+        max_retries=0,
+    ))
+
+
+@app.post(
+    "/trip-recommendation-explanation",
+    response_model=TripRecommendationExplanationResponse,
+    dependencies=[Depends(require_review_token)],
+)
+def explain_trip_recommendation(
+    payload: TripRecommendationExplanationRequest,
+    service: TripRecommendationExplanationService = Depends(get_trip_recommendation_explanation_service),
+) -> TripRecommendationExplanationResponse:
+    """Generates natural Vietnamese personalized insight & preparation tips from anonymized facts."""
+    model = os.environ.get("TRIP_RECOMMENDATION_MODEL", "").strip() or "gemini-3.1-flash-lite"
+    if payload.model != model:
+        raise HTTPException(status_code=422, detail={"code": "invalid_model"})
+    try:
+        return service.explain(payload)
     except HTTPException:
         raise
     except ReviewProviderRefusal:

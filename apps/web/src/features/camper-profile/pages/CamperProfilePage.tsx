@@ -1,6 +1,8 @@
 import { AlertCircle, CheckCircle2 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BEFORE_NAVIGATE, type BeforeNavigateDetail } from "../../../core/navigation-guard";
 import { Collapse } from "../../../shared/components/Collapse";
+import { ConfirmModal } from "../../../shared/components/ConfirmModal";
 import { BankAccountList } from "../../bank-accounts";
 import { HealthProfileContainer } from "../../health-profile/routes";
 import { AvatarProfileCard } from "../components/AvatarProfileCard";
@@ -46,6 +48,13 @@ export function CamperProfilePage({
 	});
 	const [activeNav, setActiveNav] = useState<string>("profile");
 	const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+	const [isHealthDirty, setIsHealthDirty] = useState(false);
+	const [pendingLeave, setPendingLeave] = useState<{
+		proceed: () => void;
+		fromBrowserBack?: boolean;
+	} | null>(null);
+	const bypassNavigationGuardRef = useRef(false);
+	const historyGuardPushedRef = useRef(false);
 
 	const {
 		profile,
@@ -61,6 +70,94 @@ export function CamperProfilePage({
 		handleSubmit,
 	} = useCamperProfile();
 	const isEditingDisabled = isSaving || !isProfileEditable;
+	const hasUnsavedChanges = (isFormDirty && isProfileEditable) || isHealthDirty;
+
+	useEffect(() => {
+		if (!hasUnsavedChanges) {
+			historyGuardPushedRef.current = false;
+			return;
+		}
+		const currentUrl = window.location.href;
+		if (!historyGuardPushedRef.current) {
+			window.history.pushState({ ctmsUnsavedGuard: true }, "", currentUrl);
+			historyGuardPushedRef.current = true;
+		}
+
+		const handlePopState = (event: PopStateEvent) => {
+			if (bypassNavigationGuardRef.current) return;
+			event.stopImmediatePropagation();
+			historyGuardPushedRef.current = false;
+			if (window.location.href !== currentUrl) {
+				window.history.replaceState(null, "", currentUrl);
+			}
+			setPendingLeave({
+				fromBrowserBack: true,
+				proceed: () => window.history.back(),
+			});
+		};
+
+		const handleBeforeNavigate = (event: Event) => {
+			if (bypassNavigationGuardRef.current) return;
+			event.preventDefault();
+			const detail = (event as CustomEvent<BeforeNavigateDetail>).detail;
+			setPendingLeave({
+				proceed: detail.proceed,
+			});
+		};
+
+		window.addEventListener("popstate", handlePopState, true);
+		window.addEventListener(BEFORE_NAVIGATE, handleBeforeNavigate);
+		return () => {
+			window.removeEventListener("popstate", handlePopState, true);
+			window.removeEventListener(BEFORE_NAVIGATE, handleBeforeNavigate);
+		};
+	}, [hasUnsavedChanges]);
+
+	const confirmLeaveIfDirty = useCallback(
+		(proceed: () => void) => {
+			if (hasUnsavedChanges) {
+				setPendingLeave({ proceed });
+				return;
+			}
+			proceed();
+		},
+		[hasUnsavedChanges]
+	);
+
+	const handleCancelLeave = useCallback(() => {
+		if (pendingLeave?.fromBrowserBack && !historyGuardPushedRef.current) {
+			window.history.pushState({ ctmsUnsavedGuard: true }, "", window.location.href);
+			historyGuardPushedRef.current = true;
+		}
+		setPendingLeave(null);
+	}, [pendingLeave]);
+
+	const handleConfirmLeave = useCallback(() => {
+		const pending = pendingLeave;
+		setPendingLeave(null);
+		historyGuardPushedRef.current = false;
+		if (isFormDirty) {
+			handleResetForm();
+		}
+		setIsHealthDirty(false);
+		if (!pending) return;
+		bypassNavigationGuardRef.current = true;
+		try {
+			pending.proceed();
+		} finally {
+			if (!pending.fromBrowserBack) {
+				bypassNavigationGuardRef.current = false;
+			}
+		}
+	}, [pendingLeave, isFormDirty, handleResetForm]);
+
+	const handleSelectTab = useCallback(
+		(tab: SettingsTabEnum) => {
+			if (tab === activeTab) return;
+			confirmLeaveIfDirty(() => setActiveTab(tab));
+		},
+		[activeTab, confirmLeaveIfDirty]
+	);
 
 	const watchedPhone = form.watch("phone");
 	const watchedEmergencyContacts = form.watch("emergencyContacts");
@@ -123,53 +220,62 @@ export function CamperProfilePage({
 	return (
 		<div className="flex min-h-screen w-full bg-[#f4f7f2] font-sans antialiased text-[#10221b]">
 			{/* Left Navigation Sidebar */}
-			<Collapse
-				isCollapsed={isSidebarCollapsed}
-				onToggle={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-				widthClass="w-64"
-			>
-				<CamperSidebar
-					profile={profile}
-					activeNav={activeNav}
-					onLogout={onLogout}
-					onNavigate={(navKey) => {
-						if (navKey === "overview") {
-							if (onNavigateDashboard) {
-								onNavigateDashboard();
-							} else {
-								window.history.pushState({}, "", "/dashboard");
-								window.dispatchEvent(new PopStateEvent("popstate"));
-							}
-							return;
-						}
-						if (navKey === "trips" || navKey === "explore") {
-							if (onNavigateToTrips) {
-								onNavigateToTrips();
-							} else {
-								window.history.pushState({}, "", "/trips");
-								window.dispatchEvent(new PopStateEvent("popstate"));
-							}
-							return;
-						}
-						if (navKey === "bookings") {
-							if (onNavigateToBookings) {
-								onNavigateToBookings();
-							} else {
-								window.history.pushState({}, "", "/bookings");
-								window.dispatchEvent(new PopStateEvent("popstate"));
-							}
-							return;
-						}
-						setActiveNav(navKey);
-					}}
-					className="h-full w-full"
-				/>
-			</Collapse>
+			<div className="sticky top-0 z-30 h-dvh shrink-0 self-start">
+				<Collapse
+					isCollapsed={isSidebarCollapsed}
+					onToggle={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+					widthClass="w-64"
+				>
+					<CamperSidebar
+						profile={profile}
+						activeNav={activeNav}
+						onLogout={onLogout}
+						onNavigate={(navKey) => {
+							if (navKey === activeNav) return;
+							const proceed = () => {
+								if (navKey === "overview") {
+									if (onNavigateDashboard) {
+										onNavigateDashboard();
+									} else {
+										window.history.pushState({}, "", "/dashboard");
+										window.dispatchEvent(new PopStateEvent("popstate"));
+									}
+									return;
+								}
+								if (navKey === "trips" || navKey === "explore") {
+									if (onNavigateToTrips) {
+										onNavigateToTrips();
+									} else {
+										window.history.pushState({}, "", "/trips");
+										window.dispatchEvent(new PopStateEvent("popstate"));
+									}
+									return;
+								}
+								if (navKey === "bookings") {
+									if (onNavigateToBookings) {
+										onNavigateToBookings();
+									} else {
+										window.history.pushState({}, "", "/bookings");
+										window.dispatchEvent(new PopStateEvent("popstate"));
+									}
+									return;
+								}
+								setActiveNav(navKey);
+							};
+							confirmLeaveIfDirty(proceed);
+						}}
+						className="h-full w-full overflow-y-auto"
+					/>
+				</Collapse>
+			</div>
 
 			{/* Main Content Area */}
 			<div className="flex flex-1 flex-col min-w-0">
 				{/* Top Header */}
-				<CamperHeader profile={profile} onBackHome={onBackHome} />
+				<CamperHeader
+					profile={profile}
+					onBackHome={onBackHome ? () => confirmLeaveIfDirty(onBackHome) : undefined}
+				/>
 
 				{/* Success Toast */}
 				{saveSuccessMessage && (
@@ -194,17 +300,14 @@ export function CamperProfilePage({
 
 						{/* Profile Completion & Safety Bar (Thanh dài dưới Avatar Card) */}
 						{activeProfile && (
-							<ProfileCompletionCard
-								profile={activeProfile}
-								onSelectTab={(tab) => setActiveTab(tab)}
-							/>
+							<ProfileCompletionCard profile={activeProfile} onSelectTab={handleSelectTab} />
 						)}
 
 						{/* Main Settings Grid */}
 						<div className="flex flex-col md:flex-row items-start gap-6">
 							{/* Left Settings Sub-Nav */}
-							<div className="flex w-full md:w-64 shrink-0 flex-col gap-4">
-								<SettingsSubNav activeTab={activeTab} onTabChange={(tab) => setActiveTab(tab)} />
+							<div className="flex w-full shrink-0 flex-col gap-4 md:sticky md:top-6 md:w-64">
+								<SettingsSubNav activeTab={activeTab} onTabChange={handleSelectTab} />
 							</div>
 
 							{/* Center Main Form Panels (Expands across full remaining width) */}
@@ -226,7 +329,9 @@ export function CamperProfilePage({
 									</form>
 								)}
 
-								{activeTab === SettingsTabEnum.HEALTH_FITNESS && <HealthProfileContainer />}
+								{activeTab === SettingsTabEnum.HEALTH_FITNESS && (
+									<HealthProfileContainer onDirtyChange={setIsHealthDirty} />
+								)}
 
 								{activeTab === SettingsTabEnum.BANK_ACCOUNTS && (
 									<BankAccountList
@@ -265,6 +370,17 @@ export function CamperProfilePage({
 					</div>
 				</main>
 			</div>
+
+			<ConfirmModal
+				isOpen={pendingLeave !== null}
+				onClose={handleCancelLeave}
+				onConfirm={handleConfirmLeave}
+				variant="warning"
+				title="Bạn có thay đổi chưa lưu"
+				description="Các chỉnh sửa trong hồ sơ của bạn chưa được lưu lại. Nếu rời đi ngay bây giờ, các thay đổi này sẽ bị mất."
+				confirmText="Rời đi không lưu"
+				cancelText="Ở lại tiếp tục sửa"
+			/>
 		</div>
 	);
 }

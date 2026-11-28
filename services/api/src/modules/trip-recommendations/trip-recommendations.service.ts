@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
 	ForbiddenException,
 	Inject,
@@ -26,7 +27,13 @@ import type {
 	TripRecommendationsResponseDto,
 } from "./dto/trip-recommendations-response.dto";
 import type { RecommendationRunResult } from "./entities/trip-recommendation-run.entity";
-import { HEALTH_STATUS_ORDER, assessTripHealth, healthBasis } from "./trip-health-assessment";
+import {
+	FITNESS_LABELS,
+	type TripHealthAssessment,
+	assessTripHealth,
+	compareTripHealthPriority,
+	healthBasis,
+} from "./trip-health-assessment";
 import { buildExplanation } from "./trip-recommendation-explanation";
 import { summarizeRecommendation } from "./trip-recommendation-summary";
 import {
@@ -57,6 +64,8 @@ import {
 } from "./trip-recommendation.policy";
 import {
 	type AiRecommendationRequest,
+	type AiTripExplanationRequest,
+	type AiTripExplanationResponse,
 	RecommendationAiError,
 	// biome-ignore lint/style/useImportType: constructor-injected by NestJS DI, needs design:paramtypes metadata at runtime
 	TripRecommendationsProvider,
@@ -64,17 +73,36 @@ import {
 // biome-ignore lint/style/useImportType: constructor-injected by NestJS DI, needs design:paramtypes metadata at runtime
 import {
 	type CandidateRow,
+	type ExplanationProfile,
+	type ExplanationTripRow,
 	TripRecommendationsRepository,
 } from "./trip-recommendations.repository";
+import { TRIP_REGIONS } from "./trip-regions";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Bounds the final availability re-check to a few small batches. */
 const MAX_CONFIRMATION_BATCHES = 4;
+const AI_EXPLANATION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const AI_EXPLANATION_CACHE_MAX_ENTRIES = 500;
+const DIFFICULTY_LABELS_VI: Record<string, string> = {
+	easy: "Dễ",
+	moderate: "Trung bình",
+	hard: "Khó",
+	expert: "Chuyên gia",
+};
+const TRIP_TYPE_LABELS_VI: Record<string, string> = {
+	day_trip: "Trong ngày",
+	overnight: "Qua đêm",
+};
 
 @Injectable()
 export class TripRecommendationsService {
 	private readonly logger = new Logger(TripRecommendationsService.name);
 	private readonly pendingRankings = new Map<string, Promise<unknown>>();
+	private readonly explanationCache = new Map<
+		string,
+		{ expiresAt: number; value: AiTripExplanationResponse }
+	>();
 
 	constructor(
 		private readonly repository: TripRecommendationsRepository,
@@ -294,12 +322,14 @@ export class TripRecommendationsService {
 					"Vui lòng vào Hồ sơ sức khỏe và bật chia sẻ thông tin trước khi xem phân tích gợi ý.",
 			});
 		}
+		const now = new Date();
+		const history = summarizeHistory(historyTrips);
 		const { sections } = buildExplanation({
 			trip,
 			preferences,
-			history: summarizeHistory(historyTrips),
+			history,
 			profile,
-			now: new Date(),
+			now,
 		});
 		const healthAssessment = assessTripHealth(trip, {
 			fitnessLevel: profile.health.fitnessLevel,
@@ -310,15 +340,123 @@ export class TripRecommendationsService {
 			(reason) => reason !== "fitness_match"
 		);
 		if (healthAssessment.status === "suitable") reasons.unshift("fitness_match");
+		const aiInsight = await this.generateAiInsight(
+			trip,
+			preferences,
+			history,
+			profile,
+			healthAssessment,
+			now
+		);
 		return {
 			healthAssessment,
 			tripTitle: trip.title,
 			reasons: reasons.slice(0, 2),
 			sections,
 			summary: summarizeRecommendation(sections, healthAssessment),
+			aiInsight,
 			healthConsidered: profile.health !== null,
 			generatedAt: latest.generatedAt,
 		};
+	}
+
+	private async generateAiInsight(
+		trip: ExplanationTripRow,
+		preferences: TripPreferences,
+		history: HistoryProfile,
+		profile: ExplanationProfile,
+		healthAssessment: TripHealthAssessment,
+		now: Date
+	): Promise<AiTripExplanationResponse | null> {
+		const model = this.provider.modelVersion();
+		if (!model || !profile.health || typeof this.provider.explain !== "function") return null;
+
+		const vnd = (amount: number) => `${new Intl.NumberFormat("vi-VN").format(amount)} đ`;
+		const budgetLabel =
+			preferences.minPrice !== null && preferences.maxPrice !== null
+				? `${vnd(preferences.minPrice)} – ${vnd(preferences.maxPrice)}`
+				: preferences.minPrice !== null
+					? `Từ ${vnd(preferences.minPrice)}`
+					: preferences.maxPrice !== null
+						? `Đến ${vnd(preferences.maxPrice)}`
+						: null;
+
+		const regionLabel = (code: string | null) =>
+			TRIP_REGIONS.find((item) => item.code === code)?.label ?? null;
+
+		// Strictly non-PII payload: omits fullName, email, phone, dateOfBirth, address, userId and bio.
+		const request: AiTripExplanationRequest = {
+			model,
+			trip: {
+				title: trip.title.slice(0, 200),
+				description: trip.description ? trip.description.slice(0, 600) : null,
+				tripType: trip.tripType,
+				durationNights: trip.durationNights,
+				difficulty: trip.difficulty
+					? (DIFFICULTY_LABELS_VI[trip.difficulty] ?? trip.difficulty)
+					: null,
+				regionLabel: regionLabel(trip.region),
+				pricePerPerson: trip.pricePerPerson,
+				routeLengthKm:
+					trip.routeLengthMeters === null
+						? null
+						: Math.round((trip.routeLengthMeters / 1000) * 10) / 10,
+				routeDurationMinutes: trip.routeDurationMinutes,
+				daysUntilStart: Math.max(0, Math.floor((trip.startsAt.getTime() - now.getTime()) / DAY_MS)),
+			},
+			profile: {
+				fitnessLevel: FITNESS_LABELS[profile.health.fitnessLevel] ?? profile.health.fitnessLevel,
+				comfortableDistanceKm: profile.health.activityProfile?.comfortableDistanceKm ?? null,
+				comfortableWalkingMinutes:
+					profile.health.activityProfile?.comfortableWalkingMinutes ?? null,
+				activityNotes: profile.health.activityProfile?.activityNotes?.trim()
+					? profile.health.activityProfile.activityNotes.trim().slice(0, 400)
+					: null,
+				medicalConditions: profile.health.medicalConditions.slice(0, 10).map((item) => ({
+					name: item.name.slice(0, 120),
+					medication: item.medication ? item.medication.slice(0, 160) : null,
+				})),
+				experienceYears: profile.experienceYears,
+				preferredTripTypes: preferences.tripTypes.map((t) => TRIP_TYPE_LABELS_VI[t] ?? t),
+				preferredDifficulties: preferences.difficulties.map((d) => DIFFICULTY_LABELS_VI[d] ?? d),
+				preferredRegions: preferences.regions
+					.map((r) => regionLabel(r))
+					.filter((label): label is NonNullable<typeof label> => label !== null),
+				budgetLabel,
+				historyBookingCount: history.bookingCount,
+			},
+			healthAssessment: {
+				status: healthAssessment.status,
+				comparisons: healthAssessment.comparisons.slice(0, 10).map((item) => ({
+					label: item.label,
+					profileValue: item.profileValue.slice(0, 200),
+					tripValue: item.tripValue.slice(0, 200),
+					result: item.result,
+				})),
+			},
+		};
+
+		const cacheKey = createHash("sha256").update(JSON.stringify(request)).digest("hex");
+		const cached = this.explanationCache.get(cacheKey);
+		if (cached && cached.expiresAt > Date.now()) {
+			return cached.value;
+		}
+		if (cached) {
+			this.explanationCache.delete(cacheKey);
+		}
+
+		const result = await this.provider.explain(request);
+		if (result) {
+			if (this.explanationCache.size >= AI_EXPLANATION_CACHE_MAX_ENTRIES) {
+				const oldestKey = this.explanationCache.keys().next().value;
+				if (oldestKey) this.explanationCache.delete(oldestKey);
+			}
+			this.explanationCache.set(cacheKey, {
+				expiresAt: Date.now() + AI_EXPLANATION_CACHE_TTL_MS,
+				value: result,
+			});
+		}
+		return result;
 	}
 
 	/** Share only identical in-flight payloads for the same Camper; never reuse another profile. */
@@ -360,7 +498,10 @@ export class TripRecommendationsService {
 		ordered: RankedCandidate[],
 		health: HealthSignal
 	): Promise<TripRecommendationItemDto[]> {
-		const accepted: TripRecommendationItemDto[] = [];
+		const accepted: Array<{
+			dto: TripRecommendationItemDto;
+			facts: CandidateFacts;
+		}> = [];
 		for (
 			let offset = 0, batch = 0;
 			offset < ordered.length &&
@@ -394,26 +535,31 @@ export class TripRecommendationsService {
 			for (const item of slice) {
 				const summary = summaries.get(item.candidate.facts.tripId);
 				if (!summary || accepted.length >= MAX_RECOMMENDATIONS) continue;
-				const healthAssessment = assessTripHealth(
-					freshById.get(summary.id) ?? item.candidate.facts,
-					health
-				);
+				const facts = freshById.get(summary.id) ?? item.candidate.facts;
+				const healthAssessment = assessTripHealth(facts, health);
 				const reasons: RecommendationReason[] = item.reasons.filter(
 					(reason) => reason !== "fitness_match"
 				);
 				if (healthAssessment.status === "suitable") reasons.unshift("fitness_match");
 				accepted.push({
-					healthAssessment,
-					trip: this.withTripDateWeather(summary, forecasts.get(summary.id) ?? null),
-					reasons: reasons.slice(0, 2),
+					facts,
+					dto: {
+						healthAssessment,
+						trip: this.withTripDateWeather(summary, forecasts.get(summary.id) ?? null),
+						reasons: reasons.slice(0, 2),
+					},
 				});
 			}
 		}
-		return accepted.sort(
-			(a, b) =>
-				HEALTH_STATUS_ORDER[a.healthAssessment.status] -
-				HEALTH_STATUS_ORDER[b.healthAssessment.status]
-		);
+		return accepted
+			.sort((a, b) =>
+				compareTripHealthPriority(
+					{ assessment: a.dto.healthAssessment, trip: a.facts },
+					{ assessment: b.dto.healthAssessment, trip: b.facts },
+					health
+				)
+			)
+			.map((entry) => entry.dto);
 	}
 
 	/** Same badge as the search list: the forecast for the Trip's own dates, never Route weather. */

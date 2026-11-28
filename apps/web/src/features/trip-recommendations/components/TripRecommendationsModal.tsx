@@ -1,14 +1,40 @@
 import { Compass, Loader2, RefreshCw, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useCallback, useState } from "react";
+import { RoutePath } from "../../../routes/routes.config";
 import { Button } from "../../../shared/components/Button";
 import { Modal } from "../../../shared/components/Modal";
+import type { StatusBadgeTone } from "../../../shared/components/StatusBadge";
 import { TripCard } from "../../trips/components/TripCard";
 import {
 	useRegenerateTripRecommendations,
 	useTripRecommendations,
 } from "../hooks/useTripRecommendations";
+import type { RecommendationHealthBasis, TripHealthAssessment } from "../types";
 import { HealthConsentRequired } from "./HealthConsentRequired";
 import { TripPreferencesForm } from "./TripPreferencesForm";
+
+const HEALTH_BADGE_MAP: Record<
+	TripHealthAssessment["status"],
+	{ tone: StatusBadgeTone; label: string }
+> = {
+	suitable: { tone: "success", label: "Phù hợp thể lực" },
+	needs_review: { tone: "warning", label: "Cần xác nhận thêm" },
+	insufficient_data: { tone: "neutral", label: "Chưa đủ dữ liệu đối chiếu" },
+};
+
+function formatHealthBasisLine(basis: RecommendationHealthBasis): string {
+	const parts = [`Thể lực: ${basis.fitnessLevel}`];
+	if (basis.activityProfile?.comfortableDistanceKm != null) {
+		parts.push(`${basis.activityProfile.comfortableDistanceKm} km/ngày`);
+	}
+	if (basis.activityProfile?.comfortableWalkingMinutes != null) {
+		parts.push(`${basis.activityProfile.comfortableWalkingMinutes} phút/ngày`);
+	}
+	if (basis.hasMedicalConditions) {
+		parts.push("Có khai báo bệnh nền");
+	}
+	return parts.join(" · ");
+}
 
 export interface TripRecommendationsBannerProps {
 	onSelectTrip: (tripId: string) => void;
@@ -205,13 +231,30 @@ export function TripRecommendationsModal({ onClose, onSelectTrip }: TripRecommen
 					</div>
 				)}
 
+				{data?.status === "ready" && data.healthBasis && (
+					<div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#e5ede5] pb-3 text-xs text-[#4b6154]">
+						<span>{formatHealthBasisLine(data.healthBasis)}</span>
+						<a
+							href={`${RoutePath.CAMPER_PROFILE}?tab=health_fitness`}
+							className="font-semibold text-[#164027] underline underline-offset-4 hover:text-[#276143]"
+						>
+							Cập nhật hồ sơ sức khỏe
+						</a>
+					</div>
+				)}
+
 				{data?.status === "ready" && data.items.length > 0 && (
 					<ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-						{data.items.map((item) => (
-							<li key={item.trip.id}>
-								<TripCard trip={item.trip} onSelect={onSelectTrip} />
-							</li>
-						))}
+						{data.items.map((item) => {
+							const badge = item.healthAssessment
+								? HEALTH_BADGE_MAP[item.healthAssessment.status]
+								: undefined;
+							return (
+								<li key={item.trip.id} className="flex">
+									<TripCard trip={item.trip} onSelect={onSelectTrip} healthBadge={badge} />
+								</li>
+							);
+						})}
 					</ul>
 				)}
 			</div>

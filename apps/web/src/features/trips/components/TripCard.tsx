@@ -1,9 +1,11 @@
 import type { ComponentType } from "react";
+import { StatusBadge, type StatusBadgeTone } from "../../../shared/components/StatusBadge";
 import type { RiskLevel, TrekkingRouteDifficulty, TripSummary } from "../types";
 
 export interface TripCardProps {
 	trip: TripSummary;
 	onSelect: (tripId: string) => void;
+	healthBadge?: { tone: StatusBadgeTone; label: string };
 }
 
 export function formatVND(amount: number): string {
@@ -132,7 +134,7 @@ export function tripDatesWeatherLabel(
 	return riskLabel;
 }
 
-export function TripCard({ trip, onSelect }: TripCardProps) {
+export function TripCard({ trip, onSelect, healthBadge }: TripCardProps) {
 	const difficulty = getDifficultyBadge(trip.difficulty);
 	const weather = getWeatherRiskBadge(trip.weatherRiskLevel);
 	const weatherLabel = tripDatesWeatherLabel(trip.weatherForecastStatus, weather.label);
@@ -142,7 +144,7 @@ export function TripCard({ trip, onSelect }: TripCardProps) {
 		<article
 			data-testid={`trip-card-${trip.id}`}
 			onClick={() => onSelect(trip.id)}
-			className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-[#dfe8df] bg-white shadow-xs transition-all duration-300 hover:-translate-y-1 hover:border-[#164027]/40 hover:shadow-md cursor-pointer"
+			className="group flex w-full flex-col justify-between overflow-hidden rounded-2xl border border-[#dfe8df] bg-white shadow-xs transition-all duration-300 hover:-translate-y-1 hover:border-[#164027]/40 hover:shadow-md cursor-pointer"
 		>
 			{/* Thumbnail Image Container */}
 			<div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
@@ -216,6 +218,13 @@ export function TripCard({ trip, onSelect }: TripCardProps) {
 							{weatherLabel}
 						</span>
 					</div>
+
+					{/* Health-fit badge (when shown inside recommendations) */}
+					{healthBadge && (
+						<div className="mt-2.5">
+							<StatusBadge tone={healthBadge.tone}>{healthBadge.label}</StatusBadge>
+						</div>
+					)}
 				</div>
 
 				{/* Card Footer: Price & Clean CTA */}

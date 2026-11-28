@@ -60,6 +60,25 @@ export class TripRecommendationExplanationSectionDto {
 	conclusion!: string | null;
 }
 
+export class TripRecommendationAiInsightDto {
+	@ApiProperty({
+		description: "Personalized Vietnamese AI insight grounded in anonymized profile and Trip facts",
+	})
+	insight!: string;
+
+	@ApiProperty({
+		type: [String],
+		description: "Concrete Vietnamese preparation tips tailored to this Trip and Camper",
+	})
+	preparationTips!: string[];
+
+	@ApiProperty({
+		nullable: true,
+		description: "Optional safety or medical confirmation reminder when applicable",
+	})
+	cautionNote!: string | null;
+}
+
 export class TripRecommendationExplanationDto {
 	@ApiProperty({ description: "Current activity-profile comparison; never a medical clearance" })
 	healthAssessment!: TripHealthAssessment;
@@ -74,6 +93,14 @@ export class TripRecommendationExplanationDto {
 
 	@ApiProperty({ description: "Overall Vietnamese conclusion over all sections" })
 	summary!: string;
+
+	@ApiProperty({
+		type: TripRecommendationAiInsightDto,
+		nullable: true,
+		required: false,
+		description: "Optional natural Vietnamese AI insight and preparation tips; null on fallback",
+	})
+	aiInsight?: TripRecommendationAiInsightDto | null;
 
 	@ApiProperty({
 		description:

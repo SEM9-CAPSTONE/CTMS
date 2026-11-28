@@ -157,12 +157,35 @@ class TripRecommendationExplanationSection {
   final String? conclusion;
 }
 
+class TripRecommendationAiInsight {
+  const TripRecommendationAiInsight({
+    required this.insight,
+    required this.preparationTips,
+    this.cautionNote,
+  });
+
+  factory TripRecommendationAiInsight.fromJson(Map<String, Object?> json) =>
+      TripRecommendationAiInsight(
+        insight: (json['insight'] as String? ?? '').trim(),
+        preparationTips: [
+          for (final tip in json['preparationTips'] as List<Object?>? ?? const [])
+            if (tip is String && tip.trim().isNotEmpty) tip.trim(),
+        ],
+        cautionNote: (json['cautionNote'] as String?)?.trim(),
+      );
+
+  final String insight;
+  final List<String> preparationTips;
+  final String? cautionNote;
+}
+
 /// "Vì sao gợi ý chuyến này" for a Trip from the Camper's latest suggestions.
 class TripRecommendationExplanation {
   const TripRecommendationExplanation({
     this.healthAssessment,
     required this.sections,
     required this.summary,
+    this.aiInsight,
     required this.healthConsidered,
   });
 
@@ -180,6 +203,11 @@ class TripRecommendationExplanation {
             ),
         ],
         summary: json['summary'] as String? ?? '',
+        aiInsight: json['aiInsight'] is Map<String, Object?>
+            ? TripRecommendationAiInsight.fromJson(
+                json['aiInsight'] as Map<String, Object?>,
+              )
+            : null,
         healthConsidered: json['healthConsidered'] == true,
       );
 
@@ -188,6 +216,7 @@ class TripRecommendationExplanation {
 
   /// Overall "Vì vậy chuyến này phù hợp với bạn…".
   final String summary;
+  final TripRecommendationAiInsight? aiInsight;
   final bool healthConsidered;
 
   bool get hasDisplaySummary => summary.trim().isNotEmpty;
