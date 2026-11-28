@@ -1,4 +1,5 @@
 import type React from "react";
+import { guardedNavigation } from "../../core/navigation-guard";
 import { RoutePath } from "../../routes/routes.config";
 
 export interface HomeLinkProps {
@@ -29,9 +30,11 @@ export function HomeLink({
 		}
 
 		event.preventDefault();
-		onNavigate?.();
-		window.history.pushState({}, "", href);
-		window.dispatchEvent(new PopStateEvent("popstate"));
+		guardedNavigation(() => {
+			onNavigate?.();
+			window.history.pushState({}, "", href);
+			window.dispatchEvent(new PopStateEvent("popstate"));
+		});
 	};
 
 	return (

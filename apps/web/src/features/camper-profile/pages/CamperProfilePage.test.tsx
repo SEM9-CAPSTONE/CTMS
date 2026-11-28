@@ -330,4 +330,22 @@ describe("CamperProfilePage", () => {
 		await user.click(screen.getByTestId("confirm-modal-submit"));
 		expect(onNavigateToBookings).toHaveBeenCalledTimes(1);
 	});
+
+	it("intercepts HomeLink logo click with the shared ConfirmModal when dirty", async () => {
+		const user = userEvent.setup();
+		getProfileMock.mockResolvedValueOnce(PROFILE);
+
+		render(<CamperProfilePage />);
+
+		const nameInput = await screen.findByDisplayValue("Nguyen Van B");
+		await user.clear(nameInput);
+		await user.type(nameInput, "Nguyen Van B Unsaved");
+
+		await user.click(screen.getByRole("link", { name: /Về trang chủ DiTrek/i }));
+		expect(screen.getByTestId("confirm-modal")).toBeInTheDocument();
+		expect(screen.getByText("Bạn có thay đổi chưa lưu")).toBeInTheDocument();
+
+		await user.click(screen.getByTestId("confirm-modal-cancel"));
+		expect(screen.queryByTestId("confirm-modal")).not.toBeInTheDocument();
+	});
 });

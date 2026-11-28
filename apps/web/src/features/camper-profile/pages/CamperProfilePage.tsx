@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BEFORE_NAVIGATE, type BeforeNavigateDetail } from "../../../core/navigation-guard";
 import { Collapse } from "../../../shared/components/Collapse";
 import { ConfirmModal } from "../../../shared/components/ConfirmModal";
 import { BankAccountList } from "../../bank-accounts";
@@ -48,7 +49,12 @@ export function CamperProfilePage({
 	const [activeNav, setActiveNav] = useState<string>("profile");
 	const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 	const [isHealthDirty, setIsHealthDirty] = useState(false);
-	const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
+	const [pendingLeave, setPendingLeave] = useState<{
+		proceed: () => void;
+		fromBrowserBack?: boolean;
+	} | null>(null);
+	const bypassNavigationGuardRef = useRef(false);
+	const historyGuardPushedRef = useRef(false);
 
 	const {
 		profile,
@@ -67,35 +73,83 @@ export function CamperProfilePage({
 	const hasUnsavedChanges = (isFormDirty && isProfileEditable) || isHealthDirty;
 
 	useEffect(() => {
-		if (!hasUnsavedChanges) return;
-		const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-			event.preventDefault();
-			event.returnValue = "";
+		if (!hasUnsavedChanges) {
+			historyGuardPushedRef.current = false;
+			return;
+		}
+		const currentUrl = window.location.href;
+		if (!historyGuardPushedRef.current) {
+			window.history.pushState({ ctmsUnsavedGuard: true }, "", currentUrl);
+			historyGuardPushedRef.current = true;
+		}
+
+		const handlePopState = (event: PopStateEvent) => {
+			if (bypassNavigationGuardRef.current) return;
+			event.stopImmediatePropagation();
+			historyGuardPushedRef.current = false;
+			if (window.location.href !== currentUrl) {
+				window.history.replaceState(null, "", currentUrl);
+			}
+			setPendingLeave({
+				fromBrowserBack: true,
+				proceed: () => window.history.back(),
+			});
 		};
-		window.addEventListener("beforeunload", handleBeforeUnload);
-		return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+
+		const handleBeforeNavigate = (event: Event) => {
+			if (bypassNavigationGuardRef.current) return;
+			event.preventDefault();
+			const detail = (event as CustomEvent<BeforeNavigateDetail>).detail;
+			setPendingLeave({
+				proceed: detail.proceed,
+			});
+		};
+
+		window.addEventListener("popstate", handlePopState, true);
+		window.addEventListener(BEFORE_NAVIGATE, handleBeforeNavigate);
+		return () => {
+			window.removeEventListener("popstate", handlePopState, true);
+			window.removeEventListener(BEFORE_NAVIGATE, handleBeforeNavigate);
+		};
 	}, [hasUnsavedChanges]);
 
 	const confirmLeaveIfDirty = useCallback(
-		(action: () => void) => {
+		(proceed: () => void) => {
 			if (hasUnsavedChanges) {
-				setPendingLeaveAction(() => action);
+				setPendingLeave({ proceed });
 				return;
 			}
-			action();
+			proceed();
 		},
 		[hasUnsavedChanges]
 	);
 
+	const handleCancelLeave = useCallback(() => {
+		if (pendingLeave?.fromBrowserBack && !historyGuardPushedRef.current) {
+			window.history.pushState({ ctmsUnsavedGuard: true }, "", window.location.href);
+			historyGuardPushedRef.current = true;
+		}
+		setPendingLeave(null);
+	}, [pendingLeave]);
+
 	const handleConfirmLeave = useCallback(() => {
-		const action = pendingLeaveAction;
-		setPendingLeaveAction(null);
+		const pending = pendingLeave;
+		setPendingLeave(null);
+		historyGuardPushedRef.current = false;
 		if (isFormDirty) {
 			handleResetForm();
 		}
 		setIsHealthDirty(false);
-		action?.();
-	}, [pendingLeaveAction, isFormDirty, handleResetForm]);
+		if (!pending) return;
+		bypassNavigationGuardRef.current = true;
+		try {
+			pending.proceed();
+		} finally {
+			if (!pending.fromBrowserBack) {
+				bypassNavigationGuardRef.current = false;
+			}
+		}
+	}, [pendingLeave, isFormDirty, handleResetForm]);
 
 	const handleSelectTab = useCallback(
 		(tab: SettingsTabEnum) => {
@@ -318,8 +372,8 @@ export function CamperProfilePage({
 			</div>
 
 			<ConfirmModal
-				isOpen={pendingLeaveAction !== null}
-				onClose={() => setPendingLeaveAction(null)}
+				isOpen={pendingLeave !== null}
+				onClose={handleCancelLeave}
 				onConfirm={handleConfirmLeave}
 				variant="warning"
 				title="Bạn có thay đổi chưa lưu"
