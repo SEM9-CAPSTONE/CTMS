@@ -92,14 +92,21 @@ export interface TripRecommendationExplanationSection {
 	conclusion: string | null;
 }
 
+export interface TripRecommendationAiInsight {
+	insight: string;
+	preparationTips: string[];
+	cautionNote: string | null;
+}
+
 /** Server-written, Vietnamese "why this Trip" for one Trip of the Camper's latest suggestions. */
 export interface TripRecommendationExplanation {
 	healthAssessment?: TripHealthAssessment;
 	tripTitle: string;
 	reasons: RecommendationReason[];
 	sections: TripRecommendationExplanationSection[];
-	/** Overall "Vì vậy chuyến này phù hợp với bạn…" */
+	/** Overall "Vì vậy chuyến này phù hợp với bạn…". */
 	summary: string;
+	aiInsight?: TripRecommendationAiInsight | null;
 	healthConsidered: boolean;
 	generatedAt: string;
 }

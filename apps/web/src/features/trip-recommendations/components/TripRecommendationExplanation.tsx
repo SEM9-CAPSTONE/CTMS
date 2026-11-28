@@ -120,6 +120,38 @@ export function TripRecommendationExplanation({ tripId }: TripRecommendationExpl
 
 					{explanation.data && !explanation.isFetching && !explanation.isError && (
 						<>
+							{explanation.data.aiInsight && (
+								<section
+									aria-label="Phân tích từ trợ lý AI"
+									className="mt-4 rounded-2xl border border-[#d6e5d9] bg-[#f6faf7] p-4 text-[#10221b]"
+								>
+									<p className="text-[11px] font-bold uppercase tracking-wider text-[#164027]">
+										Phân tích cá nhân hóa từ AI
+									</p>
+									<p className="mt-2 text-sm leading-relaxed text-[#1d3126]">
+										{explanation.data.aiInsight.insight}
+									</p>
+									{explanation.data.aiInsight.preparationTips.length > 0 && (
+										<div className="mt-3 border-t border-[#e1ece4] pt-3">
+											<p className="text-xs font-bold text-[#164027]">Gợi ý chuẩn bị</p>
+											<ul className="mt-1.5 space-y-1 text-xs leading-relaxed text-[#354c40]">
+												{explanation.data.aiInsight.preparationTips.map((tip) => (
+													<li key={tip} className="flex items-start gap-2">
+														<span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#164027]" />
+														<span>{tip}</span>
+													</li>
+												))}
+											</ul>
+										</div>
+									)}
+									{explanation.data.aiInsight.cautionNote && (
+										<p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs font-medium text-amber-900">
+											{explanation.data.aiInsight.cautionNote}
+										</p>
+									)}
+								</section>
+							)}
+
 							{sections.length > 0 && (
 								<ul aria-label="Lý do gợi ý chi tiết" className="mt-4 grid gap-4 md:grid-cols-2">
 									{sections.map((section, index) => (

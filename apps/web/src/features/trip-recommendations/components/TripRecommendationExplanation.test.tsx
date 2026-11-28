@@ -231,4 +231,30 @@ describe("TripRecommendationExplanation", () => {
 		togglePanel();
 		expect(await screen.findByText("Vừa sức với thể lực của bạn")).toBeInTheDocument();
 	});
+
+	it("renders AI personalized insight, preparation tips and caution note when provided", async () => {
+		service.getExplanation.mockResolvedValue(
+			explanation({
+				aiInsight: {
+					insight:
+						"Chuyến qua đêm Bà Nà chia đều trong 2 ngày nên vừa sức với thể lực của bạn và hợp sở thích săn mây.",
+					preparationTips: [
+						"Mang theo áo giữ ấm cho sáng sớm trên đỉnh.",
+						"Đặt thuốc Ventolin ở ngăn balo dễ lấy.",
+					],
+					cautionNote: "Vì có khai báo hen suyễn, bạn nên hỏi ý kiến bác sĩ trước chuyến đi.",
+				},
+			})
+		);
+		renderPanel();
+		togglePanel();
+		const aiRegion = await screen.findByRole("region", { name: "Phân tích từ trợ lý AI" });
+		expect(within(aiRegion).getByText("Phân tích cá nhân hóa từ AI")).toBeInTheDocument();
+		expect(within(aiRegion).getByText(/Chuyến qua đêm Bà Nà chia đều/)).toBeInTheDocument();
+		expect(within(aiRegion).getByText("Gợi ý chuẩn bị")).toBeInTheDocument();
+		expect(
+			within(aiRegion).getByText("Mang theo áo giữ ấm cho sáng sớm trên đỉnh.")
+		).toBeInTheDocument();
+		expect(within(aiRegion).getByText(/nên hỏi ý kiến bác sĩ trước chuyến đi/)).toBeInTheDocument();
+	});
 });

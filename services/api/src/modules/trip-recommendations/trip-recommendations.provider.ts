@@ -13,6 +13,55 @@ import type {
 import type { TripRegionCode } from "./trip-regions";
 
 export const AI_RECOMMENDATION_TIMEOUT_MS = 5000;
+export const AI_EXPLANATION_TIMEOUT_MS = 10_000;
+
+/**
+ * Strictly non-PII payload sent to Gemini for personalized Vietnamese insight & preparation tips.
+ * Never includes fullName, email, phone, dateOfBirth, address, userId or emergency contacts.
+ */
+export interface AiTripExplanationRequest {
+	model: string;
+	trip: {
+		title: string;
+		description: string | null;
+		tripType: TripType;
+		durationNights: number;
+		difficulty: string | null;
+		regionLabel: string | null;
+		pricePerPerson: number;
+		routeLengthKm: number | null;
+		routeDurationMinutes: number | null;
+		daysUntilStart: number;
+	};
+	profile: {
+		fitnessLevel: string;
+		comfortableDistanceKm: number | null;
+		comfortableWalkingMinutes: number | null;
+		activityNotes: string | null;
+		medicalConditions: Array<{ name: string; medication: string | null }>;
+		experienceYears: number | null;
+		preferredTripTypes: string[];
+		preferredDifficulties: string[];
+		preferredRegions: string[];
+		budgetLabel: string | null;
+		historyBookingCount: number;
+	};
+	healthAssessment: {
+		status: "suitable" | "needs_review" | "insufficient_data";
+		comparisons: Array<{
+			label: string;
+			profileValue: string;
+			tripValue: string;
+			result: "match" | "caution" | "unknown";
+		}>;
+	};
+}
+
+export interface AiTripExplanationResponse {
+	insight: string;
+	preparationTips: string[];
+	cautionNote: string | null;
+}
 
 /**
  * Everything the ranker receives: temporary candidate codes and structured attributes, plus the
@@ -116,6 +165,46 @@ export class TripRecommendationsProvider {
 			throw new RecommendationAiError(
 				name === "TimeoutError" || name === "AbortError" ? "ai_timeout" : "ai_invalid_output"
 			);
+		}
+	}
+
+	/** Generates personalized Vietnamese AI insight & preparation tips; returns null on fallback. */
+	async explain(request: AiTripExplanationRequest): Promise<AiTripExplanationResponse | null> {
+		const token = this.config.get<string>("AI_REVIEW_SERVICE_TOKEN");
+		if (!token) return null;
+		const baseUrl = this.config.get<string>("AI_SERVICE_URL") ?? "http://localhost:8000";
+		try {
+			const response = await fetch(`${baseUrl}/trip-recommendation-explanation`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", "X-CTMS-AI-Token": token },
+				body: JSON.stringify(request),
+				signal: AbortSignal.timeout(AI_EXPLANATION_TIMEOUT_MS),
+			});
+			if (!response.ok) return null;
+			const parsed: unknown = await response.json();
+			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+			const record = parsed as Record<string, unknown>;
+			if (typeof record.insight !== "string" || !record.insight.trim()) return null;
+			if (
+				!Array.isArray(record.preparationTips) ||
+				!record.preparationTips.every((tip) => typeof tip === "string")
+			) {
+				return null;
+			}
+			const cautionNote =
+				typeof record.cautionNote === "string" && record.cautionNote.trim()
+					? record.cautionNote.trim()
+					: null;
+			return {
+				insight: record.insight.trim(),
+				preparationTips: record.preparationTips
+					.map((tip) => tip.trim())
+					.filter((tip) => tip.length > 0)
+					.slice(0, 4),
+				cautionNote,
+			};
+		} catch {
+			return null;
 		}
 	}
 }
