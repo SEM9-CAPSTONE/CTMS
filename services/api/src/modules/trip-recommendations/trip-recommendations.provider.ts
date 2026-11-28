@@ -13,7 +13,7 @@ import type {
 import type { TripRegionCode } from "./trip-regions";
 
 export const AI_RECOMMENDATION_TIMEOUT_MS = 5000;
-export const AI_EXPLANATION_TIMEOUT_MS = 10_000;
+export const AI_EXPLANATION_TIMEOUT_MS = 20_000;
 
 /**
  * Strictly non-PII payload sent to Gemini for personalized Vietnamese insight & preparation tips.

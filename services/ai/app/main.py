@@ -370,7 +370,7 @@ def get_trip_recommendation_explanation_service() -> TripRecommendationExplanati
     return TripRecommendationExplanationService(OpenAI(
         api_key=key,
         base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-        timeout=9.0,
+        timeout=18.0,
         max_retries=0,
     ))
 
