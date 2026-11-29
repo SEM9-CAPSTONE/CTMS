@@ -4658,12 +4658,17 @@ async function seedRouteCheckpointsAndDangerZones(routeIds: Record<string, strin
 			);
 		}
 
-		await dataSource.query('DELETE FROM "route_danger_zones" WHERE "route_id" = $1', [sonTraId]);
 		await dataSource.query(
 			`INSERT INTO "route_danger_zones" (route_id, geom, radius_m, description, severity)
-			 VALUES 
-			 ($1, ST_GeogFromText('SRID=4326;POINT(108.292 16.114)'), 80, 'Vách đá trơn trượt Mũi Nghê - Nguy cơ trượt ngã khi trời mưa ẩm', 'high'),
-			 ($1, ST_GeogFromText('SRID=4326;POINT(108.275 16.118)'), 50, 'Đoạn dốc sạt lở đất đá mùa mưa bão', 'medium')`,
+			 SELECT $1, fixture.geom, fixture.radius_m, fixture.description, fixture.severity::route_danger_zone_severity
+			 FROM (VALUES
+			  (ST_GeogFromText('SRID=4326;POINT(108.292 16.114)'), 80, 'Vách đá trơn trượt Mũi Nghê - Nguy cơ trượt ngã khi trời mưa ẩm', 'high'),
+			  (ST_GeogFromText('SRID=4326;POINT(108.275 16.118)'), 50, 'Đoạn dốc sạt lở đất đá mùa mưa bão', 'medium')
+			 ) AS fixture(geom, radius_m, description, severity)
+			 WHERE NOT EXISTS (
+			  SELECT 1 FROM route_danger_zones z WHERE z.route_id = $1
+			  AND (z.description = fixture.description OR z.geom = fixture.geom)
+			 )`,
 			[sonTraId]
 		);
 	}
@@ -4737,11 +4742,17 @@ async function seedRouteCheckpointsAndDangerZones(routeIds: Record<string, strin
 
 	const kheRamId = routeIds["Khe Ram - Suối Mơ - Rừng Hòa Bắc"];
 	if (kheRamId) {
-		await dataSource.query('DELETE FROM "route_danger_zones" WHERE "route_id" = $1', [kheRamId]);
 		await dataSource.query(
 			`INSERT INTO "route_danger_zones" (route_id, geom, radius_m, description, severity)
-			 VALUES ($1, ST_GeogFromText('SRID=4326;POINT(108.050 16.120)'), 200, 'Khu vực lòng suối nước xiết - Nguy cơ lũ quét cực cao khi có mưa lớn ở thượng nguồn', 'high')`,
-			[kheRamId]
+			 SELECT $1, ST_GeogFromText('SRID=4326;POINT(108.050 16.120)'), 200, $2::varchar, 'high'::route_danger_zone_severity
+			 WHERE NOT EXISTS (
+			  SELECT 1 FROM route_danger_zones z WHERE z.route_id = $1
+			  AND (z.description = $2::varchar OR z.geom = ST_GeogFromText('SRID=4326;POINT(108.050 16.120)'))
+			 )`,
+			[
+				kheRamId,
+				"Khu vực lòng suối nước xiết - Nguy cơ lũ quét cực cao khi có mưa lớn ở thượng nguồn",
+			]
 		);
 	}
 }
@@ -6072,7 +6083,7 @@ export async function seedCamperRefunds(): Promise<{
 	const tripRows = (await dataSource.query(
 		`SELECT t.id, t.title, t.route_id, t.host_id, t.price_per_person
 		 FROM trips t
-		 WHERE t.status = 'published'
+		 WHERE t.status = 'published' AND t.price_per_person > 0
 		 LIMIT 3`
 	)) as Array<{
 		id: string;
@@ -6083,7 +6094,7 @@ export async function seedCamperRefunds(): Promise<{
 	}>;
 
 	if (tripRows.length === 0) {
-		throw new Error("No published trips found. Run seed:dev-trips first.");
+		throw new Error("Refund seed requires a published trip with a positive price.");
 	}
 
 	const trip1 = tripRows[0];
@@ -6119,7 +6130,8 @@ export async function seedCamperRefunds(): Promise<{
 		`INSERT INTO "trip_waypoints" ("trip_id", "type", "name", "location", "day_number", "sequence_order")
 		 VALUES
 		 ($1, 'start', 'Điểm xuất phát', ST_SetSRID(ST_GeomFromGeoJSON($2), 4326)::geography, 1, 1),
-		 ($1, 'finish', 'Điểm về đích', ST_SetSRID(ST_GeomFromGeoJSON($2), 4326)::geography, 1, 2)`,
+		 ($1, 'finish', 'Điểm về đích', ST_SetSRID(ST_GeomFromGeoJSON($2), 4326)::geography, 1, 2)
+		 ON CONFLICT ("trip_id", "sequence_order") DO NOTHING`,
 		[completedTripId, JSON.stringify(meetingPoint)]
 	);
 
@@ -7471,13 +7483,14 @@ export async function seedManageTripIncidents(
 	const porterId = porterRows[0].id;
 	const camperId = camperRows[0].id;
 
-	// 2. Locate the ongoing trip of host@ctms.local
-	const ongoingTripRows: Array<{ id: string; title: string }> = await ds.query(
-		`SELECT "id", "title" FROM "trips"
-		 WHERE "host_id" = $1 AND ("status" = 'ongoing' OR "title" ILIKE '%Sơn Trà Sunset%')
-		 ORDER BY "created_at" DESC
+	const inc1Id = "c1000000-0000-4000-8000-000000000001";
+	const ongoingTripRows: Array<{ id: string }> = await ds.query(
+		`SELECT t.id FROM trips t
+		 LEFT JOIN trip_incidents i ON i.trip_id = t.id AND i.id = $2
+		 WHERE t.host_id = $1 AND (i.id IS NOT NULL OR t.status = 'ongoing' OR t.title ILIKE '%Sơn Trà Sunset%')
+		 ORDER BY (i.id IS NOT NULL) DESC, (t.id = $3) DESC, t.created_at DESC
 		 LIMIT 1`,
-		[hostId]
+		[hostId, inc1Id, DEMO_OFFLINE_BUFFER_TRIP_ID]
 	);
 
 	if (ongoingTripRows.length === 0) {
@@ -7487,119 +7500,117 @@ export async function seedManageTripIncidents(
 
 	const ongoingTripId = ongoingTripRows[0].id;
 
-	// 3. Clear old incidents & actions for this trip
-	await ds.query(
-		'DELETE FROM "incident_actions" WHERE "incident_id" IN (SELECT "id" FROM "trip_incidents" WHERE "trip_id" = $1)',
-		[ongoingTripId]
-	);
-	await ds.query('DELETE FROM "trip_incidents" WHERE "trip_id" = $1', [ongoingTripId]);
+	await ds.transaction(async (manager) => {
+		// Incident 1: OPEN (Chưa phân công, chờ xử lý)
+		const inserted1: { id: string }[] = await manager.query(
+			`INSERT INTO "trip_incidents" (
+				"id", "trip_id", "reporter_id", "assigned_to", "category", "severity", "status",
+				"description", "occurred_at", "location", "location_accuracy_meters", "location_captured_at",
+				"location_status", "captured_offline", "received_at"
+			 ) VALUES (
+				$1, $2, $3, NULL, 'route_obstruction', 'medium', 'open',
+				'Cành cây lớn gãy chắn lối đi qua trạm quan sát số 2. Cần người dọn dẹp cành lá để đoàn tiếp tục di chuyển an toàn.',
+				now() - interval '45 minutes',
+				ST_SetSRID(ST_MakePoint(108.280, 16.120), 4326)::geography, 10.0, now() - interval '45 minutes',
+				'fresh', false, now() - interval '40 minutes'
+			 ) ON CONFLICT ("id") DO NOTHING RETURNING "id"`,
+			[inc1Id, ongoingTripId, porterId]
+		);
+		if (inserted1.length > 0)
+			await manager.query(
+				`INSERT INTO "incident_actions" (
+				"id", "incident_id", "actor_id", "action", "from_status", "to_status", "note", "created_at"
+			 ) VALUES (
+				gen_random_uuid(), $1, $2, 'reported', NULL, 'open',
+				'Porter phát hiện chướng ngại vật khi dẫn đoàn qua km số 3.', now() - interval '40 minutes'
+			 );`,
+				[inc1Id, porterId]
+			);
 
-	// Incident 1: OPEN (Chưa phân công, chờ xử lý)
-	const inc1Id = "c1000000-0000-4000-8000-000000000001";
-	await ds.query(
-		`INSERT INTO "trip_incidents" (
-			"id", "trip_id", "reporter_id", "assigned_to", "category", "severity", "status",
-			"description", "occurred_at", "location", "location_accuracy_meters", "location_captured_at",
-			"location_status", "captured_offline", "received_at"
-		 ) VALUES (
-			$1, $2, $3, NULL, 'route_obstruction', 'medium', 'open',
-			'Cành cây lớn gãy chắn lối đi qua trạm quan sát số 2. Cần người dọn dẹp cành lá để đoàn tiếp tục di chuyển an toàn.',
-			now() - interval '45 minutes',
-			ST_SetSRID(ST_MakePoint(108.280, 16.120), 4326)::geography, 10.0, now() - interval '45 minutes',
-			'fresh', false, now() - interval '40 minutes'
-		 );`,
-		[inc1Id, ongoingTripId, porterId]
-	);
-	await ds.query(
-		`INSERT INTO "incident_actions" (
-			"id", "incident_id", "actor_id", "action", "from_status", "to_status", "note", "created_at"
-		 ) VALUES (
-			gen_random_uuid(), $1, $2, 'reported', NULL, 'open',
-			'Porter phát hiện chướng ngại vật khi dẫn đoàn qua km số 3.', now() - interval '40 minutes'
-		 );`,
-		[inc1Id, porterId]
-	);
+		// Incident 2: INVESTIGATING (Đang điều tra/xử lý, đã phân công cho Porter)
+		const inc2Id = "c1000000-0000-4000-8000-000000000002";
+		const inserted2: { id: string }[] = await manager.query(
+			`INSERT INTO "trip_incidents" (
+				"id", "trip_id", "reporter_id", "assigned_to", "category", "severity", "status",
+				"description", "occurred_at", "location", "location_accuracy_meters", "location_captured_at",
+				"location_status", "captured_offline", "received_at"
+			 ) VALUES (
+				$1, $2, $3, $4, 'injury', 'high', 'investigating',
+				'Nguyễn Văn An bị trượt chân trên dốc đá gần Bãi Rạng. Cần sơ cứu vết thương và theo dõi sức khỏe.',
+				now() - interval '120 minutes',
+				ST_SetSRID(ST_MakePoint(108.290, 16.115), 4326)::geography, 8.5, now() - interval '120 minutes',
+				'fresh', false, now() - interval '115 minutes'
+			 ) ON CONFLICT ("id") DO NOTHING RETURNING "id"`,
+			[inc2Id, ongoingTripId, camperId, porterId]
+		);
+		if (inserted2.length > 0)
+			await manager.query(
+				`INSERT INTO "incident_actions" (
+				"id", "incident_id", "actor_id", "action", "from_status", "to_status", "note", "created_at"
+			 ) VALUES
+			 (gen_random_uuid(), $1, $2, 'reported', NULL, 'open', 'Camper thông báo chấn thương nhẹ ở mắt cá chân.', now() - interval '115 minutes'),
+			 (gen_random_uuid(), $1, $3, 'assigned', NULL, NULL, 'Host phân công Porter Nguyễn Minh Sơn tiếp cận hiện trường để hỗ trợ.', now() - interval '110 minutes'),
+			 (gen_random_uuid(), $1, $4, 'status_changed', 'open', 'investigating', 'Đã tiếp cận camper, đang tiến hành rửa vết thương bằng nước muối và băng bó.', now() - interval '90 minutes');`,
+				[inc2Id, camperId, hostId, porterId]
+			);
 
-	// Incident 2: INVESTIGATING (Đang điều tra/xử lý, đã phân công cho Porter)
-	const inc2Id = "c1000000-0000-4000-8000-000000000002";
-	await ds.query(
-		`INSERT INTO "trip_incidents" (
-			"id", "trip_id", "reporter_id", "assigned_to", "category", "severity", "status",
-			"description", "occurred_at", "location", "location_accuracy_meters", "location_captured_at",
-			"location_status", "captured_offline", "received_at"
-		 ) VALUES (
-			$1, $2, $3, $4, 'injury', 'high', 'investigating',
-			'Nguyễn Văn An bị trượt chân trên dốc đá gần Bãi Rạng. Cần sơ cứu vết thương và theo dõi sức khỏe.',
-			now() - interval '120 minutes',
-			ST_SetSRID(ST_MakePoint(108.290, 16.115), 4326)::geography, 8.5, now() - interval '120 minutes',
-			'fresh', false, now() - interval '115 minutes'
-		 );`,
-		[inc2Id, ongoingTripId, camperId, porterId]
-	);
-	await ds.query(
-		`INSERT INTO "incident_actions" (
-			"id", "incident_id", "actor_id", "action", "from_status", "to_status", "note", "created_at"
-		 ) VALUES 
-		 (gen_random_uuid(), $1, $2, 'reported', NULL, 'open', 'Camper thông báo chấn thương nhẹ ở mắt cá chân.', now() - interval '115 minutes'),
-		 (gen_random_uuid(), $1, $3, 'assigned', NULL, NULL, 'Host phân công Porter Nguyễn Minh Sơn tiếp cận hiện trường để hỗ trợ.', now() - interval '110 minutes'),
-		 (gen_random_uuid(), $1, $4, 'status_changed', 'open', 'investigating', 'Đã tiếp cận camper, đang tiến hành rửa vết thương bằng nước muối và băng bó.', now() - interval '90 minutes');`,
-		[inc2Id, camperId, hostId, porterId]
-	);
+		// Incident 3: RESOLVED (Đã khắc phục xong, người phụ trách là Host)
+		const inc3Id = "c1000000-0000-4000-8000-000000000003";
+		const inserted3: { id: string }[] = await manager.query(
+			`INSERT INTO "trip_incidents" (
+				"id", "trip_id", "reporter_id", "assigned_to", "category", "severity", "status",
+				"description", "occurred_at", "location", "location_accuracy_meters", "location_captured_at",
+				"location_status", "captured_offline", "received_at"
+			 ) VALUES (
+				$1, $2, $3, $3, 'equipment_failure', 'medium', 'resolved',
+				'Gió biển giật mạnh làm cong cọc lều số 3 tại khu vực bãi cắm trại. Đã thay thế bằng cọc nhôm dự phòng.',
+				now() - interval '180 minutes',
+				NULL, NULL, NULL,
+				'unavailable', false, now() - interval '175 minutes'
+			 ) ON CONFLICT ("id") DO NOTHING RETURNING "id"`,
+			[inc3Id, ongoingTripId, hostId]
+		);
+		if (inserted3.length > 0)
+			await manager.query(
+				`INSERT INTO "incident_actions" (
+				"id", "incident_id", "actor_id", "action", "from_status", "to_status", "note", "created_at"
+			 ) VALUES
+			 (gen_random_uuid(), $1, $2, 'reported', NULL, 'open', 'Kiểm tra trang thiết bị trước giờ hạ trại.', now() - interval '175 minutes'),
+			 (gen_random_uuid(), $1, $2, 'assigned', NULL, NULL, 'Host tự tiếp nhận và xử lý trang thiết bị.', now() - interval '170 minutes'),
+			 (gen_random_uuid(), $1, $2, 'status_changed', 'open', 'investigating', 'Đang kiểm tra lều dự phòng từ kho vật dụng dã ngoại.', now() - interval '160 minutes'),
+			 (gen_random_uuid(), $1, $2, 'status_changed', 'investigating', 'resolved', 'Đã thay cọc dự phòng và cố định lại dây neo, các camper sinh hoạt an toàn.', now() - interval '140 minutes');`,
+				[inc3Id, hostId]
+			);
 
-	// Incident 3: RESOLVED (Đã khắc phục xong, người phụ trách là Host)
-	const inc3Id = "c1000000-0000-4000-8000-000000000003";
-	await ds.query(
-		`INSERT INTO "trip_incidents" (
-			"id", "trip_id", "reporter_id", "assigned_to", "category", "severity", "status",
-			"description", "occurred_at", "location", "location_accuracy_meters", "location_captured_at",
-			"location_status", "captured_offline", "received_at"
-		 ) VALUES (
-			$1, $2, $3, $3, 'equipment_failure', 'medium', 'resolved',
-			'Gió biển giật mạnh làm cong cọc lều số 3 tại khu vực bãi cắm trại. Đã thay thế bằng cọc nhôm dự phòng.',
-			now() - interval '180 minutes',
-			NULL, NULL, NULL,
-			'unavailable', false, now() - interval '175 minutes'
-		 );`,
-		[inc3Id, ongoingTripId, hostId]
-	);
-	await ds.query(
-		`INSERT INTO "incident_actions" (
-			"id", "incident_id", "actor_id", "action", "from_status", "to_status", "note", "created_at"
-		 ) VALUES 
-		 (gen_random_uuid(), $1, $2, 'reported', NULL, 'open', 'Kiểm tra trang thiết bị trước giờ hạ trại.', now() - interval '175 minutes'),
-		 (gen_random_uuid(), $1, $2, 'assigned', NULL, NULL, 'Host tự tiếp nhận và xử lý trang thiết bị.', now() - interval '170 minutes'),
-		 (gen_random_uuid(), $1, $2, 'status_changed', 'open', 'investigating', 'Đang kiểm tra lều dự phòng từ kho vật dụng dã ngoại.', now() - interval '160 minutes'),
-		 (gen_random_uuid(), $1, $2, 'status_changed', 'investigating', 'resolved', 'Đã thay cọc dự phòng và cố định lại dây neo, các camper sinh hoạt an toàn.', now() - interval '140 minutes');`,
-		[inc3Id, hostId]
-	);
-
-	// Incident 4: CLOSED (Đã đóng - Terminal State)
-	const inc4Id = "c1000000-0000-4000-8000-000000000004";
-	await ds.query(
-		`INSERT INTO "trip_incidents" (
-			"id", "trip_id", "reporter_id", "assigned_to", "category", "severity", "status",
-			"description", "occurred_at", "location", "location_accuracy_meters", "location_captured_at",
-			"location_status", "captured_offline", "received_at"
-		 ) VALUES (
-			$1, $2, $3, $4, 'lost_member', 'low', 'closed',
-			'Một thành viên rẽ nhầm nhánh đường mòn phụ khi chụp ảnh. Porter dẫn đoàn đã tìm thấy và đưa về đoàn sau 15 phút.',
-			now() - interval '240 minutes',
-			ST_SetSRID(ST_MakePoint(108.260, 16.110), 4326)::geography, 15.0, now() - interval '240 minutes',
-			'fresh', false, now() - interval '235 minutes'
-		 );`,
-		[inc4Id, ongoingTripId, camperId, porterId]
-	);
-	await ds.query(
-		`INSERT INTO "incident_actions" (
-			"id", "incident_id", "actor_id", "action", "from_status", "to_status", "note", "created_at"
-		 ) VALUES 
-		 (gen_random_uuid(), $1, $2, 'reported', NULL, 'open', 'Báo cáo lạc thành viên qua app ngoại tuyến.', now() - interval '235 minutes'),
-		 (gen_random_uuid(), $1, $3, 'assigned', NULL, NULL, 'Host phân công porter dẫn đường quay lại tìm kiếm.', now() - interval '230 minutes'),
-		 (gen_random_uuid(), $1, $4, 'status_changed', 'open', 'investigating', 'Đang rà soát theo dấu chân tại ngã ba Suối Mơ.', now() - interval '225 minutes'),
-		 (gen_random_uuid(), $1, $4, 'status_changed', 'investigating', 'resolved', 'Đã tìm thấy thành viên, tình trạng sức khỏe tốt.', now() - interval '210 minutes'),
-		 (gen_random_uuid(), $1, $3, 'status_changed', 'resolved', 'closed', 'Đoàn đã tập trung đầy đủ, đóng sự cố an toàn.', now() - interval '200 minutes');`,
-		[inc4Id, camperId, hostId, porterId]
-	);
+		// Incident 4: CLOSED (Đã đóng - Terminal State)
+		const inc4Id = "c1000000-0000-4000-8000-000000000004";
+		const inserted4: { id: string }[] = await manager.query(
+			`INSERT INTO "trip_incidents" (
+				"id", "trip_id", "reporter_id", "assigned_to", "category", "severity", "status",
+				"description", "occurred_at", "location", "location_accuracy_meters", "location_captured_at",
+				"location_status", "captured_offline", "received_at"
+			 ) VALUES (
+				$1, $2, $3, $4, 'lost_member', 'low', 'closed',
+				'Một thành viên rẽ nhầm nhánh đường mòn phụ khi chụp ảnh. Porter dẫn đoàn đã tìm thấy và đưa về đoàn sau 15 phút.',
+				now() - interval '240 minutes',
+				ST_SetSRID(ST_MakePoint(108.260, 16.110), 4326)::geography, 15.0, now() - interval '240 minutes',
+				'fresh', false, now() - interval '235 minutes'
+			 ) ON CONFLICT ("id") DO NOTHING RETURNING "id"`,
+			[inc4Id, ongoingTripId, camperId, porterId]
+		);
+		if (inserted4.length > 0)
+			await manager.query(
+				`INSERT INTO "incident_actions" (
+				"id", "incident_id", "actor_id", "action", "from_status", "to_status", "note", "created_at"
+			 ) VALUES
+			 (gen_random_uuid(), $1, $2, 'reported', NULL, 'open', 'Báo cáo lạc thành viên qua app ngoại tuyến.', now() - interval '235 minutes'),
+			 (gen_random_uuid(), $1, $3, 'assigned', NULL, NULL, 'Host phân công porter dẫn đường quay lại tìm kiếm.', now() - interval '230 minutes'),
+			 (gen_random_uuid(), $1, $4, 'status_changed', 'open', 'investigating', 'Đang rà soát theo dấu chân tại ngã ba Suối Mơ.', now() - interval '225 minutes'),
+			 (gen_random_uuid(), $1, $4, 'status_changed', 'investigating', 'resolved', 'Đã tìm thấy thành viên, tình trạng sức khỏe tốt.', now() - interval '210 minutes'),
+			 (gen_random_uuid(), $1, $3, 'status_changed', 'resolved', 'closed', 'Đoàn đã tập trung đầy đủ, đóng sự cố an toàn.', now() - interval '200 minutes');`,
+				[inc4Id, camperId, hostId, porterId]
+			);
+	});
 
 	console.log(
 		`[seed:incidents] ✅ Seeded 4 demo incidents (open, investigating, resolved, closed) with full audit actions for trip: ${ongoingTripId}`
@@ -7788,7 +7799,7 @@ async function seedPorterReviewScenarios(ds = dataSource): Promise<void> {
 	});
 }
 
-/** CTMS-412: additive source evidence for multi-batch analysis; never seeds AI output. */
+/** CTMS-412: source reviews and completed moderation and analysis scenarios. */
 export async function seedReviewAnalysisScenarios(
 	ds = dataSource,
 	refreshVietnamese = false,
@@ -7800,11 +7811,10 @@ export async function seedReviewAnalysisScenarios(
 	);
 	if (
 		!["localhost", "127.0.0.1", "postgres"].includes(database.hostname) ||
-		!["/ctms", "/ctms_test"].includes(database.pathname)
+		!["/ctms", "/ctms_test", "/ctms_dev"].includes(database.pathname)
 	)
 		throw new Error("Analysis seed requires a local development/test database");
 	if (!ds.isInitialized) await ds.initialize();
-	const passwordHash = await hash(randomBytes(32).toString("hex"), BCRYPT_COST_FACTOR);
 	const comments: ReadonlyArray<readonly [number, string]> = [
 		[
 			5,
@@ -7872,10 +7882,13 @@ export async function seedReviewAnalysisScenarios(
 		],
 	];
 	await ds.transaction(async (manager) => {
-		const [host]: { id: string }[] = await manager.query(
-			"SELECT id FROM users WHERE email='host@ctms.local' AND status='active'"
+		const accounts: { id: string; email: string }[] = await manager.query(
+			"SELECT id, email FROM users WHERE email IN ('host@ctms.local','camper@ctms.local') AND status='active'"
 		);
-		if (!host) throw new Error("Existing active demo Host required");
+		const host = accounts.find((account) => account.email === "host@ctms.local");
+		const camper = accounts.find((account) => account.email === "camper@ctms.local");
+		if (!host || !camper)
+			throw new Error("Review analysis seed requires active Host and Camper accounts");
 		let [route]: { id: string }[] = await manager.query(
 			"SELECT id FROM trekking_routes WHERE host_id=$1 AND name LIKE '%Sơn Trà%' ORDER BY created_at LIMIT 1",
 			[host.id]
@@ -7892,11 +7905,19 @@ export async function seedReviewAnalysisScenarios(
 			demoNumber === 1
 				? "Khám phá Sơn Trà – Trải nghiệm thiên nhiên"
 				: "Khám phá Sơn Trà – Bình minh trên biển";
+		const description =
+			demoNumber === 1
+				? "Đi bộ qua rừng bán đảo Sơn Trà, ghé các điểm ngắm biển và nghỉ chân dưới tán cây."
+				: "Khởi hành sớm để đón bình minh trên bán đảo Sơn Trà, sau đó đi bộ dọc các lối mòn ven biển.";
+		const legacyDescription =
+			"Chuyến đi mẫu phục vụ kiểm thử phân tích đánh giá, gồm 32 nhận xét tiếng Việt.";
 		await manager.query(
 			`INSERT INTO trips(id,host_id,route_id,title,description,trip_type,duration_nights,starts_at,ends_at,meeting_point,booking_deadline,capacity_min,capacity_max,seats_taken,price_per_person,status)
-   VALUES($1,$2,$3,$4,'Chuyến đi mẫu phục vụ kiểm thử phân tích đánh giá, gồm 32 nhận xét tiếng Việt.','day_trip',0,now()-interval '4 days',now()-interval '3 days',ST_GeogFromText('POINT(108.22 16.04)'),now()-interval '5 days',1,40,32,0,'completed')
-   ON CONFLICT(id) DO UPDATE SET route_id = EXCLUDED.route_id, title = EXCLUDED.title`,
-			[tripId, host.id, route.id, title]
+   VALUES($1,$2,$3,$4,$5,'day_trip',0,now()-interval '4 days',now()-interval '3 days',ST_GeogFromText('POINT(108.22 16.04)'),now()-interval '5 days',1,40,32,0,'completed')
+   ON CONFLICT(id) DO UPDATE
+   SET description = EXCLUDED.description || substring(trips.description FROM char_length($6::text) + 1)
+   WHERE starts_with(trips.description, $6)`,
+			[tripId, host.id, route.id, title, description, legacyDescription]
 		);
 
 		await manager.query(
@@ -7913,9 +7934,20 @@ export async function seedReviewAnalysisScenarios(
 			[batchId, tripId, host.id]
 		);
 
+		const reviewsToRevise: string[] = [];
+		const legacyReviewerSurnames = ["Nguyễn", "Trần", "Lê", "Phạm", "Võ", "Hoàng", "Đặng", "Bùi"];
+		const legacyReviewerGivenNames = [
+			"Minh Khang",
+			"Thu Hà",
+			"Quốc Huy",
+			"Thanh Mai",
+			"Đức Anh",
+			"Ngọc Linh",
+			"Gia Bảo",
+			"Phương Thảo",
+		];
 		for (let index = 0; index < 32; index++) {
 			const suffix = String(index + 1 + (demoNumber - 1) * 100).padStart(12, "0");
-			const userId = `d4120000-0000-4000-8000-${suffix}`;
 			const bookingId = `d4120000-0000-4000-8001-${suffix}`;
 			const memberId = `d4120000-0000-4000-8002-${suffix}`;
 			const reviewId = `d4120000-0000-4000-8003-${suffix}`;
@@ -7951,47 +7983,44 @@ export async function seedReviewAnalysisScenarios(
 			if (refreshVietnamese) {
 				await manager.query(
 					`WITH changed AS (
-                  UPDATE trip_reviews SET comment=$2, rating=$4, created_at=now() - (($5 || ' days')::interval), revision=revision+1, updated_at=clock_timestamp()
-                  WHERE id=$1 AND trip_id=$3 AND (comment IS DISTINCT FROM $2 OR rating IS DISTINCT FROM $4 OR created_at IS NULL) RETURNING *)
+                  UPDATE trip_reviews SET comment=$2, rating=$4, revision=revision+1, updated_at=clock_timestamp()
+                  WHERE id=$1 AND trip_id=$3 AND revision=1 AND (comment IS DISTINCT FROM $2 OR rating IS DISTINCT FROM $4) RETURNING *)
                   INSERT INTO trip_review_revisions(review_id,revision,rating,comment,recorded_at)
                   SELECT id,revision,rating,comment,updated_at FROM changed`,
-					[reviewId, comment, tripId, rating, Math.max(1, 32 - index)]
-				);
-				await manager.query(
-					`UPDATE trip_reviews SET created_at=now() - (($2 || ' days')::interval) WHERE id=$1`,
-					[reviewId, Math.max(1, 32 - index)]
+					[reviewId, comment, tripId, rating]
 				);
 			}
 
-			await manager.query(
-				`INSERT INTO users(id,email,password_hash,role,status,full_name) VALUES($1,$2,$3,'camper','active',$4) ON CONFLICT(id) DO NOTHING`,
-				[
-					userId,
-					`review-demo-${index + 1 + (demoNumber - 1) * 100}@example.test`,
-					passwordHash,
-					`Camper Demo ${index + 1}`,
-				]
-			);
-			await manager.query(
-				"INSERT INTO user_roles(user_id,role) VALUES($1,'camper') ON CONFLICT DO NOTHING",
-				[userId]
-			);
+			await manager.query("UPDATE users SET full_name=$2 WHERE id=$1 AND full_name=$3", [
+				`d4120000-0000-4000-8000-${suffix}`,
+				`${legacyReviewerSurnames[index % 8]} ${legacyReviewerGivenNames[Math.floor(index / 8) + (demoNumber - 1) * 4]}`,
+				`Camper Demo ${index + 1}`,
+			]);
 			await manager.query(
 				`INSERT INTO bookings(id,trip_id,user_id,num_people,status,payment_status,completed_at,trip_starts_at_snapshot,trip_ends_at_snapshot)
     SELECT $1,id,$3,1,'completed','not_required',ends_at,starts_at,ends_at FROM trips WHERE id=$2 ON CONFLICT(id) DO NOTHING`,
-				[bookingId, tripId, userId]
+				[bookingId, tripId, camper.id]
 			);
 			await manager.query(
 				`INSERT INTO booking_members(id,booking_id,user_id,is_primary,member_status,checked_in_at)
-    SELECT $1,$2,$3,true,'joined',starts_at FROM trips WHERE id=$4 ON CONFLICT(id) DO NOTHING`,
-				[memberId, bookingId, userId, tripId]
+    SELECT $1,b.id,b.user_id,true,'joined',t.starts_at
+    FROM bookings b JOIN trips t ON t.id=b.trip_id WHERE b.id=$2 AND t.id=$3
+    ON CONFLICT(id) DO NOTHING`,
+				[memberId, bookingId, tripId]
 			);
-			await manager.query(
+			const insertedReviews: { review_id: string }[] = await manager.query(
 				`WITH inserted AS (INSERT INTO trip_reviews(id,booking_id,member_id,reviewer_id,trip_id,host_id,target,target_id,rating,comment,created_at,updated_at)
-    SELECT $1,$2,$3,$4,id,$6,'trip',id,$7,$8,ends_at - ((32 - $9) || ' days')::interval + (($9 * 3) || ' hours')::interval, ends_at - ((32 - $9) || ' days')::interval + (($9 * 3) || ' hours')::interval FROM trips WHERE id=$5 ON CONFLICT DO NOTHING RETURNING *)
-    INSERT INTO trip_review_revisions(review_id,revision,rating,comment,recorded_at) SELECT id,revision,rating,comment,updated_at FROM inserted`,
-				[reviewId, bookingId, memberId, userId, tripId, host.id, rating, comment, index + 1]
+    SELECT $1,m.booking_id,m.id,m.user_id,t.id,t.host_id,'trip',t.id,$4,$5,
+      t.ends_at - ((32 - $6) || ' days')::interval + (($6 * 3) || ' hours')::interval,
+      t.ends_at - ((32 - $6) || ' days')::interval + (($6 * 3) || ' hours')::interval
+    FROM booking_members m JOIN bookings b ON b.id=m.booking_id JOIN trips t ON t.id=b.trip_id
+    WHERE m.id=$2 AND t.id=$3 ON CONFLICT DO NOTHING RETURNING *)
+    INSERT INTO trip_review_revisions(review_id,revision,rating,comment,recorded_at)
+    SELECT id,revision,rating,comment,updated_at FROM inserted RETURNING review_id`,
+				[reviewId, memberId, tripId, rating, comment, index + 1]
 			);
+			if (insertedReviews.length === 0) continue;
+			if (index >= 30) reviewsToRevise.push(reviewId);
 
 			// CTMS-412: Seed completed moderation run, aspect sentiments, incident signals, and moderation flags
 			const runId = `d4120000-0000-4000-8005-${suffix}`;
@@ -8263,21 +8292,18 @@ export async function seedReviewAnalysisScenarios(
 			}
 		}
 
-		// Simulate 2 reviews edited by campers to demonstrate stale analysis and re-analysis flow
-		const suffixA = String(31 + (demoNumber - 1) * 100).padStart(12, "0");
-		const suffixB = String(32 + (demoNumber - 1) * 100).padStart(12, "0");
-		const staleReviewA = `d4120000-0000-4000-8003-${suffixA}`;
-		const staleReviewB = `d4120000-0000-4000-8003-${suffixB}`;
-		await manager.query(
-			`UPDATE trip_reviews SET revision=2, comment = comment || ' (Cập nhật sau chuyến đi)', updated_at=now() - interval '1 hour' WHERE id IN ($1, $2)`,
-			[staleReviewA, staleReviewB]
-		);
-		await manager.query(
-			`INSERT INTO trip_review_revisions(review_id, revision, rating, comment, recorded_at)
-			 SELECT id, revision, rating, comment, updated_at FROM trip_reviews WHERE id IN ($1, $2)
-			 ON CONFLICT DO NOTHING`,
-			[staleReviewA, staleReviewB]
-		);
+		// Simulate edits on new fixture reviews for the re-analysis flow.
+		if (reviewsToRevise.length > 0) {
+			await manager.query(
+				`WITH changed AS (
+					UPDATE trip_reviews SET revision=2, comment=comment || ' (Cập nhật sau chuyến đi)',
+						updated_at=now() - interval '1 hour' WHERE id=ANY($1::uuid[]) RETURNING *
+				)
+				INSERT INTO trip_review_revisions(review_id, revision, rating, comment, recorded_at)
+				SELECT id, revision, rating, comment, updated_at FROM changed`,
+				[reviewsToRevise]
+			);
+		}
 	});
 	console.log(
 		"[seed:review-analysis] Ensured Vietnamese demo source reviews; AI history preserved."
