@@ -121,13 +121,41 @@ describe("Admin content verification", () => {
 		show();
 		expect(await screen.findByRole("button", { name: "Kiểm tra nội dung" })).toBeInTheDocument();
 		expect(
-			screen.getByText("Có một số nội dung cần kiểm tra trước khi xuất bản.")
+			screen.getByText(
+				"Bản xử lý mới có 1 vị trí cần đối chiếu trên 1 trang trước khi sử dụng trong trợ lý AI."
+			)
 		).toBeInTheDocument();
+		expect(
+			screen.getByText("Bản nội dung đang hoạt động vẫn được sử dụng trong trợ lý AI.")
+		).toBeInTheDocument();
+	});
+	it("counts only unresolved positions and distinct pages without implying the PDF is unpublished", async () => {
+		vi.mocked(service.verification).mockResolvedValue({
+			...state([
+				position(),
+				position({ id: "b".repeat(64) }),
+				position({ id: "c".repeat(64), page: 18 }),
+				position({ id: "d".repeat(64), page: 19, resolved: true }),
+			]),
+			inUse: false,
+		});
+		show();
+		expect(
+			await screen.findByText(
+				"Có 3 vị trí cần đối chiếu trên 2 trang trước khi sử dụng trong trợ lý AI."
+			)
+		).toBeInTheDocument();
+		expect(
+			screen.getByText("Nội dung của phiên bản này chưa được sử dụng trong trợ lý AI.")
+		).toBeInTheDocument();
+		expect(screen.queryByText(/trước khi xuất bản/)).not.toBeInTheDocument();
 	});
 	it("opens the exact source page and region without technical statuses or identifiers", async () => {
 		show();
 		expect(
-			await screen.findByText("Có một số nội dung cần kiểm tra trước khi xuất bản.")
+			await screen.findByText(
+				"Có 1 vị trí cần đối chiếu trên 1 trang trước khi sử dụng trong trợ lý AI."
+			)
 		).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Kiểm tra nội dung" }));
 		expect(screen.getByText("Trang đối chiếu 17 · Đã đánh dấu vùng")).toBeInTheDocument();

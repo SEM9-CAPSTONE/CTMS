@@ -55,6 +55,60 @@ const snapshot = (regions: IntegrityRegion[]): ExtractionSnapshot => ({
 });
 
 describe("Content verification decisions", () => {
+	it("accepts a checked decorative picture without requiring a description", () => {
+		const picture = region({
+			kind: "image",
+			critical: true,
+			excludable: false,
+			original_text: "",
+			item_refs: ["#/pictures/0"],
+			issues: ["visual_content_requires_review"],
+		});
+		const exclusion = decision({
+			action: "exclude",
+			text: "",
+			reason: "Decorative publisher logo",
+		});
+		expect(() => assertVerificationDecision(picture, exclusion, snapshot([picture]))).not.toThrow();
+		expect(() =>
+			assertVerificationDecision(
+				picture,
+				{ ...exclusion, visual_checked: false },
+				snapshot([picture])
+			)
+		).toThrow();
+		const missingText = { ...picture, issues: [...picture.issues, "missing_critical_content"] };
+		expect(() =>
+			assertVerificationDecision(missingText, exclusion, snapshot([missingText]))
+		).toThrow();
+	});
+	it.each(["pdf_conversion_incomplete", "pdf_page_count_mismatch"])(
+		"reports %s as incomplete processing without assuming the PDF is unreadable",
+		async (issue) => {
+			const service = new ContentVerificationService(
+				{
+					query: jest
+						.fn()
+						.mockResolvedValueOnce([{}])
+						.mockResolvedValueOnce([
+							{
+								id: "candidate",
+								status: "NEEDS_REVIEW",
+								quality_report: { issues: [issue] },
+								extraction_snapshot: snapshot([region()]),
+							},
+						]),
+				} as unknown as DataSource,
+				{ hasEligibleDocument: jest.fn().mockResolvedValue(false) } as unknown as RagRepository
+			);
+			expect(await service.inspect("document", "version")).toMatchObject({
+				notice:
+					"Quá trình trích xuất chưa xử lý đầy đủ tài liệu. Cần kiểm tra báo cáo xử lý trên máy chủ trước khi chuẩn bị lại nội dung.",
+				available: true,
+				complete: false,
+			});
+		}
+	);
 	it.each([
 		[
 			"ingestion_timeout",

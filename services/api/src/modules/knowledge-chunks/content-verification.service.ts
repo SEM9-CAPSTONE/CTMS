@@ -34,6 +34,20 @@ function conflict(): never {
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const resolved = (region: IntegrityRegion) => !!region.decision || region.assessment === "verified";
 
+function isStandalonePicture(region: IntegrityRegion): boolean {
+	const [ref] = region.item_refs;
+	return (
+		region.kind === "image" &&
+		region.issues.length === 1 &&
+		region.issues[0] === "visual_content_requires_review" &&
+		region.item_refs.length === 1 &&
+		ref?.startsWith("#/pictures/") === true &&
+		region.related_figures.every((figure) => figure === ref) &&
+		!region.original_text.trim() &&
+		!region.recovery_text?.trim()
+	);
+}
+
 export function assertVerificationDecision(
 	region: IntegrityRegion,
 	decision: IntegrityDecision,
@@ -61,6 +75,12 @@ export function assertVerificationDecision(
 	if ((region.related_figures.length || region.kind === "image") && !decision.visual_checked)
 		invalid("Cần kiểm tra hình ảnh và nội dung hướng dẫn liên quan.");
 	if (decision.action === "exclude") {
+		if (
+			isStandalonePicture(region) &&
+			!decision.text.trim() &&
+			(decision.reason?.trim().length ?? 0) >= 10
+		)
+			return;
 		if (!region.excludable || region.critical || (decision.reason?.trim().length ?? 0) < 10)
 			invalid(
 				"Không thể bỏ qua nội dung này. Cần xác minh đầy đủ nội dung hoặc cung cấp lý do phù hợp."
@@ -172,7 +192,7 @@ function publicPosition(region: IntegrityRegion, snapshot: ExtractionSnapshot) {
 		alternativeText: region.recovery_text || null,
 		text: region.decision?.text ?? region.original_text,
 		resolved: resolved(region),
-		canExclude: region.excludable && !region.critical,
+		canExclude: isStandalonePicture(region) || (region.excludable && !region.critical),
 		needsVisualCheck:
 			region.related_figures.length > 0 || region.kind === "image" || region.empty_form === true,
 		needsAnchor:
@@ -247,7 +267,7 @@ export class ContentVerificationService {
 			: issues.some((code) =>
 						["pdf_conversion_incomplete", "pdf_page_count_mismatch"].includes(code)
 					)
-				? "Chưa đọc được đầy đủ các trang. Hãy tạo phiên bản từ bản PDF rõ hơn hoặc có thể chọn và sao chép chữ."
+				? "Quá trình trích xuất chưa xử lý đầy đủ tài liệu. Cần kiểm tra báo cáo xử lý trên máy chủ trước khi chuẩn bị lại nội dung."
 				: issues.some((code) => ["invalid_source_bbox", "missing_source_location"].includes(code))
 					? "Chưa xác định chính xác được vị trí một số nội dung. Hãy dùng bản PDF có thể chọn và sao chép chữ để đối chiếu đầy đủ."
 					: null;

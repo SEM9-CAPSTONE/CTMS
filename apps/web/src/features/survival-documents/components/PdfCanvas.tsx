@@ -33,6 +33,7 @@ export function PdfCanvas({
 	scrollRoot,
 	highlight,
 	focusHighlight = false,
+	fitHeight,
 }: {
 	document: PDFDocumentProxy;
 	page: number;
@@ -42,6 +43,7 @@ export function PdfCanvas({
 	scrollRoot?: RefObject<HTMLDivElement>;
 	highlight?: { l: number; t: number; r: number; b: number; coord_origin: string };
 	focusHighlight?: boolean;
+	fitHeight?: number;
 }) {
 	const container = useRef<HTMLDivElement>(null);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -54,7 +56,8 @@ export function PdfCanvas({
 	}>();
 	const [failure, setFailure] = useState<{ document: PDFDocumentProxy; key: string }>();
 	const [mark, setMark] = useState<{ left: number; top: number; width: number; height: number }>();
-	const renderKey = `${page}/${zoom}/${width}`;
+	const fittedWidth = fitHeight ? Math.min(width, fitHeight * ratio) : width;
+	const renderKey = `${page}/${zoom}/${fittedWidth}`;
 	useEffect(() => {
 		let active = true;
 		setMark(undefined);
@@ -89,7 +92,7 @@ export function PdfCanvas({
 
 	useEffect(() => {
 		const element = canvas.current;
-		if (!element || !width) return;
+		if (!element || !fittedWidth) return;
 		if (!visible) {
 			element.width = 0;
 			element.height = 0;
@@ -103,7 +106,8 @@ export function PdfCanvas({
 			if (!active) return;
 			const base = pdfPage.getViewport({ scale: 1 });
 			setRatio(base.width / base.height);
-			const viewport = pdfPage.getViewport({ scale: (width / base.width) * zoom });
+			const pageWidth = fitHeight ? Math.min(width, fitHeight * (base.width / base.height)) : width;
+			const viewport = pdfPage.getViewport({ scale: (pageWidth / base.width) * zoom });
 			const pixels = Math.min(
 				window.devicePixelRatio || 1,
 				2,
@@ -132,7 +136,7 @@ export function PdfCanvas({
 			active = false;
 			task?.cancel();
 		};
-	}, [document, page, zoom, width, renderKey, visible]);
+	}, [document, page, zoom, width, fitHeight, fittedWidth, renderKey, visible]);
 
 	const hasPage = displayed?.document === document;
 	const rendered = hasPage && displayed.key === renderKey;
@@ -155,7 +159,7 @@ export function PdfCanvas({
 			ref={container}
 			aria-busy={visible && !rendered && !failed}
 			className="relative mx-auto shrink-0 bg-white shadow-sm"
-			style={{ width: width * zoom, aspectRatio: ratio }}
+			style={{ width: fittedWidth * zoom, aspectRatio: ratio }}
 		>
 			{visible && !rendered && !failed && (
 				<output className="absolute inset-x-0 top-0 z-10 block text-center text-xs">

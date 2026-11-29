@@ -4,6 +4,7 @@ import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 import { DataSource, type EntityManager } from "typeorm";
 import {
 	ChunkSetStatus,
+	INTEGRITY_PIPELINES,
 	MAX_TOKENS,
 	chunkConfiguration,
 } from "../knowledge-chunks/knowledge-chunks.types";
@@ -25,7 +26,7 @@ const COMPATIBLE_PIPELINES = new Set([
 	"ctms-hybrid-ocr-v2",
 	"ctms-hybrid-ocr-v3",
 	"ctms-hybrid-ocr-v4",
-	EMBEDDING.pipeline_version,
+	...INTEGRITY_PIPELINES,
 ]);
 
 export function evidenceRef(chunk: RagChunk): RagEvidenceRef {
@@ -440,7 +441,7 @@ export class RagRepository {
 				AND s.configuration->>'embedding_dimensions'=($4::jsonb)->>'embedding_dimensions'
 				AND s.configuration->>'max_tokens'=($4::jsonb)->>'max_tokens'
 				AND s.quality_report->>'status'='PASSED' AND s.quality_report->'issues'='[]'::jsonb
-				AND (s.configuration->>'pipeline_version'<>'ctms-content-integrity-v5' OR s.quality_report->'integrity'->>'complete'='true')
+				AND (s.configuration->>'pipeline_version' NOT IN (${INTEGRITY_PIPELINES.map((version) => `'${version}'`).join(",")}) OR s.quality_report->'integrity'->>'complete'='true')
 				AND ($5::uuid[] IS NULL OR d.id=ANY($5))
 			ORDER BY d.id LIMIT $6`,
 			[

@@ -269,7 +269,9 @@ describe("CTMS-050 Admin source management", () => {
 		});
 		const panel = await detail();
 		expect(
-			await panel.findByText("Có một số nội dung cần kiểm tra trước khi xuất bản.")
+			await panel.findByText(
+				"Có 1 vị trí cần đối chiếu trên 1 trang trước khi sử dụng trong trợ lý AI."
+			)
 		).toBeInTheDocument();
 		expect(panel.getByRole("button", { name: "Kiểm tra nội dung" })).toBeInTheDocument();
 		expect(panel.queryByText(/tải lên bản PDF|missing_critical_pdf_text/)).toBeNull();

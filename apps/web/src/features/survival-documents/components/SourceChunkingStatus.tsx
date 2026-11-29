@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal } from "../../../shared/components/Modal";
 import { toast } from "../../../shared/components/Toast";
 import { createUuid } from "../../../shared/utils/uuid";
@@ -23,6 +23,28 @@ function SourceRegion({
 	const { file } = useSourceFile(documentId, versionId);
 	const pdf = usePdfDocument(file.data);
 	const [zoom, setZoom] = useState(1);
+	const scrollport = useRef<HTMLDivElement>(null);
+	const [size, setSize] = useState({ width: 0, height: 0 });
+	const pdfDocument = pdf?.document;
+	useEffect(() => {
+		const element = scrollport.current;
+		if (!pdfDocument || !element) return;
+		const measure = () => {
+			const width = Math.max(0, element.clientWidth - 8);
+			const height = Math.max(0, element.clientHeight - 8);
+			setSize((previous) =>
+				previous.width === width && previous.height === height ? previous : { width, height }
+			);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") {
+			window.addEventListener("resize", measure);
+			return () => window.removeEventListener("resize", measure);
+		}
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [pdfDocument]);
 	return (
 		<div className="min-w-0 space-y-2">
 			<div className="flex items-center justify-between gap-2">
@@ -54,14 +76,18 @@ function SourceRegion({
 					</button>
 				</p>
 			) : pdf?.document ? (
-				<div className="max-h-[65vh] overflow-auto bg-[#f0f4f0] p-1">
+				<div
+					ref={scrollport}
+					className="h-[60dvh] overflow-auto bg-[#f0f4f0] p-1 [scrollbar-gutter:stable]"
+				>
 					<PdfCanvas
 						document={pdf.document}
 						page={position.page}
-						width={440}
+						width={size.width}
+						fitHeight={size.height}
 						zoom={zoom}
 						highlight={position.bbox}
-						focusHighlight
+						focusHighlight={zoom > 1}
 					/>
 				</div>
 			) : (
@@ -173,7 +199,7 @@ function VerificationForm({
 						: position.kind === "table" || value.trim() !== position.originalText.trim()
 							? ("correct" as const)
 							: ("confirm" as const),
-			text: value,
+			text: exclude && position.kind === "image" ? "" : value,
 			source_checked: source,
 			context_checked: context,
 			visual_checked: visual,
@@ -383,16 +409,23 @@ function VerificationForm({
 							checked={exclude}
 							onChange={(e) => setExclude(e.target.checked)}
 						/>
-						Nhãn này không bổ sung kiến thức; nội dung hình liên quan đã được đối chiếu và mô tả đầy
-						đủ.
+						{position.kind === "image"
+							? "Đây chỉ là logo hoặc hình trang trí. Hình không chứa hướng dẫn, cảnh báo, số liệu hay kiến thức riêng."
+							: "Nhãn này không bổ sung kiến thức. Nội dung hình liên quan đã được đối chiếu và mô tả đầy đủ."}
 					</label>
 					{exclude && (
 						<textarea
-							aria-label="Lý do không sử dụng nhãn"
+							aria-label={
+								position.kind === "image" ? "Lý do bỏ qua hình" : "Lý do không sử dụng nhãn"
+							}
 							value={reason}
 							onChange={(e) => setReason(e.target.value)}
 							maxLength={1000}
-							placeholder="Ghi rõ lý do không sử dụng nhãn này."
+							placeholder={
+								position.kind === "image"
+									? "Ghi rõ vì sao hình chỉ có tính trang trí."
+									: "Ghi rõ lý do không sử dụng nhãn này."
+							}
 							className="w-full rounded border p-2 text-sm"
 						/>
 					)}
@@ -452,6 +485,8 @@ export function SourceChunkingStatus({
 					: false,
 	});
 	const data = query.data;
+	const unresolved = data?.positions.filter((item) => !item.resolved) ?? [];
+	const unresolvedPages = new Set(unresolved.map((item) => item.page)).size;
 	const position =
 		data?.positions.find((item) => item.id === selected) ??
 		data?.positions.find((item) => !item.resolved) ??
@@ -483,8 +518,23 @@ export function SourceChunkingStatus({
 						? "Đang cập nhật nội dung. Tài liệu vẫn sử dụng được."
 						: "Đang chuẩn bị nội dung, vui lòng chờ…"}
 				</output>
-			) : data?.positions.some((item) => !item.resolved) ? (
-				<p className="text-sm">Có một số nội dung cần kiểm tra trước khi xuất bản.</p>
+			) : unresolved.length > 0 ? (
+				<div className="space-y-1 text-sm">
+					<p>
+						{data?.inUse ? "Bản xử lý mới có" : "Có"} {unresolved.length} vị trí cần đối chiếu trên{" "}
+						{unresolvedPages} trang trước khi sử dụng trong trợ lý AI.
+					</p>
+					{data?.inUse === false && (
+						<p className="text-muted-foreground">
+							Nội dung của phiên bản này chưa được sử dụng trong trợ lý AI.
+						</p>
+					)}
+					{data?.inUse === true && (
+						<p className="text-muted-foreground">
+							Bản nội dung đang hoạt động vẫn được sử dụng trong trợ lý AI.
+						</p>
+					)}
+				</div>
 			) : !data?.notice &&
 				!data?.complete &&
 				(!data?.available || data.positions.every((item) => item.resolved)) ? (

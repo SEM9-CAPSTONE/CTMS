@@ -180,8 +180,13 @@ export class KnowledgeChunksRepository {
 					await manager.query(
 						`UPDATE knowledge_chunk_sets SET status='OBSOLETE',error_code='source_changed_or_unavailable',
 						 lease_token=NULL,lease_until=NULL,retryable_failure=false,completed_at=clock_timestamp()
-						 WHERE document_version_id=$1 AND status IN ('PENDING','RUNNING')`,
-						[event.previous_version_id]
+						 WHERE document_version_id=$1 AND document_id=$2 AND status IN ('PENDING','RUNNING')
+						 AND NOT EXISTS (
+						   SELECT 1 FROM survival_document_versions v JOIN survival_documents d ON d.id=v.document_id
+						   WHERE v.id=$1 AND v.document_id=$2
+						   AND (v.status='DRAFT' OR (v.status='PUBLISHED' AND d.current_published_version_id=v.id))
+						 )`,
+						[event.previous_version_id, event.document_id]
 					);
 				}
 				// Historical approval events can still carry a publication; current policy decides eligibility.
@@ -207,13 +212,18 @@ export class KnowledgeChunksRepository {
 		const hash = configHash(configuration);
 		const candidates: Array<{ id: string; version_id: string }> = await this.db.query(
 			`
+			WITH candidates AS (
 			SELECT d.id,v.id AS version_id
 			FROM survival_documents d JOIN survival_document_versions v
 			  ON v.document_id=d.id
 			WHERE (v.status='DRAFT' OR (v.status='PUBLISHED' AND v.id=d.current_published_version_id))
 			 AND ($2::uuid IS NULL OR d.id>$2) AND NOT EXISTS (
 			  SELECT 1 FROM knowledge_chunk_sets s WHERE s.document_version_id=v.id AND s.config_hash=$1 AND s.input_revision=v.knowledge_revision
-			) ORDER BY d.id LIMIT $3`,
+			)
+			), documents AS (
+			  SELECT DISTINCT id FROM candidates ORDER BY id LIMIT $3
+			)
+			SELECT c.* FROM candidates c JOIN documents d USING (id) ORDER BY c.id,c.version_id`,
 			[hash, after, limit ?? null]
 		);
 		let queued = 0;
@@ -240,7 +250,7 @@ export class KnowledgeChunksRepository {
 			else skipped.push({ versionId: candidate.version_id, reason: outcome });
 		}
 		return {
-			candidates: candidates.length,
+			candidates: new Set(candidates.map((candidate) => candidate.id)).size,
 			queued,
 			skipped,
 			lastDocumentId: candidates.at(-1)?.id ?? null,

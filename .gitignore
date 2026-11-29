@@ -76,3 +76,4 @@ artifacts/osm-offline/
 /artifacts/ctms306-*
 /artifacts/CTMS-306-*.pdf
 /artifacts/CTMS-306-*
+CTMS-schema.sql

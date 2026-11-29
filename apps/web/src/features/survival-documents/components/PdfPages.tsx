@@ -5,6 +5,7 @@ import { PdfCanvas } from "./PdfCanvas";
 export function PdfPages({ document, zoom }: { document: PDFDocumentProxy; zoom: number }) {
 	const scrollport = useRef<HTMLDivElement>(null);
 	const [width, setWidth] = useState(0);
+	const [height, setHeight] = useState(0);
 	const [ratio, setRatio] = useState<number>();
 	const [failed, setFailed] = useState(false);
 	const pages = Array.from({ length: document.numPages }, (_, index) => index + 1);
@@ -26,7 +27,10 @@ export function PdfPages({ document, zoom }: { document: PDFDocumentProxy; zoom:
 	useEffect(() => {
 		const element = scrollport.current;
 		if (!element) return;
-		const measure = () => setWidth(Math.max(0, element.clientWidth - 24));
+		const measure = () => {
+			setWidth(Math.max(0, element.clientWidth - 24));
+			setHeight(Math.max(0, element.clientHeight - 24));
+		};
 		measure();
 		let resizeTimer: ReturnType<typeof setTimeout>;
 		const observer = new ResizeObserver(() => {
@@ -63,6 +67,7 @@ export function PdfPages({ document, zoom }: { document: PDFDocumentProxy; zoom:
 						page={page}
 						zoom={zoom}
 						width={width}
+						fitHeight={height}
 						aspectRatio={ratio}
 						scrollRoot={scrollport}
 					/>

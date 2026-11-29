@@ -35,7 +35,7 @@ def test_native_page_with_pictures_does_not_get_a_whole_page_ocr_audit(monkeypat
 
 @pytest.mark.parametrize("pipeline", ["ctms-hybrid-v1", "ctms-hybrid-ocr-v2", "ctms-hybrid-ocr-v3", "ctms-hybrid-ocr-v4"])
 def test_old_pipeline_contract_cannot_silently_use_integrity_rules(pipeline):
-    assert IngestionConfiguration().pipeline_version == "ctms-content-integrity-v5"
+    assert IngestionConfiguration().pipeline_version == "ctms-content-integrity-v16"
     with pytest.raises(ValidationError):
         IngestionConfiguration(pipeline_version=pipeline)
 

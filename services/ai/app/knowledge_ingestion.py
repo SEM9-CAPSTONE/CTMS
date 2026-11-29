@@ -210,7 +210,11 @@ class KnowledgeIngestionService:
             started = time.monotonic()
             logging.getLogger("uvicorn.error").info("integrity_stage stage=conversion_started version=%s pages=%s", request.document_version_id, len(native_pages))
             conversion = self._converter.convert(DocumentStream(name="source.pdf", stream=BytesIO(pdf)), raises_on_error=False)
-            logging.getLogger("uvicorn.error").info("integrity_stage stage=conversion_finished version=%s seconds=%.2f", request.document_version_id, time.monotonic() - started)
+            logging.getLogger("uvicorn.error").info(
+                "integrity_stage stage=conversion_finished version=%s seconds=%.2f status=%s expected_pages=%s converted_pages=%s errors=%s",
+                request.document_version_id, time.monotonic() - started, conversion.status.value,
+                len(native_pages), len(conversion.document.pages), len(conversion.errors),
+            )
             from app.knowledge_tables import prepare_tables
             header_sources, literal_tables = prepare_tables(conversion.document, conversion.pages)
             reference_pages = list(native_pages)
@@ -266,8 +270,19 @@ class KnowledgeIngestionService:
             text_pages = {report.page for report in page_reports if not report.issues
                           and report.mode in {"native", "ocr", "mixed"}}
             issues.extend(visual_content_issues(conversion.document, scan_backgrounds, text_pages=text_pages))
-            from app.knowledge_integrity import build_regions, integrity_summary, snapshot_for
-            regions = build_regions(conversion.document, page_reports, issues, scan_backgrounds, literal_tables, reference_pages)
+            from app.knowledge_integrity import (
+                build_regions, integrity_summary, navigation_pictures, repeated_footer_pictures, snapshot_for,
+                tagged_artifact_pictures,
+            )
+            decorative = navigation_pictures(source.pages, conversion.document, page_reports)
+            decorative.update(repeated_footer_pictures(pdf, conversion.document, page_reports))
+            tagged = tagged_artifact_pictures(source.pages, conversion.document, page_reports)
+            from app.knowledge_visual_review import redundant_icon_pictures
+            tagged.update(redundant_icon_pictures(pdf, conversion.document, page_reports, decorative | tagged,
+                                                  version=request.document_version_id))
+            regions = build_regions(conversion.document, page_reports, issues, scan_backgrounds,
+                                    literal_tables, reference_pages, decorative_pictures=decorative,
+                                    tagged_artifacts=tagged)
             unresolved = [region for region in regions if region["assessment"] != "verified"]
             issues.extend(code for region in unresolved for code in region["issues"])
             snapshot = snapshot_for(request, conversion.document, reference_pages, page_reports, prepared, regions, issues)

@@ -1,4 +1,18 @@
-export const INGESTION_VERSION = "ctms-content-integrity-v5";
+export const INGESTION_VERSION = "ctms-content-integrity-v16";
+export const INTEGRITY_PIPELINES = [
+	"ctms-content-integrity-v5",
+	"ctms-content-integrity-v6",
+	"ctms-content-integrity-v7",
+	"ctms-content-integrity-v8",
+	"ctms-content-integrity-v9",
+	"ctms-content-integrity-v10",
+	"ctms-content-integrity-v11",
+	"ctms-content-integrity-v12",
+	"ctms-content-integrity-v13",
+	"ctms-content-integrity-v14",
+	"ctms-content-integrity-v15",
+	INGESTION_VERSION,
+];
 export const EMBEDDING_MODEL = "intfloat/multilingual-e5-small";
 export const EMBEDDING_REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3";
 export const EMBEDDING_DIMENSIONS = 384;

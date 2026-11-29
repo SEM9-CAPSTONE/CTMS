@@ -1,6 +1,7 @@
 import {
 	type ChunkOutput,
 	type ChunkSet,
+	INTEGRITY_PIPELINES,
 	IngestionError,
 	MAX_CHUNKS,
 	type PreparedChunkOutput,
@@ -86,7 +87,7 @@ export function validatePreparedChunkOutput(raw: unknown, set: ChunkSet): Prepar
 		}
 	}
 	if (
-		set.configuration.pipeline_version === "ctms-content-integrity-v5" &&
+		INTEGRITY_PIPELINES.includes(set.configuration.pipeline_version) &&
 		value.quality.status === "PASSED"
 	) {
 		const snapshot = value.extraction_snapshot;
