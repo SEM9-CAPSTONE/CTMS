@@ -21,6 +21,7 @@ import {
 	rewriteDaNangSeedCopy,
 	runMasterSeed,
 	seedMemberLocations,
+	seedReviewAnalysisScenarios,
 } from "./main.seed";
 
 describe("Master seed entry point", () => {
@@ -55,6 +56,7 @@ describe("Master seed entry point", () => {
 		"--bank-accounts-only",
 		"--group-bookings-only",
 		"--revenue-analytics-only",
+		"--review-analysis-only",
 		"--safety-hotspots-only",
 		"--danger-zone-reports-only",
 		"--fresh",
@@ -97,6 +99,66 @@ describe("Master seed entry point", () => {
 			query.mockRestore();
 			initialized.restore();
 			argv.restore();
+			environment.restore();
+		}
+	});
+});
+
+describe("Review analysis seed", () => {
+	it("accepts the Dev Compose database and reuses the main Camper account", async () => {
+		const environment = jest.replaceProperty(process, "env", {
+			...process.env,
+			NODE_ENV: "development",
+			DATABASE_URL: "postgresql://ctms:ctms@postgres:5432/ctms_dev",
+		});
+		const query = jest.fn(async (sql: string, _params?: unknown[]) => {
+			if (sql.startsWith("SELECT id, email FROM users")) {
+				return [
+					{ id: "host-id", email: "host@ctms.local" },
+					{ id: "camper-id", email: "camper@ctms.local" },
+				];
+			}
+			if (sql.startsWith("SELECT id FROM trekking_routes")) return [{ id: "route-id" }];
+			return [];
+		});
+		const transaction = (work: (manager: { query: typeof query }) => Promise<unknown>) =>
+			work({ query });
+		try {
+			await seedReviewAnalysisScenarios({
+				isInitialized: true,
+				transaction,
+			} as unknown as DataSource);
+			const bookingInserts = query.mock.calls.filter(([sql]) =>
+				sql.startsWith("INSERT INTO bookings")
+			);
+			expect(bookingInserts).toHaveLength(32);
+			expect(bookingInserts.every(([, params]) => params?.[2] === "camper-id")).toBe(true);
+			expect(query.mock.calls.some(([sql]) => /INSERT INTO (users|user_roles)\b/.test(sql))).toBe(
+				false
+			);
+			expect(query.mock.calls.some(([sql]) => /UPDATE trip_reviews\b/.test(sql))).toBe(false);
+		} finally {
+			environment.restore();
+		}
+	});
+
+	it.each([
+		["production", "postgres:5432/ctms_dev", "development-only"],
+		["development", "external-db:5432/ctms_dev", "local development/test database"],
+		["development", "postgres:5432/ctms_prod", "local development/test database"],
+	])("rejects %s with database %s before connecting", async (nodeEnv, database, error) => {
+		const environment = jest.replaceProperty(process, "env", {
+			...process.env,
+			NODE_ENV: nodeEnv,
+			DATABASE_URL: `postgresql://ctms:ctms@${database}`,
+		});
+		const initialize = jest.fn();
+		try {
+			await expect(
+				seedReviewAnalysisScenarios({ initialize } as unknown as DataSource)
+			).rejects.toThrow(error);
+			expect(initialize).not.toHaveBeenCalled();
+		} finally {
 			environment.restore();
 		}
 	});
