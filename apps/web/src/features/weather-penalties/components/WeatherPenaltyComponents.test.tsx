@@ -181,18 +181,31 @@ describe("HostWeatherPenaltiesCard", () => {
 			/1\.000\.000.*quá hạn nộp/
 		);
 		const items = screen.getAllByTestId("weather-penalty-item");
-		expect(items[0]).toHaveTextContent("Doanh thu Host của chuyến");
+		expect(screen.getByRole("columnheader", { name: "Doanh thu Host của chuyến" })).toBeVisible();
 		expect(within(items[0]).getByTestId("weather-penalty-payment-due")).toHaveTextContent(
 			"Đã quá hạn nộp"
-		);
-		expect(within(items[0]).getByTestId("weather-penalty-payment-due")).toHaveTextContent(
-			"Nộp qua PayOS bằng mã QR"
 		);
 		expect(within(items[0]).getByRole("button", { name: /Nộp phạt 1\.000\.000/ })).toBeVisible();
 		expect(within(items[1]).queryByTestId("weather-penalty-payment-due")).not.toBeInTheDocument();
 		expect(within(items[1]).queryByRole("button", { name: /Nộp phạt/ })).not.toBeInTheDocument();
 		expect(items[1]).toHaveTextContent(/Đã nộp 1\.000\.000.* qua PayOS lúc/);
 		expect(screen.queryByText(/chuyển khoản/)).not.toBeInTheDocument();
+	});
+
+	it("lists one penalty per table row, five rows per page", async () => {
+		const items = Array.from({ length: 7 }, (_, index) =>
+			penalty({ id: `p-${index}`, tripTitle: `Chuyến số ${index + 1}` })
+		);
+		renderCard(service({ listMine: vi.fn().mockResolvedValue(mine({ items })) }));
+		expect(
+			await screen.findByRole("heading", { name: "Tiền phạt do trễ hạn xử lý thời tiết xấu" })
+		).toBeVisible();
+		expect(screen.getAllByTestId("weather-penalty-item")).toHaveLength(5);
+		expect(screen.getByText("Trang 1 / 2")).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp theo" }));
+		const rows = screen.getAllByTestId("weather-penalty-item");
+		expect(rows).toHaveLength(2);
+		expect(rows[0]).toHaveTextContent("Chuyến số 6");
 	});
 
 	it("opens the PayOS payment page for exactly what is still owed", async () => {
