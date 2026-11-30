@@ -170,7 +170,7 @@ export function HostWeatherPenaltiesCard({
 								Chuyến đi
 							</th>
 							<th scope="col" className="px-3 py-2 text-right">
-								Doanh thu Host của chuyến
+								Doanh thu chuyến
 							</th>
 							<th scope="col" className="px-3 py-2">
 								Mức phạt

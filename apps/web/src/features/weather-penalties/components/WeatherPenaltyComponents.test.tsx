@@ -181,7 +181,7 @@ describe("HostWeatherPenaltiesCard", () => {
 			/1\.000\.000.*quá hạn nộp/
 		);
 		const items = screen.getAllByTestId("weather-penalty-item");
-		expect(screen.getByRole("columnheader", { name: "Doanh thu Host của chuyến" })).toBeVisible();
+		expect(screen.getByRole("columnheader", { name: "Doanh thu chuyến" })).toBeVisible();
 		expect(within(items[0]).getByTestId("weather-penalty-payment-due")).toHaveTextContent(
 			"Đã quá hạn nộp"
 		);
