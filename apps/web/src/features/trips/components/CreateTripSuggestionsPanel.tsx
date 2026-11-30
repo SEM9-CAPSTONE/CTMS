@@ -133,7 +133,7 @@ export function CreateTripSuggestionsPanel({
 	onApplySuggestion,
 }: CreateTripSuggestionsPanelProps) {
 	const queryClient = useQueryClient();
-	const [isExpanded, setIsExpanded] = useState(true);
+	const [isExpanded, setIsExpanded] = useState(false);
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const [selectedMonth, setSelectedMonth] = useState<string>("");
 	const [trackedJobId, setTrackedJobId] = useState<string | null>(null);
