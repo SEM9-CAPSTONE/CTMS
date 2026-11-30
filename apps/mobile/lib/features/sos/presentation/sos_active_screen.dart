@@ -201,11 +201,6 @@ class SosActiveScreen extends ConsumerWidget {
                   label: 'Thời gian phát:',
                   value: _dateFormat.format(currentAlert.eventTime.toLocal()),
                 ),
-                const SizedBox(height: AppSpacing.sm),
-                _InfoRow(
-                  label: 'Mã định danh SOS:',
-                  value: currentAlert.id,
-                ),
                 if (currentAlert.location != null) ...[
                   const SizedBox(height: AppSpacing.sm),
                   _InfoRow(

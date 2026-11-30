@@ -57,7 +57,7 @@ export function CreateTripPage({
 	const finalizingRef = useRef(false);
 	const creation = useCreateTrip();
 	const updateDraft = useUpdateTripDraft(editTripId);
-	const routes = useTrekkingRoutes();
+	const routes = useTrekkingRoutes({ loadAll: true });
 	const geoAreas = useGeoAreas();
 	const isEditMode = Boolean(editTripId);
 	const session = useTripDraftSession(formDraftId, !isEditMode);

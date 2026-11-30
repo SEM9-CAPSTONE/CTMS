@@ -12,7 +12,12 @@ function listErrorMessage(error: unknown): string {
 	return "Không thể tải danh sách tuyến đường. Vui lòng thử lại.";
 }
 
-export function useTrekkingRoutes() {
+export interface UseTrekkingRoutesOptions {
+	loadAll?: boolean;
+}
+
+export function useTrekkingRoutes(options?: UseTrekkingRoutesOptions) {
+	const loadAll = options?.loadAll === true;
 	const [items, setItems] = useState<CreatedTrekkingRoute[]>([]);
 	const [page, setPage] = useState(1);
 	const [statusFilter, setStatusFilterState] = useState<RouteStatusFilter>("all");
@@ -32,6 +37,18 @@ export function useTrekkingRoutes() {
 		setError("");
 		setIsLoading(true);
 		try {
+			if (loadAll) {
+				const allRoutes = await trekkingRoutesService.listMine();
+				if (sequence !== requestSequence.current) return;
+				setItems(allRoutes);
+				setPagination({
+					page: 1,
+					limit: Math.max(allRoutes.length, ROUTES_PAGE_SIZE),
+					total: allRoutes.length,
+					totalPages: allRoutes.length > 0 ? 1 : 0,
+				});
+				return;
+			}
 			const response = await trekkingRoutesService.listMinePaginated(
 				page,
 				ROUTES_PAGE_SIZE,
@@ -49,7 +66,7 @@ export function useTrekkingRoutes() {
 		} finally {
 			if (sequence === requestSequence.current) setIsLoading(false);
 		}
-	}, [page, statusFilter]);
+	}, [loadAll, page, statusFilter]);
 
 	const setStatusFilter = useCallback((status: RouteStatusFilter) => {
 		setStatusFilterState(status);

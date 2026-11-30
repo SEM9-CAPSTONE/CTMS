@@ -7,6 +7,7 @@ type TrekkingRoutesModule = typeof import("./useTrekkingRoutes");
 let testingLibrary: TestingLibrary;
 let trekkingRoutesModule: TrekkingRoutesModule;
 let listMinePaginatedMock: ReturnType<typeof vi.fn>;
+let listMineMock: ReturnType<typeof vi.fn>;
 
 const activeRoute = { id: "route-id", status: "active" } as CreatedTrekkingRoute;
 const closedRoute = { id: "route-id", status: "closed" } as CreatedTrekkingRoute;
@@ -16,8 +17,12 @@ describe("useTrekkingRoutes", () => {
 		vi.resetModules();
 		vi.doUnmock("../../../core/api");
 		listMinePaginatedMock = vi.fn();
+		listMineMock = vi.fn();
 		vi.doMock("../services/trekking-routes.service", () => ({
-			trekkingRoutesService: { listMinePaginated: listMinePaginatedMock },
+			trekkingRoutesService: {
+				listMinePaginated: listMinePaginatedMock,
+				listMine: listMineMock,
+			},
 		}));
 
 		[testingLibrary, trekkingRoutesModule] = await Promise.all([
@@ -170,4 +175,18 @@ describe("useTrekkingRoutes", () => {
 			expect(result.current.statusFilter).toBe(status);
 		}
 	);
+
+	it("loads all owned routes via listMine when loadAll is enabled", async () => {
+		const routes = [activeRoute, { ...activeRoute, id: "son-tra-oldest" } as CreatedTrekkingRoute];
+		listMineMock.mockResolvedValueOnce(routes);
+
+		const { result } = testingLibrary.renderHook(() =>
+			trekkingRoutesModule.useTrekkingRoutes({ loadAll: true })
+		);
+
+		await testingLibrary.waitFor(() => expect(result.current.items).toEqual(routes));
+		expect(listMineMock).toHaveBeenCalledTimes(1);
+		expect(listMinePaginatedMock).not.toHaveBeenCalled();
+		expect(result.current.pagination.total).toBe(2);
+	});
 });

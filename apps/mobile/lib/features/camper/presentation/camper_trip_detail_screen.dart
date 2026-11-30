@@ -558,7 +558,7 @@ class _CamperTripDetailScreenState
               ),
               children: [
                 Text(
-                  'Nhật ký GPS & Đồng bộ ngoại tuyến (CTMS-067 & CTMS-064)',
+                  'Nhật ký GPS & Đồng bộ ngoại tuyến',
                   style: AppTypography.h3.copyWith(
                     color: Colors.black,
                     fontWeight: FontWeight.w800,
