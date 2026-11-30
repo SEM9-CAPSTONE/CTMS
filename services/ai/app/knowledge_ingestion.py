@@ -1,4 +1,8 @@
-"""Docling parsing + HybridChunker + a pinned local multilingual embedding model."""
+"""Text ingestion using Docling, OCR, HybridChunker and local embeddings.
+
+Native and OCR-readable text, including figure labels and captions, can be
+indexed. Non-textual visual semantics are outside the retrieval guarantee.
+"""
 
 import base64
 import hashlib
@@ -15,8 +19,8 @@ from app.knowledge_artifacts import LAYOUT_REVISION
 from app.knowledge_ocr import check_ocr_runtime, tessdata_path, tesseract_command, validate_ocr_pages
 from app.knowledge_models import (
     EMBEDDING_DIMENSIONS, EMBEDDING_MODEL, EMBEDDING_REVISION, MAX_EMBEDDING_TOKENS,
-    MAX_PAGES, MAX_PDF_BYTES, EmbeddedChunk,
-    IngestionRequest, IngestionResponse, PreparedIngestionResponse, QualityReport,
+    MAX_PAGES, MAX_PDF_BYTES, PIPELINE_VERSION, EmbeddedChunk,
+    IngestionRequest, IngestionResponse, PreparedIngestionResponse,
 )
 
 
@@ -189,6 +193,10 @@ class KnowledgeIngestionService:
                         logging.getLogger("uvicorn.error").info("integrity_stage stage=source_text_progress version=%s page=%s", request.document_version_id, number)
             if len(native_pages) != len(source.pages):
                 raise InvalidPdf("integrity_snapshot_page_mismatch")
+            from app.knowledge_blank_forms import is_blank_worksheet
+            worksheet_pages = ({number for number, (page, text) in enumerate(zip(source.pages, native_pages), 1)
+                                if is_blank_worksheet(page, text)}
+                               if request.configuration.pipeline_version == PIPELINE_VERSION else set())
             # The raster audit determines page evidence directly. Enumerating
             # pypdf image objects adds work but supplies no validation signal.
             bitmap_pages = []
@@ -202,7 +210,7 @@ class KnowledgeIngestionService:
                 self._load(request.locale)
             if request.extraction_snapshot:
                 with self._lock:
-                    return self._restore(request)
+                    return self._restore(request, pdf, worksheet_pages)
             from docling.datamodel.base_models import DocumentStream
             from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
             from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
@@ -210,8 +218,14 @@ class KnowledgeIngestionService:
             started = time.monotonic()
             logging.getLogger("uvicorn.error").info("integrity_stage stage=conversion_started version=%s pages=%s", request.document_version_id, len(native_pages))
             conversion = self._converter.convert(DocumentStream(name="source.pdf", stream=BytesIO(pdf)), raises_on_error=False)
-            logging.getLogger("uvicorn.error").info("integrity_stage stage=conversion_finished version=%s seconds=%.2f", request.document_version_id, time.monotonic() - started)
-            from app.knowledge_tables import prepare_tables
+            logging.getLogger("uvicorn.error").info(
+                "integrity_stage stage=conversion_finished version=%s seconds=%.2f status=%s expected_pages=%s converted_pages=%s errors=%s",
+                request.document_version_id, time.monotonic() - started, conversion.status.value,
+                len(native_pages), len(conversion.document.pages), len(conversion.errors),
+            )
+            from app.knowledge_blank_forms import detach_worksheet_items
+            from app.knowledge_tables import is_contents_table, prepare_tables, restore_native_table_lists
+            detach_worksheet_items(conversion.document, worksheet_pages)
             header_sources, literal_tables = prepare_tables(conversion.document, conversion.pages)
             reference_pages = list(native_pages)
             issues = []
@@ -225,10 +239,17 @@ class KnowledgeIngestionService:
                     reference_pages[page.page_no - 1] = ""
             if str(conversion.status.value) != "success" or conversion.errors:
                 issues.append("pdf_conversion_incomplete")
+            text_only = request.configuration.pipeline_version in {"ctms-content-integrity-v20", PIPELINE_VERSION}
+            if text_only:
+                restore_native_table_lists(conversion.document, reference_pages)
+                literal_tables.update(item.self_ref for item, _ in conversion.document.iterate_items()
+                    if item.label.value in {"table", "document_index"} and is_contents_table(item, reference_pages))
             if len(conversion.document.pages) != len(native_pages):
                 issues.append("pdf_page_count_mismatch")
             low_confidence_pages = set()
             for page_no, scores in conversion.confidence.pages.items():
+                if page_no in worksheet_pages:
+                    continue
                 if not 1 <= page_no <= len(reference_pages):
                     issues.append("invalid_source_page")
                     continue
@@ -253,7 +274,8 @@ class KnowledgeIngestionService:
                                                            literal_tables=literal_tables)
                     issues.extend(chunk_issues)
             page_reports, scan_backgrounds = validate_ocr_pages(pdf, conversion, reference_pages, prepared, bitmap_pages,
-                                                                locale=request.locale)
+                                                                locale=request.locale, text_only=text_only,
+                                                                worksheet_pages=worksheet_pages)
             verified_blank_pages = {report.page for report in page_reports
                                     if report.mode == "blank" and not report.issues}
             if low_confidence_pages - verified_blank_pages:
@@ -261,46 +283,105 @@ class KnowledgeIngestionService:
                 for report in page_reports:
                     if report.page in low_confidence_pages - verified_blank_pages:
                         report.issues = sorted(set([*report.issues, "low_extraction_confidence"]))
-            issues.extend(compare_pdf_text(reference_pages, prepared, page_reports, document=conversion.document))
+            issues.extend(compare_pdf_text(reference_pages, prepared, page_reports, document=conversion.document,
+                                           worksheet_pages=worksheet_pages))
+            # Fresh ingestion validates knowledge evidence. Older cached
+            # document snapshots can still resume through the version-bound path.
+            issues.extend(visual_content_issues(conversion.document, include_pictures=False))
+            from app.knowledge_integrity import build_regions, ingestion_quality, resolve_layout_only_regions, snapshot_for
+            regions = build_regions(
+                conversion.document, page_reports, issues, scan_backgrounds,
+                literal_tables, reference_pages, text_first=True, text_only=text_only,
+            )
+            if text_only:
+                resolve_layout_only_regions(conversion.document, regions, page_reports, literal_tables, reference_pages)
             issues.extend(issue for page in page_reports for issue in page.issues)
-            text_pages = {report.page for report in page_reports if not report.issues
-                          and report.mode in {"native", "ocr", "mixed"}}
-            issues.extend(visual_content_issues(conversion.document, scan_backgrounds, text_pages=text_pages))
-            from app.knowledge_integrity import build_regions, integrity_summary, snapshot_for
-            regions = build_regions(conversion.document, page_reports, issues, scan_backgrounds, literal_tables, reference_pages)
             unresolved = [region for region in regions if region["assessment"] != "verified"]
-            issues.extend(code for region in unresolved for code in region["issues"])
             snapshot = snapshot_for(request, conversion.document, reference_pages, page_reports, prepared, regions, issues)
             snapshot["literal_tables"] = list(literal_tables)
+            snapshot["worksheet_pages"] = sorted(worksheet_pages)
             snapshot["header_sources"] = {ref: item.self_ref for ref, item in header_sources.items()}
+            quality = ingestion_quality(issues, page_reports, regions, 0, snapshot)
             result = PreparedIngestionResponse(
                 **request.model_dump(exclude={"pdf_base64", "title", "extraction_snapshot"}),
-                quality=QualityReport(status="NEEDS_REVIEW" if issues else "PASSED",
-                                      issues=sorted(set(issues)), page_count=len(native_pages), pages=page_reports,
-                                      integrity=integrity_summary(regions, 0)),
-                chunks=[] if issues else prepared,
+                quality=quality,
+                chunks=prepared if quality.status == "PASSED" else [],
                 extraction_snapshot=snapshot,
             )
             logging.getLogger("uvicorn.error").info("integrity_stage stage=validation_finished version=%s unresolved=%s", request.document_version_id, len(unresolved))
             return result, conversion.document, native_pages
 
-    def _restore(self, request):
+    def _restore(self, request, pdf, worksheet_pages=frozenset()):
         """Use the durable extraction; no PDF conversion or repeated OCR here."""
         from docling_core.types.doc import DoclingDocument
         from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
         from docling_core.transforms.chunker.tokenizer.huggingface import HuggingFaceTokenizer
         from app.knowledge_serializer import TablePreservingSerializerProvider
         from app.knowledge_integrity import (
-            apply_decisions, check_snapshot, comparison_pages, incremental_split, integrity_summary, make_region, validate_content,
+            apply_decisions, check_snapshot, comparison_pages, incremental_split, ingestion_quality, make_region,
+            resolve_layout_only_regions, validate_content,
         )
+        from app.knowledge_tables import combine_spanning_cell_text, is_contents_table, restore_native_table_lists
         from app.knowledge_models import PageExtractionReport
+        from app.knowledge_blank_forms import detach_worksheet_items
         snapshot = copy.deepcopy(request.extraction_snapshot)
         check_snapshot(request, snapshot)
         document = DoclingDocument.model_validate(snapshot["document"])
+        worksheet_pages = set(worksheet_pages) | set(snapshot.get("worksheet_pages", []))
+        worksheet_changed = worksheet_pages != set(snapshot.get("worksheet_pages", []))
         regions = snapshot["regions"]
+        for region in regions:
+            if region["page"] in worksheet_pages:
+                # Preserve stable region IDs and decisions for the API's
+                # snapshot continuity check and the review audit trail.
+                region["assessment"] = "verified"
+        snapshot["worksheet_pages"] = sorted(worksheet_pages)
+        detach_worksheet_items(document, worksheet_pages)
+        reports = [PageExtractionReport.model_validate(report) for report in snapshot["reports"]]
+        for report in reports:
+            if report.page in worksheet_pages:
+                report.issues = []
+                report.regions = []
+        if request.configuration.pipeline_version in {"ctms-content-integrity-v20", PIPELINE_VERSION}:
+            literal_tables = set(snapshot.get("literal_tables", []))
+            literal_tables.update(item.self_ref for item, _ in document.iterate_items()
+                if item.label.value in {"table", "document_index"} and is_contents_table(item, snapshot["native_pages"]))
+            snapshot["literal_tables"] = sorted(literal_tables)
+            resolve_layout_only_regions(document, regions, reports, literal_tables, snapshot["native_pages"])
+        vision_pending = False
+        retrying_vision = (request.configuration.pipeline_version not in {"ctms-content-integrity-v20", PIPELINE_VERSION}
+                           and snapshot.get("visual_retry_pending", False))
+        if retrying_vision:
+            from app.knowledge_visual_review import VISUAL_RESOLVED, redundant_icon_pictures
+            visual, vision_pending, retry_after = redundant_icon_pictures(
+                pdf, document, reports, {tuple(item) for item in snapshot.get("visual_artifacts", [])},
+                version=request.document_version_id, cache=snapshot.setdefault("visual_cache", {}), resuming=True,
+            )
+            for region in regions:
+                if (region["kind"] == "image" and not region.get("decision")
+                        and region["issues"] == ["visual_content_requires_review"]
+                        and len(region["item_refs"]) == 1):
+                    disposition = visual.get((region["item_refs"][0], region["page"]))
+                    region["visual_disposition"] = disposition or "MANUAL_REVIEW"
+                    if disposition in VISUAL_RESOLVED:
+                        region["assessment"] = "verified"
+            snapshot["visual_retry_pending"] = vision_pending
+            snapshot["visual_retry_after_seconds"] = retry_after
+            snapshot["visual_assessments"] = [
+                {"item_ref": ref, "page": page, "disposition": disposition}
+                for (ref, page), disposition in sorted(visual.items())
+            ]
         applied = snapshot.setdefault("applied", {})
         decision_refs = snapshot.setdefault("decision_refs", {})
-        changed = apply_decisions(document, regions, applied, decision_refs)
+        changed = apply_decisions(
+            document, [region for region in regions if region["page"] not in worksheet_pages],
+            applied, decision_refs,
+        )
+        if request.configuration.pipeline_version in {"ctms-content-integrity-v20", PIPELINE_VERSION}:
+            changed.update(restore_native_table_lists(document, snapshot["native_pages"]))
+        for item, _ in document.iterate_items():
+            if item.label.value in {"table", "document_index"} and combine_spanning_cell_text(item):
+                changed.add(item.self_ref)
         logging.getLogger("uvicorn.error").info("integrity_stage stage=cached_review version=%s revision=%s changed_items=%s", request.document_version_id, snapshot["revision"], len(changed))
         reserve = len(self._model.tokenizer.encode(f"passage: {request.title}\n", add_special_tokens=True)) + 8
         tokenizer = HuggingFaceTokenizer(tokenizer=self._model.tokenizer, max_tokens=request.configuration.max_tokens - reserve)
@@ -308,7 +389,11 @@ class KnowledgeIngestionService:
                                 omit_header_on_overflow=False, serializer_provider=TablePreservingSerializerProvider())
         items = {item.self_ref: item for item, _ in document.iterate_items(traverse_pictures=True)}
         headers = {ref: items[source] for ref, source in snapshot.get("header_sources", {}).items() if source in items}
-        if changed:
+        if worksheet_changed:
+            prepared, chunk_issues = split_document(document, chunker, self._model.tokenizer, request.title,
+                len(snapshot["native_pages"]), request.configuration.max_tokens, check_visuals=False,
+                header_sources=headers, literal_tables=set(snapshot.get("literal_tables", [])))
+        elif changed:
             prepared, chunk_issues = incremental_split(document, chunker, self._model.tokenizer, request.title,
                 len(snapshot["native_pages"]), snapshot, changed, max_tokens=request.configuration.max_tokens,
                 header_sources=headers, literal_tables=set(snapshot.get("literal_tables", [])))
@@ -320,10 +405,29 @@ class KnowledgeIngestionService:
         # when only one semantic interval needed rechunking.
         issues = set(chunk_issues) | set(validate_content(document, prepared, self._model.tokenizer,
             request.configuration.max_tokens, snapshot.get("literal_tables", [])))
+        if retrying_vision:
+            issues.update(snapshot.get("pre_visual_issues", []))
         issues.update(code for code in snapshot["base_issues"] if code in {
             "pdf_conversion_incomplete", "pdf_page_count_mismatch", "invalid_source_page",
             "invalid_source_bbox", "missing_source_location", "context_exceeds_token_budget"})
-        reports = [PageExtractionReport.model_validate(report) for report in snapshot["reports"]]
+        # A completed full-page coverage review supersedes the word-count
+        # heuristic for that page. Source warnings, quantities and validated
+        # item-to-chunk coverage are still checked independently.
+        reviewed_coverage_pages = set()
+        for region in regions:
+            decision = region.get("decision") or {}
+            if (region["kind"] == "page" and region["issues"] == ["pdf_text_coverage_incomplete"]
+                    and decision.get("action") in {"confirm", "correct"}
+                    and decision.get("source_checked") and decision.get("context_checked")):
+                size = document.pages[region["page"]].size
+                if region["bbox"] == dict(l=0, t=0, r=size.width, b=size.height, coord_origin="TOPLEFT"):
+                    reviewed_coverage_pages.add(region["page"])
+        for region in regions:
+            if (region["page"] in reviewed_coverage_pages and region["kind"] == "page"
+                    and region["issues"] == ["pdf_text_coverage_incomplete"] and not region.get("decision")):
+                size = document.pages[region["page"]].size
+                if region["bbox"] == dict(l=0, t=0, r=size.width, b=size.height, coord_origin="TOPLEFT"):
+                    region["assessment"] = "verified"
         for report in reports:
             page_regions = [region for region in regions if region["page"] == report.page]
             covered = {code for region in page_regions for code in region["issues"]}
@@ -332,7 +436,10 @@ class KnowledgeIngestionService:
             report.issues = sorted((set(report.issues) - covered) | pending)
             if report.mode == "unverified" and not report.issues and any(region.get("decision") for region in page_regions) and all(region.get("decision") or region["assessment"] == "verified" for region in page_regions):
                 report.mode = "manual"
-        native_issues = compare_pdf_text(comparison_pages(snapshot["native_pages"], regions), prepared, reports, document=document)
+        native_issues = compare_pdf_text(
+            comparison_pages(snapshot["native_pages"], regions, document), prepared, reports,
+            document=document, reviewed_coverage_pages=reviewed_coverage_pages, worksheet_pages=worksheet_pages,
+        )
         issues.update(native_issues)
         for report in reports:
             if report.issues:
@@ -343,16 +450,12 @@ class KnowledgeIngestionService:
                     if not any(r["id"] == region["id"] for r in regions):
                         regions.append(region)
             issues.update(report.issues)
-        issues.update(code for region in regions if not region.get("decision") and region["assessment"] != "verified" for code in region["issues"])
         snapshot["document"] = document.model_dump(mode="json")
         snapshot["prepared"] = [chunk.model_dump() for chunk in prepared]
         snapshot["configuration"] = request.configuration.model_dump()
-        summary = integrity_summary(regions, snapshot["revision"])
-        summary["complete"] = summary["complete"] and not issues
+        quality = ingestion_quality(issues, reports, regions, snapshot["revision"], snapshot)
         result = PreparedIngestionResponse(**request.model_dump(exclude={"pdf_base64", "title", "extraction_snapshot"}),
-            quality=QualityReport(status="NEEDS_REVIEW" if issues else "PASSED", issues=sorted(issues),
-                page_count=len(snapshot["native_pages"]), pages=reports, integrity=summary),
-            chunks=[] if issues else prepared, extraction_snapshot=snapshot)
+            quality=quality, chunks=prepared if quality.status == "PASSED" else [], extraction_snapshot=snapshot)
         return result, document, snapshot["native_pages"]
 
 

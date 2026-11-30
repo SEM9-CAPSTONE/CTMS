@@ -214,6 +214,8 @@ services:
     environment:
       KNOWLEDGE_SERVICE_TOKEN: ${KNOWLEDGE_SERVICE_TOKEN:-}
       HF_HOME: /var/cache/ctms-models
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      KNOWLEDGE_VISION_MODEL: ${KNOWLEDGE_VISION_MODEL:-gemini-3.1-flash-lite}
     volumes:
       - knowledge-model-cache:/var/cache/ctms-models
     ports:

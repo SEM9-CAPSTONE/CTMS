@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ConfirmModal, Modal } from "../../../shared/components";
 import { SOURCE_BUTTON, STATUS_LABELS } from "../constants";
 import { useSourceChunking } from "../hooks/useSourceChunking";
@@ -15,6 +15,8 @@ const vietnameseDate = new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi
 export function SourceDetail({
 	document,
 	selectedVersionId,
+	publicationVersionId,
+	onPublicationRequested,
 	busy,
 	error,
 	onClose,
@@ -26,6 +28,8 @@ export function SourceDetail({
 }: {
 	document: DocumentDetail;
 	selectedVersionId: string | null;
+	publicationVersionId?: string | null;
+	onPublicationRequested?: () => void;
 	busy: boolean;
 	error: Error | null;
 	onClose: () => void;
@@ -43,6 +47,7 @@ export function SourceDetail({
 	const [archiveTarget, setArchiveTarget] = useState<SourceVersion | null>(null);
 	const [restoreOpen, setRestoreOpen] = useState(false);
 	const [restorationReason, setRestorationReason] = useState("");
+	const publishingVersion = useRef<string>();
 	const version =
 		document.versions.find((item) => item.id === selectedVersionId) ?? document.versions[0];
 	const isCurrent =
@@ -71,6 +76,34 @@ export function SourceDetail({
 						? undefined
 						: "Chỉ có thể xuất bản khi nội dung của bản nháp đã sẵn sàng."
 			: undefined;
+	const automaticPublication = canPublish && publicationVersionId === version.id;
+	useEffect(() => {
+		if (
+			!automaticPublication ||
+			busy ||
+			publicationBlockedReason ||
+			chunking.isFetching ||
+			publishingVersion.current === version.id
+		)
+			return;
+		publishingVersion.current = version.id;
+		onPublicationRequested?.();
+		void onAction(version, "publish", {
+			expectedRevision: version.revision,
+			expectedDocumentRevision: document.revision,
+		}).finally(() => {
+			publishingVersion.current = undefined;
+		});
+	}, [
+		automaticPublication,
+		busy,
+		publicationBlockedReason,
+		chunking.isFetching,
+		document.revision,
+		onAction,
+		onPublicationRequested,
+		version,
+	]);
 	return (
 		<>
 			<Modal
@@ -141,12 +174,7 @@ export function SourceDetail({
 							Xác nhận nguồn và chuẩn bị nội dung
 						</button>
 					)}
-					{draft && (
-						<p className="text-sm text-[#667a6d]">
-							Chuẩn bị nội dung không làm thay đổi phiên bản đang được sử dụng. Bạn cần xác nhận
-							xuất bản sau khi nội dung đã sẵn sàng.
-						</p>
-					)}
+					{draft && !automaticPublication}
 					{version.status === "SUPERSEDED" && version.restorationEligible !== false && (
 						<button
 							type="button"
@@ -165,7 +193,7 @@ export function SourceDetail({
 							{sourceActionErrorMessage(error)}
 						</p>
 					)}
-					<footer className="flex flex-wrap items-start justify-between gap-3 border-t border-[#dfe8df] pt-4">
+					<footer className="flex flex-wrap items-start justify-between gap-3 pt-4">
 						<button
 							type="button"
 							disabled={busy}
@@ -174,11 +202,19 @@ export function SourceDetail({
 						>
 							Xóa tài liệu
 						</button>
+						{automaticPublication &&
+							prepared?.status === "FAILED" &&
+							!prepared.automatic_recovery_pending && (
+								<output className="text-sm text-[#164027]">
+									Chưa thể tự xuất bản vì xử lý nội dung thất bại.
+								</output>
+							)}
 						<SourceVersionActions
 							key={version.id}
 							version={version}
 							busy={busy}
 							canPublish={canPublish}
+							automaticPublication={automaticPublication}
 							publicationBlockedReason={publicationBlockedReason}
 							onNewVersion={() => onNewVersion(document, version)}
 							onEdit={onEdit}

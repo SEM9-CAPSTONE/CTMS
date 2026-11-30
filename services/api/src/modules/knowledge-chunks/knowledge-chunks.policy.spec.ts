@@ -76,6 +76,22 @@ describe("CTMS-051 worker response validation", () => {
 		review.chunks = [];
 		expect(validateChunkOutput(review, set).quality.status).toBe("NEEDS_REVIEW");
 	});
+	it("preserves retry evidence without allowing chunks or complete integrity", () => {
+		const retry = output();
+		if (!retry.extraction_snapshot || !retry.quality.integrity) throw new Error("Missing evidence");
+		retry.quality.status = "RETRY_PENDING";
+		retry.quality.integrity.complete = false;
+		retry.extraction_snapshot.visual_retry_pending = true;
+		retry.extraction_snapshot.visual_retry_after_seconds = 90;
+		const chunks = retry.chunks;
+		retry.chunks = [];
+		expect(validateChunkOutput(retry, set)).toBe(retry);
+		retry.chunks = chunks;
+		expect(() => validateChunkOutput(retry, set)).toThrow();
+		retry.chunks = [];
+		retry.quality.integrity.complete = true;
+		expect(() => validateChunkOutput(retry, set)).toThrow();
+	});
 	it("compares JSON evidence by values after transport and JSONB key reordering", () => {
 		const value = structuredClone(output());
 		if (!value.extraction_snapshot) throw new Error("Missing fixture evidence");

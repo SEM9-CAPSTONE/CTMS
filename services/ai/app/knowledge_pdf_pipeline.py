@@ -21,13 +21,8 @@ class TextRegionTesseractOcrModel(TesseractOcrCliModel):
                 if cluster.label.value == "picture":
                     continue
                 box = cluster.bbox
-                if (native and cluster.label.value == "text" and
-                        any(box.intersection_area_with(picture) >= box.area() * 0.8 for picture in pictures)):
-                    # Overlapping layout detections inside a photograph/drawing
-                    # are not source prose: this is a photograph/illustration,
-                    # not a scan-only page. Retain separately detected headings
-                    # and captions; native figure labels remain independent.
-                    continue
+                # A text detection inside a picture can be an embedded label
+                # or instruction. Keep the text rectangle, not the picture.
                 backed = [cell for cell in native if cell.intersection_area_with(box) > min(cell.area(), box.area()) * 0.5]
                 if not backed:
                     clusters.append(cluster)

@@ -8,7 +8,7 @@ from docling_core.types.doc import BoundingBox, CoordOrigin, ProvenanceItem, Tab
 
 from app.knowledge_chunking import split_document
 from app.knowledge_serializer import TablePreservingSerializerProvider
-from app.knowledge_tables import prepare_tables
+from app.knowledge_tables import combine_spanning_cell_text, is_contents_table, matches_native_table_rows, prepare_tables
 from app.test_knowledge_chunking import WordTokenizer, doc, prov, text
 
 
@@ -17,6 +17,77 @@ def cell(value, row, col, left, right, *, header=False):
                      start_col_offset_idx=col, end_col_offset_idx=col + 1, column_header=header,
                      bbox=BoundingBox(l=left, t=600 if header else 650, r=right,
                                       b=615 if header else 665, coord_origin=CoordOrigin.TOPLEFT))
+
+
+def test_contents_requires_navigation_heading_and_page_number_rows():
+    table = SimpleNamespace(
+        prov=[SimpleNamespace(page_no=1)],
+        data=TableData(num_rows=3, num_cols=2, table_cells=[
+            cell(value, row, col, 20 + col * 100, 90 + col * 100)
+            for row in range(3)
+            for col, value in enumerate((f"Chapter {row + 1} .....", str(row + 5)))
+        ]),
+    )
+    assert is_contents_table(table, ["Mục lục\nChapter 1 ..... 5"])
+    assert not is_contents_table(table, ["Recorded readings"])
+    table.data.table_cells[-1].text = "7 km"
+    assert not is_contents_table(table, ["Mục lục"])
+
+
+def test_rejoins_fragments_only_inside_the_vertical_span():
+    outer = cell("Nghe đài địa", 0, 1, 150, 250)
+    outer.end_row_offset_idx = 3
+    outer.row_span = 3
+    neighbor = cell("Separate row value", 1, 0, 20, 120)
+    following = cell("Next group", 3, 1, 150, 250)
+    table = SimpleNamespace(data=TableData(num_rows=4, num_cols=2, table_cells=[
+        outer, neighbor, cell("phương", 1, 1, 160, 240), cell("và xem TV.", 2, 1, 160, 240), following,
+    ]))
+    assert combine_spanning_cell_text(table)
+    assert [item.text for item in table.data.table_cells] == [
+        "Nghe đài địa phương và xem TV.", "Separate row value", "Next group",
+    ]
+    assert not combine_spanning_cell_text(table)
+
+
+def test_native_table_rows_require_ordered_values_and_preserve_decimal_boundaries():
+    table = SimpleNamespace(data=TableData(num_rows=2, num_cols=2, table_cells=[
+        cell("Thượng Nhật", 0, 0, 20, 90, header=True),
+        cell("Vân Trình", 0, 1, 100, 180, header=True),
+        cell("59", 1, 0, 20, 90),
+        cell("0,7", 1, 1, 100, 180),
+    ]))
+    assert matches_native_table_rows(table, "Tiêu đề\nTh ượng Nhật Vân Trình\n59 0,7")
+    assert not matches_native_table_rows(table, "Thượng Nhật Vân Trình\n0,7 59")
+    assert not matches_native_table_rows(table, "Thượng Nhật Vân Trình\n590,7")
+
+
+def test_native_table_rows_accept_wrapping_without_crossing_row_boundaries():
+    table = SimpleNamespace(data=TableData(num_rows=2, num_cols=2, table_cells=[
+        cell("Time period", 0, 0, 20, 90, header=True),
+        cell("Action", 0, 1, 100, 180, header=True),
+        cell("Before", 1, 0, 20, 90),
+        cell("Store 10 L of water.", 1, 1, 100, 180),
+    ]))
+    source = "Time\nperiod\nAction\nBefore\nStore 10 L\nof water."
+    assert matches_native_table_rows(table, source)
+    assert not matches_native_table_rows(table, source.replace("10 L", "1 0 L"))
+    table.data.table_cells[-1].bbox.t = 610
+    assert not matches_native_table_rows(table, source)
+
+
+def test_native_table_list_breaks_follow_source_lines():
+    table = SimpleNamespace(data=TableData(num_rows=2, num_cols=2, table_cells=[
+        cell("Time period", 0, 0, 20, 90, header=True),
+        cell("Action", 0, 1, 100, 180, header=True),
+        cell("Before", 1, 0, 20, 90),
+        cell("1. Store 10 L of water. 2. Check supplies.", 1, 1, 100, 180),
+    ]))
+    source = "Time period\nAction\nBefore\n1. Store 10 L\nof water.\n2. Check supplies."
+    assert matches_native_table_rows(table, source, restore_lists=True)
+    assert table.data.table_cells[-1].text == "1. Store 10 L of water.\n2. Check supplies."
+    assert matches_native_table_rows(table, source, restore_lists=True)
+    assert table.data.table_cells[-1].text.count("\n") == 1
 
 
 def continuation(document, *, missing_picture_column=False):

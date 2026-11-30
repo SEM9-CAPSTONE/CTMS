@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { queryKeys } from "../../../core/api/queryKeys";
 import { Modal } from "../../../shared/components/Modal";
 import { toast } from "../../../shared/components/Toast";
 import { createUuid } from "../../../shared/utils/uuid";
@@ -19,12 +20,40 @@ function SourceRegion({
 	documentId,
 	versionId,
 	position,
-}: { documentId: string; versionId: string; position: VerificationPosition }) {
+	activeBlock,
+}: {
+	documentId: string;
+	versionId: string;
+	position: VerificationPosition;
+	activeBlock?: NonNullable<VerificationPosition["blocks"]>[number];
+}) {
 	const { file } = useSourceFile(documentId, versionId);
 	const pdf = usePdfDocument(file.data);
 	const [zoom, setZoom] = useState(1);
+	const scrollport = useRef<HTMLDivElement>(null);
+	const [size, setSize] = useState({ width: 0, height: 0 });
+	const pdfDocument = pdf?.document;
+	useEffect(() => {
+		const element = scrollport.current;
+		if (!pdfDocument || !element) return;
+		const measure = () => {
+			const width = Math.max(0, element.clientWidth - 8);
+			const height = Math.max(0, element.clientHeight - 8);
+			setSize((previous) =>
+				previous.width === width && previous.height === height ? previous : { width, height }
+			);
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") {
+			window.addEventListener("resize", measure);
+			return () => window.removeEventListener("resize", measure);
+		}
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [pdfDocument]);
 	return (
-		<div className="min-w-0 space-y-2">
+		<div className="min-w-0 space-y-2 md:sticky md:top-0 md:self-start">
 			<div className="flex items-center justify-between gap-2">
 				<p className="text-sm font-medium">PDF gốc · Trang {position.page}</p>
 				<div>
@@ -54,14 +83,18 @@ function SourceRegion({
 					</button>
 				</p>
 			) : pdf?.document ? (
-				<div className="max-h-[65vh] overflow-auto bg-[#f0f4f0] p-1">
+				<div
+					ref={scrollport}
+					className="h-[60dvh] overflow-auto bg-[#f0f4f0] p-1 [scrollbar-gutter:stable]"
+				>
 					<PdfCanvas
 						document={pdf.document}
 						page={position.page}
-						width={440}
+						width={size.width}
+						fitHeight={size.height}
 						zoom={zoom}
-						highlight={position.bbox}
-						focusHighlight
+						highlight={activeBlock?.bbox ?? position.bbox}
+						focusHighlight={zoom > 1 || !!activeBlock?.bbox}
 					/>
 				</div>
 			) : (
@@ -105,6 +138,17 @@ export function tableText(rows: string[][]): string {
 		.join("\n");
 }
 
+function sourceCellAt(position: VerificationPosition, row: number, col: number) {
+	if (position.resolved) return undefined;
+	return position.table?.table_cells.find(
+		(cell) =>
+			row >= cell.start_row_offset_idx &&
+			row < cell.end_row_offset_idx &&
+			col >= cell.start_col_offset_idx &&
+			col < cell.end_col_offset_idx
+	);
+}
+
 function VerificationForm({
 	position,
 	state,
@@ -112,6 +156,7 @@ function VerificationForm({
 	versionId,
 	onSaved,
 	onBusy,
+	onBlockFocus,
 }: {
 	position: VerificationPosition;
 	state: ContentVerification;
@@ -119,6 +164,7 @@ function VerificationForm({
 	versionId: string;
 	onSaved: (state: ContentVerification) => void;
 	onBusy: (value: boolean) => void;
+	onBlockFocus: (ref: string) => void;
 }) {
 	const [text, setText] = useState(position.text);
 	const [rows, setRows] = useState(() => initialRows(position));
@@ -153,11 +199,18 @@ function VerificationForm({
 			toast.error("Mỗi ô bảng cần giữ trên một dòng và không chứa dấu gạch đứng.");
 			return;
 		}
-		const useBlocks = position.kind !== "table" && blocks.length > 1;
+		const useBlocks = !exclude && position.kind !== "table" && blocks.length > 1;
 		const value = emptyForm
 			? position.originalText
 			: position.kind === "table"
-				? tableText(rows)
+				? tableText(
+						rows.map((row, r) =>
+							row.map((value, c) => {
+								const cell = sourceCellAt(position, r, c);
+								return cell ? rows[cell.start_row_offset_idx][cell.start_col_offset_idx] : value;
+							})
+						)
+					)
 				: useBlocks
 					? blocks.map((block) => block.text).join("\n")
 					: text;
@@ -173,7 +226,8 @@ function VerificationForm({
 						: position.kind === "table" || value.trim() !== position.originalText.trim()
 							? ("correct" as const)
 							: ("confirm" as const),
-			text: value,
+			text:
+				exclude && (position.kind === "image" || position.canExcludeIllustrationOcr) ? "" : value,
 			source_checked: source,
 			context_checked: context,
 			visual_checked: visual,
@@ -195,6 +249,21 @@ function VerificationForm({
 			</legend>
 			{position.instruction && (
 				<p className="text-sm text-muted-foreground">{position.instruction}</p>
+			)}
+			{!!position.integrityFindings?.length && (
+				<details open={!position.resolved}>
+					<summary className="cursor-pointer text-sm">Lý do cần đối chiếu</summary>
+					<ul className="list-disc space-y-1 pl-5 text-sm">
+						{position.integrityFindings.map((finding) => (
+							<li key={finding}>{finding}</li>
+						))}
+					</ul>
+					{position.recoveryAttempts?.map(({ method, outcome }, index) => (
+						<p key={`${index}-${method}`} className="mt-1 text-sm">
+							{method} · {outcome}
+						</p>
+					))}
+				</details>
 			)}
 			<details>
 				<summary className="cursor-pointer text-sm">Văn bản trích xuất ban đầu</summary>
@@ -258,25 +327,39 @@ function VerificationForm({
 								{rows.map((row, r) => (
 									// biome-ignore lint/suspicious/noArrayIndexKey: Fixed source grid coordinates; rows are appended without reordering.
 									<tr key={`row-${r}`}>
-										{row.map((cell, c) => (
-											// biome-ignore lint/suspicious/noArrayIndexKey: Fixed source column coordinates; columns are appended without reordering.
-											<td key={`col-${c}`} className="border p-1">
-												<input
-													aria-label={`Hàng ${r + 1}, cột ${c + 1}`}
-													value={cell}
-													className="w-full min-w-20 p-1 text-sm"
-													onChange={(e) =>
-														setRows(
-															rows.map((line, i) =>
-																line.map((value, j) =>
-																	i === r && j === c ? e.target.value : value
+										{row.map((cell, c) => {
+											const source = sourceCellAt(position, r, c);
+											if (
+												source &&
+												(r !== source.start_row_offset_idx || c !== source.start_col_offset_idx)
+											)
+												return null;
+											return (
+												<td
+													// biome-ignore lint/suspicious/noArrayIndexKey: Fixed source column coordinates; columns are appended without reordering.
+													key={`col-${c}`}
+													className="border p-1"
+													rowSpan={source ? source.end_row_offset_idx - r : undefined}
+													colSpan={source ? source.end_col_offset_idx - c : undefined}
+												>
+													<textarea
+														aria-label={`Hàng ${r + 1}, cột ${c + 1}`}
+														value={cell}
+														rows={2}
+														className="w-full min-w-20 resize-y p-1 text-sm"
+														onChange={(e) =>
+															setRows(
+																rows.map((line, i) =>
+																	line.map((value, j) =>
+																		i === r && j === c ? e.target.value : value
+																	)
 																)
 															)
-														)
-													}
-												/>
-											</td>
-										))}
+														}
+													/>
+												</td>
+											);
+										})}
 									</tr>
 								))}
 							</tbody>
@@ -299,12 +382,13 @@ function VerificationForm({
 				</div>
 			) : blocks.length > 1 ? (
 				<div className="space-y-2">
-					<p className="text-xs">Giữ từng đoạn và thứ tự theo bản gốc.</p>
+					<p className="text-xs">Chọn ô nhập để xem vùng tương ứng trên PDF.</p>
 					{blocks.map((block, i) => (
 						<label className="block text-sm" key={block.ref}>
 							Đoạn {i + 1}
 							<textarea
 								aria-label={`Nội dung đoạn ${i + 1}`}
+								onFocus={() => onBlockFocus(block.ref)}
 								value={block.text}
 								maxLength={30000}
 								rows={3}
@@ -383,16 +467,25 @@ function VerificationForm({
 							checked={exclude}
 							onChange={(e) => setExclude(e.target.checked)}
 						/>
-						Nhãn này không bổ sung kiến thức; nội dung hình liên quan đã được đối chiếu và mô tả đầy
-						đủ.
+						{position.canExcludeIllustrationOcr
+							? "Loại phần chữ OCR trong hình minh họa. Tôi đã kiểm tra rằng vùng này không có hướng dẫn, cảnh báo, số liệu hoặc thông tin riêng cần giữ."
+							: position.kind === "image"
+								? "Đây chỉ là logo hoặc hình trang trí. Hình không chứa hướng dẫn, cảnh báo, số liệu hay kiến thức riêng."
+								: "Nhãn này không bổ sung kiến thức. Nội dung hình liên quan đã được đối chiếu và mô tả đầy đủ."}
 					</label>
 					{exclude && (
 						<textarea
-							aria-label="Lý do không sử dụng nhãn"
+							aria-label={
+								position.kind === "image" ? "Lý do bỏ qua hình" : "Lý do không sử dụng nhãn"
+							}
 							value={reason}
 							onChange={(e) => setReason(e.target.value)}
 							maxLength={1000}
-							placeholder="Ghi rõ lý do không sử dụng nhãn này."
+							placeholder={
+								position.kind === "image"
+									? "Ghi rõ vì sao hình chỉ có tính trang trí."
+									: "Ghi rõ lý do không sử dụng nhãn này."
+							}
 							className="w-full rounded border p-2 text-sm"
 						/>
 					)}
@@ -436,6 +529,7 @@ export function SourceChunkingStatus({
 	const [open, setOpen] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [selected, setSelected] = useState<string>();
+	const [focusedBlock, setFocusedBlock] = useState<string>();
 	const client = useQueryClient();
 	const key = ["survival-documents", documentId, versionId, "content-verification"];
 	const query = useQuery({
@@ -452,23 +546,15 @@ export function SourceChunkingStatus({
 					: false,
 	});
 	const data = query.data;
-	const position =
-		data?.positions.find((item) => item.id === selected) ??
-		data?.positions.find((item) => !item.resolved) ??
-		data?.positions[0];
+	const unresolved = data?.positions.filter((item) => !item.resolved) ?? [];
+	const unresolvedPages = new Set(unresolved.map((item) => item.page)).size;
+	const position = unresolved.find((item) => item.id === selected) ?? unresolved[0];
 	if (!current) return null;
 	if (!eligible)
 		return blockedReason ? <p className="text-sm text-muted-foreground">{blockedReason}</p> : null;
 	return (
-		<section className="space-y-2 border-b border-[#dfe8df] pb-3" aria-label="Đối chiếu nội dung">
-			{data?.complete && (
-				<p className="text-sm text-[#164027]">
-					Nội dung đã sẵn sàng{data.chunkCount ? ` · ${data.chunkCount} đoạn nội dung` : ""}
-					{data.completedAt
-						? ` · Hoàn tất ${new Date(data.completedAt).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}`
-						: ""}
-				</p>
-			)}
+		<section className="space-y-2 pb-3" aria-label="Đối chiếu nội dung">
+			{data?.complete && <p className="text-sm text-[#164027]">Nội dung đã sẵn sàng</p>}
 			{data?.notice && <p className="text-sm text-muted-foreground">{data.notice}</p>}
 			{query.isError ? (
 				<p className="text-sm">
@@ -483,8 +569,23 @@ export function SourceChunkingStatus({
 						? "Đang cập nhật nội dung. Tài liệu vẫn sử dụng được."
 						: "Đang chuẩn bị nội dung, vui lòng chờ…"}
 				</output>
-			) : data?.positions.some((item) => !item.resolved) ? (
-				<p className="text-sm">Có một số nội dung cần kiểm tra trước khi xuất bản.</p>
+			) : unresolved.length > 0 ? (
+				<div className="space-y-1 text-sm">
+					<p>
+						{data?.inUse ? "Bản xử lý mới có" : "Có"} {unresolved.length} vị trí cần đối chiếu trên{" "}
+						{unresolvedPages} trang trước khi sử dụng trong trợ lý AI.
+					</p>
+					{data?.inUse === false && (
+						<p className="text-muted-foreground">
+							Nội dung của phiên bản này chưa được sử dụng trong trợ lý AI.
+						</p>
+					)}
+					{data?.inUse === true && (
+						<p className="text-muted-foreground">
+							Bản nội dung đang hoạt động vẫn được sử dụng trong trợ lý AI.
+						</p>
+					)}
+				</div>
 			) : !data?.notice &&
 				!data?.complete &&
 				(!data?.available || data.positions.every((item) => item.resolved)) ? (
@@ -494,13 +595,13 @@ export function SourceChunkingStatus({
 						: "Chưa thể chuẩn bị nội dung. Vui lòng kiểm tra lại sau."}
 				</p>
 			) : null}
-			{!!data?.positions.length && (
+			{!data?.complete && unresolved.length > 0 && (
 				<button type="button" className={button} onClick={() => setOpen(true)}>
-					{data.complete ? "Xem nội dung đã đối chiếu" : "Kiểm tra nội dung"}
+					Kiểm tra nội dung
 				</button>
 			)}
 			<Modal
-				isOpen={open}
+				isOpen={open && !!position && !data?.complete}
 				onClose={() => setOpen(false)}
 				isCloseDisabled={busy}
 				title="Đối chiếu nội dung tài liệu"
@@ -516,12 +617,14 @@ export function SourceChunkingStatus({
 									className="mt-1 w-full rounded-lg border p-2"
 									disabled={busy}
 									value={position.id}
-									onChange={(event) => setSelected(event.target.value)}
+									onChange={(event) => {
+										setSelected(event.target.value);
+										setFocusedBlock(undefined);
+									}}
 								>
-									{data.positions.map((item, i) => (
+									{unresolved.map((item, i) => (
 										<option key={item.id} value={item.id}>
 											Trang {item.page} · {item.label} {i + 1}
-											{item.resolved ? " · Đã kiểm tra" : ""}
 										</option>
 									))}
 								</select>
@@ -536,7 +639,12 @@ export function SourceChunkingStatus({
 							</button>
 						</div>
 						<div className="grid gap-5 md:grid-cols-2">
-							<SourceRegion documentId={documentId} versionId={versionId} position={position} />
+							<SourceRegion
+								documentId={documentId}
+								versionId={versionId}
+								position={position}
+								activeBlock={position.blocks?.find((block) => block.ref === focusedBlock)}
+							/>
 							<VerificationForm
 								key={`${data.extractionId}/${position.id}/${data.revision}`}
 								position={position}
@@ -544,7 +652,19 @@ export function SourceChunkingStatus({
 								documentId={documentId}
 								versionId={versionId}
 								onBusy={setBusy}
-								onSaved={(result) => client.setQueryData(key, result)}
+								onBlockFocus={setFocusedBlock}
+								onSaved={(result) => {
+									client.setQueryData(key, result);
+									setSelected(result.positions.find((item) => !item.resolved)?.id);
+									if (result.positions.every((item) => item.resolved)) setOpen(false);
+									setFocusedBlock(undefined);
+									void client.invalidateQueries({
+										queryKey: queryKeys.survivalDocuments.chunkSets(documentId, versionId),
+									});
+									void client.invalidateQueries({
+										queryKey: queryKeys.survivalDocuments.detail(documentId),
+									});
+								}}
 							/>
 						</div>
 					</>

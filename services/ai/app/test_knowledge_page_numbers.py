@@ -81,7 +81,7 @@ def test_broken_native_layer_replaces_only_its_own_page(monkeypatch, number):
     converted.confidence.pages[number].parse_score = 0
 
     def audit(pdf, conversion, native, prepared, bitmap_pages, **kwargs):
-        assert kwargs == {"locale": "en"}
+        assert kwargs == {"locale": "en", "text_only": True, "worksheet_pages": set()}
         assert native[number - 1] == ""
         assert native[2 - number].strip()
         return [PageExtractionReport(page=n, mode="ocr" if n == number else "native") for n in [1, 2]], set()
@@ -98,7 +98,7 @@ def test_ocr_cells_are_matched_to_the_same_one_based_source_page(monkeypatch):
     ]) for n, value in [(1, "Fictional page one."), (2, "Fictional page two.")]]
     observed = []
 
-    def validate(image, number, native, cells, output, has_table):
+    def validate(image, number, native, cells, output, has_table, *, language, text_only):
         observed.append((number, [c.text for c in cells]))
         return PageExtractionReport(page=number, mode="ocr")
 

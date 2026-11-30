@@ -1,4 +1,23 @@
-export const INGESTION_VERSION = "ctms-content-integrity-v5";
+export const INGESTION_VERSION = "ctms-content-integrity-v21";
+export const INTEGRITY_PIPELINES = [
+	"ctms-content-integrity-v5",
+	"ctms-content-integrity-v6",
+	"ctms-content-integrity-v7",
+	"ctms-content-integrity-v8",
+	"ctms-content-integrity-v9",
+	"ctms-content-integrity-v10",
+	"ctms-content-integrity-v11",
+	"ctms-content-integrity-v12",
+	"ctms-content-integrity-v13",
+	"ctms-content-integrity-v14",
+	"ctms-content-integrity-v15",
+	"ctms-content-integrity-v16",
+	"ctms-content-integrity-v17",
+	"ctms-content-integrity-v18",
+	"ctms-content-integrity-v19",
+	"ctms-content-integrity-v20",
+	INGESTION_VERSION,
+];
 export const EMBEDDING_MODEL = "intfloat/multilingual-e5-small";
 export const EMBEDDING_REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3";
 export const EMBEDDING_DIMENSIONS = 384;
@@ -118,8 +137,17 @@ export interface PreparedChunkOutput {
 	configuration: ChunkConfiguration;
 	quality: {
 		integrity?: { revision: number; complete: boolean; regions: IntegrityRegion[] } | null;
-		status: "PASSED" | "NEEDS_REVIEW";
+		status: "PASSED" | "NEEDS_REVIEW" | "RETRY_PENDING";
 		issues: string[];
+		findings?: Array<{
+			code: string;
+			classification:
+				| "INFORMATIONAL"
+				| "AUTO_RESOLVED"
+				| "TECHNICAL_RETRY"
+				| "RECOVERABLE_EXTRACTION"
+				| "BLOCKING_INTEGRITY";
+		}>;
 		page_count: number;
 		pages?: Array<{
 			page: number;
@@ -164,6 +192,8 @@ export interface IntegrityRegion {
 	decision: IntegrityDecision | null;
 }
 export interface ExtractionSnapshot {
+	visual_retry_pending?: boolean;
+	visual_retry_after_seconds?: number;
 	format: number;
 	document_version_id: string;
 	checksum: string;

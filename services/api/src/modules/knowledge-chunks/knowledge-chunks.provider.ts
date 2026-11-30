@@ -97,7 +97,7 @@ export class KnowledgeChunksProvider {
 			}
 			const output = validatePreparedChunkOutput(await this.readResult(preparedResponse), set);
 			await checkpoint?.(output);
-			if (output.quality.status === "NEEDS_REVIEW") return { ...output, chunks: [] };
+			if (output.quality.status !== "PASSED") return { ...output, chunks: [] };
 			requestSignal.throwIfAborted();
 			const inputs = [...new Set(output.chunks.map((chunk) => chunk.embedding_text))];
 			const vectors = await findEmbeddings(inputs);

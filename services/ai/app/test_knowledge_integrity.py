@@ -3,14 +3,77 @@ import copy
 from types import SimpleNamespace
 
 import pytest
-from docling_core.types.doc import BoundingBox, DocItemLabel
+from docling_core.types.doc import BoundingBox, DocItemLabel, ProvenanceItem
 from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 
-from app.knowledge_integrity import (apply_decisions, build_regions, check_snapshot, incremental_split,
+from app.knowledge_integrity import (apply_decisions, build_regions, check_snapshot, incremental_split, is_decorative_page_furniture, navigation_pictures,
     integrity_summary, make_region, snapshot_for, validate_content)
 from app.knowledge_models import IngestionConfiguration, PageExtractionReport
 from app.knowledge_serializer import TablePreservingSerializerProvider
 from app.test_knowledge_chunking import WordTokenizer, doc, prov, split, text
+
+
+def test_picture_review_requires_positive_furniture_evidence():
+    document = SimpleNamespace(pages={1: SimpleNamespace(size=SimpleNamespace(width=600, height=800))})
+    location = SimpleNamespace(page_no=1, bbox=BoundingBox(l=10, t=10, r=40, b=25, coord_origin="TOPLEFT"))
+    report = SimpleNamespace(mode="native", issues=[], regions=[])
+    logo = SimpleNamespace(content_layer="furniture", captions=[], children=[], annotations=[])
+    assert is_decorative_page_furniture(logo, location, document, report)
+    assert not is_decorative_page_furniture(SimpleNamespace(content_layer="body"), location, document, report)
+    logo.captions.append("instruction")
+    assert not is_decorative_page_furniture(logo, location, document, report)
+    logo.captions.clear()
+    report.issues.append("missing_critical_pdf_text")
+    assert not is_decorative_page_furniture(logo, location, document, report)
+
+
+def test_explicit_layout_artifact_in_body_excludes_only_matching_picture():
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, NameObject
+    from app.knowledge_integrity import tagged_artifact_pictures
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=600, height=800)
+    stream = DecodedStreamObject()
+    stream.set_data(b"/Artifact << /Type /Layout /BBox [40 400 60 420] >> BDC /Icon Do EMC")
+    page[NameObject("/Contents")] = stream
+    source = doc()
+
+    def add_picture(x):
+        return source.add_picture(prov=ProvenanceItem(page_no=1, charspan=(0, 0),
+            bbox=BoundingBox(l=x, t=420, r=x + 20, b=400, coord_origin="BOTTOMLEFT")))
+
+    icon = add_picture(40)
+    figure = add_picture(100)
+    report = PageExtractionReport(page=1, mode="native")
+    artifacts = tagged_artifact_pictures([page], source, [report])
+    assert artifacts == {(icon.self_ref, 1)}
+    regions = build_regions(source, [report], [], set(), tagged_artifacts=artifacts)
+    assert [r["item_refs"] for r in regions] == [[figure.self_ref]]
+    report.issues.append("missing_numeric_pdf_text")
+    assert not tagged_artifact_pictures([page], source, [report])
+
+
+def test_single_linked_footer_picture_does_not_require_visual_review():
+    from pypdf import PdfWriter
+    from pypdf.annotations import Link
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=600, height=800)
+    writer.add_annotation(0, Link(rect=(560, 12, 580, 32), target_page_index=0))
+    location = SimpleNamespace(page_no=1, bbox=BoundingBox(
+        l=560, t=32, r=580, b=12, coord_origin="BOTTOMLEFT"
+    ))
+    item = SimpleNamespace(self_ref="#/pictures/0", prov=[location], content_layer="body")
+    document = SimpleNamespace(pages={1: SimpleNamespace(size=SimpleNamespace(width=600, height=800))},
+                               pictures=[item])
+    report = PageExtractionReport(page=1, mode="native")
+    assert navigation_pictures([page], document, [report]) == {("#/pictures/0", 1)}
+    item.captions = ["instruction"]
+    assert navigation_pictures([page], document, [report]) == set()
+    item.captions = []
+    report.issues = ["missing_critical_pdf_text"]
+    assert navigation_pictures([page], document, [report]) == set()
 
 
 def region(document, item, issues=("ocr_low_confidence",), kind=None):
@@ -20,6 +83,19 @@ def region(document, item, issues=("ocr_low_confidence",), kind=None):
 
 def decision(action, value, **extra):
     return dict(action=action, text=value, source_checked=True, context_checked=True, visual_checked=True, **extra)
+
+
+def test_checked_standalone_logo_can_be_excluded_without_changing_the_source():
+    source = doc()
+    picture = source.add_picture(prov=prov())
+    r = region(source, picture, ("visual_content_requires_review",), "image")
+    before = source.model_dump(mode="json")
+    r["decision"] = decision("exclude", "", reason="Decorative publisher logo")
+    assert apply_decisions(source, [r]) == set()
+    assert source.model_dump(mode="json") == before
+    r["issues"].append("missing_critical_content")
+    with pytest.raises(ValueError, match="integrity_exclusion_forbidden"):
+        apply_decisions(source, [r])
 
 
 def engine():
@@ -73,6 +149,22 @@ def test_visual_only_instructions_are_not_verified_by_absence_of_ocr_words():
     findings = build_regions(source, [PageExtractionReport(page=1, mode="native")], [], set())
     assert len(findings) == 1 and findings[0]["item_refs"] == [picture.self_ref]
     assert not integrity_summary(findings, 0)["complete"]
+
+
+def test_text_first_ignores_unlabelled_art_but_retains_a_captioned_diagram_and_ocr_findings():
+    from docling_core.types.doc import RefItem
+
+    source = doc()
+    decorative = source.add_picture(prov=prov())
+    diagram = source.add_picture(prov=prov())
+    caption = source.add_text(label=DocItemLabel.CAPTION, text="Evacuation diagram", prov=prov())
+    diagram.captions = [RefItem(cref=caption.self_ref)]
+    ocr_finding = region(source, text(source, "Keep to the marked trail"), ("missing_critical_pdf_text",))
+    report = PageExtractionReport(page=1, mode="mixed", regions=[ocr_finding])
+    findings = build_regions(source, [report], [], set(), text_first=True)
+    assert not any(decorative.self_ref in finding["item_refs"] for finding in findings)
+    assert any(finding["issues"] == ["material_figure_requires_review"] for finding in findings)
+    assert any(finding["id"] == ocr_finding["id"] for finding in findings)
 
 
 def test_source_snapshot_rejects_other_version_checksum_configuration_or_changed_region():
@@ -310,7 +402,7 @@ def test_readiness_reports_busy_without_spending_a_second_conversion_attempt():
     with service._available_lock(service._conversion_lock):
         response = readiness(service)
         assert response.status_code == 503 and response.headers["Retry-After"] == "5"
-        assert response.headers["X-CTMS-Pipeline-Version"] == "ctms-content-integrity-v5"
+        assert response.headers["X-CTMS-Pipeline-Version"] == "ctms-content-integrity-v21"
 
 
 def test_internal_boundary_classifies_busy_and_never_returns_source_exception_text(caplog):

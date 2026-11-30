@@ -180,8 +180,13 @@ export class KnowledgeChunksRepository {
 					await manager.query(
 						`UPDATE knowledge_chunk_sets SET status='OBSOLETE',error_code='source_changed_or_unavailable',
 						 lease_token=NULL,lease_until=NULL,retryable_failure=false,completed_at=clock_timestamp()
-						 WHERE document_version_id=$1 AND status IN ('PENDING','RUNNING')`,
-						[event.previous_version_id]
+						 WHERE document_version_id=$1 AND document_id=$2 AND status IN ('PENDING','RUNNING')
+						 AND NOT EXISTS (
+						   SELECT 1 FROM survival_document_versions v JOIN survival_documents d ON d.id=v.document_id
+						   WHERE v.id=$1 AND v.document_id=$2
+						   AND (v.status='DRAFT' OR (v.status='PUBLISHED' AND d.current_published_version_id=v.id))
+						 )`,
+						[event.previous_version_id, event.document_id]
 					);
 				}
 				// Historical approval events can still carry a publication; current policy decides eligibility.
@@ -207,13 +212,18 @@ export class KnowledgeChunksRepository {
 		const hash = configHash(configuration);
 		const candidates: Array<{ id: string; version_id: string }> = await this.db.query(
 			`
+			WITH candidates AS (
 			SELECT d.id,v.id AS version_id
 			FROM survival_documents d JOIN survival_document_versions v
 			  ON v.document_id=d.id
 			WHERE (v.status='DRAFT' OR (v.status='PUBLISHED' AND v.id=d.current_published_version_id))
 			 AND ($2::uuid IS NULL OR d.id>$2) AND NOT EXISTS (
 			  SELECT 1 FROM knowledge_chunk_sets s WHERE s.document_version_id=v.id AND s.config_hash=$1 AND s.input_revision=v.knowledge_revision
-			) ORDER BY d.id LIMIT $3`,
+			)
+			), documents AS (
+			  SELECT DISTINCT id FROM candidates ORDER BY id LIMIT $3
+			)
+			SELECT c.* FROM candidates c JOIN documents d USING (id) ORDER BY c.id,c.version_id`,
 			[hash, after, limit ?? null]
 		);
 		let queued = 0;
@@ -240,7 +250,7 @@ export class KnowledgeChunksRepository {
 			else skipped.push({ versionId: candidate.version_id, reason: outcome });
 		}
 		return {
-			candidates: candidates.length,
+			candidates: new Set(candidates.map((candidate) => candidate.id)).size,
 			queued,
 			skipped,
 			lastDocumentId: candidates.at(-1)?.id ?? null,
@@ -491,9 +501,14 @@ export class KnowledgeChunksRepository {
 			} else {
 				output = validateChunkOutput(result, current);
 				quality = output.quality;
-				status =
-					output.quality.status === "PASSED" ? ChunkSetStatus.READY : ChunkSetStatus.NEEDS_REVIEW;
-				error = status === ChunkSetStatus.NEEDS_REVIEW ? "extraction_needs_review" : null;
+				if (quality.status === "RETRY_PENDING") {
+					retryable = true;
+					status = current.attempts < MAX_ATTEMPTS ? ChunkSetStatus.PENDING : ChunkSetStatus.FAILED;
+					error = "visual_dependency_unavailable";
+				} else {
+					status = quality.status === "PASSED" ? ChunkSetStatus.READY : ChunkSetStatus.NEEDS_REVIEW;
+					error = status === ChunkSetStatus.NEEDS_REVIEW ? "extraction_needs_review" : null;
+				}
 			}
 			if (output && status === ChunkSetStatus.READY) {
 				const embeddings = output.chunks.map(({ chunk_index, embedding_text, embedding }) => ({
@@ -545,8 +560,8 @@ export class KnowledgeChunksRepository {
 				`UPDATE knowledge_chunk_sets s SET status=$2::varchar,error_code=$3,quality_report=$4::jsonb,
 				 chunk_count=$5,retryable_failure=$6,extraction_snapshot=COALESCE($7::jsonb,extraction_snapshot),lease_token=NULL,lease_until=NULL,
 			 next_attempt_at=clock_timestamp()+CASE
-			  WHEN $2::varchar='PENDING' THEN ${attemptDelay}
-			  WHEN $2::varchar='FAILED' AND $6 THEN ${recoveryDelay}
+			  WHEN $2::varchar='PENDING' THEN greatest(${attemptDelay},make_interval(secs=>$8))
+			  WHEN $2::varchar='FAILED' AND $6 THEN greatest(${recoveryDelay},make_interval(secs=>$8))
 			  ELSE interval '0 seconds' END,
 			 completed_at=CASE WHEN $2::varchar='PENDING' THEN NULL ELSE clock_timestamp() END WHERE id=$1`,
 				[
@@ -557,6 +572,9 @@ export class KnowledgeChunksRepository {
 					output?.chunks.length ?? 0,
 					retryable,
 					output?.extraction_snapshot ? JSON.stringify(output.extraction_snapshot) : null,
+					quality?.status === "RETRY_PENDING"
+						? (output?.extraction_snapshot?.visual_retry_after_seconds ?? 0)
+						: 0,
 				]
 			);
 			if (status === ChunkSetStatus.READY && source?.status === DocumentStatus.PUBLISHED) {

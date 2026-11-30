@@ -11,6 +11,8 @@ import json
 import re
 import unicodedata
 
+from pypdf.errors import PdfReadError
+
 from app.knowledge_chunking import CRITICAL, NUMBERS, contains_words, split_document
 from app.knowledge_models import PageExtractionReport, PreparedChunk
 
@@ -76,8 +78,223 @@ def make_region(document, page, bbox, issues, refs=None, kind=None):
                 attempts=[], decision=None)
 
 
-def build_regions(document, reports, issues, scan_backgrounds, literal_tables=(), native_pages=()):
+def is_decorative_page_furniture(item, provenance, document, report, repeated=False):
+    # Require positive layout evidence and a clean, independently checked text
+    # page. A picture's empty OCR, size or position alone cannot classify it.
+    layer = getattr(item, "content_layer", None)
+    if (not (repeated or getattr(layer, "value", layer) == "furniture") or report is None
+            or report.mode not in {"native", "mixed"} or report.issues or report.regions
+            or any(getattr(item, field, ()) for field in ("captions", "children", "annotations"))):
+        return False
+    size = document.pages[provenance.page_no].size
+    box = provenance.bbox.to_top_left_origin(size.height)
+    return (0 <= box.l < box.r <= size.width and 0 <= box.t < box.b <= size.height
+            and box.area() <= size.width * size.height * 0.02
+            and (box.b <= size.height * 0.08 or box.t >= size.height * (0.90 if repeated else 0.92)))
+
+
+def tagged_artifact_pictures(source_pages, document, reports):
+    """Match compact pictures to explicit PDF layout/pagination artifacts."""
+    candidates = {}
+    clean_pages = {r.page for r in reports if r.mode in {"native", "mixed"} and not r.issues and not r.regions}
+    for item in document.pictures:
+        if any(getattr(item, field, ()) for field in ("captions", "children", "annotations")):
+            continue
+        for p in item.prov:
+            if p.page_no not in clean_pages:
+                continue
+            size = document.pages[p.page_no].size
+            box = p.bbox.to_bottom_left_origin(size.height)
+            if 0 < box.area() <= size.width * size.height * 0.02:
+                candidates.setdefault(p.page_no, []).append((item.self_ref, box))
+
+    result = set()
+    for number, pictures in candidates.items():
+        page = source_pages[number - 1]
+        size = document.pages[number].size
+        crop = page.cropbox
+        if (page.rotation or abs(float(crop.width) - size.width) > 1
+                or abs(float(crop.height) - size.height) > 1):
+            continue
+        try:
+            contents = page.get_contents()
+            operations = contents.operations if contents is not None else ()
+        except (PdfReadError, ValueError, TypeError):
+            continue
+        x, y = float(crop.left), float(crop.bottom)
+        marked = []
+        for operands, operator in operations:
+            if operator in (b"BDC", b"BMC"):
+                properties = operands[1] if len(operands) == 2 and operands[0] == "/Artifact" else None
+                marked.append(properties if hasattr(properties, "get") else None)
+                continue
+            if operator == b"EMC":
+                if marked:
+                    marked.pop()
+                continue
+            if operator != b"Do" or not marked or marked[-1] is None:
+                continue
+            properties = marked[-1]
+            if properties.get("/Type") not in ("/Layout", "/Pagination"):
+                continue
+            try:
+                left, bottom, right, top = map(float, properties.get("/BBox", ()))
+            except (ValueError, TypeError):
+                continue
+            if not (left < right and bottom < top):
+                continue
+            for ref, box in pictures:
+                overlap = max(0, min(box.r + x, right) - max(box.l + x, left)) * max(
+                    0, min(box.t + y, top) - max(box.b + y, bottom)
+                )
+                if overlap >= 0.95 * max(box.area(), (right - left) * (top - bottom)):
+                    result.add((ref, number))
+    return result
+
+
+def navigation_pictures(source_pages, document, reports):
+    """Identify compact page-margin buttons backed by a PDF internal link."""
+    reports_by_page = {report.page: report for report in reports}
+    links_by_page = {}
+    result = set()
+    for item in document.pictures:
+        for p in item.prov:
+            if not is_decorative_page_furniture(item, p, document, reports_by_page.get(p.page_no), repeated=True):
+                continue
+            if p.page_no not in links_by_page:
+                page = source_pages[p.page_no - 1]
+                links = []
+                if not page.rotation:
+                    for ref in page.get("/Annots", []) or []:
+                        try:
+                            annotation = ref.get_object()
+                            action = annotation.get("/A")
+                            action = action.get_object() if action else {}
+                            if annotation.get("/Subtype") != "/Link" or not (
+                                annotation.get("/Dest") or (action.get("/S") == "/GoTo" and action.get("/D"))
+                            ):
+                                continue
+                            rect = annotation.get("/Rect")
+                            if rect and len(rect) == 4:
+                                links.append(tuple(map(float, rect)))
+                        except (PdfReadError, AttributeError, TypeError, ValueError):
+                            continue
+                links_by_page[p.page_no] = links
+            page = source_pages[p.page_no - 1]
+            size = document.pages[p.page_no].size
+            box = p.bbox.to_bottom_left_origin(size.height)
+            crop = page.cropbox
+            if abs(float(crop.width) - size.width) > 1 or abs(float(crop.height) - size.height) > 1:
+                continue
+            x, y = float(crop.left), float(crop.bottom)
+            for left, bottom, right, top in links_by_page[p.page_no]:
+                overlap = max(0, min(box.r + x, right) - max(box.l + x, left)) * max(
+                    0, min(box.t + y, top) - max(box.b + y, bottom)
+                )
+                if overlap >= 0.85 * max(box.area(), (right - left) * (top - bottom)):
+                    result.add((item.self_ref, p.page_no))
+                    break
+    return result
+
+
+def repeated_footer_pictures(pdf, document, reports):
+    """Match actual pixels at the same footer position on distinct pages."""
+    from collections import defaultdict
+    from docling.utils.locks import pypdfium2_lock
+    from app.knowledge_ocr import source_raster
+
+    candidates = defaultdict(list)
+    report_by_page = {report.page: report for report in reports}
+    for item in document.pictures:
+        for p in item.prov:
+            if not is_decorative_page_furniture(item, p, document, report_by_page.get(p.page_no), repeated=True):
+                continue
+            size = document.pages[p.page_no].size
+            box = p.bbox.to_top_left_origin(size.height)
+            if box.t >= size.height * 0.90:
+                candidates[p.page_no].append((item.self_ref, box, size))
+    if len(candidates) < 3:
+        return set()
+    groups = defaultdict(set)
+    try:
+        with source_raster(pdf) as source:
+            for number, pictures in candidates.items():
+                with pypdfium2_lock:
+                    page = source[number - 1]
+                    try:
+                        bitmap = page.render(scale=2)
+                        try:
+                            raster = bitmap.to_pil().copy()
+                        finally:
+                            bitmap.close()
+                    finally:
+                        page.close()
+                for ref, box, size in pictures:
+                    bounds = (box.l / size.width, box.t / size.height,
+                              box.r / size.width, box.b / size.height)
+                    x1, y1, x2, y2 = bounds
+                    crop = raster.crop((round(x1 * raster.width), round(y1 * raster.height),
+                                        round(x2 * raster.width), round(y2 * raster.height)))
+                    dark, light = crop.convert("L").getextrema()
+                    if crop.width < 8 or crop.height < 8 or dark == light:
+                        continue
+                    key = (tuple(round(value, 2) for value in bounds), crop.size,
+                           hashlib.sha256(crop.convert("RGB").tobytes()).digest())
+                    groups[key].add((ref, number))
+    except (ValueError, RuntimeError, IndexError):
+        return set()
+    return {entry for group in groups.values()
+            if len({number for _, number in group}) >= 3 for entry in group}
+
+
+MATERIAL_FIGURE = re.compile(
+    r"\b(?:diagram|flowchart|schematic|cross.section|route map|evacuation map|"
+    r"sơ đồ|lưu đồ|bản đồ tuyến|bản đồ sơ tán|mặt cắt)\b", re.IGNORECASE,
+)
+
+
+def resolve_layout_only_regions(document, regions, reports, literal_tables, native_pages):
+    from app.knowledge_tables import is_contents_table, matches_native_table_rows
+
+    items = {item.self_ref: item for item, _ in document.iterate_items(traverse_pictures=True)}
+    resolved = []
+    for region in regions:
+        if region.get("decision") or region["assessment"] == "verified":
+            continue
+        refs = region["item_refs"]
+        if len(refs) != 1:
+            continue
+        item = items.get(refs[0])
+        if item is None:
+            continue
+        if region["kind"] == "table" and region["issues"] == ["table_relationships_unverified"]:
+            empty = (item.self_ref in literal_tables and not any(cell.text.strip() for cell in item.data.table_cells)
+                     and not any(other is not region and other["page"] == region["page"]
+                                 and (item.self_ref in other["item_refs"] or other["kind"] == "page")
+                                 for other in regions))
+            native_rows = (len(item.prov) == 1 and item.prov[0].page_no == region["page"]
+                           and 1 <= region["page"] <= len(native_pages)
+                           and matches_native_table_rows(item, native_pages[region["page"] - 1]))
+            if empty or native_rows or is_contents_table(item, native_pages):
+                resolved.append(region)
+        elif region["kind"] == "caption" and region["issues"] == ["ocr_low_confidence"] and region["related_figures"]:
+            label = unicodedata.normalize("NFKD", region["original_text"].casefold())
+            label = "".join(c for c in label if not unicodedata.combining(c))
+            if re.fullmatch(r"\s*(?:hinh|figure|fig\.?)\s*[a-z]\s*\.?\s*", label):
+                resolved.append(region)
+    for region in resolved:
+        region["assessment"] = "verified"
+    for report in reports:
+        cleared = {code for region in resolved if region["page"] == report.page for code in region["issues"]}
+        pending = {code for region in regions if region["page"] == report.page
+                   and not region.get("decision") and region["assessment"] != "verified" for code in region["issues"]}
+        report.issues = sorted(set(report.issues) - (cleared - pending))
+
+
+def build_regions(document, reports, issues, scan_backgrounds, literal_tables=(), native_pages=(),
+                  decorative_pictures=(), tagged_artifacts=(), *, text_first=False, text_only=False):
     regions = []
+    reports_by_page = {report.page: report for report in reports}
     for report in reports:
         regions.extend(report.regions)
         if report.issues and not report.regions:
@@ -86,9 +303,19 @@ def build_regions(document, reports, issues, scan_backgrounds, literal_tables=()
                 regions.append(make_region(document, report.page,
                     dict(l=0, t=0, r=size.size.width, b=size.size.height, coord_origin="TOPLEFT"), report.issues,
                     refs=[] if report.mode == "unverified" else None, kind="image" if report.mode == "unverified" else "page"))
-    for item, _ in document.iterate_items(traverse_pictures=True):
+    items = [item for item, _ in document.iterate_items(traverse_pictures=True)]
+    by_ref = {item.self_ref: item for item in items}
+    for item in items:
         if item.label.value not in {"picture", "formula", "table", "document_index"}:
             continue
+        if text_only and item.label.value == "picture":
+            continue
+        if text_first and item.label.value == "picture":
+            captions = [by_ref.get(ref.cref) for ref in item.captions]
+            # Pictures only become review candidates when source structure supplies
+            # positive evidence of a semantic figure. OCR findings above stand independently.
+            if not any(caption and MATERIAL_FIGURE.search(item_text(caption)) for caption in captions):
+                continue
         # Correct headers/confidence alone do not verify row/column semantics.
         # Literal forms already proved to have no data relationship to infer.
         if (item.label.value in {"table", "document_index"} and item.self_ref in literal_tables
@@ -99,10 +326,19 @@ def build_regions(document, reports, issues, scan_backgrounds, literal_tables=()
             continue
         for p in item.prov:
             size = document.pages[p.page_no].size
+            if item.label.value == "picture" and (item.self_ref, p.page_no) in tagged_artifacts:
+                continue
+            if item.label.value == "picture" and is_decorative_page_furniture(
+                item, p, document, reports_by_page.get(p.page_no),
+                repeated=(item.self_ref, p.page_no) in decorative_pictures,
+            ):
+                continue
             if (item.label.value == "picture" and p.page_no in scan_backgrounds and
                     p.bbox.area() >= size.width * size.height * 0.90):
                 continue
-            code = "table_relationships_unverified" if item.label.value in {"table", "document_index"} else "visual_content_requires_review"
+            code = ("table_relationships_unverified" if item.label.value in {"table", "document_index"}
+                    else "material_figure_requires_review" if text_first and item.label.value == "picture"
+                    else "visual_content_requires_review")
             finding = make_region(document, p.page_no, p.bbox.model_dump(mode="json"), [code],
                                        refs=[item.self_ref], kind="image" if item.label.value == "picture" else "table" if item.label.value == "document_index" else item.label.value)
             if item.label.value in {"table", "document_index"} and item.self_ref in literal_tables and not any(cell.text.strip() for cell in item.data.table_cells):
@@ -140,6 +376,34 @@ def check_snapshot(request, snapshot):
             raise ValueError("integrity_region_fingerprint_mismatch")
 
 
+def is_standalone_picture(region):
+    refs = region["item_refs"]
+    return (region["kind"] == "image" and region["issues"] == ["visual_content_requires_review"]
+            and len(refs) == 1 and refs[0].startswith("#/pictures/")
+            and set(region["related_figures"]) <= set(refs)
+            and not region["original_text"].strip() and not (region.get("recovery_text") or "").strip())
+
+
+def illustration_ocr_targets(region, items):
+    if (region["kind"] != "text" or region.get("critical") or not region["issues"]
+            or set(region["issues"]) - {"ocr_low_confidence", "ocr_text_coverage_incomplete",
+                                         "ocr_critical_content_unverified"}):
+        return []
+    pictures = [ref for ref in region["item_refs"] if ref.startswith("#/pictures/")]
+    if len(pictures) != 1 or pictures[0] not in items or items[pictures[0]].label.value != "picture":
+        return []
+    targets = []
+    for ref in region["item_refs"]:
+        if ref == pictures[0]:
+            continue
+        item = items.get(ref)
+        if (not ref.startswith("#/texts/") or item is None or item.label.value != "text"
+                or getattr(item.parent, "cref", None) != pictures[0]):
+            return []
+        targets.append(item)
+    return targets
+
+
 def apply_decisions(document, regions, applied=None, decision_refs=None):
     from docling_core.types.doc import BoundingBox, DocItemLabel, ProvenanceItem, TableCell, TableData
     items = {item.self_ref: item for item, _ in document.iterate_items(traverse_pictures=True)}
@@ -158,6 +422,26 @@ def apply_decisions(document, regions, applied=None, decision_refs=None):
         if region.get("related_figures") and not decision.get("visual_checked"):
             raise ValueError("integrity_figure_confirmation_required")
         if action == "exclude":
+            illustration_targets = illustration_ocr_targets(region, items)
+            if illustration_targets:
+                if not decision.get("visual_checked") or len((decision.get("reason") or "").strip()) < 10 or value or decision.get("block_texts"):
+                    raise ValueError("integrity_exclusion_forbidden")
+                for item in illustration_targets:
+                    item.text = ""
+                    changed.add(item.self_ref)
+                applied[region["id"]] = fingerprint(decision)
+                continue
+            if is_standalone_picture(region):
+                picture = items.get(region["item_refs"][0])
+                if (picture is None or picture.label.value != "picture" or not decision.get("visual_checked")
+                        or len(decision.get("reason", "").strip()) < 10 or value):
+                    raise ValueError("integrity_exclusion_forbidden")
+                added = items.get(decision_refs.get(region["id"]))
+                if added is not None:
+                    added.text = ""
+                    changed.add(added.self_ref)
+                applied[region["id"]] = fingerprint(decision)
+                continue
             if not region.get("excludable") or region.get("critical") or len(decision.get("reason", "").strip()) < 10:
                 raise ValueError("integrity_exclusion_forbidden")
             if any(not any(r["kind"] == "image" and ref in r["item_refs"] and (r.get("decision") or {}).get("action") == "describe"
@@ -260,11 +544,9 @@ def validate_content(document, prepared, tokenizer, max_tokens=480, literal_tabl
     issues = set()
     outputs = {}
     procedures = {}
-    contexts = {}
     for chunk in prepared:
         if len(tokenizer.encode(chunk.embedding_text, add_special_tokens=True)) != chunk.token_count or chunk.token_count > max_tokens:
             issues.add("token_budget_or_empty_chunk")
-        contexts.setdefault(tuple(chunk.headings), []).append(chunk)
         for loc in chunk.locations:
             outputs.setdefault(loc.item_ref, []).append(chunk)
     for item, _ in document.iterate_items(traverse_pictures=True):
@@ -283,9 +565,6 @@ def validate_content(document, prepared, tokenizer, max_tokens=480, literal_tabl
         if item.label.value == "list_item" and getattr(item, "enumerated", False):
             key = item.parent.cref if item.parent else item.self_ref
             procedures.setdefault(key, set()).update(c.chunk_index for c in own)
-            for chunk in own:
-                if any(CRITICAL.search(c.content) for c in contexts[tuple(chunk.headings)]) and len(contexts[tuple(chunk.headings)]) > 1:
-                    issues.add("procedure_context_split_requires_review")
     if any(len(indices) > 1 for indices in procedures.values()):
         issues.add("procedure_split_requires_review")
     return sorted(issues)
@@ -327,21 +606,51 @@ def incremental_split(document, chunker, tokenizer, title, page_count, snapshot,
     return combined, issues
 
 
+def ingestion_quality(issues, reports, regions, revision, snapshot):
+    from app.knowledge_models import QualityReport
+
+    recoverable = {"pdf_conversion_incomplete", "pdf_page_count_mismatch", "missing_source_location",
+                   "invalid_source_bbox", "low_extraction_confidence"}
+    blocking = sorted(set(issues) | {
+        code for region in regions if not region.get("decision") and region["assessment"] != "verified"
+        for code in region["issues"] if region.get("visual_disposition") != "RETRY_PENDING"
+    })
+    pending = snapshot.get("visual_retry_pending", False)
+    findings = [
+        {"code": code, "classification": "RECOVERABLE_EXTRACTION" if code in recoverable else "BLOCKING_INTEGRITY"}
+        for code in blocking
+    ]
+    if pending:
+        findings.append({"code": "visual_dependency_unavailable", "classification": "TECHNICAL_RETRY"})
+    if snapshot.get("visual_artifacts"):
+        findings.append({"code": "pdf_decorative_artifacts", "classification": "AUTO_RESOLVED"})
+    if any(item["disposition"] in ("TEXT_COVERED", "AUTO_EXCLUDE") for item in snapshot.get("visual_assessments", [])):
+        findings.append({"code": "visual_content_resolved", "classification": "AUTO_RESOLVED"})
+    status = "RETRY_PENDING" if pending else "NEEDS_REVIEW" if blocking else "PASSED"
+    integrity = integrity_summary(regions, revision)
+    integrity["complete"] = integrity["complete"] and status == "PASSED"
+    return QualityReport(status=status, issues=blocking, page_count=len(reports), pages=reports,
+                         integrity=integrity, findings=findings)
+
+
 def integrity_summary(regions, revision):
     return dict(revision=revision, regions=[{**region, "assessment": "verified" if region.get("decision") else region["assessment"]}
                                           for region in regions],
                 complete=all(region.get("decision") or region.get("assessment") == "verified" for region in regions))
 
 
-def comparison_pages(native_pages, regions):
+def comparison_pages(native_pages, regions, document=None):
     """An explicitly excluded figure label is not missing required knowledge.
 
     This only removes the exact checked label on its source page. Warnings,
     values, prose and unverified figures cannot enter this exception.
     """
     result = list(native_pages)
+    items = {item.self_ref: item for item, _ in document.iterate_items(traverse_pictures=True)} if document is not None else {}
     for region in regions:
         if (region.get("decision") or {}).get("action") != "exclude":
+            continue
+        if is_standalone_picture(region) or illustration_ocr_targets(region, items):
             continue
         if region.get("critical") or not region.get("excludable"):
             raise ValueError("integrity_exclusion_forbidden")

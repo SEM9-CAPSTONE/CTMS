@@ -1,6 +1,7 @@
 import {
 	type ChunkOutput,
 	type ChunkSet,
+	INTEGRITY_PIPELINES,
 	IngestionError,
 	MAX_CHUNKS,
 	type PreparedChunkOutput,
@@ -47,7 +48,7 @@ export function validatePreparedChunkOutput(raw: unknown, set: ChunkSet): Prepar
 		return invalid();
 	if (
 		!value.quality ||
-		!["PASSED", "NEEDS_REVIEW"].includes(value.quality.status) ||
+		!["PASSED", "NEEDS_REVIEW", "RETRY_PENDING"].includes(value.quality.status) ||
 		!Array.isArray(value.quality.issues) ||
 		value.quality.issues.some((issue) => typeof issue !== "string") ||
 		!Number.isInteger(value.quality.page_count) ||
@@ -86,8 +87,8 @@ export function validatePreparedChunkOutput(raw: unknown, set: ChunkSet): Prepar
 		}
 	}
 	if (
-		set.configuration.pipeline_version === "ctms-content-integrity-v5" &&
-		value.quality.status === "PASSED"
+		INTEGRITY_PIPELINES.includes(set.configuration.pipeline_version) &&
+		value.quality.status !== "NEEDS_REVIEW"
 	) {
 		const snapshot = value.extraction_snapshot;
 		const integrity = value.quality.integrity;
@@ -131,26 +132,28 @@ export function validatePreparedChunkOutput(raw: unknown, set: ChunkSet): Prepar
 		if (
 			value.quality.status === "PASSED" &&
 			(integrity.complete !== true ||
+				snapshot.visual_retry_pending === true ||
 				snapshot.regions.some((region) => !region.decision && region.assessment !== "verified"))
 		)
 			return invalid();
 		// This is JSON evidence from HTTP/JSONB. Property order and the JS realm
 		// that parsed it cannot change content eligibility; every value must match.
 		if (
+			value.quality.status === "PASSED" &&
 			canonicalJson(snapshot.prepared) !==
-			canonicalJson(
-				value.chunks.map(
-					(chunk) =>
-						chunk && {
-							chunk_index: chunk.chunk_index,
-							content: chunk.content,
-							embedding_text: chunk.embedding_text,
-							token_count: chunk.token_count,
-							headings: chunk.headings,
-							locations: chunk.locations,
-						}
+				canonicalJson(
+					value.chunks.map(
+						(chunk) =>
+							chunk && {
+								chunk_index: chunk.chunk_index,
+								content: chunk.content,
+								embedding_text: chunk.embedding_text,
+								token_count: chunk.token_count,
+								headings: chunk.headings,
+								locations: chunk.locations,
+							}
+					)
 				)
-			)
 		)
 			return invalid();
 		const previous = set.extraction_snapshot;
@@ -163,6 +166,20 @@ export function validatePreparedChunkOutput(raw: unknown, set: ChunkSet): Prepar
 				}))
 		)
 			return invalid();
+	}
+	if (value.quality.status === "RETRY_PENDING") {
+		const snapshot = value.extraction_snapshot;
+		const delay = snapshot?.visual_retry_after_seconds ?? 0;
+		if (
+			value.chunks.length ||
+			snapshot?.visual_retry_pending !== true ||
+			value.quality.integrity?.complete !== false ||
+			!Number.isInteger(delay) ||
+			delay < 0 ||
+			delay > 2_147_483_647
+		)
+			return invalid();
+		return value;
 	}
 	if (value.quality.status === "NEEDS_REVIEW") {
 		if (!value.quality.issues.length || value.chunks.length) return invalid();

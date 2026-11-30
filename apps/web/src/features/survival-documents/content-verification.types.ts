@@ -8,14 +8,17 @@ export interface VerificationPosition {
 	emptyForm?: boolean;
 	originalText: string;
 	alternativeText?: string | null;
+	integrityFindings?: string[];
+	recoveryAttempts?: Array<{ method: string; outcome: string }>;
 	text: string;
 	resolved: boolean;
 	canExclude: boolean;
+	canExcludeIllustrationOcr?: boolean;
 	needsVisualCheck: boolean;
 	needsAnchor: boolean;
 	afterItemRef?: string | null;
 	anchors: Array<{ ref: string; text: string }>;
-	blocks?: Array<{ ref: string; text: string }>;
+	blocks?: Array<{ ref: string; text: string; bbox?: VerificationPosition["bbox"] }>;
 	table?: {
 		num_rows: number;
 		num_cols: number;

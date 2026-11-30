@@ -35,7 +35,7 @@ def test_native_page_with_pictures_does_not_get_a_whole_page_ocr_audit(monkeypat
 
 @pytest.mark.parametrize("pipeline", ["ctms-hybrid-v1", "ctms-hybrid-ocr-v2", "ctms-hybrid-ocr-v3", "ctms-hybrid-ocr-v4"])
 def test_old_pipeline_contract_cannot_silently_use_integrity_rules(pipeline):
-    assert IngestionConfiguration().pipeline_version == "ctms-content-integrity-v5"
+    assert IngestionConfiguration().pipeline_version == "ctms-content-integrity-v21"
     with pytest.raises(ValidationError):
         IngestionConfiguration(pipeline_version=pipeline)
 
@@ -97,7 +97,8 @@ def test_audit_receives_only_the_recognized_region_and_keeps_mixed_mode(monkeypa
     observed = []
 
     def audit(image, number, native, cells, output, has_table, **kwargs):
-        assert kwargs == {"psm": 6, "audit_evidence": []}
+        assert kwargs == {"psm": 6, "audit_evidence": [], "language": "vie+eng",
+                          "supplemental": True, "text_only": False}
         observed.append((image.size, native, cells))
         return PageExtractionReport(page=number, mode="ocr", ocr_words=2,
                                     minimum_confidence=0.99, text_coverage=1)
@@ -276,7 +277,9 @@ def test_picture_overlap_does_not_discard_detected_captions_or_hide_failed_ocr(m
     page._backend = SimpleNamespace(get_bitmap_rects=lambda: [])
 
     def select(self, candidate):
-        assert [cluster.label for cluster in candidate.predictions.layout.clusters] == [DocItemLabel.CAPTION]
+        assert [cluster.label for cluster in candidate.predictions.layout.clusters] == [
+            DocItemLabel.TEXT, DocItemLabel.CAPTION,
+        ]
         return [box]
 
     monkeypatch.setattr("docling.models.base_ocr_model.BaseOcrModel.get_ocr_rects", select)

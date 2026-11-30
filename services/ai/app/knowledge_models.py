@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.knowledge_artifacts import EMBEDDING_MODEL, EMBEDDING_REVISION
 
-PIPELINE_VERSION = "ctms-content-integrity-v5"
+PIPELINE_VERSION = "ctms-content-integrity-v21"
 EMBEDDING_DIMENSIONS = 384
 MAX_EMBEDDING_TOKENS = 480
 CONTEXT_TOKENIZER = "e5-sentencepiece"
@@ -22,7 +22,7 @@ MAX_PASSAGE_BATCH = 128
 
 class IngestionConfiguration(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-    pipeline_version: Literal["ctms-content-integrity-v5"] = PIPELINE_VERSION
+    pipeline_version: Literal["ctms-content-integrity-v5", "ctms-content-integrity-v6", "ctms-content-integrity-v7", "ctms-content-integrity-v8", "ctms-content-integrity-v9", "ctms-content-integrity-v10", "ctms-content-integrity-v11", "ctms-content-integrity-v12", "ctms-content-integrity-v13", "ctms-content-integrity-v14", "ctms-content-integrity-v15", "ctms-content-integrity-v16", "ctms-content-integrity-v17", "ctms-content-integrity-v18", "ctms-content-integrity-v19", "ctms-content-integrity-v20", "ctms-content-integrity-v21"] = PIPELINE_VERSION
     verification_revision: int = Field(default=0, ge=0)
     embedding_model: Literal["intfloat/multilingual-e5-small"] = EMBEDDING_MODEL
     embedding_revision: Literal["614241f622f53c4eeff9890bdc4f31cfecc418b3"] = EMBEDDING_REVISION
@@ -79,12 +79,19 @@ class PageExtractionReport(BaseModel):
     regions: list[dict] = Field(default_factory=list)
 
 
+class QualityFinding(BaseModel):
+    code: str
+    classification: Literal["INFORMATIONAL", "AUTO_RESOLVED", "TECHNICAL_RETRY",
+                            "RECOVERABLE_EXTRACTION", "BLOCKING_INTEGRITY"]
+
+
 class QualityReport(BaseModel):
-    status: Literal["PASSED", "NEEDS_REVIEW"]
+    status: Literal["PASSED", "NEEDS_REVIEW", "RETRY_PENDING"]
     issues: list[str]
     page_count: int
     pages: list[PageExtractionReport] = Field(default_factory=list)
     integrity: dict | None = None
+    findings: list[QualityFinding] = Field(default_factory=list)
 
 
 class PreparedIngestionResponse(BaseModel):

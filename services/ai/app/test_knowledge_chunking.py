@@ -1,6 +1,7 @@
 """Real DoclingDocument + HybridChunker, with an offline word tokenizer for boundary tests."""
 
 import re
+from types import SimpleNamespace
 
 import pytest
 from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
@@ -52,6 +53,20 @@ def split(document: DoclingDocument, limit: int = 400):
                                                 repeat_table_header=True, omit_header_on_overflow=False,
                                                 serializer_provider=TablePreservingSerializerProvider()),
                           tokenizer, "Fictional handbook", 2, max_tokens=480)
+
+
+def test_identical_emission_is_deduplicated_only_at_the_same_source():
+    document = doc()
+    first = text(document, "Read the source handbook.", page=1)
+    second = text(document, "Read the source handbook.", page=2)
+    chunks = [SimpleNamespace(text=item.text, meta=SimpleNamespace(doc_items=[item], headings=[]))
+              for item in (first, first, second)]
+    chunker = SimpleNamespace(chunk=lambda **_: chunks, contextualize=lambda chunk: chunk.text)
+    prepared, issues = split_document(document, chunker, WordTokenizer(), "Source handbook", 2)
+    assert not issues
+    assert [chunk.chunk_index for chunk in prepared] == [0, 1]
+    assert [chunk.locations[0].page for chunk in prepared] == [1, 2]
+    assert [chunk.locations[0].item_ref for chunk in prepared] == [first.self_ref, second.self_ref]
 
 
 def test_350_tokens_remain_one_chunk_and_preserve_heading_and_location():

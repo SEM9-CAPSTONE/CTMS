@@ -466,6 +466,39 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 		expect((await repo.status(doc.id, first.document_version_id))[0].active).toBe(false);
 	});
 
+	it("persists a visual dependency retry without disrupting the published corpus", async () => {
+		const published = await publish(await draft());
+		const ready = await enqueue(published);
+		await repo.finish(await claim(), output(ready));
+		const replacement = await prepareDraft(await draft(published));
+		await enqueue(replacement);
+		const set = await claim();
+		const retry = output(set);
+		if (!retry.extraction_snapshot || !retry.quality.integrity) throw new Error("Missing evidence");
+		retry.extraction_snapshot.visual_retry_pending = true;
+		retry.extraction_snapshot.visual_retry_after_seconds = 120;
+		retry.quality.status = "RETRY_PENDING";
+		retry.quality.integrity.complete = false;
+		retry.chunks = [];
+
+		expect(await repo.finish(set, retry)).toBe(true);
+		const [stored] = await db.query(
+			`SELECT status,error_code,retryable_failure,extraction_snapshot,
+			 next_attempt_at > clock_timestamp() + interval '110 seconds' AS deferred
+			 FROM knowledge_chunk_sets WHERE id=$1`,
+			[set.id]
+		);
+		expect(stored).toMatchObject({
+			status: ChunkSetStatus.PENDING,
+			error_code: "visual_dependency_unavailable",
+			retryable_failure: true,
+			deferred: true,
+			extraction_snapshot: { visual_retry_pending: true, checksum: set.checksum },
+		});
+		expect(await repo.readCurrent(published.id)).toHaveLength(2);
+		expect((await repo.status(replacement.id, set.document_version_id))[0].active).toBe(false);
+	});
+
 	it("resumes a durable checkpoint after interruption without losing its source-bound extraction", async () => {
 		const doc = await publish(await draft());
 		await enqueue(doc);

@@ -108,23 +108,30 @@ def split_document(document: "DoclingDocument", chunker: "HybridChunker", tokeni
     prepared: list[PreparedChunk] = []
     item_outputs: dict[str, list[str]] = defaultdict(list)
     item_chunk_indices: dict[str, list[int]] = defaultdict(list)
-    section_indices: dict[tuple[str, ...], set[int]] = defaultdict(set)
-    critical_sections: set[tuple[str, ...]] = set()
-    procedure_sections: set[tuple[str, ...]] = set()
-    for index, chunk in enumerate(chunks):
+    seen_source_chunks = set()
+    emitted_chunks = []
+    for chunk in chunks:
+        text = chunk.text.strip()
+        # A repeated block elsewhere in the source remains distinct. Only
+        # identical emissions of the same source items can be coalesced.
+        source_identity = (
+            text, tuple(chunk.meta.headings or []),
+            tuple((item.self_ref, tuple(
+                (p.page_no, tuple(p.bbox.as_tuple())) for p in item.prov
+            )) for item in chunk.meta.doc_items),
+        )
+        if source_identity in seen_source_chunks:
+            continue
+        seen_source_chunks.add(source_identity)
+        emitted_chunks.append(chunk)
+        index = len(prepared)
         context = chunker.contextualize(chunk=chunk)
         embedding_text = f"passage: {title}\n{context}"
         count = len(tokenizer.encode(embedding_text, add_special_tokens=True))
-        if count > max_tokens or not chunk.text.strip():
+        if count > max_tokens or not text:
             issues.add("token_budget_or_empty_chunk")
         locations: list[SourceLocation] = []
-        section = tuple(chunk.meta.headings or [])
-        section_indices[section].add(index)
-        if CRITICAL.search(chunk.text):
-            critical_sections.add(section)
         for item in chunk.meta.doc_items:
-            if str(item.label.value) == "list_item" and getattr(item, "enumerated", False):
-                procedure_sections.add(section)
             item_outputs[item.self_ref].append(chunk.text)
             item_chunk_indices[item.self_ref].append(index)
             for provenance in item.prov:
@@ -143,7 +150,7 @@ def split_document(document: "DoclingDocument", chunker: "HybridChunker", tokeni
                                                         bbox=provenance.bbox.model_dump()))
         if not locations:
             issues.add("missing_source_location")
-        prepared.append(PreparedChunk(chunk_index=index, content=chunk.text, embedding_text=embedding_text,
+        prepared.append(PreparedChunk(chunk_index=index, content=text, embedding_text=embedding_text,
                                       token_count=count, headings=chunk.meta.headings or [], locations=locations))
 
     # Check every extracted body item independently: repeated words in another section cannot hide omissions.
@@ -172,9 +179,6 @@ def split_document(document: "DoclingDocument", chunker: "HybridChunker", tokeni
         indices = {index for ref in refs for index in item_chunk_indices.get(ref, [])}
         if len(indices) > 1:
             issues.add("procedure_split_requires_review")
-    for section in critical_sections & procedure_sections:
-        if len(section_indices[section]) > 1:
-            issues.add("procedure_context_split_requires_review")
     # Docling may assign sibling levels to consecutive headings. HybridChunker
     # then overwrites the first heading before emitting any body chunk. Retain
     # those original labels, including publication headers, as sourced text.
@@ -183,7 +187,7 @@ def split_document(document: "DoclingDocument", chunker: "HybridChunker", tokeni
         document.iterate_items(traverse_pictures=True, included_content_layers=set(ContentLayer)))}
     chunk_order = {id(prepared[index]): min((source_order.get(item.self_ref, len(source_order))
                                             for item in chunk.meta.doc_items), default=len(source_order))
-                   for index, chunk in enumerate(chunks)}
+                   for index, chunk in enumerate(emitted_chunks)}
     for item in document.texts:
         if scope_refs is not None and item.self_ref not in scope_refs:
             continue
@@ -201,7 +205,7 @@ def split_document(document: "DoclingDocument", chunker: "HybridChunker", tokeni
             (item.label.value in {"section_header", "title"} and
              normalize(item.text) in [normalize(value) for value in chunk.meta.headings or []] and
              any(p.page_no == loc.page for p in item.prov for loc in prepared[index].locations))
-            for index, chunk in enumerate(chunks)
+            for index, chunk in enumerate(emitted_chunks)
         )
         if represented:
             continue
@@ -216,8 +220,6 @@ def split_document(document: "DoclingDocument", chunker: "HybridChunker", tokeni
         count = len(tokenizer.encode(embedding_text, add_special_tokens=True))
         if count > max_tokens:
             issues.add("token_budget_or_empty_chunk")
-        if item.label.value in {"section_header", "title"} and CRITICAL.search(item.text) and procedure_sections:
-            issues.add("procedure_context_split_requires_review")
         label_chunk = PreparedChunk(chunk_index=0, content=item.text, embedding_text=embedding_text,
                                     token_count=count, headings=[], locations=locations)
         prepared.append(label_chunk)
@@ -234,9 +236,12 @@ def split_document(document: "DoclingDocument", chunker: "HybridChunker", tokeni
     return prepared, sorted(issues)
 
 
-def visual_content_issues(document, verified_scan_pages=frozenset(), *, text_pages=frozenset()) -> list[str]:
+def visual_content_issues(document, verified_scan_pages=frozenset(), *, text_pages=frozenset(),
+                          include_pictures=True) -> list[str]:
     for item, _ in document.iterate_items(traverse_pictures=True):
         if item.label.value not in {"picture", "formula"}:
+            continue
+        if item.label.value == "picture" and not include_pictures:
             continue
         # This pipeline retrieves source text, including figure captions/labels,
         # not a generated interpretation of photographs or illustrations. Text
@@ -276,10 +281,13 @@ def page_metadata(document, page: int) -> str:
     return "\n".join(parts)
 
 
-def compare_pdf_text(native_pages: list[str], prepared: list[PreparedChunk], page_reports=(), *, document=None) -> list[str]:
+def compare_pdf_text(native_pages: list[str], prepared: list[PreparedChunk], page_reports=(), *,
+                     document=None, reviewed_coverage_pages=frozenset(), worksheet_pages=frozenset()) -> list[str]:
     """Independent extraction cross-check, scoped to original page locations."""
     issues: set[str] = set()
     for page, native in enumerate(native_pages, start=1):
+        if page in worksheet_pages:
+            continue
         page_issues = set()
         output = "\n".join("\n".join([*chunk.headings, chunk.content]) for chunk in prepared
                            if any(location.page == page for location in chunk.locations))
@@ -314,7 +322,7 @@ def compare_pdf_text(native_pages: list[str], prepared: list[PreparedChunk], pag
                 Counter((value, unit.casefold()) for value, unit in QUANTITIES.findall(output))):
             page_issues.add("missing_numeric_pdf_text")
         missing = sum((native_words - Counter(words(output))).values())
-        if missing / max(1, sum(native_words.values())) > 0.02:
+        if page not in reviewed_coverage_pages and missing / max(1, sum(native_words.values())) > 0.02:
             page_issues.add("pdf_text_coverage_incomplete")
         evidence = next((report for report in page_reports if report.page == page), None)
         if evidence is not None:
@@ -332,5 +340,8 @@ def compare_pdf_text(native_pages: list[str], prepared: list[PreparedChunk], pag
                      " ".join([getattr(item, "marker", ""), getattr(item, "text", "")]))
             for provenance in item.prov:
                 structured.append(SimpleNamespace(content=value, headings=[], locations=[SimpleNamespace(page=provenance.page_no)]))
-        issues.update(compare_pdf_text(native_pages, structured, page_reports))
+        issues.update(compare_pdf_text(
+            native_pages, structured, page_reports, reviewed_coverage_pages=reviewed_coverage_pages,
+            worksheet_pages=worksheet_pages,
+        ))
     return sorted(issues)

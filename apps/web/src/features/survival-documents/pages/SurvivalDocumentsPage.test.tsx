@@ -269,7 +269,9 @@ describe("CTMS-050 Admin source management", () => {
 		});
 		const panel = await detail();
 		expect(
-			await panel.findByText("Có một số nội dung cần kiểm tra trước khi xuất bản.")
+			await panel.findByText(
+				"Có 1 vị trí cần đối chiếu trên 1 trang trước khi sử dụng trong trợ lý AI."
+			)
 		).toBeInTheDocument();
 		expect(panel.getByRole("button", { name: "Kiểm tra nội dung" })).toBeInTheDocument();
 		expect(panel.queryByText(/tải lên bản PDF|missing_critical_pdf_text/)).toBeNull();
@@ -369,7 +371,7 @@ describe("CTMS-050 Admin source management", () => {
 			"Tệp PDF vượt quá dung lượng cho phép."
 		);
 	});
-	it("saves the selected PDF and requests preparation without publishing it", async () => {
+	it("publishes the selected PDF after preparation without another click", async () => {
 		const notify = vi.spyOn(toast, "success");
 		const user = userEvent.setup();
 		view();
@@ -383,7 +385,7 @@ describe("CTMS-050 Admin source management", () => {
 			dataTransfer: { files: [file] },
 		});
 		expect(editor.getByRole("button", { name: "Chọn tệp khác" })).toBeInTheDocument();
-		await user.click(editor.getByRole("button", { name: "Lưu và chuẩn bị nội dung" }));
+		await user.click(editor.getByRole("button", { name: "Xuất bản" }));
 
 		expect(service.upload).toHaveBeenCalledOnce();
 		await waitFor(() =>
@@ -394,11 +396,15 @@ describe("CTMS-050 Admin source management", () => {
 			})
 		);
 		await waitFor(() =>
-			expect(notify).toHaveBeenCalledWith(
-				"Đã ghi nhận xác nhận nguồn. Hệ thống sẽ chuẩn bị nội dung cho bản nháp."
+			expect(service.action).toHaveBeenNthCalledWith(
+				2,
+				doc.id,
+				doc.versions[0].id,
+				"publish",
+				expect.objectContaining({ expectedRevision: doc.versions[0].revision })
 			)
 		);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		await waitFor(() => expect(notify).toHaveBeenCalledWith("Đã xuất bản tài liệu."));
 	});
 	it.each([
 		["upload", "SOURCE_DUPLICATE_PDF", "Nội dung PDF đã tồn tại."],
