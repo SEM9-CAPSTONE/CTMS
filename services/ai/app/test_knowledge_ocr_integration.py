@@ -58,6 +58,7 @@ def verify_uncertain_vietnamese_source(service, payload, result, name, monkeypat
     applied; an assertion demanding automatic PASSED would bypass that policy.
     """
     from docling_core.types.doc import BoundingBox
+    from app.knowledge_integrity import fingerprint
 
     truth = GROUND_TRUTH["sources"][name]
     assert payload.checksum == truth["sha256"]
@@ -71,8 +72,17 @@ def verify_uncertain_vietnamese_source(service, payload, result, name, monkeypat
         assert region["page"] == truth["vietnamese_page"]
         assert region["issues"] == ["ocr_low_confidence"]
         assert region["kind"] in {"text", "caption", "page"}
-        assert 1 <= len(region["attempts"]) <= 2
-        assert len({a["method"] for a in region["attempts"]}) == len(region["attempts"])
+        attempts = region["attempts"]
+        assert attempts[0] == dict(method="primary", outcome="unverified", input=fingerprint(region["bbox"]))
+        eligible = region["kind"] in {"text", "caption"} and bool(region["original_text"])
+        expected = ["tesseract_psm13", "tesseract_psm11"] if eligible else []
+        # Pending regions exhaust both alternatives when eligible. A verified
+        # attempt would end recovery and keep the region out of this list.
+        assert attempts[1:] == [
+            dict(method=method, outcome="requires_manual_verification",
+                 input=fingerprint([region["id"], method]))
+            for method in expected
+        ]
         box = BoundingBox.model_validate(region["bbox"])
         assert 0 <= box.l < box.r <= 595 and 0 <= box.t < box.b <= 842
 
@@ -178,28 +188,52 @@ def test_real_ocr_preserves_source_text_locations_budget_and_determinism(service
 def test_low_confidence_real_scan_stays_blocked_until_literal_source_review(service, monkeypatch, name):
     """Fault injection exercises review even on builds that read this scan well."""
     from dataclasses import replace
-    from app.knowledge_ocr import recognize
+    from app.knowledge_ocr import recognize, validate_page
 
-    primary_calls = 0
-    def uncertain(*args, **kwargs):
-        nonlocal primary_calls
-        actual = recognize(*args, **kwargs)
-        if kwargs.get("psm") != 13:
-            primary_calls += 1
-        # Leave the title alone and exercise the following Vietnamese body
-        # region, including its correction and unchanged neighbouring blocks.
-        if actual and primary_calls == 2:
+    page = GROUND_TRUTH["sources"][name]["vietnamese_page"]
+    body_y = GROUND_TRUTH["lines"][1]["y"]
+    target_crop = None
+    injected_modes = []
+
+    def locate_body(image, number, native, cells, output, has_table, **kwargs):
+        nonlocal target_crop
+        if number == page and kwargs.get("audit_evidence") is not None:
+            for cell in cells:
+                box = cell.rect.to_bounding_box().to_top_left_origin(842)
+                if box.t <= body_y <= box.b:
+                    assert target_crop is None
+                    target_crop = image
+                    break
+        return validate_page(image, number, native, cells, output, has_table, **kwargs)
+
+    def uncertain(image, *args, **kwargs):
+        actual = recognize(image, *args, **kwargs)
+        if image is target_crop:
+            # Keep this crop uncertain through recovery so the test exercises
+            # human verification even when an alternative segmentation agrees.
+            psm = kwargs.get("psm", 3)
+            if psm in {3, 6}:
+                assert not injected_modes and actual
+            else:
+                assert psm in {13, 11}
+            injected_modes.append(psm)
+            if not actual:
+                return actual
             return [replace(actual[0], confidence=min(actual[0].confidence, .715)), *actual[1:]]
         return actual
 
     with monkeypatch.context() as evidence:
         # The real engine still reads the unchanged PDF. Inject unreliable
         # confidence, rather than mocking validation or accepting bad content.
+        evidence.setattr("app.knowledge_ocr.validate_page", locate_body)
         evidence.setattr("app.knowledge_ocr.recognize", uncertain)
         payload = request(name)
         result = service.prepare(payload)
-    page = GROUND_TRUTH["sources"][name]["vietnamese_page"]
+    assert injected_modes == [6, 13, 11]
     assert result.quality.pages[page - 1].minimum_confidence <= .715
+    assert any(r["page"] == page and r["bbox"]["t"] <= body_y <= r["bbox"]["b"]
+               and r["assessment"] == "requires_manual_verification"
+               for r in result.extraction_snapshot["regions"])
     reviewed = verify_uncertain_vietnamese_source(service, payload, result, name, monkeypatch)
     assert reviewed.chunks
 
