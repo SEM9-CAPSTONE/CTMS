@@ -6,23 +6,22 @@ import {
 } from "../../booking-details/utils/booking-details-formatters";
 import { useTripDetail } from "../../trips/hooks/useTripDetail";
 import { TRIP_STATUS_LABELS } from "../../trips/types";
+import { useTripSettlementEvaluation } from "../hooks/useSettlements";
 import type { TripSettlementEvaluation } from "../types";
 
 export interface TripSettlementDetailModalProps {
 	item: TripSettlementEvaluation | null;
 	isOpen: boolean;
 	onClose: () => void;
-	onSettle?: (tripId: string) => Promise<void>;
-	isSettling?: boolean;
 }
 
 export function TripSettlementDetailModal({
-	item,
+	item: initialItem,
 	isOpen,
 	onClose,
-	onSettle,
-	isSettling = false,
 }: TripSettlementDetailModalProps) {
+	const { data } = useTripSettlementEvaluation(initialItem?.tripId ?? "", isOpen);
+	const item = data ?? initialItem;
 	const { trip, isLoading } = useTripDetail(isOpen && item ? item.tripId : undefined);
 
 	useEffect(() => {
@@ -35,12 +34,6 @@ export function TripSettlementDetailModal({
 	}, [isOpen, onClose]);
 
 	if (!isOpen || !item) return null;
-
-	const handleSettleClick = async () => {
-		if (!onSettle) return;
-		await onSettle(item.tripId);
-		onClose();
-	};
 
 	return (
 		<div
@@ -160,21 +153,6 @@ export function TripSettlementDetailModal({
 						</div>
 					)}
 
-					{/* Blocking reasons banner if any */}
-					{item.isBlocked && (
-						<div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-800">
-							<div className="flex items-center gap-1.5 font-bold">
-								<AlertTriangle className="size-4 text-rose-600" />
-								<span>Chuyến đi đang bị chặn quyết toán:</span>
-							</div>
-							<ul className="list-disc list-inside mt-1.5 space-y-0.5 text-rose-700 text-[11px]">
-								{item.blockingReasons.map((reason, i) => (
-									<li key={String(i)}>{reason}</li>
-								))}
-							</ul>
-						</div>
-					)}
-
 					{/* Settlement Breakdown Card */}
 					<div className="rounded-xl border border-[#e8efe7] p-3 text-xs space-y-2">
 						<h3 className="font-bold text-[#10221b]">Đối soát tài chính</h3>
@@ -204,12 +182,12 @@ export function TripSettlementDetailModal({
 							) : item.isBlocked ? (
 								<span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
 									<AlertTriangle className="size-3" />
-									Bị chặn khiếu nại
+									Chờ xử lý khiếu nại hoặc hoàn tiền
 								</span>
 							) : item.isEligible ? (
 								<span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-blue-800">
 									<Landmark className="size-3" />
-									Đủ điều kiện quyết toán
+									Chờ tự động quyết toán
 								</span>
 							) : (
 								<span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
@@ -238,17 +216,6 @@ export function TripSettlementDetailModal({
 						>
 							Đóng
 						</button>
-
-						{item.isEligible && !item.isSettled && onSettle && (
-							<button
-								type="button"
-								disabled={isSettling}
-								onClick={handleSettleClick}
-								className="rounded-xl bg-[#164027] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#11321f] transition disabled:opacity-50"
-							>
-								{isSettling ? "Đang quyết toán..." : "Quyết toán ngay"}
-							</button>
-						)}
 					</div>
 				</div>
 			</div>

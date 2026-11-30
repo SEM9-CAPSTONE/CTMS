@@ -30,22 +30,17 @@ const mockItem: TripSettlementEvaluation = {
 describe("AdminSettlementsTable", () => {
 	it("renders trip name with compact text-xs style and no horizontal scrollbar min-width", () => {
 		const onViewTrip = vi.fn();
-		const onSettle = vi.fn();
 
 		const { container } = render(
-			<AdminSettlementsTable
-				items={[mockItem]}
-				isLoading={false}
-				isSettling={false}
-				onSettle={onSettle}
-				onViewTrip={onViewTrip}
-			/>
+			<AdminSettlementsTable items={[mockItem]} isLoading={false} onViewTrip={onViewTrip} />
 		);
 
 		// Trip title should be rendered with text-xs
 		const titleEl = screen.getByText("Trekking Fansipan 2N1D");
 		expect(titleEl).toBeInTheDocument();
 		expect(titleEl).toHaveClass("text-xs");
+		expect(screen.getByText("Chờ tự động quyết toán")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Quyết toán ngay" })).not.toBeInTheDocument();
 
 		// Table container must not have min-w-[900px] which causes horizontal scrollbar
 		const tableEl = container.querySelector("table");
@@ -58,17 +53,8 @@ describe("AdminSettlementsTable", () => {
 
 	it("calls onViewTrip when the detail eye icon button is clicked", () => {
 		const onViewTrip = vi.fn();
-		const onSettle = vi.fn();
 
-		render(
-			<AdminSettlementsTable
-				items={[mockItem]}
-				isLoading={false}
-				isSettling={false}
-				onSettle={onSettle}
-				onViewTrip={onViewTrip}
-			/>
-		);
+		render(<AdminSettlementsTable items={[mockItem]} isLoading={false} onViewTrip={onViewTrip} />);
 
 		const viewButton = screen.getByRole("button", {
 			name: /Xem chi tiết chuyến đi Trekking Fansipan 2N1D/i,

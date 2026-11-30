@@ -194,8 +194,8 @@ export class CreateTripDto {
 	@ApiPropertyOptional({
 		maxLength: 32,
 		example: "DNG-SON-TRA",
-		description:
-			"CTMS-110. Area from GET /geo-areas. Its names are stored on the Trip as the reporting snapshot. Omitted on update keeps the stored area.",
+		deprecated: true,
+		description: "The reporting area is derived from the first point of the selected Route.",
 	})
 	@IsOptional()
 	@Transform(({ value }) => trimmedString(value))

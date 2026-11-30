@@ -78,42 +78,14 @@ class TripRecommendations {
 /// match: why it fits; info: facts; caution: what to weigh before booking.
 enum ExplanationTone { match, info, caution }
 
-/// Where a quoted entry lives, so the Camper can find and change it.
-const explanationSourceLabels = <String, String>{
-  'health_profile': 'Hồ sơ sức khỏe',
-  'personal_profile': 'Hồ sơ cá nhân',
-  'trip_preferences': 'Sở thích chuyến đi',
-  'booking_history': 'Lịch sử chuyến đi',
-};
-
-/// What the Camper entered, quoted back in an explanation.
+/// Camper information quoted in an explanation.
 class ExplanationQuote {
-  const ExplanationQuote({
-    required this.source,
-    required this.field,
-    required this.text,
-    this.fromHistory = false,
-  });
+  const ExplanationQuote({required this.text});
 
   factory ExplanationQuote.fromJson(Map<String, Object?> json) =>
-      ExplanationQuote(
-        fromHistory: json['source'] == 'booking_history',
-        source: explanationSourceLabels[json['source']] ?? 'Thông tin của bạn',
-        field: json['field'] as String,
-        text: json['text'] as String,
-      );
+      ExplanationQuote(text: json['text'] as String);
 
-  /// Already translated.
-  final String source;
-  final String field;
   final String text;
-
-  /// Derived from bookings rather than entered by the Camper.
-  final bool fromHistory;
-
-  String get caption => fromHistory
-      ? 'Từ lịch sử chuyến đi của bạn · $field'
-      : 'Bạn đã cung cấp · $source · $field';
 }
 
 class TripRecommendationExplanationSection {

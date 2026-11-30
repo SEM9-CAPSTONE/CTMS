@@ -10,7 +10,6 @@ import type {
 	ReconciliationBookingsResponse,
 	RequestPayoutPayload,
 	ResolveAdjustmentPayload,
-	SettlementResponse,
 	TripSettlementEvaluation,
 } from "../types";
 
@@ -23,10 +22,6 @@ export const settlementService = {
 	},
 	getTripEvaluation: async (tripId: string): Promise<TripSettlementEvaluation> => {
 		return httpClient.get<TripSettlementEvaluation>(API_ENDPOINTS.SETTLEMENTS.EVALUATION(tripId));
-	},
-
-	settleTrip: async (tripId: string): Promise<SettlementResponse> => {
-		return httpClient.post<SettlementResponse>(API_ENDPOINTS.SETTLEMENTS.SETTLE(tripId), {});
 	},
 
 	getAdminSettlements: async (params?: {

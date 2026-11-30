@@ -155,7 +155,11 @@ describe("POST /api/trips (integration, real Postgres)", () => {
 		};
 	}
 
-	async function createRoute(hostId: string, status = TrekkingRouteStatus.ACTIVE): Promise<string> {
+	async function createRoute(
+		hostId: string,
+		status = TrekkingRouteStatus.ACTIVE,
+		start: [number, number] = [108.2208, 16.0471]
+	): Promise<string> {
 		const routeId = randomUUID();
 		await dataSource.query(
 			`
@@ -176,7 +180,7 @@ describe("POST /api/trips (integration, real Postgres)", () => {
 				$3,
 				$4,
 				ST_SetSRID(ST_MakeLine(
-					ST_MakePoint(108.2208, 16.0471),
+					ST_MakePoint($6, $7),
 					ST_MakePoint(108.2508, 16.0671)
 				), 4326)::geography,
 				3500,
@@ -185,7 +189,7 @@ describe("POST /api/trips (integration, real Postgres)", () => {
 				$5
 			)
 			`,
-			[routeId, hostId, `Trip route ${routeId}`, "Route for Create Trip tests", status]
+			[routeId, hostId, `Trip route ${routeId}`, "Route for Create Trip tests", status, ...start]
 		);
 		cleanupRouteIds.push(routeId);
 		return routeId;
@@ -252,6 +256,7 @@ describe("POST /api/trips (integration, real Postgres)", () => {
 			status: TripStatus.DRAFT,
 			seatsTaken: 0,
 			pricePerPerson: 0,
+			area: { code: "DNG-HAI-CHAU", name: "Hải Châu", provinceName: "Đà Nẵng" },
 		});
 		expect(response.body.isFree).toBeUndefined();
 		expect(response.body.provinceCode).toBeUndefined();
@@ -293,6 +298,37 @@ describe("POST /api/trips (integration, real Postgres)", () => {
 			durationNights: 2,
 			pricePerPerson: 0,
 		});
+	});
+
+	it("updates the reporting area from the selected route start and clears it outside Da Nang", async () => {
+		const host = await createAccount(UserRole.HOST);
+		const haiChauRouteId = await createRoute(host.id);
+		const sonTraRouteId = await createRoute(host.id, TrekkingRouteStatus.ACTIVE, [108.282, 16.104]);
+		const outsideRouteId = await createRoute(host.id, TrekkingRouteStatus.ACTIVE, [108.336, 15.88]);
+		const authorization = `Bearer ${host.accessToken}`;
+
+		const created = await request(app.getHttpServer())
+			.post("/api/trips")
+			.set("Authorization", authorization)
+			.send({ ...createPayload(haiChauRouteId), areaCode: "DNG-SON-TRA" })
+			.expect(201);
+		const tripId: string = created.body.id;
+		cleanupTripIds.push(tripId);
+		expect(created.body.area).toMatchObject({ code: "DNG-HAI-CHAU" });
+
+		const rerouted = await request(app.getHttpServer())
+			.patch(`/api/trips/${tripId}`)
+			.set("Authorization", authorization)
+			.send(createPayload(sonTraRouteId))
+			.expect(200);
+		expect(rerouted.body.area).toMatchObject({ code: "DNG-SON-TRA" });
+
+		const outside = await request(app.getHttpServer())
+			.patch(`/api/trips/${tripId}`)
+			.set("Authorization", authorization)
+			.send(createPayload(outsideRouteId))
+			.expect(200);
+		expect(outside.body.area).toBeNull();
 	});
 
 	it("creates a draft Trip with unlimited maximum capacity", async () => {

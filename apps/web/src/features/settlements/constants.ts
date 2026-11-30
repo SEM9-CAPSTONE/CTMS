@@ -2,7 +2,7 @@ export { VIETNAM_POPULAR_BANKS } from "../booking-refund/constants";
 
 export const SETTLEMENT_STATUS_TABS = [
 	{ key: "all", label: "Tất cả" },
-	{ key: "eligible", label: "Đủ điều kiện quyết toán" },
+	{ key: "eligible", label: "Chờ tự động quyết toán" },
 	{ key: "held", label: "Đang giữ tiền (Chưa đủ 72h)" },
 	{ key: "blocked", label: "Bị chặn bởi khiếu nại" },
 	{ key: "settled", label: "Đã quyết toán" },

@@ -18,7 +18,7 @@ function PageShell({
 	children,
 }: {
 	title: string;
-	subtitle: string;
+	subtitle?: string;
 	onBack?: () => void;
 	backLabel: string;
 	children: ReactNode;
@@ -42,7 +42,7 @@ function PageShell({
 					</div>
 					<div>
 						<h1 className="text-xl font-extrabold sm:text-2xl">{title}</h1>
-						<p className="text-sm text-[#667a6d]">{subtitle}</p>
+						{subtitle && <p className="text-sm text-[#667a6d]">{subtitle}</p>}
 					</div>
 				</div>
 			</header>
@@ -75,7 +75,6 @@ function CreateTrekkingRoute({
 	return (
 		<PageShell
 			title="Tạo tuyến trekking trên bản đồ"
-			subtitle="Vẽ một tuyến có thể tái sử dụng cho lịch trình trekking."
 			onBack={onBackHome}
 			backLabel="Quay về Host Dashboard"
 		>

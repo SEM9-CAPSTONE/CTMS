@@ -51,6 +51,14 @@ import { PLATFORM_COMMISSION_RATE, splitPlatformCommission } from "./platform-co
 
 const HOLD_PERIOD_HOURS = 72;
 const COMPLAINT_WINDOW_HOURS = 24;
+const HOUR_MS = 60 * 60 * 1000;
+const SETTLEMENT_BATCH_SIZE = 50;
+const ENSURE_HOST_WALLET_SQL =
+	'INSERT INTO "host_wallets" ("host_id", "balance") VALUES ($1, 0) ON CONFLICT ("host_id") DO NOTHING';
+
+function settlementCompletedAt(trip: Trip): Date {
+	return trip.actualEndedAt ?? trip.endsAt ?? trip.updatedAt;
+}
 
 @Injectable()
 export class SettlementsService {
@@ -79,28 +87,24 @@ export class SettlementsService {
 		});
 		const isSettled = Boolean(settlement);
 
-		const completedAt =
-			trip.actualEndedAt ??
-			(trip as unknown as { completedAt?: Date }).completedAt ??
-			trip.endsAt ??
-			trip.updatedAt;
+		const completedAt = settlementCompletedAt(trip);
 		const now = new Date();
 		const isCompleted = trip.status === TripStatus.COMPLETED;
 
 		const hoursSinceCompleted = completedAt
-			? Number(((now.getTime() - new Date(completedAt).getTime()) / (1000 * 60 * 60)).toFixed(1))
+			? Number(((now.getTime() - new Date(completedAt).getTime()) / HOUR_MS).toFixed(1))
 			: null;
 
 		const isHoldPeriodSatisfied = Boolean(
 			isCompleted &&
 				completedAt &&
-				now.getTime() >= new Date(completedAt).getTime() + HOLD_PERIOD_HOURS * 60 * 60 * 1000
+				now.getTime() >= new Date(completedAt).getTime() + HOLD_PERIOD_HOURS * HOUR_MS
 		);
 
 		const isComplaintWindowSatisfied = Boolean(
 			isCompleted &&
 				completedAt &&
-				now.getTime() >= new Date(completedAt).getTime() + COMPLAINT_WINDOW_HOURS * 60 * 60 * 1000
+				now.getTime() >= new Date(completedAt).getTime() + COMPLAINT_WINDOW_HOURS * HOUR_MS
 		);
 
 		const payments = await this.paymentsRepository.findPaymentsByTripId(tripId);
@@ -161,13 +165,51 @@ export class SettlementsService {
 		};
 	}
 
+	async settleDueTrips(): Promise<void> {
+		const completedBy = new Date(Date.now() - HOLD_PERIOD_HOURS * HOUR_MS);
+		let afterId: string | null = null;
+		for (;;) {
+			const candidates: { id: string }[] = await this.dataSource.query(
+				`SELECT trip."id" FROM "trips" trip
+				 WHERE trip."status" = $1
+				   AND COALESCE(trip."actual_ended_at", trip."ends_at", trip."updated_at") <= $2
+				   AND ($3::uuid IS NULL OR trip."id" > $3)
+				   AND NOT EXISTS (SELECT 1 FROM "settlements" s WHERE s."trip_id" = trip."id")
+				 ORDER BY trip."id" LIMIT $4`,
+				[TripStatus.COMPLETED, completedBy, afterId, SETTLEMENT_BATCH_SIZE]
+			);
+			for (const trip of candidates) {
+				try {
+					await this.settleTrip(trip.id, null);
+				} catch (error) {
+					// Eligibility can change before the transaction acquires the Trip lock.
+					if (error instanceof ConflictException || error instanceof NotFoundException) continue;
+					this.logger.error(
+						`Automatic settlement failed for Trip ${trip.id}`,
+						error instanceof Error ? error.stack : undefined
+					);
+				}
+			}
+			if (candidates.length < SETTLEMENT_BATCH_SIZE) return;
+			afterId = candidates[candidates.length - 1].id;
+		}
+	}
+
 	/**
 	 * Settles eligible Trip revenue, snapshots 5% Platform Fee, and credits 95% Host Net
 	 * to the Host Wallet atomically and idempotently (BR-332, BR-333, BR-334, BR-335, BR-338, BR-339).
 	 */
-	async settleTrip(tripId: string, actorId: string): Promise<SettlementResponseDto> {
+	async settleTrip(tripId: string, actorId: string | null): Promise<SettlementResponseDto> {
 		return this.dataSource.transaction(async (manager: EntityManager) => {
-			// 1. Idempotency check: if settlement exists, return existing snapshot (BR-332, BR-339)
+			// Serialize with refund requests and other settlement attempts for the same Trip.
+			const trip = await manager.getRepository(Trip).findOne({
+				where: { id: tripId },
+				lock: { mode: "pessimistic_write" },
+			});
+			if (!trip) {
+				throw new NotFoundException("Trip not found");
+			}
+
 			const existingSettlement = await manager.getRepository(Settlement).findOne({
 				where: { tripId },
 			});
@@ -188,32 +230,18 @@ export class SettlementsService {
 				};
 			}
 
-			// 2. Lock Trip and revalidate conditions inside transaction (BR-335, BR-344)
-			const trip = await manager.getRepository(Trip).findOne({
-				where: { id: tripId },
-				relations: { host: true },
-			});
-			if (!trip) {
-				throw new NotFoundException("Trip not found");
-			}
-
 			if (trip.status !== TripStatus.COMPLETED) {
 				throw new ConflictException("Settlement requires Trip status to be completed (PB AC-1)");
 			}
 
-			const completedAt =
-				trip.actualEndedAt ??
-				(trip as unknown as { completedAt?: Date }).completedAt ??
-				trip.endsAt ??
-				trip.updatedAt;
 			const now = new Date();
-			const completedTime = new Date(completedAt).getTime();
+			const completedTime = new Date(settlementCompletedAt(trip)).getTime();
 
-			if (now.getTime() < completedTime + HOLD_PERIOD_HOURS * 60 * 60 * 1000) {
+			if (now.getTime() < completedTime + HOLD_PERIOD_HOURS * HOUR_MS) {
 				throw new ConflictException("Settlement requires 72-hour hold period to elapse (PB AC-2)");
 			}
 
-			if (now.getTime() < completedTime + COMPLAINT_WINDOW_HOURS * 60 * 60 * 1000) {
+			if (now.getTime() < completedTime + COMPLAINT_WINDOW_HOURS * HOUR_MS) {
 				throw new ConflictException(
 					"Settlement requires 24-hour camper complaint window to end (PB AC-3)"
 				);
@@ -255,17 +283,16 @@ export class SettlementsService {
 				})
 			);
 
-			// 5. Upsert HostWallet and credit net balance
-			let wallet = await manager.getRepository(HostWallet).findOne({
+			// 5. Lock the wallet, creating it safely when two Trips settle for the same Host.
+			const walletRepo = manager.getRepository(HostWallet);
+			const walletOptions = {
 				where: { hostId: trip.hostId },
-				lock: { mode: "pessimistic_write" },
-			});
+				lock: { mode: "pessimistic_write" as const },
+			};
+			let wallet = await walletRepo.findOne(walletOptions);
 			if (!wallet) {
-				wallet = manager.getRepository(HostWallet).create({
-					hostId: trip.hostId,
-					balance: "0.00",
-				});
-				wallet = await manager.getRepository(HostWallet).save(wallet);
+				await manager.query(ENSURE_HOST_WALLET_SQL, [trip.hostId]);
+				wallet = await walletRepo.findOneOrFail(walletOptions);
 			}
 
 			const currentBalanceMinor = moneyToMinor(wallet.balance);
@@ -273,7 +300,7 @@ export class SettlementsService {
 			const walletBalanceAfter = minorToMoney(newBalanceMinor);
 
 			wallet.balance = walletBalanceAfter;
-			await manager.getRepository(HostWallet).save(wallet);
+			await walletRepo.save(wallet);
 
 			// 6. Record immutable ledger transaction (BR-334)
 			await manager.getRepository(WalletTransaction).save(
@@ -303,7 +330,7 @@ export class SettlementsService {
 
 			// 7. Record Audit Log (BR-347)
 			await manager.getRepository(AuditLog).save({
-				actorId: actorId || null,
+				actorId,
 				action: "settlement.created",
 				targetType: "settlement",
 				targetId: settlement.id,
@@ -318,6 +345,7 @@ export class SettlementsService {
 					hostId: trip.hostId,
 					walletBalanceAfter: finalBalance,
 					weatherPenaltyDeducted: penaltyDeduction.deductedTotal,
+					source: actorId === null ? "automatic" : "admin",
 				},
 				reason: "Trip revenue settled and 95% net credited to Host Wallet",
 			});
@@ -345,16 +373,11 @@ export class SettlementsService {
 	 * and transaction history ledger.
 	 */
 	async getHostWallet(hostId: string): Promise<HostWalletResponseDto> {
-		let wallet = await this.dataSource.getRepository(HostWallet).findOne({
-			where: { hostId },
-		});
+		const walletRepo = this.dataSource.getRepository(HostWallet);
+		let wallet = await walletRepo.findOne({ where: { hostId } });
 		if (!wallet) {
-			wallet = await this.dataSource.getRepository(HostWallet).save(
-				this.dataSource.getRepository(HostWallet).create({
-					hostId,
-					balance: "0.00",
-				})
-			);
+			await this.dataSource.query(ENSURE_HOST_WALLET_SQL, [hostId]);
+			wallet = await walletRepo.findOneOrFail({ where: { hostId } });
 		}
 
 		const pendingPayout = await this.dataSource.getRepository(Payout).findOne({

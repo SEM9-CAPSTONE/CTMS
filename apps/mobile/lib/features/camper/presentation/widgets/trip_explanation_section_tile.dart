@@ -83,17 +83,11 @@ class TripExplanationSectionTile extends StatelessWidget {
                       color: Colors.white.withValues(alpha: 0.8),
                       borderRadius: AppRadius.cardBorderRadius,
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(quote.caption, style: AppTypography.caption),
-                        Text(
-                          '“${quote.text}”',
-                          style: AppTypography.bodyStrong.copyWith(
-                            fontStyle: FontStyle.italic,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      '“${quote.text}”',
+                      style: AppTypography.bodyStrong.copyWith(
+                        fontStyle: FontStyle.italic,
+                      ),
                     ),
                   ),
                 ],

@@ -22,18 +22,6 @@ export interface TripSettlementEvaluation {
 	hostNetAmount: string;
 }
 
-export interface SettlementResponse {
-	id: string;
-	tripId: string;
-	hostId: string;
-	settlementBase: string;
-	commissionRate: string;
-	platformFee: string;
-	netAmount: string;
-	settledAt: string;
-	walletBalanceAfter: string;
-}
-
 export interface WalletTransactionItem {
 	id: string;
 	type: string;

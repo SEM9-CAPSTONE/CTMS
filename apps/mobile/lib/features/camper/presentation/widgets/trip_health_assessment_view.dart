@@ -36,11 +36,7 @@ class TripHealthAssessmentView extends StatelessWidget {
                 title: item.label,
                 quote: compact
                     ? null
-                    : ExplanationQuote(
-                        source: 'Hồ sơ sức khỏe',
-                        field: item.label,
-                        text: item.profileValue,
-                      ),
+                    : ExplanationQuote(text: item.profileValue),
                 detail: 'Chuyến yêu cầu: ${item.tripValue}',
               ),
             ),
