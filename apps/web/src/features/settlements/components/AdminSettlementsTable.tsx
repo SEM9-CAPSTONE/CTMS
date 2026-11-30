@@ -5,16 +5,12 @@ import type { TripSettlementEvaluation } from "../types";
 export interface AdminSettlementsTableProps {
 	items: TripSettlementEvaluation[];
 	isLoading: boolean;
-	isSettling: boolean;
-	onSettle: (tripId: string) => Promise<void>;
 	onViewTrip: (item: TripSettlementEvaluation) => void;
 }
 
 export function AdminSettlementsTable({
 	items,
 	isLoading,
-	isSettling,
-	onSettle,
 	onViewTrip,
 }: AdminSettlementsTableProps) {
 	if (isLoading) {
@@ -83,22 +79,19 @@ export function AdminSettlementsTable({
 									</span>
 								) : item.isBlocked ? (
 									<span
-										title={item.blockingReasons.join("; ")}
+										title="Có khiếu nại hoặc khoản hoàn tiền đang chờ xử lý"
 										className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 cursor-help"
 									>
 										<AlertTriangle className="size-3" />
-										Bị chặn khiếu nại
+										Chờ xử lý khiếu nại hoặc hoàn tiền
 									</span>
 								) : item.isEligible ? (
 									<span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-blue-800">
 										<Landmark className="size-3" />
-										Đủ điều kiện
+										Chờ tự động quyết toán
 									</span>
 								) : (
-									<span
-										title={item.blockingReasons.join("; ")}
-										className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 cursor-help"
-									>
+									<span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 cursor-help">
 										<Clock className="size-3" />
 										Giữ tiền ({item.hoursSinceCompleted ?? 0}/72h)
 									</span>
@@ -115,16 +108,6 @@ export function AdminSettlementsTable({
 									>
 										<Eye className="size-4" />
 									</button>
-									{item.isEligible && !item.isSettled && (
-										<button
-											type="button"
-											disabled={isSettling}
-											onClick={() => onSettle(item.tripId)}
-											className="rounded-lg bg-[#164027] px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-[#11321f] transition disabled:opacity-50"
-										>
-											Quyết toán ngay
-										</button>
-									)}
 								</div>
 							</td>
 						</tr>

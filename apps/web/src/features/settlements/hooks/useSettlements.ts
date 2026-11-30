@@ -18,22 +18,6 @@ export function useTripSettlementEvaluation(tripId: string, enabled = true) {
 	});
 }
 
-export function useSettleTrip() {
-	const queryClient = useQueryClient();
-
-	return useMutation({
-		mutationFn: (tripId: string) => settlementService.settleTrip(tripId),
-		onSuccess: (_data, tripId) => {
-			void queryClient.invalidateQueries({
-				queryKey: queryKeys.settlements.evaluation(tripId),
-			});
-			void queryClient.invalidateQueries({
-				queryKey: queryKeys.settlements.all,
-			});
-		},
-	});
-}
-
 export function useAdminSettlements(
 	params?: {
 		status?: string;
@@ -47,6 +31,7 @@ export function useAdminSettlements(
 		queryKey: queryKeys.settlements.adminList(params as Record<string, unknown>),
 		queryFn: () => settlementService.getAdminSettlements(params),
 		staleTime: SETTLEMENT_QUERY_CONFIG.staleTime,
+		refetchInterval: SETTLEMENT_QUERY_CONFIG.refetchInterval,
 		enabled,
 	});
 }

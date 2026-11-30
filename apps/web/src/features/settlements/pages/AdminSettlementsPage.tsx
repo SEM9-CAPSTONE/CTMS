@@ -40,7 +40,6 @@ import {
 	useConfirmPayout,
 	useRejectPayout,
 	useResolveAdjustment,
-	useSettleTrip,
 } from "../hooks/useSettlements";
 import type { AdminPayoutItem, FinancialAdjustmentItem, TripSettlementEvaluation } from "../types";
 
@@ -112,8 +111,6 @@ export function AdminSettlementsPage({ onLogout, initialTab }: AdminSettlementsP
 		},
 		activeMainTab === "settlements"
 	);
-
-	const settleMutation = useSettleTrip();
 
 	const {
 		data: payoutsData,
@@ -199,22 +196,6 @@ export function AdminSettlementsPage({ onLogout, initialTab }: AdminSettlementsP
 				url.searchParams.set("tab", tab);
 			}
 			window.history.replaceState({}, "", url.pathname + url.search);
-		}
-	};
-
-	const handleSettleTrip = async (tripId: string) => {
-		const tripTitle = settlementsData?.items
-			.find((item) => item.tripId === tripId)
-			?.tripTitle?.trim();
-		try {
-			const res = await settleMutation.mutateAsync(tripId);
-			const message = tripTitle
-				? `Quyết toán thành công chuyến đi “${tripTitle}”.`
-				: "Quyết toán thành công.";
-			toast.success(`${message} Đã cộng ${res.netAmount} ₫ vào ví người tổ chức.`);
-			void refetchSettlements();
-		} catch (err) {
-			toast.error(err instanceof Error ? err.message : "Quyết toán thất bại.");
 		}
 	};
 
@@ -531,8 +512,6 @@ export function AdminSettlementsPage({ onLogout, initialTab }: AdminSettlementsP
 						<AdminSettlementsTable
 							items={settlementsData?.items || []}
 							isLoading={isSettlementsLoading}
-							isSettling={settleMutation.isPending}
-							onSettle={handleSettleTrip}
 							onViewTrip={setDetailTripItem}
 						/>
 					)}
@@ -626,8 +605,6 @@ export function AdminSettlementsPage({ onLogout, initialTab }: AdminSettlementsP
 				item={detailTripItem}
 				isOpen={Boolean(detailTripItem)}
 				onClose={() => setDetailTripItem(null)}
-				onSettle={handleSettleTrip}
-				isSettling={settleMutation.isPending}
 			/>
 
 			{/* Payout Detail Modal */}

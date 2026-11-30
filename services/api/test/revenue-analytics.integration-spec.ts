@@ -5,6 +5,7 @@ import { hash } from "bcrypt";
 import request from "supertest";
 import { DataSource } from "typeorm";
 import { AppModule } from "../src/modules/app.module";
+import { SettlementsService } from "../src/modules/bookings/settlements.service";
 import { validationExceptionFactory } from "../src/shared/pipes/validation-exception-factory";
 
 interface TestAccount {
@@ -24,6 +25,7 @@ describe("Revenue Analytics API (CTMS-110, integration, real Postgres)", () => {
 	let app: INestApplication;
 	let dataSource: DataSource;
 	let jwtService: JwtService;
+	let settlements: SettlementsService;
 
 	let admin: TestAccount;
 	let hostA: TestAccount;
@@ -55,6 +57,7 @@ describe("Revenue Analytics API (CTMS-110, integration, real Postgres)", () => {
 		await app.init();
 		dataSource = moduleRef.get(DataSource);
 		jwtService = moduleRef.get(JwtService);
+		settlements = moduleRef.get(SettlementsService);
 
 		admin = await createAccount("admin", "Trần Thu Hà");
 		hostA = await createAccount("host", "Nguyễn Minh Quân");
@@ -370,5 +373,55 @@ describe("Revenue Analytics API (CTMS-110, integration, real Postgres)", () => {
 			provinceCode: "DNG",
 			provinceName: "Đà Nẵng",
 		});
+	});
+
+	it("settles due Trips once, holds a recent return, and retries after a refund completes", async () => {
+		const routeId = await createRoute(hostB.id, "Đường ven biển Sơn Trà");
+		const due = await createTrip(hostB.id, routeId, "Đi bộ quanh Bãi Bụt", "DNG-SON-TRA");
+		const held = await createTrip(hostB.id, routeId, "Đón bình minh ở Tiên Sa", "DNG-SON-TRA");
+		const blocked = await createTrip(
+			hostB.id,
+			routeId,
+			"Khám phá sườn đông Sơn Trà",
+			"DNG-SON-TRA"
+		);
+		await dataSource.query('UPDATE "trips" SET "actual_ended_at" = now() WHERE "id" = $1', [held]);
+		await createPayment(await createBooking(due), "charge", "succeeded", "1000000", daysAgo(4));
+		const booking = await createBooking(blocked);
+		const charge = await createPayment(booking, "charge", "succeeded", "1000000", daysAgo(4));
+		const refund = await createPayment(booking, "refund", "pending", "200000", undefined, charge);
+
+		await Promise.all([settlements.settleDueTrips(), settlements.settleDueTrips()]);
+
+		const tripIds = [due, held, blocked];
+		const credits = () =>
+			dataSource.query(
+				`SELECT wt.trip_id AS "tripId", wt.net_amount AS "netAmount"
+				 FROM wallet_transactions wt JOIN settlements s ON s.id = wt.settlement_id
+				 WHERE s.trip_id = ANY($1) AND wt.type = 'settlement_credit'`,
+				[tripIds]
+			);
+		expect(await credits()).toEqual([{ tripId: due, netAmount: "950000.00" }]);
+		expect(
+			await dataSource.query(
+				`SELECT a.actor_id AS "actorId", a."after"->>'source' AS source
+				 FROM audit_logs a JOIN settlements s ON s.id = a.target_id
+				 WHERE s.trip_id = $1 AND a.action = 'settlement.created'`,
+				[due]
+			)
+		).toEqual([{ actorId: null, source: "automatic" }]);
+
+		await dataSource.query('UPDATE "payments" SET "status" = \'succeeded\' WHERE "id" = $1', [
+			refund,
+		]);
+		await settlements.settleDueTrips();
+		const afterRefund = await credits();
+		expect(afterRefund).toHaveLength(2);
+		expect(afterRefund).toEqual(
+			expect.arrayContaining([
+				{ tripId: due, netAmount: "950000.00" },
+				{ tripId: blocked, netAmount: "760000.00" },
+			])
+		);
 	});
 });
