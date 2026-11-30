@@ -12338,16 +12338,68 @@ export async function seedHostAnalyticsHistoryScenarios(ds: DataSource): Promise
 }
 
 async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
-	const targetTrips: Array<{ id: string; title: string; status: string; route_id: string }> =
-		await ds.query(
-			`SELECT DISTINCT t.id, t.title, t.status::text AS status, t.route_id
-			 FROM trips t
-			 JOIN trip_porters tp ON tp.trip_id = t.id AND tp.status = 'assigned'
-			 WHERE t.status IN ('published', 'ongoing')
-			   AND EXISTS (SELECT 1 FROM checkpoints c WHERE c.route_id = t.route_id)`
-		);
+	const targetTrips: Array<{
+		id: string;
+		title: string;
+		status: string;
+		route_id: string;
+		porter_id: string;
+	}> = await ds.query(
+		`SELECT DISTINCT ON (t.id)
+			t.id,
+			t.title,
+			t.status::text AS status,
+			t.route_id,
+			tp.porter_id
+		 FROM trips t
+		 JOIN trip_porters tp ON tp.trip_id = t.id AND tp.status = 'assigned'
+		 WHERE t.status IN ('published', 'ongoing')
+		   AND EXISTS (SELECT 1 FROM checkpoints c WHERE c.route_id = t.route_id)
+		 ORDER BY t.id, tp.porter_id ASC`
+	);
 
 	if (targetTrips.length === 0) return;
+
+	const ensureOngoingDeparture = async (
+		manager: EntityManager,
+		tripId: string,
+		porterId: string,
+		packageId: string,
+		sha256: string
+	): Promise<void> => {
+		const [existingDeparture]: Array<{ trip_id: string }> = await manager.query(
+			"SELECT trip_id FROM offline_package_departures WHERE trip_id = $1",
+			[tripId]
+		);
+		if (existingDeparture) return;
+
+		const deviceId = porterLifecycleFixtureId(`offline-departure-device:${tripId}:${porterId}`);
+		await manager.query(
+			`UPDATE offline_package_device_reports
+			 SET status = 'verified', activated_at = NULL
+			 WHERE trip_id = $1 AND user_id = $2 AND device_id = $3 AND status = 'active' AND package_id <> $4`,
+			[tripId, porterId, deviceId, packageId]
+		);
+		await manager.query(
+			`INSERT INTO offline_package_device_reports(
+				trip_id, user_id, device_id, package_id, verified_sha256,
+				status, downloaded_at, verified_at, activated_at
+			) VALUES ($1, $2, $3, $4, $5, 'active', now(), now(), now())
+			ON CONFLICT (trip_id, user_id, device_id, package_id) DO UPDATE SET
+				verified_sha256 = EXCLUDED.verified_sha256,
+				status = 'active',
+				verified_at = COALESCE(offline_package_device_reports.verified_at, now()),
+				activated_at = COALESCE(offline_package_device_reports.activated_at, now())`,
+			[tripId, porterId, deviceId, packageId, sha256]
+		);
+		await manager.query(
+			`INSERT INTO offline_package_departures(
+				trip_id, user_id, device_id, package_id, confirmed_at, locked_at
+			) VALUES ($1, $2, $3, $4, now(), now())
+			ON CONFLICT (trip_id) DO NOTHING`,
+			[tripId, porterId, deviceId, packageId]
+		);
+	};
 
 	const coreReader = new PackageCoreReader();
 	const contextResolver = new TripSafetyContextResolver();
@@ -12390,12 +12442,7 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 					[trip.id, latest.id]
 				);
 				if (trip.status === "ongoing") {
-					await manager.query(
-						`INSERT INTO offline_package_departures(trip_id, package_id, locked_at)
-						 VALUES ($1, $2, now())
-						 ON CONFLICT (trip_id) DO NOTHING`,
-						[trip.id, latest.id]
-					);
+					await ensureOngoingDeparture(manager, trip.id, trip.porter_id, latest.id, latest.sha256);
 				}
 				return;
 			}
@@ -12527,14 +12574,7 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 			);
 
 			if (trip.status === "ongoing") {
-				await manager.query(
-					`INSERT INTO offline_package_departures(trip_id, package_id, locked_at)
-					 VALUES ($1, $2, now())
-					 ON CONFLICT (trip_id) DO UPDATE SET
-						package_id = EXCLUDED.package_id,
-						locked_at = COALESCE(offline_package_departures.locked_at, now())`,
-					[trip.id, packageId]
-				);
+				await ensureOngoingDeparture(manager, trip.id, trip.porter_id, packageId, artifact.sha256);
 			}
 			seededCount += 1;
 		});
