@@ -154,4 +154,45 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('omits duplicate download button when embedded in panel', (
+    tester,
+  ) async {
+    const tripId = 'trip';
+    final controller = PackageDownloadController(
+      tripId,
+      () async => throw StateError('Download was not requested'),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          packageDownloadControllerProvider(
+            tripId,
+          ).overrideWith((_) => controller),
+          camperPreparationProvider(tripId).overrideWith(
+            (_) async => const CamperPackagePreparation(
+              status: 'published',
+              packageId: 'required',
+              policyVersion: 'offline-limitations-v1',
+              acknowledged: false,
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(splashFactory: InkRipple.splashFactory),
+          home: Scaffold(
+            body: CamperPackagePreparationPanel(
+              tripId: tripId,
+              onDownload: () {},
+              showDownloadButton: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Một chút chuẩn bị cho chuyến đi 🌿'), findsOneWidget);
+    expect(find.text('Tải gói an toàn'), findsNothing);
+    expect(find.text('Để sau nhé'), findsOneWidget);
+  });
 }

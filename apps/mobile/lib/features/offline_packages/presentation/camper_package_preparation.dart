@@ -13,10 +13,12 @@ class CamperPackagePreparationPanel extends ConsumerStatefulWidget {
     super.key,
     required this.tripId,
     required this.onDownload,
+    this.showDownloadButton = true,
   });
 
   final String tripId;
   final VoidCallback? onDownload;
+  final bool showDownloadButton;
 
   @override
   ConsumerState<CamperPackagePreparationPanel> createState() =>
@@ -105,7 +107,7 @@ class _CamperPackagePreparationPanelState
               ),
             ),
           const SizedBox(height: AppSpacing.sm),
-          if (preparation.status == 'published')
+          if (widget.showDownloadButton && preparation.status == 'published')
             CtmsButton(
               label: 'Tải gói an toàn',
               icon: Icons.download_outlined,

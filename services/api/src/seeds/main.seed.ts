@@ -12435,14 +12435,24 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 			}
 
 			if (latest && existingArtifactReady) {
-				await manager.query(
-					`INSERT INTO offline_package_requirements(trip_id, package_id, last_checked_at, last_reason_code)
-					 VALUES ($1, $2, now(), 'PACKAGE_DEPARTURE_READY')
-					 ON CONFLICT (trip_id) DO NOTHING`,
-					[trip.id, latest.id]
-				);
 				if (trip.status === "ongoing") {
+					await manager.query(
+						`INSERT INTO offline_package_requirements(trip_id, package_id, last_checked_at, last_reason_code)
+						 VALUES ($1, $2, now(), 'PACKAGE_DEPARTURE_READY')
+						 ON CONFLICT (trip_id) DO NOTHING`,
+						[trip.id, latest.id]
+					);
 					await ensureOngoingDeparture(manager, trip.id, trip.porter_id, latest.id, latest.sha256);
+				} else {
+					await manager.query(
+						`DELETE FROM offline_package_requirements r
+						 USING offline_packages p
+						 WHERE r.trip_id = $1
+						   AND p.id = r.package_id
+						   AND p.provenance->>'source' = 'route_safety_baseline'
+						   AND NOT EXISTS (SELECT 1 FROM offline_package_departures d WHERE d.trip_id = r.trip_id)`,
+						[trip.id]
+					);
 				}
 				return;
 			}
@@ -12562,18 +12572,17 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 				]
 			);
 
-			await manager.query(
-				`INSERT INTO offline_package_requirements(trip_id, package_id, required_at, last_checked_at, last_reason_code)
-				 VALUES ($1, $2, now(), now(), 'PACKAGE_DEPARTURE_READY')
-				 ON CONFLICT (trip_id) DO UPDATE SET
-					package_id = EXCLUDED.package_id,
-					required_at = now(),
-					last_checked_at = now(),
-					last_reason_code = 'PACKAGE_DEPARTURE_READY'`,
-				[trip.id, packageId]
-			);
-
 			if (trip.status === "ongoing") {
+				await manager.query(
+					`INSERT INTO offline_package_requirements(trip_id, package_id, required_at, last_checked_at, last_reason_code)
+					 VALUES ($1, $2, now(), now(), 'PACKAGE_DEPARTURE_READY')
+					 ON CONFLICT (trip_id) DO UPDATE SET
+						package_id = EXCLUDED.package_id,
+						required_at = now(),
+						last_checked_at = now(),
+						last_reason_code = 'PACKAGE_DEPARTURE_READY'`,
+					[trip.id, packageId]
+				);
 				await ensureOngoingDeparture(manager, trip.id, trip.porter_id, packageId, artifact.sha256);
 			}
 			seededCount += 1;

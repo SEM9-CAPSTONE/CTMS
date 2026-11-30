@@ -184,7 +184,7 @@ class OfflinePackagePanel extends ConsumerWidget {
         active != null && !active.sameArtifact(package)
             ? 'Bản mới v${package.packageVersion} · ${_formatSize(package.sizeBytes)}'
             : 'Chưa tải v${package.packageVersion} · ${_formatSize(package.sizeBytes)}',
-        'Tải xuống',
+        'Tải gói an toàn',
         startDownload,
         null,
       ),
@@ -203,6 +203,7 @@ class OfflinePackagePanel extends ConsumerWidget {
               onDownload: package != null && !controller.loading && !controller.downloading
                   ? startDownload
                   : null,
+              showDownloadButton: false,
             ),
           if (!summaryOnly &&
               ![
