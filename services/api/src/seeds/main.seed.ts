@@ -30,6 +30,7 @@ import dataSource from "../shared/database/data-source";
 import { randomUUID } from "node:crypto";
 import { CheckpointArrivalsRepository } from "../modules/checkpoint-arrivals/checkpoint-arrivals.repository";
 import type {
+	NormalizedPackageHazard,
 	PackageCore,
 	PackageMetadata,
 	PackageSafetyInputs,
@@ -10566,6 +10567,8 @@ export async function runMasterSeed(): Promise<void> {
 		await seedSafetyHotspotScenarios(dataSource);
 		// After the Porter lifecycle Trips exist, so field reports attach to assigned Trips.
 		await seedPorterDangerZoneReports(dataSource);
+		// Build verified offline safety packages for operational Sơn Trà/Hải Vân trips so mobile download & deviation work out of the box.
+		await seedOperationalOfflinePackages(dataSource);
 		// Terms and Conditions baseline version (CTMS-454) — idempotent upsert preserving acceptance history.
 		await seedTermsVersions(dataSource);
 
@@ -12332,6 +12335,214 @@ export async function seedHostAnalyticsHistoryScenarios(ds: DataSource): Promise
 			[trip.id, host.id, money(totalMinor), money(feeMinor), money(netMinor), trip.settledAt]
 		);
 	}
+}
+
+async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
+	const targetTrips: Array<{ id: string; title: string; status: string; route_id: string }> =
+		await ds.query(
+			`SELECT DISTINCT t.id, t.title, t.status::text AS status, t.route_id
+			 FROM trips t
+			 JOIN trip_porters tp ON tp.trip_id = t.id AND tp.status = 'assigned'
+			 WHERE t.status IN ('published', 'ongoing')
+			   AND EXISTS (SELECT 1 FROM checkpoints c WHERE c.route_id = t.route_id)`
+		);
+
+	if (targetTrips.length === 0) return;
+
+	const coreReader = new PackageCoreReader();
+	const contextResolver = new TripSafetyContextResolver();
+	const builder = new PackageArtifactBuilder();
+	const storage = new LocalPackageArtifactStorage();
+	let seededCount = 0;
+
+	for (const trip of targetTrips) {
+		await ds.transaction(async (manager) => {
+			const [latest]: Array<{
+				id: string;
+				package_version: number;
+				artifact_key: string;
+				sha256: string;
+				size_bytes: string | number;
+			}> = await manager.query(
+				`SELECT id, package_version, artifact_key, sha256, size_bytes
+				 FROM offline_packages
+				 WHERE trip_id = $1
+				 ORDER BY package_version DESC
+				 LIMIT 1`,
+				[trip.id]
+			);
+
+			let existingArtifactReady = false;
+			if (latest) {
+				try {
+					await storage.read(latest.artifact_key, latest.sha256, Number(latest.size_bytes));
+					existingArtifactReady = true;
+				} catch {
+					existingArtifactReady = false;
+				}
+			}
+
+			if (latest && existingArtifactReady) {
+				await manager.query(
+					`INSERT INTO offline_package_requirements(trip_id, package_id, last_checked_at, last_reason_code)
+					 VALUES ($1, $2, now(), 'PACKAGE_DEPARTURE_READY')
+					 ON CONFLICT (trip_id) DO NOTHING`,
+					[trip.id, latest.id]
+				);
+				if (trip.status === "ongoing") {
+					await manager.query(
+						`INSERT INTO offline_package_departures(trip_id, package_id, locked_at)
+						 VALUES ($1, $2, now())
+						 ON CONFLICT (trip_id) DO NOTHING`,
+						[trip.id, latest.id]
+					);
+				}
+				return;
+			}
+
+			const core = await coreReader.read(manager, trip.id);
+			const routeFingerprint = digest(canonical(core.geometry));
+			const dangerRows: Array<{
+				id: string;
+				description: string;
+				severity: string;
+				radius_m: string | number;
+				geom: { type: "Point"; coordinates: [number, number] };
+			}> = await manager.query(
+				`SELECT id, description, severity, radius_m, ST_AsGeoJSON(geom)::jsonb AS geom
+				 FROM route_danger_zones
+				 WHERE route_id = $1`,
+				[trip.route_id]
+			);
+
+			const nowIso = new Date().toISOString();
+			const validUntilIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+			const hazards: NormalizedPackageHazard[] = dangerRows
+				.filter((row) => row.geom?.type === "Point" && Array.isArray(row.geom.coordinates))
+				.map((row) => ({
+					id: row.id,
+					sourceType: "HOST_DEFINED",
+					sourceId: "route-danger-zones",
+					sourceVersion: "v1",
+					sourceReference: `route_danger_zones:${row.id}`,
+					geometry: row.geom,
+					geometryRole: "hazard_area",
+					accuracyMeters: Number(row.radius_m) || 50,
+					hazardType: row.description,
+					severity: row.severity,
+					issuedAt: nowIso,
+					observedAt: nowIso,
+					validFrom: nowIso,
+					validUntil: validUntilIso,
+					lifecycle: "ACTIVE",
+					verification: "VERIFIED",
+					match: {
+						routeFingerprint,
+						intersects: true,
+						distanceMeters: 0,
+						proximityMeters: Number(row.radius_m) || 50,
+					},
+					containsPersonalData: false,
+				}));
+
+			const nextVersion = (latest?.package_version ?? 0) + 1;
+			const safety: PackageSafetyInputs = {
+				revision: `operational-route-safety-v${nextVersion}`,
+				blockers: [],
+				conditionEvidence: [],
+				feeds: [],
+				hazards,
+				guidance: [],
+				policy: {
+					version: "ctms-operational-v1",
+					approvalId: "route-safety-baseline-v1",
+					requiredGovernmentSources: [],
+					baselineTopics: [],
+					conditionTopics: [],
+					hazardTopics: [],
+					requiredConditions: [],
+					requireCheckpoints: true,
+					requiredWaypointTypes: [WaypointType.START, WaypointType.FINISH],
+				},
+			};
+
+			const artifact = builder.build(
+				{
+					core,
+					safety,
+					nextVersion,
+					coreFingerprint: digest(canonical(core)),
+					sourceFingerprint: sourceFingerprint(safety),
+				},
+				contextResolver.resolve(core, safety),
+				hazards,
+				[],
+				nowIso
+			);
+			builder.verify(artifact.bytes, artifact.manifest);
+
+			const packageId = randomUUID();
+			const metadata: PackageMetadata = {
+				id: packageId,
+				trip_id: core.tripId,
+				package_version: nextVersion,
+				generation_key: artifact.sha256,
+				schema_version: 1,
+				manifest: artifact.manifest,
+				sha256: artifact.sha256,
+				size_bytes: artifact.bytes.length,
+				artifact_key: `${artifact.sha256}.zip`,
+				generated_at: new Date(artifact.manifest.generatedAt),
+			};
+			readVerifiedPackageRoute(artifact.bytes, metadata);
+			await storage.put(metadata.artifact_key, artifact.bytes);
+
+			await manager.query(
+				`INSERT INTO offline_packages(
+					id, trip_id, package_version, generation_key, schema_version,
+					manifest, provenance, sha256, size_bytes, artifact_key, generated_at
+				) VALUES ($1, $2, $3, $4, 1, $5::jsonb, $6::jsonb, $4, $7, $8, $9)`,
+				[
+					packageId,
+					trip.id,
+					nextVersion,
+					artifact.sha256,
+					canonical(artifact.manifest),
+					canonical({ source: "route_safety_baseline", tripId: trip.id, version: nextVersion }),
+					artifact.bytes.length,
+					metadata.artifact_key,
+					artifact.manifest.generatedAt,
+				]
+			);
+
+			await manager.query(
+				`INSERT INTO offline_package_requirements(trip_id, package_id, required_at, last_checked_at, last_reason_code)
+				 VALUES ($1, $2, now(), now(), 'PACKAGE_DEPARTURE_READY')
+				 ON CONFLICT (trip_id) DO UPDATE SET
+					package_id = EXCLUDED.package_id,
+					required_at = now(),
+					last_checked_at = now(),
+					last_reason_code = 'PACKAGE_DEPARTURE_READY'`,
+				[trip.id, packageId]
+			);
+
+			if (trip.status === "ongoing") {
+				await manager.query(
+					`INSERT INTO offline_package_departures(trip_id, package_id, locked_at)
+					 VALUES ($1, $2, now())
+					 ON CONFLICT (trip_id) DO UPDATE SET
+						package_id = EXCLUDED.package_id,
+						locked_at = COALESCE(offline_package_departures.locked_at, now())`,
+					[trip.id, packageId]
+				);
+			}
+			seededCount += 1;
+		});
+	}
+
+	console.log(
+		`✅ Operational offline packages ensured for ${seededCount}/${targetTrips.length} assigned trips.`
+	);
 }
 
 async function seedTermsVersions(ds: DataSource): Promise<void> {
