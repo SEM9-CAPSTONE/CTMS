@@ -10,6 +10,10 @@ from docling_core.types.doc import DoclingDocument
 class LiteralTableSerializer(MarkdownTableSerializer):
     def serialize(self, *, item, doc_serializer, doc, **kwargs):
         if any(cell.column_header for cell in item.data.table_cells):
+            if any("\n" in cell.text for cell in item.data.table_cells):
+                cells = [cell.model_copy(update={"text": cell.text.replace("\n", " <br> ")})
+                         for cell in item.data.table_cells]
+                item = item.model_copy(update={"data": item.data.model_copy(update={"table_cells": cells})})
             return super().serialize(item=item, doc_serializer=doc_serializer, doc=doc, **kwargs)
         if item.self_ref in doc_serializer.get_excluded_refs(**kwargs):
             return create_ser_result(text="", span_source=item)
@@ -17,7 +21,7 @@ class LiteralTableSerializer(MarkdownTableSerializer):
         for cell in item.data.table_cells:
             if (0 <= cell.start_row_offset_idx < item.data.num_rows and
                     0 <= cell.start_col_offset_idx < item.data.num_cols):
-                grid[cell.start_row_offset_idx][cell.start_col_offset_idx] = cell.text.replace("\n", " ").replace("|", "\\|")
+                grid[cell.start_row_offset_idx][cell.start_col_offset_idx] = cell.text.replace("\n", " <br> ").replace("|", "\\|")
         text = "\n".join(" | ".join(row) for row in grid if any(value.strip() for value in row))
         parts = [doc_serializer.serialize_captions(item=item, **kwargs),
                  create_ser_result(text=text, span_source=item),

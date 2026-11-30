@@ -179,7 +179,8 @@ def has_table_grid(image):
 
 
 def validate_page(image, page: int, native: str, ocr_cells, output: str,
-                  has_table: bool = False, *, psm: int = 3, language: str = "vie+eng", audit_words=None, audit_evidence=None) -> PageExtractionReport:
+                  has_table: bool = False, *, psm: int = 3, language: str = "vie+eng", audit_words=None, audit_evidence=None,
+                  text_only: bool = False, supplemental: bool = False) -> PageExtractionReport:
     pixels = np.asarray(image.convert("L"))
     if pixels.min() >= 250:
         # No visible marks, and neither extraction path is allowed to hallucinate.
@@ -195,6 +196,10 @@ def validate_page(image, page: int, native: str, ocr_cells, output: str,
         audit = recognize(image, psm=psm, language=language)
     if audit_evidence is not None:
         audit_evidence.extend(audit)
+    if text_only and supplemental and not audit and not ocr_cells:
+        # The page already has a native text layer. A supplemental crop with
+        # no text from either extraction path is not a textual integrity finding.
+        return PageExtractionReport(page=page, mode="native")
     if (not any(any(c.isalnum() for c in word.text) for word in audit)
             and not any(any(c.isalnum() for c in cell.text) for cell in ocr_cells)
             and not native.strip() and has_table and not uncovered_ink(image, [], True)):
@@ -232,36 +237,43 @@ def validate_page(image, page: int, native: str, ocr_cells, output: str,
         issues.add("missing_ocr_content")
     if "\ufffd" in output or "\0" in output:
         issues.add("ocr_text_unverifiable")
-    if uncovered_ink(image, [w.bbox for w in audit], has_table):
+    if not text_only and uncovered_ink(image, [w.bbox for w in audit], has_table):
         issues.add("ocr_unverified_visual_content")
     return PageExtractionReport(page=page, mode=mode if audit else "unverified", ocr_words=len(audit),
                                 minimum_confidence=min(confidences) if confidences and all(math.isfinite(c) for c in confidences) else None,
                                 text_coverage=coverage, issues=sorted(issues))
 
 
-def recover_region(image, page, finding, outcome, output, has_table, locale):
-    """One distinct alternative per source region; agreement never edits values."""
+def recover_region(image, page, finding, outcome, output, has_table, locale, *, text_only=False):
+    """Try bounded alternative segmentation; agreement never edits values."""
     from types import SimpleNamespace
     from app.knowledge_integrity import fingerprint
     if (len(finding["attempts"]) >= 2 or any(a["method"] == "tesseract_psm13" for a in finding["attempts"])
             or finding["kind"] not in {"caption", "text", "formula"} or not finding["original_text"]):
         return outcome
-    finding["assessment"] = "recoverable"
-    try:
-        candidate = recognize(image, psm=13, language="eng" if locale == "en" else "vie+eng")
-        text = " ".join(word.text for word in candidate)
-        finding["recovery_text"] = text
-        original = finding["original_text"]
-        same = words(text) == words(original)
-        if same and not finding["critical"]:
-            cells = [SimpleNamespace(text=w.text, confidence=w.confidence) for w in candidate]
-            checked = validate_page(image, page, "", cells, output, has_table, audit_words=candidate)
-            if not checked.issues:
-                outcome = checked
-    except OcrRuntimeError:
-        pass
-    finding["assessment"] = "verified" if not outcome.issues else "requires_manual_verification"
-    finding["attempts"].append(dict(method="tesseract_psm13", outcome=finding["assessment"], input=fingerprint([finding["id"], "psm13"])))
+    original = finding["original_text"]
+    for psm in (13, 11) if text_only else (13,):
+        method = f"tesseract_psm{psm}"
+        try:
+            candidate = recognize(image, psm=psm, language="eng" if locale == "en" else "vie+eng")
+            text = " ".join(word.text for word in candidate)
+            if text:
+                finding["recovery_text"] = text
+            exact = text.split() == original.split()
+            if words(text) == words(original) and (
+                not finding["critical"]
+                or (text_only and exact and all(w.confidence >= MIN_CRITICAL_CONFIDENCE for w in candidate))
+            ):
+                cells = [SimpleNamespace(text=w.text, confidence=w.confidence) for w in candidate]
+                checked = validate_page(image, page, "", cells, output, has_table, audit_words=candidate, text_only=text_only)
+                if not checked.issues:
+                    outcome = checked
+        except OcrRuntimeError:
+            pass
+        finding["assessment"] = "verified" if not outcome.issues else "requires_manual_verification"
+        finding["attempts"].append(dict(method=method, outcome=finding["assessment"], input=fingerprint([finding["id"], method])))
+        if not outcome.issues:
+            break
     return outcome
 
 
@@ -279,13 +291,14 @@ def source_raster(pdf):
 
 
 def validate_ocr_pages(pdf: bytes, conversion, native_pages: list[str], prepared,
-                       bitmap_pages: list[bool], *, locale: str = "vi"):
+                       bitmap_pages: list[bool], *, locale: str = "vi", text_only: bool = False,
+                       worksheet_pages=frozenset()):
     from docling.utils.locks import pypdfium2_lock
     from functools import partial
     from types import SimpleNamespace
     from app.knowledge_integrity import fingerprint, make_region
     import logging
-    validate = partial(validate_page, language="eng") if locale == "en" else validate_page
+    validate = partial(validate_page, language="eng" if locale == "en" else "vie+eng", text_only=text_only)
     reports = []
     safe_backgrounds = set()
     # Docling conversion Page/page confidence are one-based; PDFium indexing is zero-based.
@@ -294,6 +307,9 @@ def validate_ocr_pages(pdf: bytes, conversion, native_pages: list[str], prepared
               if item.label.value in {"table", "document_index"} for p in item.prov}
     with source_raster(pdf) as rendered:
         for number, native in enumerate(native_pages, 1):
+            if number in worksheet_pages:
+                reports.append(PageExtractionReport(page=number, mode="native"))
+                continue
             page = pages.get(number)
             cells = [c for c in page.cells if c.from_ocr] if page else []
             regions = (getattr(page, "_ctms_ocr_audit_regions", None)
@@ -331,13 +347,15 @@ def validate_ocr_pages(pdf: bytes, conversion, native_pages: list[str], prepared
                     evidence = []
                     outcome = validate(crop, number, "", region_cells,
                                                         output if region_cells else "", number in tables,
-                                                        psm=3 if full_page or number in tables else 6, audit_evidence=evidence)
+                                                        psm=3 if full_page or number in tables else 6, audit_evidence=evidence,
+                                                        supplemental=bool(native.strip()) and not full_page)
                     audit_boxes.extend((word.bbox[0]+box.l, word.bbox[1]+box.t, word.bbox[2]+box.l, word.bbox[3]+box.t) for word in evidence)
                     if outcome.issues:
                         finding = make_region(conversion.document, number, box.model_dump(mode="json"), outcome.issues)
                         finding["attempts"] = [dict(method="primary", outcome="unverified", input=fingerprint(finding["bbox"]))]
                         if finding["original_text"]:
-                            outcome = recover_region(crop, number, finding, outcome, output, number in tables, locale)
+                            outcome = recover_region(crop, number, finding, outcome, output, number in tables, locale,
+                                                     text_only=text_only)
                             logging.getLogger("uvicorn.error").info("integrity_recovery page=%s region=%s outcome=%s", number, finding["id"], finding["attempts"][-1]["outcome"])
                         findings.append(finding)
                     region_reports.append(outcome)
@@ -351,7 +369,7 @@ def validate_ocr_pages(pdf: bytes, conversion, native_pages: list[str], prepared
                     issues=sorted({issue for r in region_reports for issue in r.issues}),
                     regions=findings,
                 )
-                if not native.strip() and audit_boxes and uncovered_ink(image, audit_boxes, number in tables):
+                if not text_only and not native.strip() and audit_boxes and uncovered_ink(image, audit_boxes, number in tables):
                     # Clean text crops cannot prove that the rest of a scanned
                     # page contains no diagram or visual-only instruction.
                     report.issues = sorted(set([*report.issues, "ocr_unverified_visual_content"]))

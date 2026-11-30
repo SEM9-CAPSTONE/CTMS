@@ -501,9 +501,14 @@ export class KnowledgeChunksRepository {
 			} else {
 				output = validateChunkOutput(result, current);
 				quality = output.quality;
-				status =
-					output.quality.status === "PASSED" ? ChunkSetStatus.READY : ChunkSetStatus.NEEDS_REVIEW;
-				error = status === ChunkSetStatus.NEEDS_REVIEW ? "extraction_needs_review" : null;
+				if (quality.status === "RETRY_PENDING") {
+					retryable = true;
+					status = current.attempts < MAX_ATTEMPTS ? ChunkSetStatus.PENDING : ChunkSetStatus.FAILED;
+					error = "visual_dependency_unavailable";
+				} else {
+					status = quality.status === "PASSED" ? ChunkSetStatus.READY : ChunkSetStatus.NEEDS_REVIEW;
+					error = status === ChunkSetStatus.NEEDS_REVIEW ? "extraction_needs_review" : null;
+				}
 			}
 			if (output && status === ChunkSetStatus.READY) {
 				const embeddings = output.chunks.map(({ chunk_index, embedding_text, embedding }) => ({
@@ -555,8 +560,8 @@ export class KnowledgeChunksRepository {
 				`UPDATE knowledge_chunk_sets s SET status=$2::varchar,error_code=$3,quality_report=$4::jsonb,
 				 chunk_count=$5,retryable_failure=$6,extraction_snapshot=COALESCE($7::jsonb,extraction_snapshot),lease_token=NULL,lease_until=NULL,
 			 next_attempt_at=clock_timestamp()+CASE
-			  WHEN $2::varchar='PENDING' THEN ${attemptDelay}
-			  WHEN $2::varchar='FAILED' AND $6 THEN ${recoveryDelay}
+			  WHEN $2::varchar='PENDING' THEN greatest(${attemptDelay},make_interval(secs=>$8))
+			  WHEN $2::varchar='FAILED' AND $6 THEN greatest(${recoveryDelay},make_interval(secs=>$8))
 			  ELSE interval '0 seconds' END,
 			 completed_at=CASE WHEN $2::varchar='PENDING' THEN NULL ELSE clock_timestamp() END WHERE id=$1`,
 				[
@@ -567,6 +572,9 @@ export class KnowledgeChunksRepository {
 					output?.chunks.length ?? 0,
 					retryable,
 					output?.extraction_snapshot ? JSON.stringify(output.extraction_snapshot) : null,
+					quality?.status === "RETRY_PENDING"
+						? (output?.extraction_snapshot?.visual_retry_after_seconds ?? 0)
+						: 0,
 				]
 			);
 			if (status === ChunkSetStatus.READY && source?.status === DocumentStatus.PUBLISHED) {

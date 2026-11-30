@@ -60,6 +60,26 @@ def test_unrecognized_marks_and_real_diagrams_remain_blocking(monkeypatch):
     assert "ocr_unverified_visual_content" in validate_page(image, 1, "", cells, "Text").issues
 
 
+def test_text_only_ignores_residual_marks_but_checks_recognized_numbers(monkeypatch):
+    image, cells = evidence(monkeypatch, ["Volume", "250", "ml"])
+    ImageDraw.Draw(image).ellipse((300, 300, 500, 500), fill="black")
+    assert not validate_page(image, 1, "", cells, "Volume 250 ml", text_only=True).issues
+    assert "ocr_critical_content_unverified" in validate_page(
+        image, 1, "", cells, "Volume 200 ml", text_only=True,
+    ).issues
+
+
+def test_text_only_distinguishes_empty_supplemental_crop_from_unreadable_scan():
+    image = Image.new("RGB", (600, 600), "white")
+    ImageDraw.Draw(image).ellipse((300, 300, 500, 500), fill="black")
+    assert not validate_page(
+        image, 1, "", [], "", audit_words=[], text_only=True, supplemental=True,
+    ).issues
+    assert "ocr_text_unverifiable" in validate_page(
+        image, 1, "", [], "", audit_words=[], text_only=True,
+    ).issues
+
+
 def test_mixed_text_keeps_native_crosscheck(monkeypatch):
     image, cells = evidence(monkeypatch, ["Scanned", "content"])
     result = validate_page(image, 1, "Native content", cells, "Native content Scanned content")

@@ -151,6 +151,22 @@ def test_visual_only_instructions_are_not_verified_by_absence_of_ocr_words():
     assert not integrity_summary(findings, 0)["complete"]
 
 
+def test_text_first_ignores_unlabelled_art_but_retains_a_captioned_diagram_and_ocr_findings():
+    from docling_core.types.doc import RefItem
+
+    source = doc()
+    decorative = source.add_picture(prov=prov())
+    diagram = source.add_picture(prov=prov())
+    caption = source.add_text(label=DocItemLabel.CAPTION, text="Evacuation diagram", prov=prov())
+    diagram.captions = [RefItem(cref=caption.self_ref)]
+    ocr_finding = region(source, text(source, "Keep to the marked trail"), ("missing_critical_pdf_text",))
+    report = PageExtractionReport(page=1, mode="mixed", regions=[ocr_finding])
+    findings = build_regions(source, [report], [], set(), text_first=True)
+    assert not any(decorative.self_ref in finding["item_refs"] for finding in findings)
+    assert any(finding["issues"] == ["material_figure_requires_review"] for finding in findings)
+    assert any(finding["id"] == ocr_finding["id"] for finding in findings)
+
+
 def test_source_snapshot_rejects_other_version_checksum_configuration_or_changed_region():
     source = doc()
     r = region(source, text(source, "Some sourced text"))
@@ -386,7 +402,7 @@ def test_readiness_reports_busy_without_spending_a_second_conversion_attempt():
     with service._available_lock(service._conversion_lock):
         response = readiness(service)
         assert response.status_code == 503 and response.headers["Retry-After"] == "5"
-        assert response.headers["X-CTMS-Pipeline-Version"] == "ctms-content-integrity-v16"
+        assert response.headers["X-CTMS-Pipeline-Version"] == "ctms-content-integrity-v21"
 
 
 def test_internal_boundary_classifies_busy_and_never_returns_source_exception_text(caplog):
