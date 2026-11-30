@@ -30,7 +30,7 @@ export function LocalPdfPreview({ file }: LocalPdfPreviewProps) {
 	const checked = result?.file === file ? result : undefined;
 	return (
 		<details
-			className="rounded-lg border border-[#dfe8df] p-3 text-sm"
+			className="min-w-0 max-w-full overflow-hidden rounded-lg border border-[#dfe8df] p-3 text-sm [contain:inline-size]"
 			onToggle={(event) => setOpen(event.currentTarget.open)}
 		>
 			<summary className="cursor-pointer font-semibold">Xem trước PDF đã chọn</summary>

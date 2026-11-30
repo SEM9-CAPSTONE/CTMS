@@ -40,7 +40,7 @@ export function PdfCanvas({
 	zoom: number;
 	width: number;
 	aspectRatio?: number;
-	scrollRoot?: RefObject<HTMLDivElement>;
+	scrollRoot?: RefObject<HTMLElement>;
 	highlight?: { l: number; t: number; r: number; b: number; coord_origin: string };
 	focusHighlight?: boolean;
 	fitHeight?: number;

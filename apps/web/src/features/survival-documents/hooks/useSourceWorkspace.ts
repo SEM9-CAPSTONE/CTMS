@@ -53,7 +53,11 @@ export function useSourceWorkspace() {
 	const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
 	const [mode, setMode] = useState<FormMode | null>(null);
 	const [notice, setNotice] = useState("");
+	const [publicationRequests, setPublicationRequests] = useState<ReadonlySet<string>>(
+		() => new Set()
+	);
 	const state = useSurvivalDocuments(filters, selectedId);
+	const displayedVersionId = selectedVersionId ?? state.detail.data?.versions[0]?.id;
 	const busy =
 		state.upload.isPending ||
 		state.importUrl.isPending ||
@@ -124,7 +128,10 @@ export function useSourceWorkspace() {
 				toast.success("Đã xuất bản tài liệu.");
 			} else if (action === "prepare") {
 				openDocument(updated.id, version.id);
-				toast.success("Đã ghi nhận xác nhận nguồn. Hệ thống sẽ chuẩn bị nội dung cho bản nháp.");
+				if (savedFromEditor)
+					setPublicationRequests((requests) => new Set(requests).add(version.id));
+				else
+					toast.success("Đã ghi nhận xác nhận nguồn. Hệ thống sẽ chuẩn bị nội dung cho bản nháp.");
 			} else if (action === "restore") {
 				openDocument(updated.id, updated.versions[0].id);
 				toast.success("Đã khôi phục nội dung thành bản nháp mới.");
@@ -221,6 +228,13 @@ export function useSourceWorkspace() {
 		mode,
 		setMode,
 		notice,
+		publicationVersionId:
+			displayedVersionId && publicationRequests.has(displayedVersionId) ? displayedVersionId : null,
+		clearPublicationRequest: () => {
+			setPublicationRequests(
+				(requests) => new Set([...requests].filter((id) => id !== displayedVersionId))
+			);
+		},
 		busy,
 		openForm,
 		actOnVersion,

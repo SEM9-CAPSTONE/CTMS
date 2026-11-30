@@ -24,6 +24,8 @@ export function SurvivalDocumentsPage({
 		mode,
 		setMode,
 		notice,
+		publicationVersionId,
+		clearPublicationRequest,
 		busy,
 		openForm,
 		actOnVersion,
@@ -125,6 +127,8 @@ export function SurvivalDocumentsPage({
 						key={state.detail.data.id}
 						document={state.detail.data}
 						selectedVersionId={selectedVersionId}
+						publicationVersionId={publicationVersionId}
+						onPublicationRequested={clearPublicationRequest}
 						busy={busy}
 						error={state.remove.error ?? state.action.error}
 						onClose={() => openDocument(null)}

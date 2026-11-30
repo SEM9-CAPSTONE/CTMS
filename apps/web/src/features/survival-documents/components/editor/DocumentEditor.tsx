@@ -177,7 +177,7 @@ export function DocumentEditor({
 							onClick={preparePublication}
 						>
 							<Send className="size-4" aria-hidden="true" />
-							Lưu và chuẩn bị nội dung
+							Xuất bản
 						</button>
 					)}
 				</div>

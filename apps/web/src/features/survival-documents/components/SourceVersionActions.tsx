@@ -6,6 +6,7 @@ interface SourceVersionActionsProps {
 	version: SourceVersion;
 	busy: boolean;
 	canPublish: boolean;
+	automaticPublication?: boolean;
 	publicationBlockedReason?: string;
 	onNewVersion: () => void;
 	onEdit: (version: SourceVersion) => void;
@@ -20,6 +21,7 @@ export function SourceVersionActions({
 	version,
 	busy,
 	canPublish,
+	automaticPublication,
 	publicationBlockedReason,
 	onNewVersion,
 	onEdit,
@@ -50,7 +52,7 @@ export function SourceVersionActions({
 			{version.status === "DRAFT" && !canPublish && (
 				<p className="text-sm text-[#667a6d]">Một phiên bản mới hơn đã được xuất bản.</p>
 			)}
-			{canPublish && (
+			{canPublish && !automaticPublication && (
 				<button
 					type="button"
 					className={SOURCE_BUTTON}
@@ -60,7 +62,7 @@ export function SourceVersionActions({
 					Xuất bản
 				</button>
 			)}
-			{publicationBlockedReason && (
+			{publicationBlockedReason && !automaticPublication && (
 				<p className="text-sm text-[#667a6d]">{publicationBlockedReason}</p>
 			)}
 			<button type="button" className={SOURCE_BUTTON} disabled={busy} onClick={onNewVersion}>
