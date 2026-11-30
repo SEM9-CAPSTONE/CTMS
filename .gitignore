@@ -35,8 +35,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 .venv-ingestion/
-.cache/ocr-runtime/
-.cache/mamba/
+.cache
 .python/
 venv/
 
