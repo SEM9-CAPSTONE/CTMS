@@ -54,7 +54,6 @@ function buildPrefillFormValues(stored: StoredQuickCreatePrefill): CreateTripFor
 		...CREATE_TRIP_DEFAULT_VALUES,
 		routeId: prefill.routeId,
 		title: prefill.title ?? "",
-		areaCode: prefill.areaCode ?? "",
 		tripType: prefill.tripType,
 		pricePerPerson: prefill.pricePerPerson !== null ? String(prefill.pricePerPerson) : "0",
 		capacityMin: prefill.capacityMin !== null ? String(prefill.capacityMin) : "",
