@@ -165,8 +165,8 @@ export function HostWeatherPenaltiesCard({
 			<div className="mt-4 overflow-x-auto">
 				<table className="w-full min-w-[960px] text-left text-xs">
 					<thead>
-						<tr className="border-b border-[#e7eee7] text-[11px] font-bold uppercase tracking-wider text-[#7d8d83]">
-							<th scope="col" className="py-2 pr-3">
+						<tr className="whitespace-nowrap border-b border-[#e7eee7] text-[11px] font-bold uppercase tracking-wider text-[#7d8d83]">
+							<th scope="col" className="w-[24%] py-2 pr-3">
 								Chuyến đi
 							</th>
 							<th scope="col" className="px-3 py-2 text-right">
@@ -184,7 +184,7 @@ export function HostWeatherPenaltiesCard({
 							<th scope="col" className="px-3 py-2 text-right">
 								Còn phải nộp
 							</th>
-							<th scope="col" className="px-3 py-2">
+							<th scope="col" className="px-3 py-2 text-center">
 								Trạng thái
 							</th>
 							<th scope="col" className="py-2 pl-3 text-right">
@@ -203,27 +203,24 @@ export function HostWeatherPenaltiesCard({
 								>
 									<td className="py-3 pr-3">
 										<p className="font-extrabold text-[#10221b]">{penalty.tripTitle}</p>
-										<p className="mt-0.5 text-[#667a6d]">
-											Khởi hành {formatPenaltyDateTime(penalty.tripStartsAt)} · Vi phạm lần{" "}
-											{penalty.violationNumber}
-										</p>
+										<p className="mt-0.5 text-[#667a6d]">Vi phạm lần {penalty.violationNumber}</p>
 									</td>
-									<td className="px-3 py-3 text-right font-bold">
+									<td className="px-3 py-3 whitespace-nowrap text-right font-bold">
 										{formatBookingMoney(penalty.bookingValue)}
 									</td>
-									<td className="px-3 py-3 font-bold">
+									<td className="whitespace-nowrap px-3 py-3 font-bold">
 										{penalty.ratePercent}% (tối đa {formatBookingMoney(penalty.capAmount)})
 									</td>
-									<td className="px-3 py-3 text-right font-bold">
+									<td className="px-3 py-3 whitespace-nowrap text-right font-bold">
 										{formatBookingMoney(penalty.amount)}
 									</td>
-									<td className="px-3 py-3 text-right font-bold">
+									<td className="px-3 py-3 whitespace-nowrap text-right font-bold">
 										{formatBookingMoney(paidSoFar(penalty))}
 									</td>
-									<td className="px-3 py-3 text-right font-bold text-rose-700">
+									<td className="px-3 py-3 whitespace-nowrap text-right font-bold text-rose-700">
 										{formatBookingMoney(penalty.outstandingAmount)}
 									</td>
-									<td className="max-w-[200px] px-3 py-3">
+									<td className="max-w-[220px] px-3 py-3 text-center">
 										<StatusBadge tone={WEATHER_PENALTY_STATUS_TONES[status]}>
 											{WEATHER_PENALTY_STATUS_LABELS[status]}
 										</StatusBadge>
@@ -244,7 +241,7 @@ export function HostWeatherPenaltiesCard({
 											</p>
 										)}
 									</td>
-									<td className="py-3 pl-3 text-right">
+									<td className="whitespace-nowrap py-3 pl-3 text-right">
 										<div className="flex flex-col items-end gap-2">
 											{hasAmountOwed(penalty) && (
 												<>
