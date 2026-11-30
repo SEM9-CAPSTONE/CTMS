@@ -102,7 +102,7 @@ it("lists unpaid penalties and flags an overdue one without any manual payment c
 	expect(row).toHaveTextContent("Quá hạn nộp");
 	fireEvent.click(row);
 	const dialog = await screen.findByTestId("admin-weather-penalty-dialog");
-	expect(dialog).toHaveTextContent("Doanh thu Host của chuyến");
+	expect(dialog).toHaveTextContent("Doanh thu chuyến");
 	expect(dialog).toHaveTextContent("Host đã nộp qua PayOS");
 	expect(
 		within(dialog).queryByRole("button", { name: "Xác nhận đã nhận tiền" })
