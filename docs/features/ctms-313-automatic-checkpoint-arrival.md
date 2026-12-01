@@ -41,7 +41,7 @@ The request is `{ arrivals: [...] }`, with 1–100 records. Each record contains
   and `accuracyMeters`.
 
 The third sample supplies the original arrival time/location. The API does not
-substitute upload time. Each sample must have accuracy <=20m, be <=20m from the
+substitute upload time. Each sample must have accuracy <=20m, be <=50m from the
 checkpoint snapshot, and have a strictly increasing timestamp with a 1s–180s interval
 between consecutive samples and <=600s total sequence span. `radius_m` and
 client-claimed distance/count do not influence validation. Distance is calculated
@@ -72,7 +72,7 @@ Each response item contains `id`, `clientId` (for client queue clearance), `stat
 ### Rejection Codes & Semantics:
 - `context_mismatch`: Route or package ID/version does not match active snapshot.
 - `checkpoint_not_in_package`: Target checkpoint ID is not present in the package manifest (validated against package snapshot prior to DB access).
-- `threshold_not_met`: GPS accuracy > 20m, or distance to checkpoint > 20.000m (Haversine R=6,371,000m).
+- `threshold_not_met`: GPS accuracy > 20m, or distance to checkpoint > 50.000m (Haversine R=6,371,000m).
 - `invalid_sample_sequence`: Sample count != 3, interval < 1s or > 180s, total span > 600s, decreasing/equal timestamps, or unparseable/NaN timestamps.
 - `id_conflict`: Reused UUID with changed payload, UUID owned by another user/trip, or concurrent race.
 - `event_time_in_future`: Timestamp exceeds server receipt time by more than 60s allowable clock skew.
@@ -108,8 +108,9 @@ In development and test environments, when an authoritative package is not yet p
 
 ### Detection Risks & Field Verification
 - **Sampling rate & speed**: At standard 10s sampling (`GpsTrackingContext`), a camper
-  walking at 1.4 m/s through a 20m circle is within range for ~28s (2 to 3 samples).
-  A fast walker or tangential path may capture only 2 samples, missing automatic detection.
+  walking at 1.4 m/s through the 50m circle (20m before 2026-12-01) is within range for ~70s
+  (about 7 samples), so three samples are collected before reaching the point. A tangential
+  path that only grazes the circle may still capture fewer than 3 samples.
 - **Canopy degradation**: Dense canopy or canyon terrain frequently causes GPS accuracy
   to degrade beyond 20m, discarding samples.
 - **Backup seam**: Porter manual checkpoint confirmation (CTMS-056) remains the official
