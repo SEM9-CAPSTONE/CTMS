@@ -62,6 +62,21 @@ export class PackageActivationService {
 			return false;
 		}
 	}
+	async canActivate(tripId: string, packageId: string): Promise<boolean> {
+		return this.db.transaction("REPEATABLE READ", async (m) => {
+			const rows: unknown[] = await m.query(
+				`SELECT 1 FROM trips t
+				 JOIN offline_packages p ON p.trip_id=t.id AND p.id=$2
+				 LEFT JOIN offline_package_requirements r ON r.trip_id=t.id
+				 WHERE t.id=$1 AND t.status='published'
+				   AND (r.package_id IS NULL OR r.package_id=p.id)`,
+				[tripId, packageId]
+			);
+			return (
+				rows.length === 1 && (await this.sourceState(m, tripId, packageId)).state === "current"
+			);
+		});
+	}
 	private async trip(
 		m: EntityManager,
 		tripId: string,
@@ -233,6 +248,11 @@ export class PackageActivationService {
 					[tripId]
 				);
 				if (required && required.package_id !== pkg.id) this.fail("PACKAGE_UPDATE_REQUIRED");
+				const source = await this.sourceState(m, tripId, pkg.id);
+				if (source.state !== "current")
+					this.fail(
+						source.state === "expired" ? "PACKAGE_SOURCE_EXPIRED" : "SOURCE_FRESHNESS_UNAVAILABLE"
+					);
 				// Retain verification history while allowing pre-start device activation replacement.
 				await m.query(
 					"UPDATE offline_package_device_reports SET status='verified' WHERE trip_id=$1 AND user_id=$2 AND device_id=$3 AND package_id<>$4 AND status='active'",
