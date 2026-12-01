@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/features/gps_tracking/application/gps_log_sync.dart';
 import 'package:mobile/features/gps_tracking/data/gps_log_store.dart';
@@ -40,6 +41,34 @@ void main() {
 
     test('rejects a malformed trip identity', () async {
       await expectLater(FileGpsLogStore('user-a', root: root).read('../escape'), throwsArgumentError);
+    });
+
+    test('lists only this account\'s Trip buffers', () async {
+      const otherTripId = '22222222-2222-4222-8222-222222222222';
+      final store = FileGpsLogStore('user-a', root: root);
+      expect(await store.tripIds(), isEmpty);
+
+      await store.update(tripId, (current) => [...current, newLog(DateTime.utc(2026, 10, 25, 1))]);
+      await store.update(otherTripId, (current) => [...current, newLog(DateTime.utc(2026, 10, 25, 2))]);
+      await FileGpsLogStore('user-b', root: root)
+          .update('33333333-3333-4333-8333-333333333333', (current) => [newLog(DateTime.utc(2026, 10, 25, 3))]);
+
+      expect(await store.tripIds(), unorderedEquals([tripId, otherTripId]));
+      expect(await FileGpsLogStore('user-b', root: root).tripIds(),
+          ['33333333-3333-4333-8333-333333333333']);
+    });
+  });
+
+  group('WebGpsLogStore', () {
+    test('lists this account\'s Trip buffers from secure storage', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'ctms_gps_logs_user-a_$tripId': '[]',
+        'ctms_gps_logs_user-a_not-a-trip': '[]',
+        'ctms_gps_logs_user-b_22222222-2222-4222-8222-222222222222': '[]',
+        'ctms_access_token': 'x',
+      });
+
+      expect(await WebGpsLogStore('user-a').tripIds(), [tripId]);
     });
   });
 

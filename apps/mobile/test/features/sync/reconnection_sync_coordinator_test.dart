@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -523,5 +524,128 @@ void main() {
 
       coordinator.dispose();
     });
+
+    group('GPS-only Trips (no SOS or incident buffered)', () {
+      const endedTripId = '22222222-2222-4222-8222-222222222222';
+
+      LocalGpsLog pendingLog(String id, String trip, {DateTime? nextAttemptAt, int attempts = 0}) =>
+          LocalGpsLog.fromSample(
+            id: id,
+            tripId: trip,
+            sample: sampleAt(now.subtract(const Duration(minutes: 20))),
+            configVersion: 'v3',
+          ).delivery(
+            syncState: GpsLogSyncState.pending,
+            attempts: attempts,
+            nextAttemptAt: nextAttemptAt,
+          );
+
+      ReconnectionSyncCoordinator coordinatorFor({required bool autoStart}) =>
+          ReconnectionSyncCoordinator(
+            connectivitySource: fakeConnectivity,
+            incidentStore: fakeIncidentStore,
+            incidentsApi: fakeIncidentsApi,
+            gpsStore: fakeGpsStore,
+            gpsApi: fakeGpsApi,
+            clock: () => now,
+            autoStart: autoStart,
+          );
+
+      test('uploads pending GPS logs when connectivity returns, ignoring the offline backoff', () async {
+        // Logged while offline: the failed attempts pushed the next retry 5 minutes out.
+        await fakeGpsStore.update(endedTripId, (_) => [
+              pendingLog('gps-only-1', endedTripId,
+                  attempts: 6, nextAttemptAt: now.add(const Duration(minutes: 5))),
+              pendingLog('gps-only-2', endedTripId),
+            ]);
+        final coordinator = coordinatorFor(autoStart: true);
+        addTearDown(coordinator.dispose);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(fakeGpsApi.uploads, isEmpty);
+
+        fakeConnectivity.setConnected(true);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        expect(fakeGpsApi.uploads.expand((batch) => batch).map((log) => log.id),
+            unorderedEquals(['gps-only-1', 'gps-only-2']));
+        final stored = await fakeGpsStore.read(endedTripId);
+        expect(stored.every((log) => log.syncState == GpsLogSyncState.synced), isTrue);
+        expect(coordinator.lastError, isNull);
+      });
+
+      test('uploads pending GPS logs on start-up (e.g. after signing in) when already online', () async {
+        await fakeGpsStore.update(endedTripId, (_) => [pendingLog('gps-start-1', endedTripId)]);
+        fakeConnectivity.dispose();
+        fakeConnectivity = FakeConnectivitySource(initialConnected: true);
+        final coordinator = coordinatorFor(autoStart: true);
+        addTearDown(coordinator.dispose);
+
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        expect(fakeGpsApi.uploads.single.single.id, 'gps-start-1');
+        expect((await fakeGpsStore.read(endedTripId)).single.syncState, GpsLogSyncState.synced);
+      });
+
+      test('does not re-send synced logs or call the API for Trips without pending logs', () async {
+        final synced = pendingLog('gps-done', endedTripId)
+            .delivery(syncState: GpsLogSyncState.synced, attempts: 1);
+        await fakeGpsStore.update(endedTripId, (_) => [synced]);
+        final coordinator = coordinatorFor(autoStart: false);
+        addTearDown(coordinator.dispose);
+
+        fakeConnectivity.setConnected(true);
+        await coordinator.synchronizeAll(resetGpsBackoff: true);
+
+        expect(fakeGpsApi.uploads, isEmpty);
+      });
+
+      test('a manual sync without reset keeps the backoff of logs that are not due yet', () async {
+        await fakeGpsStore.update(endedTripId, (_) => [
+              pendingLog('gps-later', endedTripId,
+                  attempts: 3, nextAttemptAt: now.add(const Duration(minutes: 2))),
+            ]);
+        final coordinator = coordinatorFor(autoStart: false);
+        addTearDown(coordinator.dispose);
+
+        await coordinator.synchronizeAll();
+
+        expect(fakeGpsApi.uploads, isEmpty);
+        expect((await fakeGpsStore.read(endedTripId)).single.syncState, GpsLogSyncState.pending);
+      });
+
+      test('a broken GPS buffer listing does not block incident synchronization', () async {
+        fakeIncidentStore.records.add(const LocalIncident(
+          tripId: tripId,
+          syncState: IncidentSyncState.pending,
+          payload: {
+            'id': 'inc-broken-gps',
+            'category': 'injury',
+            'severity': 'low',
+            'description': 'Trẹo cổ chân nhẹ',
+            'occurredAt': '2026-10-24T09:40:00.000Z',
+          },
+        ));
+        final coordinator = ReconnectionSyncCoordinator(
+          connectivitySource: fakeConnectivity,
+          incidentStore: fakeIncidentStore,
+          incidentsApi: fakeIncidentsApi,
+          gpsStore: _ListingFailsGpsStore(),
+          gpsApi: fakeGpsApi,
+          clock: () => now,
+          autoStart: false,
+        );
+        addTearDown(coordinator.dispose);
+
+        fakeConnectivity.setConnected(true);
+        await coordinator.synchronizeAll(resetGpsBackoff: true);
+
+        expect(fakeIncidentsApi.reportCalls, 1);
+      });
+    });
   });
+}
+
+class _ListingFailsGpsStore extends MemoryGpsLogStore {
+  @override
+  Future<List<String>> tripIds() async => throw const FileSystemException('unreadable');
 }

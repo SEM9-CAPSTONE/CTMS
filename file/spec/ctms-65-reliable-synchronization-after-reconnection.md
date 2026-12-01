@@ -153,3 +153,17 @@ TBD — Technical Design.
 ## 12. Open Decisions
 
 Exact retry count/backoff durations are not stated in the retrieved BR; Technical Design/configuration must define them without changing the bounded exponential-backoff requirement.
+
+## 13. Implementation Record — GPS-only Trips (2026-12-01)
+
+**Problem.** `ReconnectionSyncCoordinator` built its Trip list only from buffered SOS alerts and incidents. A Trip whose only offline data was GPS telemetry was never synchronized on reconnection or sign-in; the Camper had to open the Trip and press "Đồng bộ ngay". Logs from a Trip that had already ended (tracking timers stopped) stayed on the device indefinitely.
+
+**Change (mobile only, no API change).**
+- `GpsLogStore.tripIds()` lists the signed-in account's Trip buffers (file store: JSON files in the account directory; web store: secure-storage keys with the account prefix). Buffers stay isolated per account, so signing in as another role never uploads them.
+- `synchronizeAll` adds every Trip with at least one pending GPS log to the Trip list, after SOS and incidents (BR-257 order unchanged). A failure to list buffers is swallowed so it cannot block SOS/incident sync.
+- New `resetGpsBackoff` flag, set on offline→online transitions and on start-up (including after sign-in, since the coordinator is rebuilt per account): pending GPS logs are retried immediately instead of waiting for the backoff earned while offline (up to 5 minutes). Unlike `force`, it never re-sends synced SOS/incidents or failed (rejected) GPS logs. Ordinary retries keep the bounded backoff (BR-245).
+- The manual "Đồng bộ ngay" button is unchanged.
+
+**Limits.** Sync runs while the app process is alive (foreground or just resumed). A Camper who force-closes the app syncs on the next launch; background execution (e.g. WorkManager) is out of scope. Signing out requires connectivity, so switching accounts during a demo needs the network back first.
+
+**Verification.** `flutter analyze` on gps_tracking/sync: no issues. `flutter test test/features/gps_tracking test/features/sync test/features/offline_map`: 129 passed, including new cases (GPS-only Trip on reconnect ignoring offline backoff, start-up sync when online, no re-send of synced logs, manual sync keeps backoff, broken buffer listing does not block incidents, per-account `tripIds()` for file and web stores). Full `flutter test`: 822 passed, 2 failed in `widget_test.dart` (porter navigation "Lịch"), identical on a clean `develop` worktree.
