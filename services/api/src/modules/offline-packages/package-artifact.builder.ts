@@ -23,6 +23,12 @@ const PAYLOAD_PATHS = [
 	"waypoints.json",
 ] as const;
 
+function publicPublication(unit: ApprovedGuidanceUnit) {
+	if (!unit.publication) return undefined;
+	const { publishedBy: _publishedBy, ...publication } = unit.publication;
+	return publication;
+}
+
 /** Optional feed limitations must survive packaging even when they do not block generation. */
 function hasCurrentFeedEvidence(feed: HazardFeed, now: number): boolean {
 	if (!["AVAILABLE", "EMPTY"].includes(feed.status) || !feed.sourceVersion || !feed.sourceReference)
@@ -125,12 +131,15 @@ export class PackageArtifactBuilder {
 				sourceUrl: g.source.metadata.sourceUrl,
 				licenseType: g.source.metadata.licenseType,
 				licenseUrl: g.source.metadata.licenseUrl,
-				approval: {
-					id: g.approval.id,
-					version: g.approval.version,
-					taxonomyVersion: g.approval.taxonomyVersion,
-					approvedAt: g.approval.approvedAt,
-				},
+				publication: publicPublication(g),
+				approval: g.approval
+					? {
+							id: g.approval.id,
+							version: g.approval.version,
+							taxonomyVersion: g.approval.taxonomyVersion,
+							approvedAt: g.approval.approvedAt,
+						}
+					: undefined,
 			})),
 		};
 		const encoded = Object.fromEntries(
@@ -147,6 +156,7 @@ export class PackageArtifactBuilder {
 				generator: PACKAGE_POLICY_VERSION,
 				coverage: safety.policy.version,
 				approvalId: safety.policy.approvalId,
+				configurationSha256: safety.policy.configurationSha256,
 			},
 			context,
 			hazardSourceSummary: safety.feeds.map((feed) => ({
@@ -168,7 +178,8 @@ export class PackageArtifactBuilder {
 				documentVersionId: g.source.id,
 				chunkSetId: g.chunkSet.id,
 				chunkIds: g.chunkIds,
-				approvalVersion: g.approval.version,
+				approvalVersion: g.approval?.version,
+				publication: publicPublication(g),
 			})),
 			files: PAYLOAD_PATHS.map((path) => ({
 				path,

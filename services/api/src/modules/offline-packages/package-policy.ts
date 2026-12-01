@@ -20,6 +20,7 @@ import {
 	type PackageSafetyInputs,
 	type TripSafetyContext,
 } from "./offline-packages.types";
+import { packageCoverageMatrix, requiredPackageTopics } from "./package-coverage";
 
 export function canonical(value: unknown): string {
 	function ordered(input: unknown): unknown {
@@ -50,7 +51,37 @@ export function sourceFingerprint(input: PackageSafetyInputs): string {
 			...semantic,
 			conditionEvidence: sorted(input.conditionEvidence),
 			hazards: sorted(input.hazards),
-			guidance: sorted(input.guidance),
+			guidance: sorted(
+				input.guidance.map((unit) =>
+					unit.publication
+						? {
+								id: unit.id,
+								topic: unit.topic,
+								content: unit.content,
+								applicableConditions: unit.applicableConditions,
+								excludedConditions: unit.excludedConditions,
+								documentId: unit.source.documentId,
+								metadata: {
+									sourceTitle: unit.source.metadata.sourceTitle,
+									locale: unit.source.metadata.locale,
+									classification: unit.source.metadata.classification,
+									attribution: unit.source.metadata.attribution,
+									sourceUrl: unit.source.metadata.sourceUrl,
+									licenseType: unit.source.metadata.licenseType,
+									licenseUrl: unit.source.metadata.licenseUrl,
+								},
+								rights: {
+									status: unit.source.rights.rightsReviewStatus,
+									offline: unit.source.rights.offlineRedistributionAllowed,
+									medical: unit.source.rights.medicalContentReviewStatus,
+									translation: unit.source.rights.translationAllowed,
+								},
+								complete: unit.complete,
+								containsPersonalData: unit.containsPersonalData,
+							}
+						: unit
+				)
+			),
 			blockers: [...input.blockers].sort(),
 			feeds: sorted(feeds.map(({ checkedAt: _checkedAt, ...feed }) => feed)),
 		})
@@ -58,6 +89,27 @@ export function sourceFingerprint(input: PackageSafetyInputs): string {
 }
 export function generationKey(coreFingerprint: string, sources: string): string {
 	return digest(canonical({ coreFingerprint, sources, policy: PACKAGE_POLICY_VERSION }));
+}
+/** Artifact identity uses selected inputs. The adapter revision still fences exact provenance. */
+export function selectedSourceFingerprint(
+	input: PackageSafetyInputs,
+	guidance: ApprovedGuidanceUnit[],
+	hazards: NormalizedPackageHazard[]
+): string {
+	if (!input.policy?.topicRules?.length && !input.policy?.guidanceRules?.length)
+		return sourceFingerprint({ ...input, guidance, hazards });
+	return sourceFingerprint({
+		...input,
+		guidance,
+		hazards: hazards.map((hazard) =>
+			hazard.sourceType === "GOVERNMENT" ? { ...hazard, sourceVersion: hazard.sourceId } : hazard
+		),
+		feeds: input.feeds.map((feed) =>
+			feed.sourceType === "GOVERNMENT" && ["AVAILABLE", "EMPTY"].includes(feed.status)
+				? { ...feed, sourceVersion: feed.sourceId, validUntil: null, status: "AVAILABLE" }
+				: feed
+		),
+	});
 }
 const validTime = (value: string | null): value is string =>
 	!!value && Number.isFinite(Date.parse(value));
@@ -89,8 +141,16 @@ export class TripSafetyContextResolver {
 				if (code === TripType.DAY_TRIP || code === TripType.OVERNIGHT)
 					return {
 						code,
-						state: code === core.tripType ? "CONFIRMED" : "NOT_APPLICABLE",
-						evidenceRef: `trip:${core.tripId}:trip_type`,
+						state:
+							code === core.tripType
+								? "CONFIRMED"
+								: core.tripType === TripType.DAY_TRIP || core.tripType === TripType.OVERNIGHT
+									? "NOT_APPLICABLE"
+									: "UNKNOWN",
+						evidenceRef:
+							core.tripType === TripType.DAY_TRIP || core.tripType === TripType.OVERNIGHT
+								? `trip:${core.tripId}:trip_type`
+								: null,
 					};
 				const evidence = input.conditionEvidence.filter(
 					(condition) => condition.code === code && condition.evidenceRef
@@ -184,11 +244,14 @@ export class ApprovedGuidanceSelector {
 	select(
 		input: PackageSafetyInputs,
 		context: TripSafetyContext,
-		now: number
+		now: number,
+		hazards: NormalizedPackageHazard[] = []
 	): ApprovedGuidanceUnit[] {
 		const states = new Map(
 			context.conditions.map((condition) => [condition.code, condition.state])
 		);
+		const topics = input.policy && requiredPackageTopics(input.policy, context, hazards);
+		const seen = new Set<string>();
 		return input.guidance
 			.filter((unit) => {
 				if (
@@ -200,17 +263,46 @@ export class ApprovedGuidanceSelector {
 					!/^[a-f0-9]{64}$/.test(unit.source.checksum)
 				)
 					return false;
-				if (
-					!unit.complete ||
-					!unit.content.trim() ||
-					unit.approval.status !== "APPROVED" ||
-					!unit.approval.id ||
-					!unit.approval.version ||
-					!unit.approval.approvedBy ||
-					!unit.approval.taxonomyVersion ||
-					!validTime(unit.approval.approvedAt) ||
-					Date.parse(unit.approval.approvedAt) > now
-				)
+				const publication = unit.publication;
+				if (publication && (!topics?.has(unit.topic) || unit.containsPersonalData)) return false;
+				const configuredTopic = input.policy?.topicRules?.find((rule) => rule.topic === unit.topic);
+				const classified =
+					!!publication?.matchedHeading &&
+					configuredTopic?.topic === publication.ruleId &&
+					configuredTopic.headings.includes(publication.matchedHeading) &&
+					!unit.applicableConditions.length &&
+					!unit.excludedConditions.length;
+				const publishedAuthority =
+					!!publication &&
+					publication.documentVersionId === unit.source.id &&
+					publication.publishedBy === unit.source.publishedBy &&
+					publication.publishedAt === unit.source.publishedAt &&
+					validTime(publication.publishedAt) &&
+					Date.parse(publication.publishedAt) <= now &&
+					publication.policyVersion === input.policy?.version &&
+					publication.contentHash === digest(unit.content) &&
+					(classified ||
+						!!input.policy?.guidanceRules?.some(
+							(rule) =>
+								rule.id === publication.ruleId &&
+								rule.sectionEvidenceRef === publication.sectionEvidenceRef &&
+								rule.topic === unit.topic &&
+								(!rule.documentId || rule.documentId === unit.source.documentId) &&
+								rule.classification === unit.source.metadata.classification &&
+								canonical(rule.applicableConditions) === canonical(unit.applicableConditions) &&
+								canonical(rule.excludedConditions) === canonical(unit.excludedConditions)
+						));
+				const approval = unit.approval;
+				const legacyAuthority =
+					!!approval &&
+					approval.status === "APPROVED" &&
+					!!approval.id &&
+					!!approval.version &&
+					!!approval.approvedBy &&
+					!!approval.taxonomyVersion &&
+					validTime(approval.approvedAt) &&
+					Date.parse(approval.approvedAt) <= now;
+				if (!unit.complete || !unit.content.trim() || !(publishedAuthority || legacyAuthority))
 					return false;
 				if (
 					!isEligiblePublishedSource(unit.source, unit.currentPublishedVersionId) ||
@@ -247,7 +339,13 @@ export class ApprovedGuidanceSelector {
 					return false;
 				return true;
 			})
-			.sort((a, b) => a.id.localeCompare(b.id, "en"));
+			.sort((a, b) => a.id.localeCompare(b.id, "en"))
+			.filter((unit) => {
+				const key = canonical([unit.topic, unit.content]);
+				if (seen.has(key)) return false;
+				seen.add(key);
+				return true;
+			});
 	}
 }
 
@@ -326,7 +424,6 @@ export class PackageEligibilityValidator {
 		if (
 			!policy ||
 			!policy.version ||
-			!policy.approvalId ||
 			!policy.baselineTopics.length ||
 			!policy.requiredGovernmentSources.length
 		)
@@ -384,18 +481,11 @@ export class PackageEligibilityValidator {
 				)
 					reasons.add(PackageReason.HAZARD_FEED_INVALID);
 			}
-			const requiredTopics = new Set(policy.baselineTopics);
-			for (const rule of policy.conditionTopics)
-				if (
-					context.conditions.some(
-						(condition) => condition.code === rule.condition && condition.state === "CONFIRMED"
-					)
+			if (
+				packageCoverageMatrix(policy, context, hazards, guidance).some(
+					(row) => row.coverage === "MISSING"
 				)
-					requiredTopics.add(rule.topic);
-			for (const rule of policy.hazardTopics)
-				if (hazards.some((hazard) => hazard.hazardType === rule.hazardType))
-					requiredTopics.add(rule.topic);
-			if ([...requiredTopics].some((topic) => !guidance.some((unit) => unit.topic === topic)))
+			)
 				reasons.add(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 		}
 		if (

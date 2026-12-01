@@ -1,0 +1,182 @@
+import {
+	fictionalPackageCore,
+	fictionalPackageSafety,
+} from "../../../test/support/offline-package-fixture";
+import type { StoredKnowledgeChunk } from "../knowledge-chunks/knowledge-chunks.types";
+import { DocumentStatus } from "../survival-documents/survival-documents.types";
+import { TripType } from "../trips/entities/trip.entity";
+import { loadOfflineCoveragePolicy } from "./coverage-policy-v1";
+import { ApprovedGuidanceSelector, TripSafetyContextResolver } from "./package-policy";
+import { publishedGuidance } from "./published-guidance";
+
+describe("published knowledge guidance", () => {
+	const input = () => {
+		const safety = fictionalPackageSafety();
+		if (!safety.policy) throw new Error("Missing fixture policy");
+		safety.policy.guidanceRules = [
+			{
+				id: "section-rule",
+				classification: safety.guidance[0].source.metadata.classification,
+				headings: ["Preparation"],
+				topic: "trekking",
+				applicableConditions: [],
+				excludedConditions: [],
+			},
+		];
+		return safety;
+	};
+	const set = {
+		id: "set",
+		checksum: "a".repeat(64),
+		source_version: 1,
+		locale: "en",
+		chunk_count: 2,
+	};
+	function chunks(): StoredKnowledgeChunk[] {
+		return ["1. Check supplies.", "2. Keep 250 ml. WARNING: keep the order."].map(
+			(content, index) => ({
+				id: `chunk-${index}`,
+				chunk_set_id: "set",
+				document_version_id: "fictional-document-version",
+				source_version: 1,
+				locale: "en",
+				chunk_index: index,
+				content,
+				embedding_text: content,
+				embedding: [],
+				metadata: {
+					headings: ["Preparation"],
+					token_count: 20,
+					source_title: "Fictional source",
+					locations: [
+						{
+							page: index + 1,
+							item_ref: `#/texts/${index}`,
+							bbox: { l: 1, t: 1, r: 10, b: 10, coord_origin: "TOPLEFT" },
+						},
+					],
+				},
+			})
+		);
+	}
+	beforeEach(() => {
+		process.env.SURVIVAL_KNOWLEDGE_APPROVED_SHA256 = set.checksum;
+	});
+	afterEach(() => {
+		process.env.SURVIVAL_KNOWLEDGE_APPROVED_SHA256 = "";
+	});
+	it("derives one complete ordered unit and selects it without a guidance approval", () => {
+		const safety = input();
+		const source = safety.guidance[0].source;
+		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+		safety.guidance = publishedGuidance(
+			source,
+			set,
+			chunks(),
+			safety.policy ??
+				(() => {
+					throw new Error("Missing fixture policy");
+				})()
+		);
+		expect(safety.guidance).toHaveLength(1);
+		expect(safety.guidance[0].approval).toBeUndefined();
+		expect(safety.guidance[0].content).toContain("250 ml. WARNING");
+		expect(safety.guidance[0].chunkIds).toEqual(["chunk-0", "chunk-1"]);
+		const context = new TripSafetyContextResolver().resolve(fictionalPackageCore(), safety);
+		expect(new ApprovedGuidanceSelector().select(safety, context, Date.now())).toHaveLength(1);
+		safety.guidance[0].content = "truncated";
+		expect(new ApprovedGuidanceSelector().select(safety, context, Date.now())).toEqual([]);
+	});
+	it("classifies new publications and filters conditional topics using Trip evidence", () => {
+		const safety = fictionalPackageSafety();
+		const policy = loadOfflineCoveragePolicy();
+		if (!policy) throw new Error("Configured policy missing");
+		safety.policy = policy;
+		const source = { ...safety.guidance[0].source, documentId: "new-publication" };
+		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+		const rows = chunks();
+		for (const row of rows) row.metadata.headings = ["2. Overnight survival"];
+		safety.guidance = publishedGuidance(source, set, rows, policy);
+		expect(safety.guidance).toHaveLength(1);
+		expect(safety.guidance[0].publication).toMatchObject({
+			matchedHeading: "overnight survival",
+			policyVersion: policy.version,
+		});
+		expect(safety.guidance[0].content).toContain("250 ml. WARNING");
+		const core = fictionalPackageCore();
+		const context = new TripSafetyContextResolver();
+		const selector = new ApprovedGuidanceSelector();
+		expect(selector.select(safety, context.resolve(core, safety), Date.now())).toEqual([]);
+		core.tripType = TripType.OVERNIGHT;
+		expect(selector.select(safety, context.resolve(core, safety), Date.now())).toHaveLength(1);
+	});
+	it("retains actions and warnings in a published Docling list", () => {
+		const policy = loadOfflineCoveragePolicy();
+		if (!policy) throw new Error("Configured policy missing");
+		const source = fictionalPackageSafety().guidance[0].source;
+		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+		const rows = chunks();
+		for (const row of rows) row.metadata.headings = ["Emergency response"];
+		rows[0].content = "- ■ Check the instructions.";
+		rows[1].content = "- ■ Follow the posted instructions.\nWARNING: Preserve ordering.";
+		expect(publishedGuidance(source, set, rows, policy)[0]?.content).toContain(
+			"WARNING: Preserve ordering."
+		);
+		rows[1].content = "- ■ An overview of instructions.";
+		expect(publishedGuidance(source, set, rows, policy)).toEqual([]);
+	});
+	it.each(["heading only", "skipped step", "external instruction", "restricted audience"] as const)(
+		"rejects %s under the repository policy",
+		(fault) => {
+			const safety = fictionalPackageSafety();
+			const policy = loadOfflineCoveragePolicy();
+			if (!policy) throw new Error("Configured policy missing");
+			const source = safety.guidance[0].source;
+			source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+			const rows = chunks();
+			for (const row of rows) row.metadata.headings = ["Emergency response"];
+			if (fault === "heading only") rows[0].content = "Introduction";
+			if (fault === "skipped step") rows[1].content = "3. Check supplies.";
+			if (fault === "external instruction") rows[1].content += " See section 3.";
+			if (fault === "restricted audience") rows[1].metadata.headings.push("For children");
+			expect(publishedGuidance(source, set, rows, policy)).toEqual([]);
+		}
+	);
+	it.each([
+		"draft",
+		"withdrawn",
+		"rights",
+		"checksum",
+		"missing",
+		"split",
+		"different document",
+	] as const)("excludes %s sources", (fault) => {
+		const safety = input();
+		const source = safety.guidance[0].source;
+		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+		const rows = chunks();
+		const candidate = { ...set };
+		if (fault === "draft") source.status = DocumentStatus.DRAFT;
+		if (fault === "withdrawn") source.status = DocumentStatus.ARCHIVED;
+		if (fault === "rights") source.rights.offlineRedistributionAllowed = false;
+		if (fault === "different document" && safety.policy?.guidanceRules)
+			safety.policy.guidanceRules[0].documentId = "different-document";
+		if (fault === "checksum") candidate.checksum = "b".repeat(64);
+		if (fault === "missing") rows.pop();
+		if (fault === "split") {
+			rows[1].metadata.headings = ["Other"];
+			rows[1].metadata.locations = rows[0].metadata.locations;
+		}
+		expect(
+			publishedGuidance(
+				source,
+				candidate,
+				rows,
+				safety.policy ??
+					(() => {
+						throw new Error("Missing fixture policy");
+					})()
+			)
+		).toEqual([]);
+	});
+});

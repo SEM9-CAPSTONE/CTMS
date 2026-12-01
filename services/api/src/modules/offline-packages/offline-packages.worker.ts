@@ -49,6 +49,7 @@ export class OfflinePackagesWorker implements OnModuleInit, OnModuleDestroy {
 		await this.processOne();
 		await this.packages.dispatchPendingImpacts();
 		await this.packages.cleanupOrphans();
+		await this.packages.refreshSafetySources();
 	}
 	async processOne(): Promise<boolean> {
 		const job = await this.jobs.claim();

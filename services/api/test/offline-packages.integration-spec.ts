@@ -1,16 +1,24 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { ConfigService } from "@nestjs/config";
+import { Test } from "@nestjs/testing";
 import { DataSource, type EntityManager } from "typeorm";
 import { CreateKnowledgeChunks1794100000000 } from "../src/migrations/1794100000000-CreateKnowledgeChunks";
 import { CreateOfflinePackages1794200000000 } from "../src/migrations/1794200000000-CreateOfflinePackages";
 import { CreatePackageActivationPolicy1795100000000 } from "../src/migrations/1795100000000-CreatePackageActivationPolicy";
 import { TrackOfflinePackageImpacts1796600000000 } from "../src/migrations/1796600000000-TrackOfflinePackageImpacts";
 import { ApproveSurvivalDocumentProcessing1796700000000 } from "../src/migrations/1796700000000-ApproveSurvivalDocumentProcessing";
+import { ShareKnowledgeEmbeddings1797200000000 } from "../src/migrations/1797200000000-ShareKnowledgeEmbeddings";
+import { PublishedOfflineKnowledge1799100000000 } from "../src/migrations/1799100000000-PublishedOfflineKnowledge";
+import { ReconcileOfflineKnowledgeSchema1799100000001 } from "../src/migrations/1799100000001-ReconcileOfflineKnowledgeSchema";
+import { RecoverOfflinePackageHazardSources1799200000000 } from "../src/migrations/1799200000000-RecoverOfflinePackageHazardSources";
 import { KnowledgeChunksRepository } from "../src/modules/knowledge-chunks/knowledge-chunks.repository";
+import { OfflinePackagesModule } from "../src/modules/offline-packages/offline-packages.module";
 import { OfflinePackagesRepository } from "../src/modules/offline-packages/offline-packages.repository";
 import { OfflinePackagesService } from "../src/modules/offline-packages/offline-packages.service";
 import {
+	MAX_ATTEMPTS,
 	OfflineSafetySources,
 	type PackageCore,
 	PackageFailure,
@@ -19,6 +27,7 @@ import {
 	PackageReason,
 	type PackageSafetyInputs,
 } from "../src/modules/offline-packages/offline-packages.types";
+import { OfflinePackagesWorker } from "../src/modules/offline-packages/offline-packages.worker";
 import { UnavailableOfflineSafetySources } from "../src/modules/offline-packages/offline-safety-sources";
 import { PackageActivationService } from "../src/modules/offline-packages/package-activation.service";
 import { PackageArtifactBuilder } from "../src/modules/offline-packages/package-artifact.builder";
@@ -31,6 +40,7 @@ import {
 	PackageEligibilityValidator,
 	TripSafetyContextResolver,
 } from "../src/modules/offline-packages/package-policy";
+import { NchmfSafetyService } from "../src/modules/route-safety/nchmf-safety.service";
 import { assertSafeTestDatabase } from "./support/assert-safe-test-database";
 import { fictionalPackageSafety } from "./support/offline-package-fixture";
 
@@ -95,7 +105,10 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 		await db.query(`
 		 CREATE TABLE users(id uuid PRIMARY KEY);
 		 CREATE TABLE trekking_routes(id uuid PRIMARY KEY,route_geom geography(LineString,4326));
-		 CREATE TABLE trips(id uuid PRIMARY KEY,route_id uuid NOT NULL REFERENCES trekking_routes(id),status text NOT NULL,trip_type text NOT NULL,starts_at timestamptz NOT NULL,ends_at timestamptz NOT NULL);
+		 CREATE TABLE trips(id uuid PRIMARY KEY,route_id uuid NOT NULL REFERENCES trekking_routes(id),status text NOT NULL,trip_type text NOT NULL,starts_at timestamptz NOT NULL,ends_at timestamptz NOT NULL,host_id uuid);
+		 CREATE TABLE trip_porters(trip_id uuid,porter_id uuid,status text);
+		 CREATE TABLE bookings(id uuid PRIMARY KEY,trip_id uuid,status text);
+		 CREATE TABLE booking_members(booking_id uuid,user_id uuid,member_status text,left_at timestamptz);
 		 CREATE TABLE checkpoints(id uuid PRIMARY KEY,route_id uuid NOT NULL REFERENCES trekking_routes(id),name text,type text,location geography(Point,4326),radius_m integer,expected_arrival_offset integer,instructions text,route_position double precision);
 		 CREATE TABLE trip_waypoints(id uuid PRIMARY KEY,trip_id uuid NOT NULL REFERENCES trips(id),checkpoint_id uuid,type text,name text,location geography(Point,4326),day_number integer,sequence_order integer,planned_at timestamptz,duration_minutes integer);
 		 CREATE TABLE test_safety_revision(id integer PRIMARY KEY,inputs jsonb NOT NULL);
@@ -350,6 +363,9 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 			CREATE TABLE survival_document_versions(
 				id uuid PRIMARY KEY, document_id uuid NOT NULL REFERENCES survival_documents(id),
 				version_number integer NOT NULL, revision integer DEFAULT 1, status text NOT NULL,
+				knowledge_revision integer NOT NULL DEFAULT 1,
+				preparation_confirmed_by text, preparation_confirmed_at timestamptz,
+				restored_from_version_id uuid, restoration_reason text,
 				metadata jsonb NOT NULL, rights jsonb NOT NULL,
 				file_ref text NOT NULL, original_filename text DEFAULT 'fixture.pdf',
 				checksum text NOT NULL, size integer DEFAULT 100, content_type text DEFAULT 'application/pdf',
@@ -366,6 +382,7 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 		const runner = db.createQueryRunner();
 		try {
 			await new CreateKnowledgeChunks1794100000000().up(runner);
+			await new ShareKnowledgeEmbeddings1797200000000().up(runner);
 			await new ApproveSurvivalDocumentProcessing1796700000000().up(runner);
 		} finally {
 			await runner.release();
@@ -481,6 +498,165 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 				.update(retained as Buffer)
 				.digest("hex")
 		).toBe(originalHash);
+		// Exercise the actual Nest providers, including the collector and configured policy.
+		const migration = db.createQueryRunner();
+		try {
+			await new PublishedOfflineKnowledge1799100000000().up(migration);
+			// Reproduce the recorded coverage-only migration found in development.
+			await migration.query(
+				"DROP TABLE offline_package_hazard_snapshots; DROP FUNCTION capture_offline_knowledge_change() CASCADE"
+			);
+			const reconcile = new ReconcileOfflineKnowledgeSchema1799100000001();
+			await reconcile.up(migration);
+			await reconcile.up(migration);
+			await db.query(`
+				CREATE TABLE route_danger_zones(id uuid,route_id uuid,geom geography,description text,severity text,radius_m integer);
+				CREATE TABLE hotspot_corrective_actions(id uuid,created_at timestamptz,"after" jsonb,hotspot_id uuid,
+					hotspot_evidence_hash char(64),hotspot_route_version varchar,hotspot_status_changed_at timestamptz,
+					target_type text,target_id uuid,route_id uuid,action_type text);
+				CREATE TABLE danger_zone_proposals(id uuid,reviewed_at timestamptz,approved_snapshot jsonb,hazard_type text,
+					danger_zone_id uuid,route_id uuid,status text);
+				CREATE TABLE potential_safety_hotspots(id uuid,route_id uuid,status text,evidence_hash char(64),
+					route_version varchar,status_changed_at timestamptz);
+			`);
+			await new RecoverOfflinePackageHazardSources1799200000000().up(migration);
+		} finally {
+			await migration.release();
+		}
+		await db.query(
+			`UPDATE knowledge_chunk_sets SET quality_report=
+			'{"status":"PASSED","issues":[],"integrity":{"complete":true}}' WHERE id=$1`,
+			[second.setId]
+		);
+		await db.query("UPDATE knowledge_chunks SET metadata=$2,content=$3 WHERE id=$1", [
+			second.chunkId,
+			{
+				headings: ["Emergency response"],
+				locations: [
+					{
+						page: 1,
+						item_ref: "#/texts/1",
+						bbox: { l: 10, t: 10, r: 100, b: 40, coord_origin: "TOPLEFT" },
+					},
+				],
+			},
+			"1. Check the instructions.\n2. Follow the posted instructions.\nWARNING: Preserve original ordering.",
+		]);
+		await db.query("UPDATE trips SET ends_at=now()+interval '1 day' WHERE id=$1", [tripId]);
+		const module = await Test.createTestingModule({ imports: [OfflinePackagesModule] })
+			.useMocker((token) => {
+				if (token === DataSource) return db;
+				if (token === ConfigService)
+					return new ConfigService({
+						OFFLINE_PACKAGE_WORKER_ENABLED: "false",
+						ROUTE_SAFETY_LIVE_ENABLED: "false",
+						ROUTE_SAFETY_VNDMS_ENABLED: "false",
+					});
+				return undefined;
+			})
+			.compile();
+		try {
+			const core = await new PackageCoreReader().read(db.manager, tripId);
+			const adapter = module.get(OfflineSafetySources);
+			const production = module.get(OfflinePackagesService);
+			const initial = await db.transaction((m) => adapter.read(m, core, true));
+			expect(initial.policy).toMatchObject({ version: "offline-coverage-v1" });
+			expect(initial.policy?.approvalId).toBeUndefined();
+			expect(await db.query("SELECT * FROM offline_package_coverage_policies")).toEqual([]);
+			expect(initial.guidance).toHaveLength(1);
+			expect(initial.guidance[0].approval).toBeUndefined();
+			expect(initial.guidance[0].chunkSet.id).toBe(second.setId);
+			expect(initial.guidance[0].pageRefs).toEqual([
+				{ chunkId: second.chunkId, page: 1, itemRef: "#/texts/1" },
+			]);
+			expect(initial.guidance[0].content).toContain("WARNING: Preserve original ordering.");
+
+			const request = await production.requestImpact(tripId, "published-source-adapter");
+			await module.get(OfflinePackagesWorker).processOne();
+			const blocked = await production.getJobStatus(tripId, request.id);
+			expect(blocked?.status).toBe(PackageJobStatus.BLOCKED);
+			expect(blocked?.reason_codes).toEqual(
+				expect.arrayContaining([
+					PackageReason.GUIDANCE_COVERAGE_INCOMPLETE,
+					PackageReason.HAZARD_FEED_UNAVAILABLE,
+				])
+			);
+			expect(blocked?.reason_codes).not.toContain(PackageReason.GUIDANCE_POLICY_UNAVAILABLE);
+			expect(blocked?.reason_codes).not.toContain(PackageReason.CONTEXT_UNKNOWN);
+			expect(await production.getReadyMetadata(tripId, 3)).toBeNull();
+			expect(await production.readArtifact(tripId, 1)).toEqual(original);
+
+			// A later provider transition produces a new durable impact even when the
+			// original generation job has already used all of its attempts.
+			await db.query("UPDATE offline_package_jobs SET attempts=$2 WHERE id=$1", [
+				request.id,
+				MAX_ATTEMPTS,
+			]);
+			await db.query(`UPDATE offline_package_hazard_snapshots
+				SET snapshot=jsonb_set(snapshot,'{source,status}','"EMPTY"') WHERE source_id='NCHMF'`);
+			const impactsBefore = await repo.pendingImpacts();
+			const nchmf = jest.spyOn(module.get(NchmfSafetyService), "collect").mockResolvedValue({
+				source: {
+					source: "NCHMF",
+					status: "EMPTY",
+					checkedAt: new Date().toISOString(),
+					dataTime: new Date().toISOString(),
+					validUntil: new Date(Date.now() + 3600000).toISOString(),
+				},
+				candidates: [],
+			});
+			await adapter.refreshDue();
+			await adapter.refreshDue();
+			expect(nchmf).toHaveBeenCalledTimes(1);
+			const earlier = new Set(impactsBefore.map((impact) => impact.source_reference));
+			const recovered = (await repo.pendingImpacts()).find(
+				(impact) => impact.trip_id === tripId && !earlier.has(impact.source_reference)
+			);
+			expect(recovered?.source_reference).toMatch(/^knowledge:offline_package_hazard_snapshots:/);
+			const freshJob = await production.requestImpact(tripId, recovered?.source_reference ?? "");
+			expect(freshJob.attempts).toBe(0);
+			expect(freshJob.id).not.toBe(request.id);
+			const zone = randomUUID();
+			const proposal = randomUUID();
+			await db.transaction(async (m) => {
+				await m.query(
+					`INSERT INTO route_danger_zones VALUES
+					($1,$2,ST_GeogFromText('SRID=4326;POINT(108 16)'), 'Đoạn đường trơn', 'medium', 30)`,
+					[zone, routeId]
+				);
+				await m.query(
+					`INSERT INTO danger_zone_proposals
+					SELECT $1,now(),jsonb_build_object('description',description,'severity',severity,
+						'geometry',ST_AsGeoJSON(geom::geometry)::jsonb,'radiusMeters',radius_m),
+						'SLIPPERY_OR_LANDSLIDE',id,route_id,'APPROVED' FROM route_danger_zones WHERE id=$2`,
+					[proposal, zone]
+				);
+			});
+			expect((await adapter.read(db.manager, core, false)).blockers).toContain(
+				PackageReason.HAZARD_FEED_INVALID
+			);
+			const zoneImpacts = (await repo.pendingImpacts()).filter((impact) =>
+				impact.source_reference.startsWith("verified-danger-zone:")
+			);
+			expect(zoneImpacts).toHaveLength(1);
+			await db.query("DELETE FROM danger_zone_proposals WHERE id=$1", [proposal]);
+			expect((await adapter.read(db.manager, core, false)).blockers).not.toContain(
+				PackageReason.HAZARD_FEED_INVALID
+			);
+			expect(
+				(await repo.pendingImpacts()).filter((impact) =>
+					impact.source_reference.startsWith("verified-danger-zone:")
+				)
+			).toHaveLength(2);
+			await db.query("UPDATE survival_document_versions SET status='ARCHIVED' WHERE id=$1", [
+				initial.guidance[0].source.id,
+			]);
+			const withdrawn = await db.transaction((m) => adapter.read(m, core, true));
+			expect(withdrawn.guidance).toEqual([]);
+			expect(await production.readArtifact(tripId, 1)).toEqual(original);
+		} finally {
+			await module.close();
+		}
 	});
 	it("rejects source insert/withdrawal during artifact construction", async () => {
 		await publish();

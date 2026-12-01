@@ -5,6 +5,7 @@ import {
 	fictionalPackageCore,
 	fictionalPackageSafety,
 } from "../../../test/support/offline-package-fixture";
+import { loadOfflineCoveragePolicy } from "./coverage-policy-v1";
 import type { PackageSnapshot } from "./offline-packages.types";
 import { PackageArtifactBuilder } from "./package-artifact.builder";
 import { LocalPackageArtifactStorage } from "./package-artifact.storage";
@@ -65,6 +66,24 @@ describe("CTMS-052 immutable ZIP, privacy and integrity (BR-230/428)", () => {
 		]);
 		expect(artifact.manifest.hazardSourceSummary[0].outcome).toBe("NO_ACTIVE_ALERT");
 		expect(artifact.manifest).not.toHaveProperty("sha256");
+	});
+	it("reads legacy schema 1 and writes repository policy provenance without an approval record", () => {
+		const legacy = build();
+		const policy = loadOfflineCoveragePolicy();
+		if (!policy) throw new Error("Configured policy missing");
+		snapshot.safety.policy = policy;
+		snapshot.safety.guidance = [];
+		const current = build();
+		const manifest = JSON.parse(
+			Buffer.from(unzipSync(current.bytes)["manifest.json"]).toString("utf8")
+		);
+		expect(manifest.policy).toEqual({
+			generator: current.manifest.policy.generator,
+			coverage: policy.version,
+			configurationSha256: policy.configurationSha256,
+		});
+		expect(() => builder.verify(current.bytes, current.manifest)).not.toThrow();
+		expect(() => builder.verify(legacy.bytes, legacy.manifest)).not.toThrow();
 	});
 	it("does not serialize arbitrary metadata or Admin/reporter identities", () => {
 		Object.assign(snapshot.core, { medical: "SECRET_MEDICAL", reporterId: "SECRET_REPORTER" });
