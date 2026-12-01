@@ -26,3 +26,31 @@ This contract names the existing editor already described in CTMS-050, and incor
 | Preparation or publication fails | Preserve the draft for review and the previous eligible publication for retrieval. |
 
 See [the implementation, lifecycle diagrams, APIs and verification matrix](../../docs/features/Document-Version-Knowledge-Lifecycle.md) and [CTMS-050](ctms-50-manage-survival-documents.md) for the shared management workflow.
+
+
+## Approved amendment — automated packages from published knowledge (2026-11-30)
+
+Document publication under CTMS-050/051/220 is the administrative authorization boundary.
+The separate mandatory Guidance Unit approval workflow is superseded. The system selects
+complete source sections under a versioned coverage and applicability policy. Administrators
+manage source verification, publication and distribution rights through the existing document
+workflow. Individual Trips and packages require no additional administrative approval.
+
+BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+does not grant offline redistribution. Active READY publication pointers, checksum and version
+consistency, textual integrity, complete ordered instructions, warnings, page provenance,
+configured source restrictions and confirmed applicability remain mandatory.
+
+The repository-managed coverage policy is loaded without a separate approval record.
+Missing required condition evidence,
+unavailable/partial/stale hazard feeds or incomplete coverage block READY. A successful empty
+authoritative feed must have durable evidence independent of stored hazard features.
+Admin verification replaces Host verification for map hazards as specified by Route Safety v2.
+Package eligibility must additionally establish validity, geometry, attribution and source freshness.
+
+Material source publication, withdrawal, rights and safety changes must use CTMS-119 durable
+impact evaluation. Draft and failed replacements retain current published availability. Existing
+package bytes remain immutable, ongoing Trips retain their departure lock, and unchanged
+semantic content should not cause unnecessary package versions.
+
+Implementation checkpoint is recorded in docs/planning/automated-offline-package-checkpoint.md.

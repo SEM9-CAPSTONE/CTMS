@@ -6,7 +6,7 @@ Eligible drafts now prepare knowledge before publication. The previous eligible 
 
 ## CTMS-052 dependency amendment — 2026-11-06
 
-BR-227 defines the current publication. BR-484 and BR-535 through BR-537 define source eligibility. **Approve Safety Guidance Applicability** owns Admin approval, taxonomy, complete guidance grouping and versioned coverage policy. CTMS-052 consumes approved extracts for the current eligible version and active READY chunk set. BR-538 applies to distribution or translation of the original PDF. Stop-use and deletion prevent new consumption. Existing package bytes remain immutable. See [upstream contracts](ctms-52-upstream-safety-contracts.md).
+BR-227 defines the current publication. BR-484 and BR-535 through BR-537 define source eligibility. CTMS-052 automatically classifies complete sections from the current eligible published version and active READY chunk set using the repository-managed coverage policy. BR-538 applies to distribution or translation of the original PDF. Stop-use and deletion prevent new consumption. Existing package bytes remain immutable. See [upstream contracts](ctms-52-upstream-safety-contracts.md).
 
 ## 1. Overview
 
@@ -183,3 +183,31 @@ Each BR ID refers to its definition in Section 5. The scenarios below describe t
 ## 11. Source policy configuration
 
 The Admin web publication action sends `confirmSource: true` and records source confirmation on the published version. Configure comma-separated verified HTTPS hostnames with `SURVIVAL_KNOWLEDGE_APPROVED_HOSTS` and exact PDF digests with `SURVIVAL_KNOWLEDGE_APPROVED_SHA256` for sources verified by configuration. For URL imports, the hostname check uses the final download URL. The API also supports exact-version licence, attribution and use evidence. Admin-confirmed uploaded medical sources enter automatic extraction; an explicit medical rejection remains blocking. Translated sources require their recorded translation grant. An older publication that relied solely on the retired approval flag needs independent source evidence. A verified source configuration can make that same version eligible without changing its history.
+
+
+## Approved amendment — automated packages from published knowledge (2026-11-30)
+
+Document publication under CTMS-050/051/220 is the administrative authorization boundary.
+The separate mandatory Guidance Unit approval workflow is superseded. The system selects
+complete source sections under a versioned coverage and applicability policy. Administrators
+manage source verification, publication and distribution rights through the existing document
+workflow. Individual Trips and packages require no additional administrative approval.
+
+BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+does not grant offline redistribution. Active READY publication pointers, checksum and version
+consistency, textual integrity, complete ordered instructions, warnings, page provenance,
+configured source restrictions and confirmed applicability remain mandatory.
+
+The repository-managed coverage policy is loaded without a separate approval record.
+Missing required condition evidence,
+unavailable/partial/stale hazard feeds or incomplete coverage block READY. A successful empty
+authoritative feed must have durable evidence independent of stored hazard features.
+Admin verification replaces Host verification for map hazards as specified by Route Safety v2.
+Package eligibility must additionally establish validity, geometry, attribution and source freshness.
+
+Material source publication, withdrawal, rights and safety changes must use CTMS-119 durable
+impact evaluation. Draft and failed replacements retain current published availability. Existing
+package bytes remain immutable, ongoing Trips retain their departure lock, and unchanged
+semantic content should not cause unnecessary package versions.
+
+Implementation checkpoint is recorded in docs/planning/automated-offline-package-checkpoint.md.
