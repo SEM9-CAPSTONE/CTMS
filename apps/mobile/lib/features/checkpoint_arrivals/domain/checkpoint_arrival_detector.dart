@@ -34,7 +34,7 @@ double calculateHaversineDistanceMeters({
 }
 
 /// On-device Checkpoint Arrival Detector (CTMS-061 / BR-239).
-/// Quản lý bộ đếm riêng cho từng Checkpoint, bảo đảm quy tắc 3 mẫu VALID liên tiếp <=20m.
+/// Quản lý bộ đếm riêng cho từng Checkpoint, bảo đảm quy tắc 3 mẫu VALID liên tiếp trong [checkpointArrivalDistanceMeters].
 class CheckpointArrivalDetector {
   CheckpointArrivalDetector({
     required this.context,
@@ -87,7 +87,7 @@ class CheckpointArrivalDetector {
       );
       _lastDistances[cp.id] = dist;
 
-      // Nếu mẫu GPS không hợp lệ hoặc khoảng cách > 20m -> reset bộ đếm liên tiếp của checkpoint này
+      // Nếu mẫu GPS không hợp lệ hoặc ngoài bán kính phát hiện -> reset bộ đếm liên tiếp của checkpoint này
       if (!isGpsValid || dist > checkpointArrivalDistanceMeters) {
         _candidateSamples[cp.id]?.clear();
         continue;

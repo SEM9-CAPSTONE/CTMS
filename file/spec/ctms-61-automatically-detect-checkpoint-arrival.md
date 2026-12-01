@@ -20,8 +20,8 @@ Acceptance Criteria:
 | ------- | ------------------------------------------------------------------------------------------------------- |
 | PB AC-1 | Detection uses GPS samples and Checkpoint location from the active Offline Safety Package.              |
 | PB AC-2 | Only VALID GPS samples participate in detection.                                                        |
-| PB AC-3 | CHECKPOINT_REACHED is confirmed after 3 consecutive VALID samples with `distance_to_checkpoint <= 20m`. |
-| PB AC-4 | Configurable `radius_m` must not replace the fixed V3 20m threshold.                                    |
+| PB AC-3 | CHECKPOINT_REACHED is confirmed after 3 consecutive VALID samples with `distance_to_checkpoint <= 50m`. |
+| PB AC-4 | Configurable `radius_m` must not replace the fixed 50m threshold.                                        |
 | PB AC-5 | Detection works offline.                                                                                |
 | PB AC-6 | Event/visit preserves event time, location and package/version context.                                 |
 | PB AC-7 | Synced arrival is idempotent and must not create duplicate checkpoint visits.                           |
@@ -32,7 +32,7 @@ Acceptance Criteria:
 
 - On-device checkpoint-distance calculation.
 - Consecutive-sample detection.
-- Fixed 20m V3 threshold.
+- Fixed 50m threshold (20m before 2026-12-01, see §13).
 - Offline detection.
 - CHECKPOINT_REACHED event.
 - Checkpoint visit.
@@ -72,7 +72,7 @@ Required:
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-239 | When a Route Checkpoint meets the fixed V3 detection threshold of three consecutive VALID GPS samples with distance_to_checkpoint <= 20 m, the client must confirm CHECKPOINT_REACHED immediately, even while offline, and persist the event/visit with event_time, location, and package/version context. A configured radius_m must not replace this fixed 20 m threshold. When connectivity is available, the data must be synchronized to the server idempotently. |
+| BR-239 | When a Route Checkpoint meets the fixed V3 detection threshold of three consecutive VALID GPS samples with distance_to_checkpoint <= 50 m (20 m before 2026-12-01), the client must confirm CHECKPOINT_REACHED immediately, even while offline, and persist the event/visit with event_time, location, and package/version context. A configured radius_m must not replace this fixed 50 m threshold. When connectivity is available, the data must be synchronized to the server idempotently. |
 | BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                                                                                                                  |
 | BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                                                                                                           |
 
@@ -95,7 +95,7 @@ After confirmation, repeated qualifying samples must not create another logical 
 3. Determine whether sample is VALID.
 4. If invalid, reset applicable consecutive detection counter.
 5. If valid, calculate `distance_to_checkpoint`.
-6. If distance <=20m, increment counter.
+6. If distance <=50m, increment counter.
 7. If condition fails, reset applicable counter.
 8. On third consecutive qualifying sample, confirm CHECKPOINT_REACHED.
 9. Persist event/visit locally.
@@ -107,11 +107,11 @@ After confirmation, repeated qualifying samples must not create another logical 
 
 Fixed V3 threshold:
 
-`3 consecutive VALID samples AND distance_to_checkpoint <= 20m`
+`3 consecutive VALID samples AND distance_to_checkpoint <= 50m`
 
 Invariants:
 
-- `radius_m` does not override 20m.
+- `radius_m` does not override 50m.
 - Event time represents original detection time.
 - Package/version context is preserved.
 - Same logical arrival cannot become duplicate server visits.
@@ -140,10 +140,10 @@ remain in their respective client/dependency scopes.
 
 | Case                                      | Expected Behavior                        |
 | ----------------------------------------- | ---------------------------------------- |
-| Distances 18m, 19m, 20m                   | CHECKPOINT_REACHED                       |
+| Distances 50m, 41m, 32m                   | CHECKPOINT_REACHED                       |
 | Distances 18m, 21m, 18m                   | Not reached                              |
 | Invalid sample between qualifying samples | Consecutive counter resets               |
-| `radius_m = 50m`                          | Still use fixed 20m threshold            |
+| `radius_m = 80m`                          | Still use fixed 50m threshold            |
 | Offline                                   | Detection/event still works              |
 | Same event uploaded twice                 | One authoritative visit                  |
 | Wrong package checkpoint                  | Do not confirm against unrelated context |
@@ -152,9 +152,9 @@ remain in their respective client/dependency scopes.
 
 | Source          | Scenario                  | Expected Result         | Test Type   |
 | --------------- | ------------------------- | ----------------------- | ----------- |
-| PB AC-3, BR-239 | 3 VALID samples <=20m     | Reached                 | Detection   |
+| PB AC-3, BR-239 | 3 VALID samples <=50m     | Reached                 | Detection   |
 | PB AC-3         | Only 2 qualifying samples | Not reached             | Boundary    |
-| PB AC-4         | radius_m differs          | 20m still authoritative | Rule        |
+| PB AC-4         | radius_m differs          | 50m still authoritative | Rule        |
 | PB AC-5         | Airplane mode             | Detection works         | Offline E2E |
 | PB AC-6         | Event created             | Context preserved       | Integration |
 | PB AC-7         | Event synced twice        | No duplicate visit      | Idempotency |
@@ -162,3 +162,15 @@ remain in their respective client/dependency scopes.
 ## 12. Open Decisions
 
 None for V3 checkpoint detection threshold.
+
+## 13. Threshold change — 20 m → 50 m (2026-12-01)
+
+**Decision.** Leader-approved adjustment for field use and the committee demo: the arrival radius in BR-239 becomes **50 m**. Everything else is unchanged: three consecutive VALID samples (accuracy <= 20 m), 1 s–180 s between samples, <= 600 s span, immutable once reached, server re-validation of the evidence. GPS sampling stays at 10 s (BR-368 unchanged).
+
+**Why.** With a 20 m circle, a Camper walking at ~1.4 m/s stays inside for ~28 s (2–3 samples), so arrivals were often missed or required standing still. With 50 m, three samples (~20 s) are collected while still ~30 m away, so the visit is confirmed without stopping, while the three-sample rule still filters single GPS jumps.
+
+**Implementation.** Mobile `checkpointArrivalDistanceMeters` and API `CHECKPOINT_ARRIVAL_DISTANCE_METERS` are both 50 (they must stay equal; deploy the API first so evidence at 21–50 m is not rejected). The checkpoint panel highlights distance and the `(Đang xác nhận n/3)` hint using the shared constants instead of a hard-coded 20. Existing visits are not affected.
+
+**Risk.** Checkpoints closer than ~100 m apart have overlapping circles; one stop can confirm both. Route data should keep checkpoints farther apart.
+
+**Verification.** `flutter analyze` (checkpoint_arrivals): no issues. Full `flutter test`: 822 passed, 2 failed in `widget_test.dart` (porter navigation, identical on `develop`). API `jest src/modules/checkpoint-arrivals`: 31 passed. API integration `checkpoint-arrivals.integration-spec.ts`: 20 passed.

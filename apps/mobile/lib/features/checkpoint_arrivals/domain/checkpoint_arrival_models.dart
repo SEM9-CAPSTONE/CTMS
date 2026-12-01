@@ -3,8 +3,9 @@ import 'package:crypto/crypto.dart';
 
 import '../../gps_tracking/domain/gps_tracking_models.dart';
 
-/// Ngưỡng phát hiện điểm kiểm tra cố định V3 (BR-239).
-const double checkpointArrivalDistanceMeters = 20.0;
+/// Ngưỡng phát hiện điểm kiểm tra cố định (BR-239, cập nhật 01/12/2026: 20 m -> 50 m).
+/// Phải khớp `CHECKPOINT_ARRIVAL_DISTANCE_METERS` ở API, nơi kiểm tra lại bằng chứng.
+const double checkpointArrivalDistanceMeters = 50.0;
 const int checkpointArrivalSampleCount = 3;
 const int checkpointArrivalBatchSize = 100;
 const double validSampleMaxAccuracyMeters = 20.0;

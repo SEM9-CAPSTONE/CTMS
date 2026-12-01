@@ -283,20 +283,20 @@ class _CheckpointArrivalPanelState
                                     Text(
                                       'Cách: ${item.lastDistanceMeters!.round()} m${widget.distanceNote == null ? '' : ' · ${widget.distanceNote}'}',
                                       style: AppTypography.caption.copyWith(
-                                        color: item.lastDistanceMeters! <= 20.0
+                                        color: item.lastDistanceMeters! <= checkpointArrivalDistanceMeters
                                             ? AppColors.statusSuccess
                                             : AppColors.statusNeutral,
                                         fontWeight:
-                                            item.lastDistanceMeters! <= 20.0
+                                            item.lastDistanceMeters! <= checkpointArrivalDistanceMeters
                                             ? FontWeight.w700
                                             : FontWeight.normal,
                                       ),
                                     ),
-                                    if (item.lastDistanceMeters! <= 20.0 &&
+                                    if (item.lastDistanceMeters! <= checkpointArrivalDistanceMeters &&
                                         item.qualifyingSamplesCount > 0) ...[
                                       const SizedBox(width: AppSpacing.xs),
                                       Text(
-                                        '(Đang xác nhận ${item.qualifyingSamplesCount}/3)',
+                                        '(Đang xác nhận ${item.qualifyingSamplesCount}/$checkpointArrivalSampleCount)',
                                         style: AppTypography.caption.copyWith(
                                           color: AppColors.statusSuccess,
                                           fontWeight: FontWeight.w600,

@@ -54,7 +54,7 @@ String newCheckpointArrivalId() {
 
 /// Quản lý vòng đời và trạng thái phát hiện tự động điểm kiểm tra (CTMS-061).
 /// Tiêu thụ mẫu GPS thô 10s trực tiếp từ [GpsTrackingController] mà không tạo
-/// luồng GPS thứ hai, bảo đảm 3 mẫu hợp lệ liên tiếp trong bán kính 20m.
+/// luồng GPS thứ hai, bảo đảm 3 mẫu hợp lệ liên tiếp trong bán kính [checkpointArrivalDistanceMeters].
 class CheckpointArrivalController extends ChangeNotifier {
   CheckpointArrivalController({
     required this.tripId,
