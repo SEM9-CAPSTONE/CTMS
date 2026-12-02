@@ -2,13 +2,11 @@ import { createHash } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { ChunkSetStatus } from "../knowledge-chunks/knowledge-chunks.types";
 import { isSafetyGeometry } from "../route-safety/safety-input";
-import {
-	isConfiguredKnowledgeSource,
-	isEligiblePublishedSource,
-} from "../survival-documents/source-policy";
+import { publishedSourceIssue } from "../survival-documents/source-policy";
 import { isCanonicalLineStringCoordinates } from "../trekking-routes/validators/line-string.validator";
 import { WaypointType } from "../trips/entities/trip-waypoint.entity";
 import { TripStatus, TripType } from "../trips/entities/trip.entity";
+import { GUIDANCE_CLASSIFIER_VERSION, matchesTopicWords } from "./guidance-topic-discovery";
 import {
 	type ApprovedGuidanceUnit,
 	MAX_ITEMS,
@@ -20,6 +18,7 @@ import {
 	type PackageSafetyInputs,
 	type TripSafetyContext,
 } from "./offline-packages.types";
+import { packageCoverageMatrix, requiredPackageTopics } from "./package-coverage";
 
 export function canonical(value: unknown): string {
 	function ordered(input: unknown): unknown {
@@ -42,22 +41,93 @@ export function digest(value: string | Buffer): string {
 	return createHash("sha256").update(value).digest("hex");
 }
 export function sourceFingerprint(input: PackageSafetyInputs): string {
-	const { revision: _revision, feeds, ...semantic } = input;
+	const { revision: _revision, guidanceIssues: _guidanceIssues, feeds, ...semantic } = input;
 	const sorted = <T>(items: T[]): T[] =>
 		[...items].sort((a, b) => canonical(a).localeCompare(canonical(b), "en"));
 	return digest(
 		canonical({
 			...semantic,
-			conditionEvidence: sorted(input.conditionEvidence),
-			hazards: sorted(input.hazards),
-			guidance: sorted(input.guidance),
+			conditionEvidence: sorted(
+				input.conditionEvidence.map((condition) => ({
+					...condition,
+					evidenceRef: condition.evidenceRef?.startsWith("trip-weather:")
+						? condition.evidenceRef.split(":").slice(0, 2).join(":")
+						: condition.evidenceRef,
+				}))
+			),
+			hazards: sorted(input.hazards.map(({ fetchedAt: _fetched, ...hazard }) => hazard)),
+			informationalWarnings: input.informationalWarnings?.length
+				? sorted(
+						input.informationalWarnings.map(
+							({ fetchedAt: _fetched, sourceVersion: _version, ...warning }) => warning
+						)
+					)
+				: undefined,
+			guidance: sorted(
+				input.guidance.map((unit) =>
+					unit.publication
+						? {
+								id: unit.id,
+								topic: unit.topic,
+								content: unit.content,
+								applicableConditions: unit.applicableConditions,
+								excludedConditions: unit.excludedConditions,
+								documentId: unit.source.documentId,
+								documentVersion: unit.source.versionNumber,
+								documentChecksum: unit.source.checksum,
+								pageRefs: [
+									...new Set(unit.pageRefs.map((ref) => `${ref.page}:${ref.itemRef}`)),
+								].sort(),
+								metadata: {
+									sourceTitle: unit.source.metadata.sourceTitle,
+									locale: unit.source.metadata.locale,
+									classification: unit.source.metadata.classification,
+									attribution: unit.source.metadata.attribution,
+									sourceUrl: unit.source.metadata.sourceUrl,
+									licenseType: unit.source.metadata.licenseType,
+									licenseUrl: unit.source.metadata.licenseUrl,
+									adaptationDisclaimer: unit.source.metadata.adaptationDisclaimer,
+								},
+								rights: {
+									status: unit.source.rights.rightsReviewStatus,
+									offlineText: unit.source.rights.offlineTextRedistributionAllowed,
+									medical: unit.source.rights.medicalContentReviewStatus,
+									translation: unit.source.rights.translationAllowed,
+								},
+								complete: unit.complete,
+								containsPersonalData: unit.containsPersonalData,
+							}
+						: unit
+				)
+			),
 			blockers: [...input.blockers].sort(),
-			feeds: sorted(feeds.map(({ checkedAt: _checkedAt, ...feed }) => feed)),
+			feeds: sorted(feeds.map(({ checkedAt: _checkedAt, dataTime: _dataTime, ...feed }) => feed)),
 		})
 	);
 }
 export function generationKey(coreFingerprint: string, sources: string): string {
 	return digest(canonical({ coreFingerprint, sources, policy: PACKAGE_POLICY_VERSION }));
+}
+/** Artifact identity uses selected inputs. The adapter revision still fences exact provenance. */
+export function selectedSourceFingerprint(
+	input: PackageSafetyInputs,
+	guidance: ApprovedGuidanceUnit[],
+	hazards: NormalizedPackageHazard[]
+): string {
+	if (!input.policy?.topicRules?.length && !input.policy?.guidanceRules?.length)
+		return sourceFingerprint({ ...input, guidance, hazards });
+	return sourceFingerprint({
+		...input,
+		guidance,
+		hazards: hazards.map((hazard) =>
+			hazard.sourceType === "GOVERNMENT" ? { ...hazard, sourceVersion: hazard.sourceId } : hazard
+		),
+		feeds: input.feeds.map((feed) =>
+			feed.sourceType === "GOVERNMENT" && ["AVAILABLE", "EMPTY"].includes(feed.status)
+				? { ...feed, sourceVersion: feed.sourceId, validUntil: null, status: "AVAILABLE" }
+				: feed
+		),
+	});
 }
 const validTime = (value: string | null): value is string =>
 	!!value && Number.isFinite(Date.parse(value));
@@ -89,8 +159,16 @@ export class TripSafetyContextResolver {
 				if (code === TripType.DAY_TRIP || code === TripType.OVERNIGHT)
 					return {
 						code,
-						state: code === core.tripType ? "CONFIRMED" : "NOT_APPLICABLE",
-						evidenceRef: `trip:${core.tripId}:trip_type`,
+						state:
+							code === core.tripType
+								? "CONFIRMED"
+								: core.tripType === TripType.DAY_TRIP || core.tripType === TripType.OVERNIGHT
+									? "NOT_APPLICABLE"
+									: "UNKNOWN",
+						evidenceRef:
+							core.tripType === TripType.DAY_TRIP || core.tripType === TripType.OVERNIGHT
+								? `trip:${core.tripId}:trip_type`
+								: null,
 					};
 				const evidence = input.conditionEvidence.filter(
 					(condition) => condition.code === code && condition.evidenceRef
@@ -147,7 +225,7 @@ export class EligibleHazardResolver {
 				)
 					return false;
 				if (
-					hazard.geometry.type === "Point"
+					hazard.sourceType === "GOVERNMENT" || hazard.geometry.type === "Point"
 						? match.distanceMeters > match.proximityMeters
 						: !match.intersects
 				)
@@ -184,11 +262,14 @@ export class ApprovedGuidanceSelector {
 	select(
 		input: PackageSafetyInputs,
 		context: TripSafetyContext,
-		now: number
+		now: number,
+		hazards: NormalizedPackageHazard[] = []
 	): ApprovedGuidanceUnit[] {
 		const states = new Map(
 			context.conditions.map((condition) => [condition.code, condition.state])
 		);
+		const topics = input.policy && requiredPackageTopics(input.policy, context, hazards);
+		const seen = new Set<string>();
 		return input.guidance
 			.filter((unit) => {
 				if (
@@ -200,22 +281,55 @@ export class ApprovedGuidanceSelector {
 					!/^[a-f0-9]{64}$/.test(unit.source.checksum)
 				)
 					return false;
-				if (
-					!unit.complete ||
-					!unit.content.trim() ||
-					unit.approval.status !== "APPROVED" ||
-					!unit.approval.id ||
-					!unit.approval.version ||
-					!unit.approval.approvedBy ||
-					!unit.approval.taxonomyVersion ||
-					!validTime(unit.approval.approvedAt) ||
-					Date.parse(unit.approval.approvedAt) > now
-				)
+				const publication = unit.publication;
+				if (publication && (!topics?.has(unit.topic) || unit.containsPersonalData)) return false;
+				const configuredTopic = input.policy?.topicRules?.find((rule) => rule.topic === unit.topic);
+				const classified =
+					!!publication?.matchedHeading &&
+					configuredTopic?.topic === publication.ruleId &&
+					(configuredTopic.headings.includes(publication.matchedHeading) ||
+						(publication.classificationVersion === GUIDANCE_CLASSIFIER_VERSION &&
+							matchesTopicWords(
+								publication.topicEvidence === "SEMANTIC"
+									? unit.content
+									: publication.matchedHeading,
+								configuredTopic
+							))) &&
+					!unit.applicableConditions.length &&
+					!unit.excludedConditions.length;
+				const publishedAuthority =
+					!!publication &&
+					publication.documentVersionId === unit.source.id &&
+					publication.publishedBy === unit.source.publishedBy &&
+					publication.publishedAt === unit.source.publishedAt &&
+					validTime(publication.publishedAt) &&
+					Date.parse(publication.publishedAt) <= now &&
+					publication.policyVersion === input.policy?.version &&
+					publication.contentHash === digest(unit.content) &&
+					(classified ||
+						!!input.policy?.guidanceRules?.some(
+							(rule) =>
+								rule.id === publication.ruleId &&
+								rule.sectionEvidenceRef === publication.sectionEvidenceRef &&
+								rule.topic === unit.topic &&
+								(!rule.documentId || rule.documentId === unit.source.documentId) &&
+								rule.classification === unit.source.metadata.classification &&
+								canonical(rule.applicableConditions) === canonical(unit.applicableConditions) &&
+								canonical(rule.excludedConditions) === canonical(unit.excludedConditions)
+						));
+				const approval = unit.approval;
+				const legacyAuthority =
+					!!approval &&
+					approval.status === "APPROVED" &&
+					!!approval.id &&
+					!!approval.version &&
+					!!approval.approvedBy &&
+					!!approval.taxonomyVersion &&
+					validTime(approval.approvedAt) &&
+					Date.parse(approval.approvedAt) <= now;
+				if (!unit.complete || !unit.content.trim() || !(publishedAuthority || legacyAuthority))
 					return false;
-				if (
-					!isEligiblePublishedSource(unit.source, unit.currentPublishedVersionId) ||
-					!isConfiguredKnowledgeSource(unit.source)
-				)
+				if (publishedSourceIssue(unit.source, unit.currentPublishedVersionId, "OFFLINE_TEXT"))
 					return false;
 				if (
 					unit.chunkSet.status !== ChunkSetStatus.READY ||
@@ -247,7 +361,13 @@ export class ApprovedGuidanceSelector {
 					return false;
 				return true;
 			})
-			.sort((a, b) => a.id.localeCompare(b.id, "en"));
+			.sort((a, b) => a.id.localeCompare(b.id, "en"))
+			.filter((unit) => {
+				const key = canonical([unit.topic, unit.content]);
+				if (seen.has(key)) return false;
+				seen.add(key);
+				return true;
+			});
 	}
 }
 
@@ -262,6 +382,8 @@ export class PackageEligibilityValidator {
 		now: number
 	): void {
 		const reasons = new Set(input.blockers);
+		const missingTopics: string[] = [];
+		const requiredFeeds: NonNullable<PackageFailure["diagnostics"]>["requiredFeeds"] = [];
 		if (core.status !== TripStatus.PUBLISHED) reasons.add(PackageReason.TRIP_NOT_PUBLISHED);
 		if (
 			!core.geometry ||
@@ -278,6 +400,7 @@ export class PackageEligibilityValidator {
 			core.checkpoints.length > MAX_ITEMS ||
 			core.waypoints.length > MAX_ITEMS ||
 			input.hazards.length > MAX_ITEMS ||
+			(input.informationalWarnings?.length ?? 0) > MAX_ITEMS ||
 			input.guidance.length > MAX_ITEMS
 		)
 			reasons.add(PackageReason.PACKAGE_TOO_LARGE);
@@ -326,7 +449,6 @@ export class PackageEligibilityValidator {
 		if (
 			!policy ||
 			!policy.version ||
-			!policy.approvalId ||
 			!policy.baselineTopics.length ||
 			!policy.requiredGovernmentSources.length
 		)
@@ -353,7 +475,19 @@ export class PackageEligibilityValidator {
 					(feed) => feed.sourceId === sourceId && feed.sourceType === "GOVERNMENT"
 				);
 				const feed = feeds[0];
-				if (feeds.length !== 1 || !feed || !["AVAILABLE", "EMPTY"].includes(feed.status)) {
+				requiredFeeds.push({
+					sourceId,
+					status: feeds.length > 1 ? "INVALID" : (feed?.status ?? "MISSING"),
+				});
+				if (feeds.length > 1 || feed?.status === "INVALID") {
+					reasons.add(PackageReason.HAZARD_FEED_INVALID);
+					continue;
+				}
+				if (feed?.status === "STALE") {
+					reasons.add(PackageReason.HAZARD_FEED_STALE);
+					continue;
+				}
+				if (!feed || !["AVAILABLE", "EMPTY"].includes(feed.status)) {
 					reasons.add(PackageReason.HAZARD_FEED_UNAVAILABLE);
 					continue;
 				}
@@ -364,12 +498,7 @@ export class PackageEligibilityValidator {
 					Date.parse(feed.checkedAt) > now
 				)
 					reasons.add(PackageReason.HAZARD_FEED_INVALID);
-				if (
-					feed.validUntil !== null &&
-					(!validTime(feed.validUntil) || Date.parse(feed.validUntil) <= now)
-				)
-					reasons.add(PackageReason.HAZARD_FEED_STALE);
-				if (feed.status === "AVAILABLE" && !validTime(feed.validUntil))
+				if (!validTime(feed.validUntil) || Date.parse(feed.validUntil) <= now)
 					reasons.add(PackageReason.HAZARD_FEED_STALE);
 				// Any ACTIVE matched record that fails provenance/verification cannot disappear as 'no alert'.
 				const active = input.hazards.filter(
@@ -384,25 +513,22 @@ export class PackageEligibilityValidator {
 				)
 					reasons.add(PackageReason.HAZARD_FEED_INVALID);
 			}
-			const requiredTopics = new Set(policy.baselineTopics);
-			for (const rule of policy.conditionTopics)
-				if (
-					context.conditions.some(
-						(condition) => condition.code === rule.condition && condition.state === "CONFIRMED"
-					)
-				)
-					requiredTopics.add(rule.topic);
-			for (const rule of policy.hazardTopics)
-				if (hazards.some((hazard) => hazard.hazardType === rule.hazardType))
-					requiredTopics.add(rule.topic);
-			if ([...requiredTopics].some((topic) => !guidance.some((unit) => unit.topic === topic)))
+			for (const row of packageCoverageMatrix(policy, context, hazards, guidance)) {
+				if (row.coverage !== "MISSING") continue;
+				missingTopics.push(row.topic);
 				reasons.add(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
+				const issues = input.guidanceIssues?.filter((issue) => issue.topic === row.topic) ?? [];
+				if (!issues.length) reasons.add(PackageReason.GUIDANCE_TOPIC_MISSING);
+				for (const issue of issues) reasons.add(issue.reason);
+			}
 		}
 		if (
 			hazards.some((hazard) => hazard.containsPersonalData) ||
+			input.informationalWarnings?.some((warning) => warning.containsPersonalData) ||
 			guidance.some((unit) => unit.containsPersonalData)
 		)
 			reasons.add(PackageReason.PERSONAL_DATA_FORBIDDEN);
-		if (reasons.size) throw new PackageFailure([...reasons].sort());
+		if (reasons.size)
+			throw new PackageFailure([...reasons].sort(), false, { missingTopics, requiredFeeds });
 	}
 }

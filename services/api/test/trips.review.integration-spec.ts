@@ -6,6 +6,13 @@ import { hash } from "bcrypt";
 import request from "supertest";
 import { DataSource } from "typeorm";
 import { AppModule } from "../src/modules/app.module";
+import {
+	PackageJobStatus,
+	PackageReason,
+} from "../src/modules/offline-packages/offline-packages.types";
+import { OfflinePackagesWorker } from "../src/modules/offline-packages/offline-packages.worker";
+import { NchmfSafetyService } from "../src/modules/route-safety/nchmf-safety.service";
+import { VndmsSafetyService } from "../src/modules/route-safety/vndms-safety.service";
 import { TrekkingRouteStatus } from "../src/modules/trekking-routes/entities/trekking-route.entity";
 import { TripStatus, TripType } from "../src/modules/trips/entities/trip.entity";
 import { UserRole, UserStatus } from "../src/modules/users/entities/user.entity";
@@ -27,13 +34,41 @@ describe("PATCH /api/trips/:tripId/review (integration, real Postgres)", () => {
 	let app: INestApplication;
 	let dataSource: DataSource;
 	let jwtService: JwtService;
+	let worker: OfflinePackagesWorker;
 	let cleanupUserIds: string[] = [];
 	let cleanupRouteIds: string[] = [];
 	let cleanupTripIds: string[] = [];
 
 	beforeAll(async () => {
 		jest.setTimeout(60000);
-		const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+		const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+			.overrideProvider(NchmfSafetyService)
+			.useValue({
+				collect: async () => ({
+					source: {
+						source: "NCHMF",
+						status: "UNAVAILABLE",
+						checkedAt: new Date().toISOString(),
+						dataTime: null,
+						validUntil: null,
+					},
+					candidates: [],
+				}),
+			})
+			.overrideProvider(VndmsSafetyService)
+			.useValue({
+				collect: async () => ({
+					source: {
+						source: "VNDMS",
+						status: "PARTIAL",
+						checkedAt: new Date().toISOString(),
+						dataTime: null,
+						validUntil: null,
+					},
+					candidates: [],
+				}),
+			})
+			.compile();
 		app = moduleRef.createNestApplication();
 		app.setGlobalPrefix("api");
 		app.useGlobalPipes(
@@ -48,6 +83,7 @@ describe("PATCH /api/trips/:tripId/review (integration, real Postgres)", () => {
 
 		dataSource = moduleRef.get(DataSource);
 		jwtService = moduleRef.get(JwtService);
+		worker = moduleRef.get(OfflinePackagesWorker);
 		await assertSafeTestDatabase(dataSource);
 	}, 60000);
 
@@ -292,6 +328,27 @@ describe("PATCH /api/trips/:tripId/review (integration, real Postgres)", () => {
 		expect(auditRows).toHaveLength(1);
 		expect(auditRows[0].actor_id).toBe(admin.id);
 		expect(auditRows[0].reason).toBeNull();
+
+		const jobs = await dataSource.query(
+			"SELECT id,status FROM offline_package_jobs WHERE trip_id=$1",
+			[tripId]
+		);
+		expect(jobs).toEqual([{ id: expect.any(String), status: PackageJobStatus.PENDING }]);
+		expect(await worker.processOne()).toBe(true);
+		const [blocked] = await dataSource.query(
+			"SELECT status,reason_codes FROM offline_package_jobs WHERE id=$1",
+			[jobs[0].id]
+		);
+		expect(blocked).toMatchObject({
+			status: PackageJobStatus.BLOCKED,
+			reason_codes: expect.arrayContaining([
+				PackageReason.GUIDANCE_COVERAGE_INCOMPLETE,
+				PackageReason.HAZARD_FEED_UNAVAILABLE,
+			]),
+		});
+		expect(
+			await dataSource.query("SELECT id FROM offline_packages WHERE trip_id=$1", [tripId])
+		).toEqual([]);
 	});
 
 	it("Admin declines a pending Trip back to draft, requiring and recording a reason", async () => {

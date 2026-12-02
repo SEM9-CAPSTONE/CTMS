@@ -39,7 +39,7 @@ Ví dụ: Camper trả 1.500.000 đ → doanh thu Host 1.425.000 đ → phạt l
 
 **1. Host thấy khoản phạt** (cửa sổ thường)
 1. Đăng nhập `host@ctms.local` → menu **Ví**.
-2. Thẻ **Phạt thời tiết**: khoản "Tiên Sa" hiện **Doanh thu Host của chuyến 1.425.000 đ**, **Tiền phạt 71.250 đ**, **Còn phải nộp 71.250 đ**, **Hạn nộp** sau 7 ngày và nút **Nộp phạt 71.250 đ**.
+2. Thẻ **Phạt thời tiết**: khoản "Tiên Sa" hiện **Doanh thu chuyến 1.425.000 đ**, **Tiền phạt 71.250 đ**, **Còn phải nộp 71.250 đ**, **Hạn nộp** sau 7 ngày và nút **Nộp phạt 71.250 đ**.
 
 **2. Host nộp phạt qua PayOS** (cần cấu hình PayOS trong `services/api/.env`)
 1. Bấm **Nộp phạt 71.250 đ** → chuyển sang trang PayOS có mã QR với đúng số tiền và nội dung `CTMS PHAT …`.

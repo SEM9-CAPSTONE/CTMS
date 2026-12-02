@@ -10,7 +10,7 @@ Authority: user-approved CTMS-52 baseline v2.0. This amendment supersedes the am
 
 ### Scope and trigger
 
-052 automatically generates v1 only after Trip `published`, using a durable job written atomically with publication. It snapshots Route geometry, all monitored checkpoints, required Trip waypoints, eligible hazards and complete approved guidance; validates gates; writes immutable ZIP/manifest/digests; stores versioned metadata; exposes internal reads and a trusted idempotent impact request for 119. Existing published Trips receive an idempotent migration backfill. No new Host/Admin form or manual-create public API is required.
+052 automatically generates v1 only after Trip `published`, using a durable job written atomically with publication. It snapshots Route geometry, all monitored checkpoints, required Trip waypoints, eligible hazards and complete eligible published guidance; validates gates; writes immutable ZIP/manifest/digests; stores versioned metadata; exposes internal reads and a trusted idempotent impact request for 119. Existing published Trips receive an idempotent migration backfill. No new Host/Admin form or manual-create public API is required.
 
 Out of scope: PDF UI/processing/embedding, RAG/chatbot, government ingestion/crawler, Camper reporting permissions, Host verification UI/API, field promotion, source-change watcher, weather engine/live broadcasts, mobile download/verification/render/GPS and offline basemap. Related specs contain dependency amendments only.
 
@@ -21,21 +21,21 @@ Out of scope: PDF UI/processing/embedding, RAG/chatbot, government ingestion/cra
 | GOVERNMENT hazard | Normalized source ID/version/reference, original validFrom/validUntil, active lifecycle, source verification, spatial match and a complete available feed run | 010 / safety ingestion |
 | FIELD_VERIFIED hazard | Above provenance plus independent authorized Host decision, decision version/evidence/time and valid expiry; rejected/revoked/unverified excluded | Proposed verification + promotion tasks |
 | HOST_DEFINED / FIELD_OBSERVATION / RESOURCE / historical | Not eligible as verified package hazard; preview behavior retained | Existing Route Safety |
-| Guidance | Current PUBLISHED version (BR-227) that meets source eligibility (BR-484, BR-535 through BR-537) and offline source configuration (BR-546), active READY chunk set with matching checksum, complete steps/warnings and pages, approved applicability/taxonomy and complete coverage | 050/051 + proposed guidance approval task |
+| Guidance | Current PUBLISHED version (BR-227) that meets source eligibility (BR-484, BR-535 through BR-537) and offline source configuration (BR-546), active READY chunk set with matching checksum, complete steps/warnings and pages, automatic applicability and complete coverage under the repository-managed policy | 050/051/220 + CTMS-052 |
 
-Incident `resolved/closed` never implies Host verification. Official successful EMPTY means NO_ACTIVE_ALERT at checkedAt, not SAFE; unavailable/partial/stale is UNKNOWN/STALE and blocks a required source. No fetchedAt-derived renewal of provider expiry. Policy filters run before any optional retrieval/ranking. No AI similarity or PDF classification is approval. UNKNOWN context is explicit; proximity to water cannot establish river crossing. Baseline/condition/hazard coverage topics and mandatory evidence come from a versioned approved upstream policy, never guessed by the generator.
+Incident `resolved/closed` never implies Host verification. Official successful EMPTY means NO_ACTIVE_ALERT at checkedAt, not SAFE; unavailable/partial/stale is UNKNOWN/STALE and blocks a required source. No fetchedAt-derived renewal of provider expiry. Policy filters run before any optional retrieval/ranking. No AI similarity or PDF classification is approval. UNKNOWN context is explicit; proximity to water cannot establish river crossing. Baseline/condition/hazard coverage topics and mandatory evidence come from versioned repository configuration, never guessed by the generator.
 
 ### Gates and state
 
-G01 published + valid associated route; G02 complete internally consistent monitored checkpoints and required waypoints; G03 required hazard feed availability/validity; G04 eligible current source + active READY set + approved applicability + complete guidance coverage; G05 no personal medical/reporting data in shared payload; G06 coherent source versions revalidated before commit; G07 complete artifact, schema and hashes verified in private storage before READY.
+G01 published + valid associated route; G02 complete internally consistent monitored checkpoints and required waypoints; G03 required hazard feed availability/validity; G04 eligible current source + active READY set  + confirmed applicability + complete guidance coverage; G05 no personal medical/reporting data in shared payload; G06 coherent source versions revalidated before commit; G07 complete artifact, schema and hashes verified in private storage before READY.
 
-Job lifecycle: PENDING → GENERATING → READY or BLOCKED / RETRYABLE_FAILED / FAILED. Retryable technical/source-race failures use bounded attempts/backoff and fenced renewable leases; business blockers retain machine-readable reasons and await an upstream-approved retry/re-evaluation. No automatic source-impact watcher is included. An initial publication request is idempotent; 119 may request re-evaluation with a stable impact ID. Generation identity includes Trip/core/eligible-source/approval/coverage-policy fingerprints, excluding mutable collection times. Concurrent identical inputs yield at most one artifact version; differing inputs never mix. Failure cannot publish READY. READY artifacts cannot be updated/deleted in place.
+Job lifecycle: PENDING → GENERATING → READY or BLOCKED / RETRYABLE_FAILED / FAILED. Retryable technical/source-race failures use bounded attempts/backoff and fenced renewable leases; business blockers retain machine-readable reasons and are re-evaluated automatically after relevant upstream changes or recovered provider evidence. An initial publication request is idempotent; 119 may request re-evaluation with a stable impact ID. Generation identity includes Trip/core/selected-material-source/coverage-configuration fingerprints, excluding mutable collection times. Concurrent identical inputs yield at most one artifact version; differing inputs never mix. Failure cannot publish READY. READY artifacts cannot be updated/deleted in place.
 
 ### Data and internal contract
 
 PostgreSQL stores durable requests, immutable READY package metadata/manifest/internal source provenance, audit and pending orphan cleanup. Version allocation serializes per Trip; stable generation key is unique per Trip. Reads take a consistent snapshot; final locked revalidation must protect source insert/update/delete as well as individual source versions. No external API calls occur inside transactions. Route's existing GPS geometry version keeps its meaning; packageVersion is a separate positive integer.
 
-Schema 1 ZIP (`application/zip`): `manifest.json`, `route.geojson`, `checkpoints.json`, `waypoints.json`, `hazards.geojson`, `guidance.json`. Manifest identifies Trip/package/schema/generatedAt, exact core/source/policy fingerprints, source freshness, guidance document/chunk/page/approval provenance, and per-payload SHA-256. Whole-ZIP SHA-256 and byte size live outside the ZIP in metadata. Stable serialization/entry ordering/timestamps support deterministic retry. Shared payload uses explicit allowlists and contains no personal medical section; internal verification audit retains necessary evidence while shared payload omits verifier/reporter personal IDs. BR-230 remains unchanged for other medical access/copies.
+Schema 1 ZIP (`application/zip`): `manifest.json`, `route.geojson`, `checkpoints.json`, `waypoints.json`, `hazards.geojson`, `guidance.json`. Manifest identifies Trip/package/schema/generatedAt, exact core/source/policy fingerprints, source freshness, guidance document/chunk/page/publication provenance, and per-payload SHA-256. Whole-ZIP SHA-256 and byte size live outside the ZIP in metadata. Stable serialization/entry ordering/timestamps support deterministic retry. Shared payload uses explicit allowlists and contains no personal medical section; internal verification audit retains necessary evidence while shared payload omits verifier/reporter personal IDs. BR-230 remains unchanged for other medical access/copies.
 
 Exported `OfflinePackagesService` methods provide initial/impact request, job status, latest/exact READY metadata and manifest, and integrity-checked internal artifact access. These are trusted service methods, not public transport; 053 owns participant authorization/download. 119 owns impact detection/publication/outdated/revoked metadata; 053/054/055/057 own client verify/activate/view/warn. Ongoing Trip keeps its activated version; no hot swap. Weather freshness and byte integrity are separate. See [implementation contracts](../../docs/features/CTMS-052-Implementation.md) and [upstream tasks](ctms-52-upstream-safety-contracts.md).
 
@@ -52,7 +52,7 @@ Implemented schema: migration `1794200000000-CreateOfflinePackages` creates `off
 | 15 | No medical data, raw reporter IDs or arbitrary Trip metadata in shared artifact; existing consent obligations retained | Privacy projection test |
 | 16 | Trigger rollback, restart/lease recovery, bounded retry, storage/commit failure, stable archive/manifest | Integration + focused regression checkpoint |
 
-Production is BLOCKED until authoritative normalized feed, approved complete guidance and approved coverage policy are implemented upstream. Test fixtures do not establish production READY. No business-critical dependency is concealed by a mock.
+Production remains BLOCKED when required conditions, authoritative feeds or complete guidance are unavailable. Repository configuration supplies the coverage policy. Test fixtures do not establish production READY.
 
 ## 1. Overview
 
@@ -127,7 +127,7 @@ Important V3 invariant:
 3. Load checkpoints.
 4. Load hazard areas.
 5. Load required Trip waypoints.
-6. Load approved safety/survival guidance.
+6. Classify eligible published safety and survival guidance.
 7. Include only sensitive data currently permitted.
 8. Generate package version and metadata.
 9. Generate checksum.
@@ -170,7 +170,7 @@ TBD — Technical Design.
 
 | Scenario | Expected |
 | --- | --- |
-| Configured and unlisted sources with matching READY knowledge and approved guidance (BR-546) | Eligible configured guidance can be packaged. Unlisted guidance is excluded. |
+| Configured and unlisted sources with matching READY knowledge and complete published guidance (BR-546) | Eligible configured guidance can be packaged. Unlisted guidance is excluded. |
 | Published Trip | Package can be generated |
 | Non-published Trip | Rejected |
 | Inspect package | Required safety components present |
@@ -187,7 +187,7 @@ Physical package format, compression and storage mechanism belong to Technical D
 
 Publication already inserts the initial durable job via the database trigger in
 `1794200000000-CreateOfflinePackages`; this is atomic with the Trip transaction.
-Core READY still requires authoritative approved safety inputs. The current
+Core READY still requires authoritative and eligible safety inputs. The current
 `UnavailableOfflineSafetySources` adapter blocks production generation; fixture
 packages do not prove that this upstream integration is implemented.
 
@@ -200,3 +200,31 @@ the core package; attempts are persisted and capped at three. Existing package
 files and ongoing-trip activated versions are not overwritten.
 
 Operational contract and limitations: [CTMS-307 backend integration](../../docs/features/CTMS-307-Offline-Basemap-Backend.md).
+
+
+## Approved amendment — automated packages from published knowledge (2026-11-30)
+
+Document publication under CTMS-050/051/220 is the administrative authorization boundary.
+The separate mandatory Guidance Unit approval workflow is superseded. The system selects
+complete source sections under a versioned coverage and applicability policy. Administrators
+manage source verification, publication and distribution rights through the existing document
+workflow. Individual Trips and packages require no additional administrative approval.
+
+BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+does not grant offline redistribution. Active READY publication pointers, checksum and version
+consistency, textual integrity, complete ordered instructions, warnings, page provenance,
+configured source restrictions and confirmed applicability remain mandatory.
+
+The repository-managed coverage policy is loaded without a separate approval record.
+Missing required condition evidence,
+unavailable/partial/stale hazard feeds or incomplete coverage block READY. A successful empty
+authoritative feed must have durable evidence independent of stored hazard features.
+Admin verification replaces Host verification for map hazards as specified by Route Safety v2.
+Package eligibility must additionally establish validity, geometry, attribution and source freshness.
+
+Material source publication, withdrawal, rights and safety changes must use CTMS-119 durable
+impact evaluation. Draft and failed replacements retain current published availability. Existing
+package bytes remain immutable, ongoing Trips retain their departure lock, and unchanged
+semantic content should not cause unnecessary package versions.
+
+Implementation checkpoint is recorded in docs/planning/automated-offline-package-checkpoint.md.

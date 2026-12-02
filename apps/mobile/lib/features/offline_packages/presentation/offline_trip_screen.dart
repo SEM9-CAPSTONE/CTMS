@@ -125,6 +125,20 @@ class _TripTabs extends ConsumerWidget {
                   ],
                 ),
               ),
+              if (trip.warnings.isNotEmpty)
+                ExpansionTile(
+                  title: const Text('Cảnh báo gần tuyến đường'),
+                  children: [
+                    for (final warning in trip.warnings.take(20))
+                      _SavedWarningTile(warning: warning),
+                    if (trip.warnings.length > 20)
+                      ListTile(
+                        title: Text(
+                          'Còn ${trip.warnings.length - 20} mục trong gói',
+                        ),
+                      ),
+                  ],
+                ),
               if (trip.hazardSources.isNotEmpty)
                 ExpansionTile(
                   title: const Text('Nguồn cảnh báo trong gói đã lưu'),
@@ -180,6 +194,43 @@ class _TripTabs extends ConsumerWidget {
       ),
     ),
   );
+}
+
+class _SavedWarningTile extends StatelessWidget {
+  const _SavedWarningTile({required this.warning});
+  final OfflineWarning warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = switch (warning.hazardType) {
+      'landslide' => 'Sạt lở đất',
+      'flash_flood' => 'Lũ quét',
+      'flood' => 'Ngập lụt',
+      'wildfire' => 'Cháy rừng',
+      'lightning' => 'Sét',
+      'falling_rock' => 'Đá rơi',
+      _ => 'Cảnh báo từ nguồn theo dõi thiên tai',
+    };
+    final details = [
+      if (warning.informational) 'Thông tin tham khảo',
+      if (warning.source == 'NCHMF')
+        'Trung tâm Dự báo khí tượng thủy văn quốc gia',
+      if (warning.source == 'VNDMS') 'Hệ thống giám sát thiên tai Việt Nam',
+      if (warning.distanceMeters case final meters?)
+        'Cách tuyến đường ${meters.round()} m',
+      for (final limitation in warning.limitations)
+        switch (limitation) {
+          'PROVIDER_COVERAGE_INCOMPLETE' =>
+            'Nguồn chưa cung cấp đủ thông tin cho khu vực',
+          'AFFECTED_AREA_UNKNOWN' => 'Vị trí chỉ mang tính đại diện',
+          'VALIDITY_UNKNOWN' => 'Chưa rõ thời gian hiệu lực',
+          'NOT_CURRENT' => 'Cảnh báo không có hiệu lực tại thời điểm kiểm tra',
+          'PROVENANCE_UNVERIFIED' => 'Thông tin chưa được xác minh',
+          _ => 'Nguồn có giới hạn về thông tin',
+        },
+    ];
+    return ListTile(title: Text(title), subtitle: Text(details.join('\n')));
+  }
 }
 
 class _SavedRouteMap extends ConsumerWidget {

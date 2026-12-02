@@ -75,6 +75,9 @@ class FakeGpsLogStore implements GpsLogStore {
     List<LocalGpsLog> Function(List<LocalGpsLog> current) transform,
   ) async =>
       const [];
+
+  @override
+  Future<List<String>> tripIds() async => const [];
 }
 
 OfflineMapContext createTestContext({String tripId = kTestTripId, int version = 1}) {

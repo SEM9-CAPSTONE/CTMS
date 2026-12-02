@@ -1,25 +1,28 @@
-import { Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { HttpException, Injectable, Logger } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection
 import { ConfigService } from "@nestjs/config";
 import { aiUnavailable, parseGeneration } from "./ai-answers.policy";
+import { AI_PROMPT_VERSION } from "./ai-answers.types";
 
 const MAX_INTERNAL_RESPONSE_BYTES = 8192;
-const DEFAULT_PROVIDER_TIMEOUT_MS = 3500;
+const DEFAULT_PROVIDER_TIMEOUT_MS = 6500;
 
 @Injectable()
 export class AiGenerationProvider {
 	private readonly logger = new Logger(AiGenerationProvider.name);
 	constructor(private readonly config: ConfigService) {}
 
-	async generate(body: string, signal: AbortSignal) {
+	async generate(body: string, signal: AbortSignal, remainingMs?: number) {
 		const token = this.config.get<string>("AI_SURVIVAL_SERVICE_TOKEN")?.trim();
 		const timeout = Number(
 			this.config.get<string>("AI_SURVIVAL_INTERNAL_TIMEOUT_MS") ?? DEFAULT_PROVIDER_TIMEOUT_MS
 		);
-		if (!token || !Number.isInteger(timeout) || timeout < 100 || timeout > 7500) {
+		if (!token || !Number.isInteger(timeout) || timeout < 100 || timeout > 12500) {
 			this.logger.warn("AI generation unavailable reason=configuration");
 			throw aiUnavailable();
 		}
+		const requestTimeout = Math.floor(Math.min(timeout, remainingMs ?? timeout));
+		if (signal.aborted || requestTimeout <= 100) throw aiUnavailable("AI_TIMEOUT");
 		try {
 			const base = this.config.get<string>("AI_SERVICE_URL") ?? "http://localhost:8000";
 			const response = await fetch(`${base.replace(/\/$/, "")}/internal/survival-answer`, {
@@ -28,15 +31,20 @@ export class AiGenerationProvider {
 					"Content-Type": "application/json",
 					"X-CTMS-Survival-Token": token,
 					"X-CTMS-Inference-Trace": "1",
+					"X-CTMS-Answer-Policy": AI_PROMPT_VERSION,
+					"X-CTMS-Inference-Budget-Ms": String(requestTimeout - 50),
 				},
 				body,
-				signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+				signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeout)]),
 				redirect: "error",
 			});
 			if (!response.ok || !response.body) {
 				await response.body?.cancel();
 				this.logger.warn(`AI generation unavailable reason=http status=${response.status}`);
 				if (response.status === 504) throw aiUnavailable("AI_TIMEOUT");
+				if (response.status === 429)
+					throw new HttpException({ code: "AI_PROVIDER_RATE_LIMITED" }, 429);
+				if (response.status === 502) throw aiUnavailable("AI_PROVIDER_TRANSPORT");
 				throw aiUnavailable();
 			}
 			const reader = response.body.getReader();
@@ -60,11 +68,11 @@ export class AiGenerationProvider {
 				throw error;
 			}
 		} catch (error) {
-			if (error instanceof Error && error.name === "TimeoutError") {
+			if (signal.aborted || (error instanceof Error && error.name === "TimeoutError")) {
 				this.logger.warn("AI generation unavailable reason=timeout");
 				throw aiUnavailable("AI_TIMEOUT");
 			}
-			if (error instanceof ServiceUnavailableException) throw error;
+			if (error instanceof HttpException) throw error;
 			const cause = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
 			const known = [
 				"ECONNREFUSED",
@@ -77,7 +85,7 @@ export class AiGenerationProvider {
 			this.logger.warn(
 				`AI generation unavailable reason=transport_or_response cause=${typeof cause === "string" && known.includes(cause) ? cause : "unavailable"}`
 			);
-			throw aiUnavailable();
+			throw aiUnavailable("AI_PROVIDER_TRANSPORT");
 		}
 	}
 }

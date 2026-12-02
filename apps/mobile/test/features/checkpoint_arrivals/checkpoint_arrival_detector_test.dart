@@ -44,23 +44,23 @@ void main() {
   );
 
   group('Haversine Distance Metric & Shared BE Test Vectors', () {
-    test('validates boundary distances: 19.99m and 20.0m pass, 20.001m fails (vector khớp BE)', () {
-      final lat1999 = latitudeForDistance(19.99);
-      final lat2000 = latitudeForDistance(20.0);
-      final lat2001 = latitudeForDistance(20.001);
+    test('validates boundary distances: 49.99m and 50.0m pass, 50.001m fails (vector khớp BE)', () {
+      final lat1999 = latitudeForDistance(49.99);
+      final lat2000 = latitudeForDistance(50.0);
+      final lat2001 = latitudeForDistance(50.001);
 
       final dist1999 = calculateHaversineDistanceMeters(lat1: lat1999, lon1: 0, lat2: 0, lon2: 0);
       final dist2000 = calculateHaversineDistanceMeters(lat1: lat2000, lon1: 0, lat2: 0, lon2: 0);
       final dist2001 = calculateHaversineDistanceMeters(lat1: lat2001, lon1: 0, lat2: 0, lon2: 0);
 
-      expect(dist1999, equals(19.99));
-      expect(dist1999 <= 20.0, isTrue);
+      expect(dist1999, equals(49.99));
+      expect(dist1999 <= checkpointArrivalDistanceMeters, isTrue);
 
-      expect(dist2000, equals(20.0));
-      expect(dist2000 <= 20.0, isTrue);
+      expect(dist2000, equals(50.0));
+      expect(dist2000 <= checkpointArrivalDistanceMeters, isTrue);
 
-      expect(dist2001, equals(20.001));
-      expect(dist2001 <= 20.0, isFalse);
+      expect(dist2001, equals(50.001));
+      expect(dist2001 <= checkpointArrivalDistanceMeters, isFalse);
     });
   });
 
@@ -72,10 +72,11 @@ void main() {
       detector = CheckpointArrivalDetector(context: context);
     });
 
-    test('PB AC-3: confirms CHECKPOINT_REACHED after 3 consecutive VALID samples <= 20m', () {
-      final s1 = createSample(distanceMeters: 18.0, time: baseTime);
-      final s2 = createSample(distanceMeters: 19.0, time: baseTime.add(const Duration(seconds: 10)));
-      final s3 = createSample(distanceMeters: 20.0, time: baseTime.add(const Duration(seconds: 20)));
+    test('PB AC-3: confirms CHECKPOINT_REACHED after 3 consecutive VALID samples <= 50m', () {
+      // Approaching from 50 m: the visit is confirmed before the Camper stands on the point.
+      final s1 = createSample(distanceMeters: 50.0, time: baseTime);
+      final s2 = createSample(distanceMeters: 41.0, time: baseTime.add(const Duration(seconds: 10)));
+      final s3 = createSample(distanceMeters: 32.0, time: baseTime.add(const Duration(seconds: 20)));
 
       expect(detector.onSample(s1), isEmpty);
       expect(detector.candidateCountFor('cp-01'), equals(1));
@@ -105,10 +106,10 @@ void main() {
       expect(detector.candidateCountFor('cp-01'), equals(2));
     });
 
-    test('resets counter when a sample exceeds 20m threshold (18m, 21m, 18m)', () {
-      final s1 = createSample(distanceMeters: 18.0, time: baseTime);
-      final s2 = createSample(distanceMeters: 21.0, time: baseTime.add(const Duration(seconds: 10)));
-      final s3 = createSample(distanceMeters: 18.0, time: baseTime.add(const Duration(seconds: 20)));
+    test('resets counter when a sample exceeds 50m threshold (45m, 51m, 45m)', () {
+      final s1 = createSample(distanceMeters: 45.0, time: baseTime);
+      final s2 = createSample(distanceMeters: 51.0, time: baseTime.add(const Duration(seconds: 10)));
+      final s3 = createSample(distanceMeters: 45.0, time: baseTime.add(const Duration(seconds: 20)));
 
       detector.onSample(s1);
       expect(detector.candidateCountFor('cp-01'), equals(1));
@@ -169,7 +170,7 @@ void main() {
     });
 
     test('maintains independent counters for different checkpoints', () {
-      // sA cách cp-01 10m, nhưng cách cp-02 (~111m) hơn 20m
+      // sA cách cp-01 10m, nhưng cách cp-02 (~111m) hơn 50m
       final sA = createSample(distanceMeters: 10.0, time: baseTime);
       detector.onSample(sA);
 
@@ -177,7 +178,7 @@ void main() {
       expect(detector.candidateCountFor('cp-02'), equals(0));
     });
 
-    test('can detect multiple adjacent checkpoints if both are within 20m radius', () {
+    test('can detect multiple adjacent checkpoints if both are within 50m radius', () {
       const adjacentContext = CheckpointArrivalContext(
         tripId: '11111111-1111-4111-8111-111111111111',
         routeId: '22222222-2222-4222-8222-222222222222',
@@ -191,7 +192,7 @@ void main() {
       );
       final adjacentDetector = CheckpointArrivalDetector(context: adjacentContext);
 
-      // Điểm giữa: cách cp-near-1 5m và cách cp-near-2 6m (cả 2 đều <= 20m)
+      // Điểm giữa: cách cp-near-1 5m và cách cp-near-2 6m (cả 2 đều <= 50m)
       final midLat = latitudeForDistance(5.0);
       final s1 = GpsSample(capturedAt: baseTime, latitude: midLat, longitude: 0, accuracyMeters: 10);
       final s2 = GpsSample(capturedAt: baseTime.add(const Duration(seconds: 10)), latitude: midLat, longitude: 0, accuracyMeters: 10);

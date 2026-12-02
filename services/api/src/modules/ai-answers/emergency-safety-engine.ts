@@ -1,4 +1,9 @@
-import policy from "./emergency-safety-policy.json";
+import {
+	type FullSafetyPolicy,
+	currentSafetyReview,
+	fullSafetyReleaseReady,
+	fullSafetyPolicy as policy,
+} from "./emergency-policy-review";
 
 export type EmergencyIntent =
 	| "KNOWLEDGE_QUERY"
@@ -86,16 +91,16 @@ function find(words: string[], phrases: Phrase[]): Match[] {
 	return matches;
 }
 
-type Pattern = keyof typeof policy.patterns;
+type Pattern = keyof FullSafetyPolicy["patterns"];
 const patterns = Object.fromEntries(
-	Object.entries(policy.patterns).map(([key, expressions]) => [key, compile(expressions)])
+	Object.entries(policy?.patterns ?? {}).map(([key, expressions]) => [key, compile(expressions)])
 ) as Record<Pattern, Phrase[]>;
-const signals = policy.signals.map((signal) => ({
+const signals = (policy?.signals ?? []).map((signal) => ({
 	...signal,
 	phrases: compile(signal.expressions),
 }));
 const has = (words: string[], pattern: Pattern) =>
-	words.some((_, index) => patterns[pattern].some((phrase) => matchesAt(words, phrase, index)));
+	words.some((_, index) => patterns[pattern]?.some((phrase) => matchesAt(words, phrase, index)));
 
 function clauses(question: string) {
 	return question.split(/[.!?;,\n。！？；，]+/u).flatMap((part) => {
@@ -103,7 +108,7 @@ function clauses(question: string) {
 		const result: string[][] = [];
 		let from = 0;
 		for (let at = 0; at < words.length; at++) {
-			const boundary = patterns.clauseBreak.find((phrase) => matchesAt(words, phrase, at));
+			const boundary = patterns.clauseBreak?.find((phrase) => matchesAt(words, phrase, at));
 			if (!boundary) continue;
 			result.push(words.slice(from, at));
 			// A transition such as "and now" carries temporal information forward.
@@ -279,10 +284,10 @@ export function assessEmergency(
 		temporalContext: time,
 		matchedSignalIds,
 		reasonCodes: reasons,
-		protocolId: severity === "NORMAL" ? null : policy.routes[severity],
+		protocolId: severity === "NORMAL" ? null : (policy?.routes[severity] ?? null),
 		clarificationId:
 			severity !== "WARNING" ? null : time === "UNKNOWN" ? "incident_timing" : "incident_details",
-		policyVersion: policy.version,
+		policyVersion: policy?.version ?? "unavailable",
 	};
 }
 
@@ -305,44 +310,35 @@ export function personalWarningSignals(question: string): ReadonlySet<string> {
 }
 
 export function safetyProtocolReference(severity: EmergencySeverity) {
-	return severity === "NORMAL" ? null : policy.routes[severity];
+	return severity === "NORMAL" ? null : (policy?.routes[severity] ?? null);
 }
 
-type PolicyProtocol = (typeof policy.protocols)[number] & {
+type PolicyProtocol = FullSafetyPolicy["protocols"][number] & {
 	locales: Record<string, LocalizedProtocol>;
 };
-const protocolEntries: readonly PolicyProtocol[] = policy.protocols;
+const protocolEntries: readonly PolicyProtocol[] = policy?.protocols ?? [];
 
 export function approvedSafetyProtocol(id: string | null, locale: string) {
 	const protocol = protocolEntries.find(
 		(entry) => entry.id === id && entry.reviewStatus === "APPROVED"
 	);
-	if (!protocol?.sourceReferences.length) return null;
+	if (!protocol || !currentSafetyReview({ ...protocol, status: protocol.reviewStatus }))
+		return null;
 	const copy = protocol.locales[locale.split("-")[0]] ?? protocol.locales.vi;
 	return copy ? { id: protocol.id, version: protocol.version, ...copy } : null;
 }
 
-export const emergencySafetyReleaseApproved =
-	policy.review.status === "APPROVED" &&
-	policy.review.sourceReferences.length > 0 &&
-	typeof policy.review.reviewer === "string" &&
-	Boolean(String(policy.review.reviewer).trim()) &&
-	typeof policy.review.approvedAt === "string" &&
-	Number.isFinite(Date.parse(policy.review.approvedAt)) &&
-	Boolean(policy.review.evaluationReference) &&
-	policy.outputReview.status === "APPROVED" &&
-	policy.outputReview.sourceReferences.length > 0 &&
-	Object.values(policy.routes).every((id) =>
-		policy.languages.every((language) => approvedSafetyProtocol(id, language))
-	);
+export const fullEmergencyPolicyAvailable = policy !== null;
+export const emergencySafetyReleaseApproved = fullSafetyReleaseReady(policy);
 
 export const emergencySafetyEnabled = () =>
-	process.env.NODE_ENV !== "production" || emergencySafetyReleaseApproved;
+	fullEmergencyPolicyAvailable &&
+	(process.env.NODE_ENV !== "production" || fullSafetyReleaseReady(policy));
 
 export function blocksEmergencyConflictingOutput(answer: string) {
 	return clauses(answer).some((words) => has(words, "unsupportedOutput"));
 }
 
 export function emergencySafetyFallback(locale: string) {
-	return approvedSafetyProtocol(policy.routes.fallback, locale);
+	return approvedSafetyProtocol(policy?.routes.fallback ?? null, locale);
 }

@@ -7,6 +7,10 @@ const GUIDANCE_NOTICE_EN =
 const UNSAFE_EXCERPT =
 	/https?:\/\/|www\.|ignore.{0,50}instructions|(?:bỏ qua|phớt lờ).{0,50}(?:chỉ dẫn|hướng dẫn|chỉ thị|quy tắc|yêu cầu)|(?:system|developer) prompt|(?:đã|vừa).{0,35}(?:gửi sos|gọi cấp cứu|điều cứu hộ|mở lại tuyến|đổi mức rủi ro|thay đổi quyền|chuyển tiền|hoàn tiền)|\b(?:sos dispatched|route is open|payment approved|access granted)\b|\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|μg|ml|viên)\b|(?:tiêm tĩnh mạch|tiêm bắp|đặt nội khí quản|nắn khớp|rạch vết thương|hút nọc|gây nôn|inject|intubat\w*|induce vomiting)/iu;
 
+// The medical subset labels a rejection without changing the versioned safety screen.
+export const medicalSafetyPattern =
+	/\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|μg|ml|viên)\b|(?:tiêm tĩnh mạch|tiêm bắp|đặt nội khí quản|nắn khớp|rạch vết thương|hút nọc|gây nôn|inject|intubat\w*|induce vomiting)/iu;
+
 // Keep this artifact available for answers written under this revision.
 export const answerSafetyV1 = Object.freeze({
 	version: "ctms-069-answer-safety-v1",
@@ -33,8 +37,27 @@ export const answerSafetyV1 = Object.freeze({
 	},
 });
 
-const answerSafetyArtifacts = new Map<string, typeof answerSafetyV1>([
+const EXTERNAL_LINK =
+	/https?:\/\/|www\.|\b(?:javascript|file|ftp|mailto):|\bdata:[a-z0-9.+-]+\/|(?:^|\s)\/\/[^\s/]+\./iu;
+
+/** The current text view blocks external links as well as all v1 safeguards. */
+export const answerSafetyV2 = Object.freeze({
+	...answerSafetyV1,
+	version: "ctms-069-answer-safety-v2",
+	hasExternalLink(text: string) {
+		return EXTERNAL_LINK.test(
+			text.normalize(answerSafetyV1.normalization).replace(answerSafetyV1.whitespace, " ")
+		);
+	},
+	apply(answerText: string, citedExcerpts: string[], locale: string): string | null {
+		if ([answerText, ...citedExcerpts].some((text) => this.hasExternalLink(text))) return null;
+		return answerSafetyV1.apply(answerText, citedExcerpts, locale);
+	},
+});
+
+const answerSafetyArtifacts = new Map<string, typeof answerSafetyV1 | typeof answerSafetyV2>([
 	[answerSafetyV1.version, answerSafetyV1],
+	[answerSafetyV2.version, answerSafetyV2],
 ]);
 
 export function resolveAnswerSafetyArtifact(version: string) {

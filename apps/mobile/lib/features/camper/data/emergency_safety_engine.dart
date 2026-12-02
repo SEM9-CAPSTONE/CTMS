@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'emergency_baseline.dart';
 import 'emergency_safety_policy_data.dart';
 
 enum EmergencyIntent {
@@ -95,12 +96,105 @@ class EmergencyProtocol {
   final List<String> warnings;
 }
 
-const emergencySafetyEnabled =
-    !bool.fromEnvironment('dart.vm.product') || emergencySafetyReleaseApproved;
-final _policy = jsonDecode(emergencySafetyPolicyJson) as Map<String, dynamic>;
+const _product = bool.fromEnvironment('dart.vm.product');
+final _policy = _decodeFullPolicy();
+
+Map<String, dynamic> _decodeFullPolicy() {
+  try {
+    final data = jsonDecode(emergencySafetyPolicyJson) as Map<String, dynamic>;
+    final patterns = data['patterns'];
+    final signals = data['signals'];
+    final routes = data['routes'];
+    const requiredPatterns = [
+      'clauseBreak',
+      'prevention',
+      'knowledge',
+      'hypothetical',
+      'past',
+      'current',
+      'self',
+      'other',
+      'negation',
+      'postNegation',
+      'resolution',
+      'possibleIncident',
+      'rescue',
+      'unsupportedOutput',
+    ];
+    bool phrases(Object? value) =>
+        value is List &&
+        value.isNotEmpty &&
+        value.every((phrase) => phrase is String && phrase.trim().isNotEmpty);
+    if (data['version'] is String &&
+        patterns is Map<String, dynamic> &&
+        requiredPatterns.every((key) => phrases(patterns[key])) &&
+        patterns.values.every(phrases) &&
+        signals is List &&
+        signals.isNotEmpty &&
+        signals.every(
+          (signal) =>
+              signal is Map &&
+              signal['id'] is String &&
+              ['WARNING', 'EMERGENCY'].contains(signal['level']) &&
+              signal['implicit'] is bool &&
+              phrases(signal['expressions']),
+        ) &&
+        data['protocols'] is List &&
+        data['clarifications'] is Map<String, dynamic> &&
+        routes is Map<String, dynamic> &&
+        [
+          'WARNING',
+          'EMERGENCY',
+          'fallback',
+        ].every((key) => routes[key] is String) &&
+        routes.values.every((value) => value is String)) {
+      return data;
+    }
+  } on FormatException {
+    return {};
+  } on TypeError {
+    return {};
+  }
+  return {};
+}
+
+bool get emergencySafetyEnabled {
+  if (_policy.isEmpty) return false;
+  if (!_product) return true;
+  if (!emergencySafetyReleaseApproved) return false;
+  final now = DateTime.now();
+  if (!currentSafetyReview(_policy['review'], now) ||
+      !currentSafetyReview(_policy['outputReview'], now)) {
+    return false;
+  }
+  final routes = _policy['routes'] as Map;
+  final protocols = _policy['protocols'] as List;
+  final personalRules = _policy['personalRiskRules'] as List? ?? const [];
+  if (!personalRules.every(
+    (rule) =>
+        rule is Map &&
+        currentSafetyReview({...rule, 'status': rule['reviewStatus']}, now),
+  )) {
+    return false;
+  }
+  final protocolIds = [
+    ...routes.values,
+    for (final rule in personalRules)
+      if (rule is Map) rule['protocolId'],
+  ];
+  return protocolIds.every(
+    (id) => protocols.any(
+      (item) =>
+          item is Map &&
+          item['id'] == id &&
+          currentSafetyReview({...item, 'status': item['reviewStatus']}, now),
+    ),
+  );
+}
+
 final _unicode = (jsonDecode(emergencySafetyUnicodeJson) as Map)
     .cast<String, String>();
-final _routes = (_policy['routes'] as Map).cast<String, String>();
+final _routes = (_policy['routes'] as Map? ?? const {}).cast<String, String>();
 final _word = RegExp(r'[a-z0-9đ\u0300-\u036f]+', unicode: true);
 final _markedWord = RegExp(r'([a-zđ])([\u0300-\u036f]+)', unicode: true);
 final _marks = RegExp(r'[\u0300-\u036f]', unicode: true);
@@ -419,11 +513,25 @@ EmergencyProtocol? approvedEmergencyProtocol(
   String? id, {
   String locale = 'vi',
 }) {
+  if (id == baselineProtocolId) {
+    final copy = approvedBaselineCopy(locale);
+    if (copy == null) return null;
+    return EmergencyProtocol(
+      id: baselineProtocolId,
+      version: 1,
+      title: copy['title'] as String,
+      guidance: (copy['guidance'] as List).cast<String>(),
+      warnings: (copy['warnings'] as List).cast<String>(),
+    );
+  }
+  if (_policy.isEmpty || (_product && !emergencySafetyEnabled)) return null;
   final protocols = (_policy['protocols'] as List).cast<Map<String, dynamic>>();
   for (final item in protocols) {
     if (item['id'] != id ||
-        item['reviewStatus'] != 'APPROVED' ||
-        (item['sourceReferences'] as List).isEmpty) {
+        !currentSafetyReview({
+          ...item,
+          'status': item['reviewStatus'],
+        }, DateTime.now())) {
       continue;
     }
     final locales = item['locales'] as Map<String, dynamic>;
@@ -441,6 +549,7 @@ EmergencyProtocol? approvedEmergencyProtocol(
 }
 
 String? emergencyClarification(String? id) {
+  if (id == null || _policy.isEmpty) return null;
   final entry =
       (_policy['clarifications'] as Map<String, dynamic>)[id]
           as Map<String, dynamic>?;
@@ -483,7 +592,9 @@ EmergencyAssessment reportedEmergencyAssessment({
   protocolId:
       protocolId != null &&
           protocolVersion != null &&
-          policyVersion == _policy['version'] &&
+          (protocolId == baselineProtocolId
+              ? policyVersion == baselinePolicyVersion
+              : policyVersion == _policy['version']) &&
           approvedEmergencyProtocol(protocolId)?.version == protocolVersion
       ? protocolId
       : _routes[severity.code],

@@ -209,6 +209,9 @@ importers:
       twilio:
         specifier: ^6.0.2
         version: 6.0.2
+      tldts:
+        specifier: 7.4.10
+        version: 7.4.10
       typeorm:
         specifier: ^1.1.0
         version: 1.1.0(ioredis@5.11.1)(pg@8.22.0)(ts-node@10.9.2(@types/node@22.20.1)(typescript@5.9.3))

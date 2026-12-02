@@ -17,6 +17,7 @@ import {
 	PackageReason,
 	type ReadyPackageMetadata,
 } from "../src/modules/offline-packages/offline-packages.types";
+import { PackageActivationService } from "../src/modules/offline-packages/package-activation.service";
 import { UserRole, UserStatus } from "../src/modules/users/entities/user.entity";
 import { UsersRepository } from "../src/modules/users/users.repository";
 
@@ -59,6 +60,7 @@ describe("CTMS-053 authenticated private transport (HTTP + production JWT and ro
 	};
 	const access = { downloadableTripStatus: jest.fn(), applicableVersion: jest.fn() };
 	const packages = { getReadyMetadata: jest.fn(), readArtifact: jest.fn() };
+	const activation = { canActivate: jest.fn() };
 	const users = { findOneWithRolesById: jest.fn(), getGrantedRoles: jest.fn() };
 	const secret = "ctms053-test-only-secret";
 	const jwt = new JwtService({ secret });
@@ -77,6 +79,7 @@ describe("CTMS-053 authenticated private transport (HTTP + production JWT and ro
 				{ provide: UsersRepository, useValue: users },
 				{ provide: OfflinePackageAccessRepository, useValue: access },
 				{ provide: OfflinePackagesService, useValue: packages },
+				{ provide: PackageActivationService, useValue: activation },
 			],
 		}).compile();
 		app = module.createNestApplication();
@@ -90,6 +93,7 @@ describe("CTMS-053 authenticated private transport (HTTP + production JWT and ro
 		access.downloadableTripStatus.mockResolvedValue("published");
 		packages.getReadyMetadata.mockResolvedValue(metadata);
 		packages.readArtifact.mockResolvedValue(bytes);
+		activation.canActivate.mockResolvedValue(true);
 		users.findOneWithRolesById.mockResolvedValue({ id: userId, status: UserStatus.ACTIVE });
 		users.getGrantedRoles.mockReturnValue([UserRole.CAMPER]);
 	});
@@ -202,7 +206,8 @@ describe("CTMS-053 authenticated private transport (HTTP + production JWT and ro
 		access.downloadableTripStatus.mockResolvedValue(null);
 		const service = new OfflinePackageDownloadService(
 			access as unknown as OfflinePackageAccessRepository,
-			packages as unknown as OfflinePackagesService
+			packages as unknown as OfflinePackagesService,
+			activation as unknown as PackageActivationService
 		);
 		await expect(service.metadata(userId, randomUUID())).rejects.toBeInstanceOf(NotFoundException);
 		expect(packages.getReadyMetadata).not.toHaveBeenCalled();

@@ -45,6 +45,7 @@ export interface SourceRights {
 	sourceReviewConfirmed: boolean;
 	internalRagUseAllowed: boolean;
 	offlineRedistributionAllowed: boolean;
+	offlineTextRedistributionAllowed?: boolean;
 	translationAllowed: boolean;
 	medicalContentReviewStatus: MedicalStatus;
 	evidence: string;
@@ -102,7 +103,7 @@ export interface DocumentListItem extends SurvivalDocument {
 	latestVersion: Omit<SourceVersion, "fileRef">;
 	processingSyncStatus: "REGENERATION_NEEDED" | "NOT_PROCESSED";
 }
-export type SourceUse = "AI" | "OFFLINE" | "TRANSLATION";
+export type SourceUse = "AI" | "OFFLINE" | "OFFLINE_TEXT" | "TRANSLATION";
 export type PublicSourceVersion = Omit<SourceVersion, "fileRef">;
 export const VERSION_SELECT = `SELECT id, document_id AS "documentId",version_number AS "versionNumber",revision,status,metadata,rights,
 	knowledge_revision AS "knowledgeRevision",preparation_confirmed_by AS "preparationConfirmedBy",preparation_confirmed_at AS "preparationConfirmedAt",

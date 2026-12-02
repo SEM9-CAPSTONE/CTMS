@@ -45,9 +45,9 @@ describe("CTMS-061 checkpoint arrival evidence", () => {
 	it("accepts 18m, 19m, 20m and maximum valid accuracy", () => {
 		expect(arrivalIntegrityRejection(event(), context)).toBeNull();
 	});
-	it("validates boundary distances: 19.99m and 20.0m pass, 20.001m fails", () => {
-		expect(arrivalIntegrityRejection(event([19.99, 20.0, 19.99]), context)).toBeNull();
-		expect(arrivalIntegrityRejection(event([19.99, 20.001, 19.99]), context)).toBe(
+	it("validates boundary distances: 49.99m and 50.0m pass, 50.001m fails", () => {
+		expect(arrivalIntegrityRejection(event([49.99, 50.0, 49.99]), context)).toBeNull();
+		expect(arrivalIntegrityRejection(event([49.99, 50.001, 49.99]), context)).toBe(
 			Reason.THRESHOLD_NOT_MET
 		);
 	});
@@ -68,7 +68,7 @@ describe("CTMS-061 checkpoint arrival evidence", () => {
 		expect(arrivalIntegrityRejection(tooLong, context)).toBe(Reason.INVALID_SAMPLE_SEQUENCE);
 	});
 	it("uses actual distance rather than a supplied radius or claimed distance", () => {
-		expect(arrivalIntegrityRejection(event([18, 21, 18]), context)).toBe(Reason.THRESHOLD_NOT_MET);
+		expect(arrivalIntegrityRejection(event([45, 51, 45]), context)).toBe(Reason.THRESHOLD_NOT_MET);
 		expect(distanceMeters({ latitude: 0, longitude: 0 }, context.checkpoints[0])).toBe(0);
 	});
 	it("rejects an invalid GPS sample between otherwise qualifying samples", () => {

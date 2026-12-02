@@ -32,6 +32,8 @@ export function vndmsEvent(
 			: null;
 	return {
 		id: `live:VNDMS:${row.id}`,
+		providerId: String(row.id),
+		providerSeverity: risk,
 		source: "VNDMS",
 		sourceReference: reference,
 		sourceType: row.da_ketthuc ? "BASE_HISTORICAL" : "OFFICIAL_CURRENT",

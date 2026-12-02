@@ -1,4 +1,8 @@
-import { baseLanguage, crossLingualCorroboration } from "./rag-cross-lingual";
+import {
+	baseLanguage,
+	crossLingualCorroboration,
+	firstAidCorroboration,
+} from "./rag-cross-lingual";
 import type { RagSettings } from "./rag.config";
 import { MAX_BLOCK_BYTES, type RagChunk, type RagQuery } from "./rag.types";
 
@@ -17,37 +21,70 @@ function terms(text: string): Set<string> {
 	return new Set(words.filter((word) => word.length > 1 && !STOP_WORDS.has(word)));
 }
 
+const itemKeys = (chunk: RagChunk) =>
+	chunk.locations.map(({ itemRef }) => `${chunk.source.chunkSetId}:${itemRef}`);
+
+/** If a token cutoff splits a PDF item, use the highest complete prefix. */
+export function completeContextPrefix(chunks: RagChunk[], count: number) {
+	let prefix = count;
+	for (;;) {
+		const missing = new Set(chunks.slice(prefix).flatMap(itemKeys));
+		const partial = chunks
+			.slice(0, prefix)
+			.findIndex((chunk) => itemKeys(chunk).some((item) => missing.has(item)));
+		if (partial < 0) return prefix;
+		prefix = partial;
+	}
+}
+
 /** Candidates arrive in deterministic descending cosine order. Corroborate before deduplication. */
 export function selectRagChunks(
 	{ question, locale }: RagQuery,
 	candidates: RagChunk[],
-	settings: RagSettings
+	settings: RagSettings,
+	onCrossLanguageRejection?: () => void
 ) {
 	const queryTerms = [...terms(question)];
 	if (!queryTerms.length) return [];
 	const minOverlap = Math.min(2, queryTerms.length);
 	const questionLanguage = baseLanguage(locale);
 	const corroborates = crossLingualCorroboration(question, questionLanguage);
+	const firstAid = firstAidCorroboration(question, questionLanguage);
 	const selected: RagChunk[] = [];
-	const texts = new Set<string>();
+	const texts: string[] = [];
+	const candidatesPerItem = new Map<string, number>();
+	for (const chunk of candidates)
+		for (const item of new Set(itemKeys(chunk)))
+			candidatesPerItem.set(item, (candidatesPerItem.get(item) ?? 0) + 1);
 	const sourceIds = new Set<string>();
 	for (const chunk of candidates) {
 		if (!settings.sourceLocales.includes(chunk.source.locale)) continue;
 		const content = chunk.content.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
-		if (texts.has(content)) continue;
+		if (
+			!itemKeys(chunk).some((item) => (candidatesPerItem.get(item) ?? 0) > 1) &&
+			texts.some(
+				(chosen) => chosen === content || (content.length >= 120 && chosen.includes(content))
+			)
+		)
+			continue;
 		const sourceLanguage = baseLanguage(chunk.source.locale);
 		if (sourceLanguage === questionLanguage) {
 			if (chunk.score < settings.minScore) continue;
-			const evidence = terms(`${chunk.headings.join(" ")} ${chunk.content}`);
-			if (queryTerms.filter((term) => evidence.has(term)).length < minOverlap) continue;
-		} else if (
-			chunk.score < settings.crossLingualMinScore ||
-			!corroborates(chunk.content, sourceLanguage)
-		) {
-			continue;
+			if (firstAid) {
+				if (!corroborates(chunk.content, sourceLanguage)) continue;
+			} else {
+				const evidence = terms(`${chunk.headings.join(" ")} ${chunk.content}`);
+				if (queryTerms.filter((term) => evidence.has(term)).length < minOverlap) continue;
+			}
+		} else {
+			if (chunk.score < settings.crossLingualMinScore) continue;
+			if (!corroborates(chunk.content, sourceLanguage)) {
+				onCrossLanguageRejection?.();
+				continue;
+			}
 		}
 		if (sourceIds.size >= settings.maxSources && !sourceIds.has(chunk.source.documentId)) continue;
-		texts.add(content);
+		texts.push(content);
 		sourceIds.add(chunk.source.documentId);
 		selected.push(chunk);
 		if (selected.length === settings.topK) break;

@@ -18,6 +18,7 @@ import {
 	canonical,
 	digest,
 	generationKey,
+	selectedSourceFingerprint,
 	sourceFingerprint,
 } from "./package-policy";
 
@@ -101,10 +102,19 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 		core.waypoints[0].checkpointId = "other";
 		rejects(PackageReason.CORE_INCOMPLETE);
 	});
-	it.each(["UNAVAILABLE", "PARTIAL", "STALE"] as const)("does not treat %s as empty", (status) => {
-		input.feeds[0].status = status;
-		rejects(PackageReason.HAZARD_FEED_UNAVAILABLE);
-	});
+	it.each(["UNAVAILABLE", "PARTIAL", "STALE", "INVALID"] as const)(
+		"does not treat %s as empty",
+		(status) => {
+			input.feeds[0].status = status;
+			rejects(
+				status === "STALE"
+					? PackageReason.HAZARD_FEED_STALE
+					: status === "INVALID"
+						? PackageReason.HAZARD_FEED_INVALID
+						: PackageReason.HAZARD_FEED_UNAVAILABLE
+			);
+		}
+	);
 	it("rejects expired and inconsistent official runs instead of hiding hazards", () => {
 		input.feeds[0].validUntil = "2026-01-01";
 		rejects(PackageReason.HAZARD_FEED_STALE);
@@ -188,18 +198,26 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 		input.guidance[0].excludedConditions = ["diving"];
 		rejects(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 	});
-	it("accepts approved current guidance from a published source without a separate rights review", () => {
+	it("keeps approved guidance out of packages when the document lacks redistribution rights", () => {
 		const source = input.guidance[0].source;
 		source.rights = { ...UNREVIEWED_RIGHTS };
 		source.reviewedBy = null;
 		source.reviewedAt = null;
-		expect(validate).not.toThrow();
+		rejects(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 	});
-	it("blocks guidance from an unlisted source even when its matching active set is ready", () => {
+	it("uses existing documented source verification without requiring another allowlist entry", () => {
 		input.guidance[0].source.metadata = {
 			...input.guidance[0].source.metadata,
 			sourceUrl: "https://unlisted.example.com/manual.pdf",
 		};
+		expect(validate).not.toThrow();
+	});
+	it("accepts an explicit text grant and excludes a whole-PDF-only grant", () => {
+		const { source } = input.guidance[0];
+		expect(source.rights.offlineRedistributionAllowed).toBe(false);
+		expect(validate).not.toThrow();
+		source.rights.offlineTextRedistributionAllowed = false;
+		source.rights.offlineRedistributionAllowed = true;
 		rejects(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 	});
 	it.each([
@@ -227,6 +245,7 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 				unit.currentChunkSetId = "replacement-chunk-set";
 				break;
 			case "approval":
+				if (!unit.approval) throw new Error("Missing fixture approval");
 				unit.approval.status = "REVOKED";
 				break;
 			case "complete":
@@ -246,7 +265,7 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 		input.guidance[0].containsPersonalData = true;
 		rejects(PackageReason.PERSONAL_DATA_FORBIDDEN);
 	});
-	it("requires approved coverage policy and respects upstream blockers", () => {
+	it("requires a configured coverage policy and respects upstream blockers", () => {
 		input.policy = null;
 		rejects(PackageReason.GUIDANCE_POLICY_UNAVAILABLE);
 		input = fictionalPackageSafety();
@@ -258,6 +277,7 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 		input.feeds[0].checkedAt = "2026-11-05";
 		input.revision = "checked-again";
 		expect(sourceFingerprint(input)).toBe(initial);
+		if (!input.guidance[0].approval) throw new Error("Missing fixture approval");
 		input.guidance[0].approval.version = "2";
 		expect(sourceFingerprint(input)).not.toBe(initial);
 		expect(generationKey("core", initial)).toBe(generationKey("core", initial));
@@ -270,5 +290,27 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 		input.guidance.reverse();
 		input.feeds.reverse();
 		expect(sourceFingerprint(input)).toBe(initial);
+	});
+	it("compares selected publication content independently of unrelated guidance and exact provenance", () => {
+		const [unit] = input.guidance;
+		unit.publication = {
+			documentVersionId: unit.source.id,
+			publishedBy: "authority",
+			publishedAt: "2026-01-01T00:00:00Z",
+			ruleId: "rule",
+			policyVersion: "policy",
+			contentHash: digest(unit.content),
+		};
+		const initial = selectedSourceFingerprint(input, [unit], []);
+		input.guidance.push({ ...unit, id: "unrelated", topic: "another_topic" });
+		unit.source.id = "replacement";
+		unit.chunkSet.id = "replacement-set";
+		unit.chunkIds = ["replacement-chunk"];
+		expect(selectedSourceFingerprint(input, [unit], [])).toBe(initial);
+		unit.source.versionNumber++;
+		expect(selectedSourceFingerprint(input, [unit], [])).not.toBe(initial);
+		unit.source.versionNumber--;
+		unit.content += "\nA material change.";
+		expect(selectedSourceFingerprint(input, [unit], [])).not.toBe(initial);
 	});
 });

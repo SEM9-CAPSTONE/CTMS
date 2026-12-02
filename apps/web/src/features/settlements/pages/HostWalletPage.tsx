@@ -52,9 +52,6 @@ export function HostWalletPage({ onBackHome }: HostWalletPageProps) {
 							<h1 className="text-lg font-black text-[#10221b] sm:text-xl">
 								Ví Host & Quản lý Doanh thu
 							</h1>
-							<p className="text-xs font-semibold text-[#667a6d]">
-								Theo dõi số dư quyết toán, phí nền tảng 5% và yêu cầu rút tiền
-							</p>
 						</div>
 					</div>
 
@@ -209,7 +206,7 @@ export function HostWalletPage({ onBackHome }: HostWalletPageProps) {
 						<BankAccountList
 							userFullName={userProfile?.fullName}
 							title="Tài khoản ngân hàng nhận tiền rút"
-							description="Quản lý danh sách tài khoản ngân hàng thụ hưởng. Hệ thống sẽ tự động điền tài khoản mặc định khi bạn gửi yêu cầu rút tiền."
+							description=""
 						/>
 
 						{/* Ledger / Transaction History */}

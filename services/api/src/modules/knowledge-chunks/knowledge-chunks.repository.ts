@@ -10,7 +10,8 @@ import { DataSource, type EntityManager, QueryFailedError } from "typeorm";
 import { assertPreparationAdaptation } from "../survival-documents/document-editor.policy";
 import {
 	isEligiblePreparationSource,
-	isEligiblePublishedSource,
+	isEligiblePublishedPreparationSource,
+	publishedSourceIssue,
 	sourceContentIssue,
 } from "../survival-documents/source-policy";
 import {
@@ -113,7 +114,7 @@ export class KnowledgeChunksRepository {
 
 	private async source(manager: EntityManager, documentId: string, versionId: string) {
 		const version = await this.currentSource(manager, documentId, versionId);
-		return version && isEligiblePublishedSource(version, versionId) ? version : null;
+		return version && isEligiblePublishedPreparationSource(version, versionId) ? version : null;
 	}
 
 	private async preparationSource(manager: EntityManager, documentId: string, versionId: string) {
@@ -697,7 +698,7 @@ export class KnowledgeChunksRepository {
 				[documentId, publication.document_version_id]
 			);
 			if (
-				!isEligiblePublishedSource(version, publication.document_version_id) ||
+				publishedSourceIssue(version, publication.document_version_id, "AI") ||
 				version.versionNumber !== publication.source_version ||
 				version.checksum !== publication.checksum ||
 				version.metadata.locale !== publication.locale

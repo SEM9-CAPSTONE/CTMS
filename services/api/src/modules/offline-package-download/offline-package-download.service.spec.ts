@@ -6,6 +6,7 @@ import {
 	PackageReason,
 	type ReadyPackageMetadata,
 } from "../offline-packages/offline-packages.types";
+import type { PackageActivationService } from "../offline-packages/package-activation.service";
 import type { OfflinePackageAccessRepository } from "./offline-package-access.repository";
 import { OfflinePackageDownloadService } from "./offline-package-download.service";
 import { packageByteRange } from "./package-byte-range";
@@ -28,15 +29,18 @@ describe("CTMS-053 range and private download policy", () => {
 	};
 	const access = { downloadableTripStatus: jest.fn(), applicableVersion: jest.fn() };
 	const packages = { getReadyMetadata: jest.fn(), readArtifact: jest.fn() };
+	const activation = { canActivate: jest.fn() };
 	let service: OfflinePackageDownloadService;
 	beforeEach(() => {
 		jest.resetAllMocks();
 		access.downloadableTripStatus.mockResolvedValue("published");
 		packages.getReadyMetadata.mockResolvedValue(metadata);
 		packages.readArtifact.mockResolvedValue(bytes);
+		activation.canActivate.mockResolvedValue(true);
 		service = new OfflinePackageDownloadService(
 			access as unknown as OfflinePackageAccessRepository,
-			packages as unknown as OfflinePackagesService
+			packages as unknown as OfflinePackagesService,
+			activation as unknown as PackageActivationService
 		);
 	});
 	it.each([
@@ -83,6 +87,11 @@ describe("CTMS-053 range and private download policy", () => {
 		access.downloadableTripStatus.mockResolvedValue("ongoing");
 		expect((await service.metadata(userId, tripId)).activationAllowed).toBe(false);
 		expect((await service.download(userId, tripId, 1, "bytes=4-")).status).toBe(206);
+	});
+	it("keeps historical bytes available without authorizing stale content for activation", async () => {
+		activation.canActivate.mockResolvedValue(false);
+		expect((await service.metadata(userId, tripId)).activationAllowed).toBe(false);
+		expect((await service.download(userId, tripId, 1)).bytes).toEqual(bytes);
 	});
 	it("rejects generation states that have no READY artifact", async () => {
 		packages.getReadyMetadata.mockResolvedValue(null);

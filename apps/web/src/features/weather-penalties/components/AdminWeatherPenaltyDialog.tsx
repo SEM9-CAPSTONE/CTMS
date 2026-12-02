@@ -96,7 +96,7 @@ export function AdminWeatherPenaltyDialog({
 						<dd className="font-bold">{formatPenaltyDateTime(penalty.tripStartsAt)}</dd>
 					</div>
 					<div>
-						<dt className="text-[#7d8d83]">Doanh thu Host của chuyến</dt>
+						<dt className="text-[#7d8d83]">Doanh thu chuyến</dt>
 						<dd className="font-bold">{formatBookingMoney(penalty.bookingValue)}</dd>
 					</div>
 					<div>

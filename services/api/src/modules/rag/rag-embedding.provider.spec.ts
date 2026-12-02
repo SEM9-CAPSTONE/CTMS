@@ -5,6 +5,7 @@ import {
 	EMBEDDING_REVISION,
 } from "../knowledge-chunks/knowledge-chunks.types";
 import { RagEmbeddingProvider } from "./rag-embedding.provider";
+import { CONTEXT_TOKENIZER } from "./rag.types";
 
 const vector = Array.from({ length: EMBEDDING_DIMENSIONS }, (_, index) => Number(index === 0));
 const identity = {
@@ -21,6 +22,23 @@ const response = (data: object) => new Response(JSON.stringify(data));
 
 describe("RagEmbeddingProvider", () => {
 	afterEach(() => jest.restoreAllMocks());
+
+	it("only reuses explicitly public tokenizer inputs and recounts changed evidence", async () => {
+		const localProvider = new RagEmbeddingProvider(config);
+		const fetchMock = jest
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () =>
+				response({ ...identity, tokenizer: CONTEXT_TOKENIZER, counts: [20] })
+			);
+		await localProvider.countPrefixes(["original"], 100, true);
+		const repeated = await localProvider.countPrefixes(["original"], 100, true);
+		repeated[0] = 30;
+		expect(await localProvider.countPrefixes(["original"], 100, true)).toEqual([20]);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		await localProvider.countPrefixes(["updated"], 100, true);
+		await localProvider.countPrefixes(["original"], 100);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
 
 	it("calls only the authenticated knowledge boundary and validates the pinned vector", async () => {
 		const fetchMock = jest

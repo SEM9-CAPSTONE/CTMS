@@ -146,10 +146,11 @@ def test_gemini_uses_fixed_google_endpoint_without_openai_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     get_review_analysis_service.cache_clear()
     try:
-        with patch("app.main.OpenAI") as factory:
+        with patch("app.main.OpenAI") as factory, patch("app.main.background_http_client") as admission:
             get_review_analysis_service()
             factory.assert_called_once_with(api_key="fake-gemini-key", timeout=12.0, max_retries=0,
-                                            base_url="https://generativelanguage.googleapis.com/v1beta/openai/")
+                                            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+                                            http_client=admission.return_value)
     finally:
         get_review_analysis_service.cache_clear()
 

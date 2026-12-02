@@ -3,6 +3,7 @@ import { type UnzipFileInfo, type Zippable, unzipSync, zipSync } from "fflate";
 import {
 	type ApprovedGuidanceUnit,
 	type HazardFeed,
+	type InformationalPackageWarning,
 	MAX_PACKAGE_BYTES,
 	type NormalizedPackageHazard,
 	PACKAGE_POLICY_VERSION,
@@ -23,16 +24,65 @@ const PAYLOAD_PATHS = [
 	"waypoints.json",
 ] as const;
 
+function publicPublication(unit: ApprovedGuidanceUnit) {
+	if (!unit.publication) return undefined;
+	const { publishedBy: _publishedBy, ...publication } = unit.publication;
+	return publication;
+}
+
 /** Optional feed limitations must survive packaging even when they do not block generation. */
 function hasCurrentFeedEvidence(feed: HazardFeed, now: number): boolean {
 	if (!["AVAILABLE", "EMPTY"].includes(feed.status) || !feed.sourceVersion || !feed.sourceReference)
 		return false;
 	const checkedAt = Date.parse(feed.checkedAt);
 	if (!Number.isFinite(checkedAt) || checkedAt > now) return false;
-	// The upstream policy permits a successfully checked EMPTY run without a provider expiry.
-	if (feed.validUntil === null) return feed.status === "EMPTY";
+	if (feed.validUntil === null) return false;
 	const validUntil = Date.parse(feed.validUntil);
 	return Number.isFinite(validUntil) && validUntil > now;
+}
+
+function hazardFeature(h: NormalizedPackageHazard | InformationalPackageWarning) {
+	const informational = "limitations" in h;
+	return {
+		type: "Feature",
+		id: h.id,
+		geometry: { type: h.geometry.type, coordinates: h.geometry.coordinates },
+		properties: {
+			evidence: informational ? "INFORMATIONAL" : "AUTHORITATIVE",
+			providerId: h.providerId,
+			providerSeverity: h.providerSeverity,
+			sourceType: h.sourceType,
+			sourceId: h.sourceId,
+			sourceVersion: h.sourceVersion,
+			sourceReference: h.sourceReference,
+			geometryRole: h.geometryRole,
+			accuracyMeters: h.accuracyMeters,
+			hazardType: h.hazardType,
+			severity: h.severity,
+			issuedAt: h.issuedAt,
+			observedAt: h.observedAt,
+			fetchedAt: h.fetchedAt,
+			providerUpdatedAt: h.providerUpdatedAt,
+			providerStatus: h.providerStatus,
+			validFrom: h.validFrom,
+			validUntil: h.validUntil,
+			verification: h.verification,
+			intersects: h.match.intersects,
+			distanceMeters: h.match.distanceMeters,
+			proximityMeters: h.match.proximityMeters,
+			providerLifecycle: informational ? h.providerLifecycle : h.lifecycle,
+			limitations: informational ? h.limitations : undefined,
+			decision:
+				!informational && h.hostDecision
+					? {
+							id: h.hostDecision.id,
+							version: h.hostDecision.version,
+							evidenceFingerprint: digest(h.hostDecision.evidenceRef),
+							verifiedAt: h.hostDecision.verifiedAt,
+						}
+					: null,
+		},
+	};
 }
 
 @Injectable()
@@ -78,34 +128,7 @@ export class PackageArtifactBuilder {
 			})),
 			"hazards.geojson": {
 				type: "FeatureCollection",
-				features: hazards.map((h) => ({
-					type: "Feature",
-					id: h.id,
-					geometry: { type: h.geometry.type, coordinates: h.geometry.coordinates },
-					properties: {
-						sourceType: h.sourceType,
-						sourceId: h.sourceId,
-						sourceVersion: h.sourceVersion,
-						sourceReference: h.sourceReference,
-						geometryRole: h.geometryRole,
-						accuracyMeters: h.accuracyMeters,
-						hazardType: h.hazardType,
-						severity: h.severity,
-						issuedAt: h.issuedAt,
-						observedAt: h.observedAt,
-						validFrom: h.validFrom,
-						validUntil: h.validUntil,
-						verification: h.verification,
-						decision: h.hostDecision
-							? {
-									id: h.hostDecision.id,
-									version: h.hostDecision.version,
-									evidenceFingerprint: digest(h.hostDecision.evidenceRef),
-									verifiedAt: h.hostDecision.verifiedAt,
-								}
-							: null,
-					},
-				})),
+				features: [...hazards, ...(safety.informationalWarnings ?? [])].map(hazardFeature),
 			},
 			"guidance.json": guidance.map((g) => ({
 				unitId: g.id,
@@ -125,12 +148,17 @@ export class PackageArtifactBuilder {
 				sourceUrl: g.source.metadata.sourceUrl,
 				licenseType: g.source.metadata.licenseType,
 				licenseUrl: g.source.metadata.licenseUrl,
-				approval: {
-					id: g.approval.id,
-					version: g.approval.version,
-					taxonomyVersion: g.approval.taxonomyVersion,
-					approvedAt: g.approval.approvedAt,
-				},
+				redistributionScope: "OFFLINE_TEXT",
+				adaptationDisclaimer: g.source.metadata.adaptationDisclaimer,
+				publication: publicPublication(g),
+				approval: g.approval
+					? {
+							id: g.approval.id,
+							version: g.approval.version,
+							taxonomyVersion: g.approval.taxonomyVersion,
+							approvedAt: g.approval.approvedAt,
+						}
+					: undefined,
 			})),
 		};
 		const encoded = Object.fromEntries(
@@ -147,28 +175,41 @@ export class PackageArtifactBuilder {
 				generator: PACKAGE_POLICY_VERSION,
 				coverage: safety.policy.version,
 				approvalId: safety.policy.approvalId,
+				configurationSha256: safety.policy.configurationSha256,
 			},
 			context,
-			hazardSourceSummary: safety.feeds.map((feed) => ({
-				sourceId: feed.sourceId,
-				sourceType: feed.sourceType,
-				sourceVersion: feed.sourceVersion,
-				sourceReference: feed.sourceReference,
-				status: feed.status,
-				checkedAt: feed.checkedAt,
-				validUntil: feed.validUntil,
-				outcome: hasCurrentFeedEvidence(feed, evaluatedAt)
-					? hazards.some((hazard) => hazard.sourceId === feed.sourceId)
-						? "ACTIVE_ALERTS"
-						: "NO_ACTIVE_ALERT"
-					: "UNKNOWN",
-			})),
+			hazardSourceSummary: safety.feeds.map((feed) => {
+				const fromFeed = (hazard: NormalizedPackageHazard) =>
+					hazard.sourceId === feed.sourceId && hazard.sourceType === feed.sourceType;
+				const unresolved = safety.hazards.some(
+					(hazard) => fromFeed(hazard) && hazard.lifecycle === "ACTIVE" && !hazards.includes(hazard)
+				);
+				return {
+					sourceId: feed.sourceId,
+					sourceType: feed.sourceType,
+					sourceVersion: feed.sourceVersion,
+					sourceReference: feed.sourceReference,
+					status: feed.status,
+					providerStatus: feed.providerStatus,
+					proximityMeters: feed.proximityMeters,
+					checkedAt: feed.checkedAt,
+					dataTime: feed.dataTime,
+					validUntil: feed.validUntil,
+					outcome:
+						hasCurrentFeedEvidence(feed, evaluatedAt) && !unresolved
+							? hazards.some(fromFeed)
+								? "ACTIVE_ALERTS"
+								: "NO_ACTIVE_ALERT"
+							: "UNKNOWN",
+				};
+			}),
 			guidance: guidance.map((g) => ({
 				unitId: g.id,
 				documentVersionId: g.source.id,
 				chunkSetId: g.chunkSet.id,
 				chunkIds: g.chunkIds,
-				approvalVersion: g.approval.version,
+				approvalVersion: g.approval?.version,
+				publication: publicPublication(g),
 			})),
 			files: PAYLOAD_PATHS.map((path) => ({
 				path,

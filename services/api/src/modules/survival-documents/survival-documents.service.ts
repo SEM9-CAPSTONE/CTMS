@@ -10,6 +10,8 @@ import { type EntityManager, QueryFailedError } from "typeorm";
 // biome-ignore lint/style/useImportType: Nest injection
 import { KnowledgeChunksRepository } from "../knowledge-chunks/knowledge-chunks.repository";
 import type { ChunkSet } from "../knowledge-chunks/knowledge-chunks.types";
+// biome-ignore lint/style/useImportType: Nest injection
+import { RagRepository } from "../rag/rag.repository";
 import {
 	assertAdaptationGrants,
 	assertComposedMedicalReview,
@@ -23,6 +25,7 @@ import {
 	type ListSourcesDto,
 	type PublishSourceDto,
 	type RestoreSourceDto,
+	type ReviewSourceRightsDto,
 	type RevisionDto,
 	type UploadSourceDto,
 	invalidSource,
@@ -35,10 +38,13 @@ import { type PdfSource, PdfSourceService } from "./pdf-source.service";
 import { SourceFilesService } from "./source-files.service";
 import {
 	assertApprovedSource,
-	assertRights,
+	assertReviewedRights,
+	hasRecordedSourceVerification,
+	isConfiguredKnowledgeSource,
 	isEligiblePreparationSource,
-	isEligiblePublishedSource,
+	isEligiblePublishedPreparationSource,
 	isEligibleSourceContent,
+	publishedSourceIssue,
 	sourceContentIssue,
 	validatePublicationMetadata,
 	validatePublishedSourceMetadata,
@@ -74,7 +80,8 @@ export class SurvivalDocumentsService {
 		private readonly files: SourceFilesService,
 		private readonly pdf: PdfSourceService,
 		private readonly uploadCleanup: SourceUploadCleanupService,
-		private readonly knowledge: KnowledgeChunksRepository
+		private readonly knowledge: KnowledgeChunksRepository,
+		private readonly rag: RagRepository
 	) {}
 	async list(query: ListSourcesDto) {
 		return this.repo.db.transaction("REPEATABLE READ", async (manager) => {
@@ -109,7 +116,7 @@ export class SurvivalDocumentsService {
 					...document,
 					publishedVersionNumber: published?.versionNumber ?? null,
 					latestVersion: publicVersion(versions[0]),
-					processingSyncStatus: isEligiblePublishedSource(
+					processingSyncStatus: isEligiblePublishedPreparationSource(
 						published,
 						document.currentPublishedVersionId
 					)
@@ -179,6 +186,8 @@ export class SurvivalDocumentsService {
 						}
 						return {
 							...publicVersion(version),
+							sourceVerified:
+								hasRecordedSourceVerification(version) || isConfiguredKnowledgeSource(version),
 							preparationEligible,
 							preparationBlockedReason,
 							restorationEligible:
@@ -195,7 +204,13 @@ export class SurvivalDocumentsService {
 					})
 				),
 				history,
-				processingSyncStatus: isEligiblePublishedSource(
+				knowledgeEligibility: await this.rag.diagnoseDocument(
+					manager,
+					id,
+					published,
+					document.currentPublishedVersionId
+				),
+				processingSyncStatus: isEligiblePublishedPreparationSource(
 					published,
 					document.currentPublishedVersionId
 				)
@@ -518,6 +533,98 @@ export class SurvivalDocumentsService {
 					this.logger.error("Private files from deleted survival document are queued for cleanup.")
 				);
 	}
+	async reviewRights(
+		actorId: string,
+		documentId: string,
+		versionId: string,
+		dto: ReviewSourceRightsDto
+	) {
+		await this.repo.db.transaction(async (manager) => {
+			const document = await this.repo.document(manager, documentId, true);
+			const before = await this.repo.version(manager, documentId, versionId);
+			if (
+				document.revision !== dto.expectedDocumentRevision ||
+				before.revision !== dto.expectedRevision ||
+				(before.status !== DocumentStatus.DRAFT &&
+					(before.status !== DocumentStatus.PUBLISHED ||
+						document.currentPublishedVersionId !== versionId))
+			)
+				sourceConflict();
+
+			const rights = {
+				...dto.rights,
+				offlineTextRedistributionAllowed:
+					dto.rights.offlineTextRedistributionAllowed ??
+					(dto.rights.rightsReviewStatus === RightsStatus.PERMITTED &&
+						before.rights.offlineTextRedistributionAllowed === true),
+				medicalContentReviewStatus: before.rights.medicalContentReviewStatus,
+				sourceReviewConfirmed:
+					dto.confirmSource === true ||
+					hasRecordedSourceVerification(before) ||
+					isConfiguredKnowledgeSource(before),
+			};
+			const metadata = {
+				...before.metadata,
+				...(dto.licenseType === undefined ? {} : { licenseType: dto.licenseType }),
+				...(dto.licenseUrl === undefined ? {} : { licenseUrl: dto.licenseUrl }),
+				...(dto.attribution === undefined ? {} : { attribution: dto.attribution }),
+				permissionEvidence: rights.evidence,
+			};
+			validatePublishedSourceMetadata(metadata);
+			if (rights.rightsReviewStatus === RightsStatus.PERMITTED) {
+				validatePublicationMetadata(metadata);
+				if (rights.medicalContentReviewStatus === MedicalStatus.REJECTED)
+					throw invalidSource("Không thể cho phép sử dụng khi nội dung y tế đã bị từ chối.");
+				assertReviewedRights(metadata, rights);
+				const composition = await compositionContext(manager, documentId, versionId);
+				if (composition || before.restoredFromVersionId) {
+					if (
+						rights.offlineRedistributionAllowed ||
+						rights.offlineTextRedistributionAllowed ||
+						rights.translationAllowed
+					)
+						throw invalidSource(
+							"Chưa có quyền phân phối hoặc chuyển thể cho nội dung đã biên soạn."
+						);
+					await assertPreparationAdaptation(manager, { ...before, metadata, rights });
+				}
+			} else if (
+				rights.internalRagUseAllowed ||
+				rights.offlineRedistributionAllowed ||
+				rights.offlineTextRedistributionAllowed ||
+				rights.translationAllowed
+			) {
+				throw invalidSource("Chỉ cấp quyền sử dụng khi đã có minh chứng phù hợp.");
+			}
+			await manager.query(
+				`UPDATE survival_document_versions SET metadata=$2::jsonb,rights=$3::jsonb,
+					reviewed_by=$4,reviewed_at=now(),revision=revision+1
+					WHERE id=$1`,
+				[versionId, JSON.stringify(metadata), JSON.stringify(rights), actorId]
+			);
+			await manager.query(
+				"UPDATE survival_documents SET revision=revision+1,updated_at=now() WHERE id=$1",
+				[documentId]
+			);
+			const reviewed = await this.repo.version(manager, documentId, versionId);
+			if (
+				reviewed.status === DocumentStatus.DRAFT &&
+				isEligiblePreparationSource(reviewed, document.currentPublishedVersionId)
+			) {
+				await this.event(manager, documentId, reviewed, null, "draft_preparation_requested", true);
+			}
+			await this.repo.audit(
+				manager,
+				actorId,
+				"review_rights",
+				documentId,
+				reviewed,
+				before,
+				dto.reason
+			);
+		});
+		return this.detail(documentId);
+	}
 	async change(
 		actorId: string,
 		documentId: string,
@@ -583,7 +690,11 @@ export class SurvivalDocumentsService {
 							document.currentPublishedVersionId !== composition.baseVersionId
 						)
 							sourceConflict();
-						if (dto.confirmSource !== true)
+						if (
+							dto.confirmSource !== true &&
+							!hasRecordedSourceVerification(before) &&
+							!isConfiguredKnowledgeSource(before)
+						)
 							throw invalidSource("Hãy xác nhận xuất bản đúng bản PDF đã biên soạn.");
 						const { baseChecksum, sections } = composition.snapshot;
 						assertAdaptationGrants([
@@ -611,12 +722,19 @@ export class SurvivalDocumentsService {
 					const confirmSource =
 						dto.confirmSource === true &&
 						before.rights.rightsReviewStatus === RightsStatus.NOT_REVIEWED;
-					const rights =
-						dto.rights ??
-						(confirmSource ? { ...before.rights, sourceReviewConfirmed: true } : before.rights);
+					const rights = dto.rights
+						? {
+								...dto.rights,
+								offlineTextRedistributionAllowed:
+									dto.rights.offlineTextRedistributionAllowed ??
+									(!composition && before.rights.offlineTextRedistributionAllowed === true),
+							}
+						: confirmSource
+							? { ...before.rights, sourceReviewConfirmed: true }
+							: before.rights;
 					if (dto.rights) {
 						validatePublicationMetadata(before.metadata);
-						assertRights(before.metadata, dto.rights);
+						assertReviewedRights(before.metadata, rights);
 					} else {
 						validatePublishedSourceMetadata(before.metadata);
 					}
@@ -663,6 +781,18 @@ export class SurvivalDocumentsService {
 							document.currentPublishedVersionId
 						);
 						if (previous.versionNumber >= before.versionNumber) sourceConflict();
+						const replacement = { ...publication, status: DocumentStatus.PUBLISHED };
+						const losesAccess = (["AI", "OFFLINE", "OFFLINE_TEXT"] as const).some(
+							(use) =>
+								!publishedSourceIssue(previous, previous.id, use) &&
+								!!publishedSourceIssue(replacement, replacement.id, use)
+						);
+						if (losesAccess) {
+							throw new ConflictException({
+								code: "SOURCE_REPLACEMENT_NOT_ELIGIBLE",
+								message: "Phiên bản mới chưa có quyền sử dụng tương ứng với phiên bản hiện hành.",
+							});
+						}
 						await manager.query(
 							"UPDATE survival_document_versions SET status='SUPERSEDED',revision=revision+1 WHERE id=$1",
 							[previous.id]
@@ -772,6 +902,8 @@ export class SurvivalDocumentsService {
 					regenerationNeeded: type !== "published_version_changed" || canProcess,
 					internalRagUseAllowed: version.rights.internalRagUseAllowed,
 					offlineRedistributionAllowed: version.rights.offlineRedistributionAllowed,
+					offlineTextRedistributionAllowed:
+						version.rights.offlineTextRedistributionAllowed === true,
 				}),
 			]
 		);

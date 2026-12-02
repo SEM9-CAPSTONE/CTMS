@@ -8,6 +8,7 @@ import '../../offline_packages/application/offline_trip_providers.dart';
 import '../../offline_packages/domain/offline_trip.dart';
 import '../../sync/application/connectivity_source.dart';
 import '../data/emergency_personal_context.dart';
+import '../data/emergency_baseline.dart';
 import '../data/emergency_safety_engine.dart';
 import '../data/survival_chat_api.dart';
 import '../data/survival_local_model.dart';
@@ -43,8 +44,16 @@ class SurvivalChatFailure {
 
   factory SurvivalChatFailure.fromError(ApiException error) {
     final data = error.errorData;
+    if (data is Map && data['code'] == 'AI_PROVIDER_RATE_LIMITED') {
+      return SurvivalChatFailure(
+        'Trợ lý đang tạm hết lượt xử lý. Vui lòng đợi một lát rồi thử lại.',
+        retryable: true,
+        onlineAttemptUncertain: true,
+        showSafetyFallback: emergencySafetyEnabled,
+      );
+    }
     if (data is Map && data['code'] == 'RETRIEVAL_UNAVAILABLE') {
-      return const SurvivalChatFailure(
+      return SurvivalChatFailure(
         'Tạm thời chưa đọc được tài liệu sinh tồn.',
         retryable: true,
         onlineAttemptUncertain: true,
@@ -61,7 +70,7 @@ class SurvivalChatFailure {
     }
     if (error.kind == ApiExceptionKind.timeout ||
         (data is Map && data['code'] == 'AI_TIMEOUT')) {
-      return const SurvivalChatFailure(
+      return SurvivalChatFailure(
         'Trợ lý phản hồi quá lâu. Bạn có thể thử lại.',
         retryable: true,
         onlineAttemptUncertain: true,
@@ -90,7 +99,7 @@ class SurvivalChatFailure {
     };
   }
 
-  static const uncertain = SurvivalChatFailure(
+  static SurvivalChatFailure get uncertain => SurvivalChatFailure(
     'Trợ lý tạm thời gián đoạn. Bạn có thể thử lại sau.',
     retryable: true,
     onlineAttemptUncertain: true,
@@ -189,7 +198,8 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         identical(session, _session) &&
         account != null &&
         ref.read(survivalChatAccountProvider) == account;
-    if (emergencySafetyEnabled) {
+    final fullSafetyEnabled = emergencySafetyEnabled;
+    if (fullSafetyEnabled) {
       var assessment = assessEmergency(pending.question, previous: _incident);
       if (assessment.severity == EmergencySeverity.warning &&
           assessment.affectedPerson == AffectedPerson.self &&
@@ -211,27 +221,46 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         _replace(_safetyTurn(pending, assessment));
         return;
       }
+    } else {
+      final disposition = baselineDisposition(pending.question);
+      if (disposition != null || _incident?.requiresSafetyResponse == true) {
+        if (disposition == BaselineDisposition.emergency &&
+            approvedBaselineCopy('vi') != null) {
+          final assessment = reportedEmergencyAssessment(
+            severity: EmergencySeverity.emergency,
+            completeness: AssessmentCompleteness.sufficient,
+            policyVersion: baselinePolicyVersion,
+            protocolId: baselineProtocolId,
+            protocolVersion: 1,
+          );
+          _incident = assessment;
+          _replace(_safetyTurn(pending, assessment));
+        } else {
+          final legacyEmergency =
+              disposition == BaselineDisposition.emergency &&
+              _legacyEmergency.hasMatch(pending.question);
+          _replace(
+            SurvivalChatTurn(
+              pending.id,
+              pending.question,
+              trip: pending.trip,
+              failure: SurvivalChatFailure(
+                legacyEmergency
+                    ? 'Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.'
+                    : 'Chưa thể đưa ra hướng dẫn an toàn cho câu hỏi này.',
+                emergency: legacyEmergency,
+              ),
+            ),
+          );
+        }
+        return;
+      }
     }
     final api = ref.read(survivalChatApiProvider);
     final model = ref.read(survivalLocalModelProvider);
     final connectivity = ref.read(connectivitySourceProvider);
     SurvivalChatTurn result;
     try {
-      if (!emergencySafetyEnabled &&
-          _legacyEmergency.hasMatch(pending.question)) {
-        _replace(
-          SurvivalChatTurn(
-            pending.id,
-            pending.question,
-            failure: const SurvivalChatFailure(
-              'Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.',
-              emergency: true,
-            ),
-            trip: pending.trip,
-          ),
-        );
-        return;
-      }
       final connected =
           (!model.enabled && pending.trip == null) ||
           await connectivity.isConnected();
@@ -240,7 +269,16 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       final hasSnapshotQuestion =
           pending.trip != null &&
           savedCheckpointQuestionV1.hasMatch(pending.question);
-      if (!connected) {
+      final namesSavedPackage = RegExp(
+        r'gói (?:đã lưu|ngoại tuyến)',
+        caseSensitive: false,
+      ).hasMatch(pending.question);
+      if (hasSnapshotQuestion &&
+          namesSavedPackage &&
+          allowLocal &&
+          !_offlineAccessDenied) {
+        reply = await _localReply(model, pending.question, trip: pending.trip);
+      } else if (!connected) {
         if (_offlineAccessDenied) {
           throw ApiException(
             '',
@@ -256,7 +294,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
             SurvivalChatTurn(
               pending.id,
               pending.question,
-              failure: const SurvivalChatFailure(
+              failure: SurvivalChatFailure(
                 'Thiết bị này cần kết nối mạng để dùng trợ lý.',
                 retryable: true,
                 showSafetyFallback: emergencySafetyEnabled,

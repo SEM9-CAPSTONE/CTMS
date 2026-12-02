@@ -154,6 +154,7 @@ export class SourceRightsDto {
 	@ApiProperty() @IsBoolean() sourceReviewConfirmed!: boolean;
 	@ApiProperty() @IsBoolean() internalRagUseAllowed!: boolean;
 	@ApiProperty() @IsBoolean() offlineRedistributionAllowed!: boolean;
+	@ApiPropertyOptional() @IsOptional() @IsBoolean() offlineTextRedistributionAllowed?: boolean;
 	@ApiProperty() @IsBoolean() translationAllowed!: boolean;
 	@ApiProperty({ enum: MedicalStatus })
 	@IsEnum(MedicalStatus)
@@ -179,6 +180,14 @@ export class PublishSourceDto extends RevisionDto {
 	@ValidateNested()
 	@Type(() => SourceRightsDto)
 	rights?: SourceRightsDto;
+}
+export class ReviewSourceRightsDto extends RevisionDto {
+	@IsInt() @Min(1) expectedDocumentRevision!: number;
+	@IsOptional() @IsBoolean() confirmSource?: boolean;
+	@IsDefined() @IsObject() @ValidateNested() @Type(() => SourceRightsDto) rights!: SourceRightsDto;
+	@IsOptional() @Transform(trim) @IsString() @MinLength(2) @MaxLength(250) licenseType?: string;
+	@IsOptional() @Transform(trim) @IsString() @MaxLength(2000) licenseUrl?: string;
+	@IsOptional() @Transform(trim) @IsString() @MinLength(3) @MaxLength(2000) attribution?: string;
 }
 export class RestoreSourceDto {
 	@ApiProperty() @IsInt() @Min(1) expectedDocumentRevision!: number;

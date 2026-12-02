@@ -80,6 +80,7 @@ export function warningCandidates(
 			? [
 					{
 						id: `live:NCHMF:${warning.communeId}:${hazardType}`,
+						providerId: String(warning.communeId),
 						sourceType: "OFFICIAL_CURRENT" as const,
 						source: "NCHMF",
 						sourceReference,

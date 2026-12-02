@@ -32,7 +32,7 @@ describe("CTMS-052 final review: optional source freshness", () => {
 			status: "EMPTY",
 			validUntil: null,
 			checkedAt: "2026-11-06T10:00:00Z",
-			outcome: "NO_ACTIVE_ALERT",
+			outcome: "UNKNOWN",
 		},
 		{
 			status: "EMPTY",
@@ -126,6 +126,34 @@ describe("CTMS-052 final review: optional source freshness", () => {
 			).toBe("UNKNOWN");
 		}
 	);
+	it("keeps an optional feed with an unresolved active warning UNKNOWN", () => {
+		const core = fictionalPackageCore();
+		const safety = fictionalPackageSafetyWithHazards(core);
+		const now = Date.parse("2026-11-06T12:00:00Z");
+		const optional = safety.hazards[1];
+		optional.verification = "UNVERIFIED";
+		const context = new TripSafetyContextResolver().resolve(core, safety);
+		const hazards = new EligibleHazardResolver().resolve(safety, context, now);
+		const guidance = new ApprovedGuidanceSelector().select(safety, context, now);
+		new PackageEligibilityValidator().validate(core, safety, context, hazards, guidance, now);
+		const { manifest } = new PackageArtifactBuilder().build(
+			{
+				core,
+				safety,
+				coreFingerprint: digest(canonical(core)),
+				sourceFingerprint: sourceFingerprint(safety),
+				nextVersion: 1,
+			},
+			context,
+			hazards,
+			guidance,
+			new Date(now).toISOString(),
+			now
+		);
+		expect(
+			manifest.hazardSourceSummary.find((feed) => feed.sourceId === optional.sourceId)?.outcome
+		).toBe("UNKNOWN");
+	});
 	it("persists a complete fixture ZIP and independently verifies actual file and payload SHA-256", async () => {
 		const core = fictionalPackageCore();
 		const safety = fictionalPackageSafetyWithHazards(core);

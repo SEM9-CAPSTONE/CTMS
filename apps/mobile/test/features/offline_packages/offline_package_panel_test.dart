@@ -91,7 +91,7 @@ void main() {
     await render(tester);
     expect(find.byType(FilledButton), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    await tester.tap(find.text('Tải xuống'));
+    await tester.tap(find.text('Tải gói an toàn'));
     expect(controller.starts, 1);
   });
 

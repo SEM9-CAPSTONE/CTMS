@@ -6,6 +6,7 @@ class OfflineTrip {
     required this.checkpoints,
     required this.guides,
     required this.hazardSources,
+    this.warnings = const [],
     this.packageId,
   });
 
@@ -13,7 +14,24 @@ class OfflineTrip {
   final List<OfflineCheckpoint> checkpoints;
   final List<OfflineGuide> guides;
   final List<OfflineHazardSource> hazardSources;
+  final List<OfflineWarning> warnings;
   final String? packageId;
+}
+
+class OfflineWarning {
+  const OfflineWarning({
+    required this.source,
+    required this.hazardType,
+    required this.informational,
+    required this.limitations,
+    required this.distanceMeters,
+  });
+
+  final String source;
+  final String hazardType;
+  final bool informational;
+  final List<String> limitations;
+  final double? distanceMeters;
 }
 
 class OfflineCheckpoint {
