@@ -57,7 +57,7 @@ export function parseProviderInferenceTrace(value: unknown, provider: "openai" |
 		!verification ||
 		outputTokenParameter !== tokenParameter ||
 		responseFormat !== "json_object" ||
-		!boundedInteger(providerTimeoutMs, 100, 7000) ||
+		!boundedInteger(providerTimeoutMs, 100, 12000) ||
 		!boundedInteger(maxInputTokens, 1, 32768) ||
 		!boundedInteger(chatFormatReserve, 0, maxInputTokens) ||
 		!boundedInteger(maxPromptBytes, 1, 65536)

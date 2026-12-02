@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DataSource, EntityManager } from "typeorm";
 import { fictionalMetadata, fictionalRights } from "../../../test/support/survival-source-fixture";
 import { chunkConfiguration } from "../knowledge-chunks/knowledge-chunks.types";
-import { DocumentStatus } from "../survival-documents/survival-documents.types";
+import { DocumentStatus, UNREVIEWED_RIGHTS } from "../survival-documents/survival-documents.types";
 import type { RagConfig } from "./rag.config";
 import { RagRepository, isEligibleRagPublication } from "./rag.repository";
 
@@ -16,6 +16,8 @@ function active(status = DocumentStatus.PUBLISHED, revision = 0) {
 		configuration,
 		publishedBy: "admin",
 		publishedAt: new Date().toISOString(),
+		reviewedBy: "admin",
+		reviewedAt: new Date().toISOString(),
 		checksum: "a".repeat(64),
 		fileRef: "private.pdf",
 		contentType: "application/pdf",
@@ -25,6 +27,11 @@ function active(status = DocumentStatus.PUBLISHED, revision = 0) {
 	} as Parameters<typeof isEligibleRagPublication>[0];
 }
 describe("RAG publication eligibility", () => {
+	it("does not treat exact source confirmation as permission for AI", () => {
+		const row = active();
+		row.rights = { ...UNREVIEWED_RIGHTS, sourceReviewConfirmed: true };
+		expect(isEligibleRagPublication(row)).toBe(false);
+	});
 	it("rejects a superseded V1 even when its chunk publication pointer is retained", () => {
 		expect(isEligibleRagPublication(active(DocumentStatus.SUPERSEDED))).toBe(false);
 	});

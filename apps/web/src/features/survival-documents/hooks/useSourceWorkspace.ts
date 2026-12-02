@@ -11,7 +11,6 @@ import type {
 	SourceDecision,
 	SourceFilters,
 	SourceMetadata,
-	SourceRights,
 	SourceVersion,
 } from "../types";
 import { useSurvivalDocuments } from "./useSurvivalDocuments";
@@ -19,29 +18,6 @@ type FormMode =
 	| { kind: "create" }
 	| { kind: "version"; document: DocumentDetail; version: SourceVersion }
 	| { kind: "edit"; version: SourceVersion };
-
-function publicationRights(metadata: SourceMetadata): SourceRights | undefined {
-	const { attribution, classification, licenseType, locale, originalLocale, permissionEvidence } =
-		metadata;
-	if (
-		!attribution ||
-		!licenseType ||
-		!permissionEvidence ||
-		classification === "FIRST_AID" ||
-		classification === "MEDICAL_REFERENCE" ||
-		(originalLocale && originalLocale !== locale)
-	)
-		return;
-	return {
-		rightsReviewStatus: "PERMITTED",
-		sourceReviewConfirmed: true,
-		internalRagUseAllowed: true,
-		offlineRedistributionAllowed: false,
-		translationAllowed: false,
-		medicalContentReviewStatus: "NOT_REVIEWED",
-		evidence: permissionEvidence,
-	};
-}
 
 export function useSourceWorkspace() {
 	const [filters, setFilters] = useState<SourceFilters>({
@@ -102,21 +78,14 @@ export function useSourceWorkspace() {
 		setNotice("");
 		try {
 			const decision =
-				action === "publish" || action === "prepare"
+				action === "publish" || action === "prepare" || action === "restore" || action === "rights"
 					? {
 							...payload,
 							expectedDocumentRevision:
 								payload.expectedDocumentRevision ?? state.detail.data?.revision,
-							confirmSource: true,
-							rights: publicationRights(version.metadata) ?? payload.rights,
+							...(action === "prepare" && !version.sourceVerified ? { confirmSource: true } : {}),
 						}
-					: action === "restore"
-						? {
-								...payload,
-								expectedDocumentRevision:
-									payload.expectedDocumentRevision ?? state.detail.data?.revision,
-							}
-						: payload;
+					: payload;
 			const updated = await state.action.mutateAsync({
 				documentId: version.documentId,
 				versionId: version.id,
@@ -132,6 +101,8 @@ export function useSourceWorkspace() {
 					setPublicationRequests((requests) => new Set(requests).add(version.id));
 				else
 					toast.success("Đã ghi nhận xác nhận nguồn. Hệ thống sẽ chuẩn bị nội dung cho bản nháp.");
+			} else if (action === "rights") {
+				toast.success("Đã lưu quyền sử dụng tài liệu.");
 			} else if (action === "restore") {
 				openDocument(updated.id, updated.versions[0].id);
 				toast.success("Đã khôi phục nội dung thành bản nháp mới.");

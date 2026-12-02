@@ -19,8 +19,16 @@ const CONCEPTS: ReadonlyArray<Record<SupportedLanguage, readonly string[]>> = [
 		],
 	},
 	{
-		vi: ["người nhà", "người thân", "người liên hệ", "báo cho", "nhắn lại"],
-		en: ["trusted contact", "emergency contact"],
+		vi: [
+			"người nhà",
+			"người thân",
+			"người liên hệ",
+			"người liên lạc",
+			"liên hệ khẩn cấp",
+			"báo cho",
+			"nhắn lại",
+		],
+		en: ["trusted contact", "emergency contact", "designated contact", "trusted person"],
 	},
 	{
 		vi: ["động vật hoang dã", "thú rừng"],
@@ -142,6 +150,69 @@ const OUTDOOR: Record<SupportedLanguage, readonly string[]> = {
 	],
 };
 
+const FIRST_AID_CONTEXT = {
+	vi: ["sơ cứu", "sơ cấp cứu", "người bị nạn", "nạn nhân"],
+	en: ["first aid", "first aider", "first aiders", "casualty", "casualties", "injured person"],
+};
+
+const FIRST_AID_TOPICS = [
+	{
+		query: {
+			vi: [
+				"tiếp cận người bị nạn",
+				"tiếp cận nạn nhân",
+				"đánh giá tình huống",
+				"an toàn hiện trường",
+				"an toàn khu vực",
+			],
+			en: [
+				"approaching a casualty",
+				"approach a casualty",
+				"assess the situation",
+				"assessing the situation",
+				"scene safety",
+				"make the area safe",
+			],
+		},
+		evidence: {
+			vi: [
+				"đánh giá tình huống",
+				"đảm bảo an toàn hiện trường",
+				"bảo đảm an toàn hiện trường",
+				"làm cho khu vực an toàn",
+				"không đặt mình vào nguy hiểm",
+			],
+			en: [
+				"assess the situation",
+				"make the area safe",
+				"make the scene safe",
+				"check the scene is safe",
+				"without putting yourself in danger",
+			],
+		},
+	},
+	{
+		query: {
+			vi: ["đào tạo sơ cứu", "tập huấn sơ cứu", "huấn luyện sơ cứu", "đào tạo sơ cấp cứu"],
+			en: ["first aid training", "effective training", "training for first aiders"],
+		},
+		evidence: {
+			vi: [
+				"không thay thế đào tạo",
+				"không thể thay thế đào tạo",
+				"không thay thế việc đào tạo",
+				"không thay thế tập huấn",
+			],
+			en: [
+				"not a substitute for effective training",
+				"not a substitute for first aid training",
+				"does not replace first aid training",
+				"cannot replace first aid training",
+			],
+		},
+	},
+] satisfies Array<Record<"query" | "evidence", Record<SupportedLanguage, string[]>>>;
+
 export function baseLanguage(locale: string): string {
 	return locale.split("-")[0];
 }
@@ -162,12 +233,30 @@ function containsAlias(text: string, aliases: readonly string[]): boolean {
 	return aliases.some((alias) => text.includes(` ${alias} `));
 }
 
+/** Explicit first-aid intents require corroboration even within the same language. */
+export function firstAidCorroboration(question: string, language: string) {
+	if (!supported(language)) return;
+	const normalized = phraseText(question);
+	if (!containsAlias(normalized, FIRST_AID_CONTEXT[language])) return;
+	const topics = FIRST_AID_TOPICS.filter(({ query }) => containsAlias(normalized, query[language]));
+	if (!topics.length) return;
+	return (content: string, sourceLanguage: string) => {
+		if (!supported(sourceLanguage) || /^[^\n:]{1,80}:\s*$/.test(content.trim())) return false;
+		const passage = phraseText(content);
+		return (
+			containsAlias(passage, FIRST_AID_CONTEXT[sourceLanguage]) &&
+			topics.every(({ evidence }) => containsAlias(passage, evidence[sourceLanguage]))
+		);
+	};
+}
+
 /** Require corroboration for each recognized topic in the original passage body, not just a heading. */
 export function crossLingualCorroboration(question: string, questionLanguage: string) {
 	const normalized = phraseText(question);
 	const concepts = supported(questionLanguage)
 		? CONCEPTS.filter((concept) => containsAlias(normalized, concept[questionLanguage]))
 		: [];
+	const firstAid = firstAidCorroboration(question, questionLanguage);
 	const preparation =
 		supported(questionLanguage) && containsAlias(normalized, PREPARATION[questionLanguage]);
 	const outdoor =
@@ -178,6 +267,11 @@ export function crossLingualCorroboration(question: string, questionLanguage: st
 		const passage = phraseText(content);
 		// Specific topics keep their existing all-topic body corroboration. General
 		// travel wording must not prevent retrieval of relevant safety instructions.
+		if (firstAid)
+			return (
+				firstAid(content, sourceLanguage) &&
+				concepts.every((concept) => containsAlias(passage, concept[sourceLanguage]))
+			);
 		if (concepts.length)
 			return concepts.every((concept) => containsAlias(passage, concept[sourceLanguage]));
 		return (

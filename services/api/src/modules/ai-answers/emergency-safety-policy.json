@@ -5,7 +5,8 @@
 		"sourceReferences": [],
 		"evaluationReference": null,
 		"reviewer": null,
-		"approvedAt": null
+		"approvedAt": null,
+		"expiresAt": null
 	},
 	"languages": ["vi", "en"],
 	"patterns": {
@@ -359,6 +360,7 @@
 			"reviewStatus": "PENDING",
 			"reviewer": null,
 			"approvedAt": null,
+			"expiresAt": null,
 			"sourceReferences": [],
 			"locales": {}
 		},
@@ -375,6 +377,7 @@
 			"reviewStatus": "PENDING",
 			"reviewer": null,
 			"approvedAt": null,
+			"expiresAt": null,
 			"sourceReferences": [],
 			"locales": {}
 		},
@@ -385,12 +388,16 @@
 			"reviewStatus": "PENDING",
 			"reviewer": null,
 			"approvedAt": null,
+			"expiresAt": null,
 			"sourceReferences": [],
 			"locales": {}
 		}
 	],
 	"outputReview": {
 		"status": "PENDING",
+		"reviewer": null,
+		"approvedAt": null,
+		"expiresAt": null,
 		"sourceReferences": []
 	}
 }

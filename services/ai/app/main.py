@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from app.models import WeatherAdvisoryRequest, WeatherAdvisoryResponse
 from app.survival_answers import router as survival_answers_router
+from app.gemini_quota import background_http_client
 from app.feedback_investigation import router as feedback_investigation_router
 from app.weather_advisory_service import WeatherAdvisoryService
 from app.review_analysis_service import (
@@ -154,7 +155,8 @@ def build_analysis_client() -> OpenAI:
     key = os.environ.get("GEMINI_API_KEY" if provider == "gemini" else "OPENAI_API_KEY")
     if not key:
         raise HTTPException(status_code=503, detail={"code": "provider_not_configured"})
-    options = {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/"} if provider == "gemini" else {}
+    options = {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+               "http_client": background_http_client()} if provider == "gemini" else {}
     return OpenAI(api_key=key, timeout=12.0, max_retries=0, **options)
 
 
@@ -335,6 +337,7 @@ def get_trip_recommendation_service() -> TripRecommendationService:
     return TripRecommendationService(OpenAI(
         api_key=key, base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
         timeout=4.0, max_retries=0,
+        http_client=background_http_client(),
     ))
 
 
@@ -372,6 +375,7 @@ def get_trip_recommendation_explanation_service() -> TripRecommendationExplanati
         base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
         timeout=18.0,
         max_retries=0,
+        http_client=background_http_client(),
     ))
 
 

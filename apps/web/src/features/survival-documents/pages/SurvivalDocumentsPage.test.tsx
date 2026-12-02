@@ -549,28 +549,37 @@ describe("CTMS-050 Admin source management", () => {
 			expect(service.action).toHaveBeenCalledWith(doc.id, doc.versions[0].id, "publish", {
 				expectedRevision: doc.versions[0].revision,
 				expectedDocumentRevision: doc.revision,
-				confirmSource: true,
 			})
 		);
 	});
-	it("records documented source and usage rights in the existing publication action", async () => {
+	it("records explicit usage rights in the existing document detail without reconfirming the source", async () => {
 		vi.mocked(service.detail).mockResolvedValue({
 			...doc,
-			versions: [{ ...doc.versions[0], metadata }],
+			versions: [{ ...doc.versions[0], metadata, sourceVerified: true }],
 		});
 		const panel = await detail();
-		await waitFor(() => expect(panel.getByRole("button", { name: "Xuất bản" })).toBeEnabled());
-		await userEvent.click(panel.getByRole("button", { name: "Xuất bản" }));
+		await userEvent.click(panel.getByRole("button", { name: "Cập nhật quyền sử dụng" }));
+		expect(
+			panel.queryByLabelText("Đã xác minh nguồn của đúng phiên bản PDF này")
+		).not.toBeInTheDocument();
+		await userEvent.selectOptions(panel.getByLabelText("Quyết định sử dụng"), "PERMITTED");
+		await userEvent.click(panel.getByLabelText("Xử lý nội bộ và trả lời từ tài liệu bằng AI"));
+		await userEvent.click(panel.getByLabelText("Phân phối văn bản trích xuất ngoại tuyến"));
+		await userEvent.click(panel.getByRole("button", { name: "Lưu quyền sử dụng" }));
 		await waitFor(() =>
-			expect(service.action).toHaveBeenCalledWith(doc.id, doc.versions[0].id, "publish", {
+			expect(service.action).toHaveBeenCalledWith(doc.id, doc.versions[0].id, "rights", {
 				expectedRevision: doc.versions[0].revision,
 				expectedDocumentRevision: doc.revision,
-				confirmSource: true,
+				confirmSource: false,
+				licenseType: metadata.licenseType,
+				licenseUrl: metadata.licenseUrl,
+				attribution: metadata.attribution,
 				rights: {
 					rightsReviewStatus: "PERMITTED",
 					sourceReviewConfirmed: true,
 					internalRagUseAllowed: true,
 					offlineRedistributionAllowed: false,
+					offlineTextRedistributionAllowed: true,
 					translationAllowed: false,
 					medicalContentReviewStatus: "NOT_REVIEWED",
 					evidence: metadata.permissionEvidence,

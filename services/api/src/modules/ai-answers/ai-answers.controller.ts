@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import {
 	Body,
 	Controller,
@@ -8,6 +9,7 @@ import {
 	Param,
 	ParseUUIDPipe,
 	Post,
+	Res,
 	UseGuards,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
@@ -58,8 +60,20 @@ export class AiAnswersController {
 	@HttpCode(HttpStatus.OK)
 	@Header("Cache-Control", "no-store")
 	@ApiOperation({ summary: "Ask an online first-aid or survival question" })
-	ask(@CurrentUser() actor: AuthenticatedUser, @Body() body: AskSurvivalQuestionDto) {
-		return this.service.ask(actor, body);
+	async ask(
+		@CurrentUser() actor: AuthenticatedUser,
+		@Body() body: AskSurvivalQuestionDto,
+		@Res({ passthrough: true }) response: ServerResponse
+	) {
+		const disconnect = new AbortController();
+		const abort = () => disconnect.abort();
+		response.once("close", abort);
+		if (response.destroyed) abort();
+		try {
+			return await this.service.ask(actor, body, disconnect.signal);
+		} finally {
+			response.off("close", abort);
+		}
 	}
 
 	@Post("feedback")

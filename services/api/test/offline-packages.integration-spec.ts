@@ -7,6 +7,7 @@ import { CreateOfflinePackages1794200000000 } from "../src/migrations/1794200000
 import { CreatePackageActivationPolicy1795100000000 } from "../src/migrations/1795100000000-CreatePackageActivationPolicy";
 import { TrackOfflinePackageImpacts1796600000000 } from "../src/migrations/1796600000000-TrackOfflinePackageImpacts";
 import { ApproveSurvivalDocumentProcessing1796700000000 } from "../src/migrations/1796700000000-ApproveSurvivalDocumentProcessing";
+import { ShareKnowledgeEmbeddings1797200000000 } from "../src/migrations/1797200000000-ShareKnowledgeEmbeddings";
 import { KnowledgeChunksRepository } from "../src/modules/knowledge-chunks/knowledge-chunks.repository";
 import { OfflinePackagesRepository } from "../src/modules/offline-packages/offline-packages.repository";
 import { OfflinePackagesService } from "../src/modules/offline-packages/offline-packages.service";
@@ -355,7 +356,10 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 				checksum text NOT NULL, size integer DEFAULT 100, content_type text DEFAULT 'application/pdf',
 				original_version_id uuid, created_by text DEFAULT 'fixture-admin', created_at timestamptz DEFAULT now(),
 				reviewed_by text, reviewed_at timestamptz, published_by text DEFAULT 'fixture-admin',
-				published_at timestamptz DEFAULT now(), reason text, UNIQUE(document_id,id)
+				published_at timestamptz DEFAULT now(), reason text,
+				knowledge_revision integer NOT NULL DEFAULT 1, preparation_confirmed_by uuid,
+				preparation_confirmed_at timestamptz, restored_from_version_id uuid, restoration_reason text,
+				UNIQUE(document_id,id)
 			);
 			CREATE TABLE survival_document_outbox(
 				id uuid PRIMARY KEY,
@@ -367,6 +371,7 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 		try {
 			await new CreateKnowledgeChunks1794100000000().up(runner);
 			await new ApproveSurvivalDocumentProcessing1796700000000().up(runner);
+			await new ShareKnowledgeEmbeddings1797200000000().up(runner);
 		} finally {
 			await runner.release();
 		}

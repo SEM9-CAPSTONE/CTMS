@@ -8,6 +8,9 @@ const destination = path.join(
 	"apps/mobile/lib/features/camper/data/emergency_safety_policy_data.dart"
 );
 const policy = JSON.parse(fs.readFileSync(source, "utf8"));
+const baseline = JSON.parse(
+	fs.readFileSync(path.join(path.dirname(source), "emergency-baseline-policy.json"), "utf8")
+);
 const assert = (condition, message) => {
 	if (!condition) throw new Error(message);
 };
@@ -19,6 +22,39 @@ const refs = (value) => Array.isArray(value) && value.every(nonempty);
 const validStatus = (value) => ["PENDING", "APPROVED"].includes(value);
 const datedReview = ({ reviewer, approvedAt }) =>
 	nonempty(reviewer) && nonempty(approvedAt) && Number.isFinite(Date.parse(approvedAt));
+const datedWindow = (review) =>
+	datedReview(review) &&
+	nonempty(review.expiresAt) &&
+	Date.parse(review.approvedAt) < Date.parse(review.expiresAt);
+const current = (review) =>
+	datedWindow(review) &&
+	Date.parse(review.approvedAt) <= Date.now() &&
+	Date.now() < Date.parse(review.expiresAt);
+
+assert(
+	nonempty(baseline.version) &&
+		validStatus(baseline.review.status) &&
+		refs(baseline.review.sourceReferences) &&
+		["critical", "contextual", "personalized", "nonActive", "negation", "current"].every((key) =>
+			phrases(baseline[key])
+		) &&
+		["vi", "en"].every((lang) => {
+			const copy = baseline.locales[lang];
+			return copy && nonempty(copy.title) && lists(copy.guidance) && lists(copy.warnings);
+		}),
+	"Invalid baseline safety artifact"
+);
+const baselineApproved =
+	baseline.review.status === "APPROVED" &&
+	datedWindow(baseline.review) &&
+	lists(baseline.review.sourceReferences) &&
+	nonempty(baseline.review.evaluationReference);
+if (process.argv.includes("--baseline-release")) {
+	assert(
+		baselineApproved && current(baseline.review),
+		"CTMS-075 baseline release blocked: current separate review required"
+	);
+}
 
 assert(
 	nonempty(policy.version) && JSON.stringify(policy.languages) === '["vi","en"]',
@@ -112,7 +148,7 @@ for (const rule of policy.personalRiskRules) {
 			rule.maxAgeSeconds > 0 &&
 			rule.reviewStatus === "APPROVED" &&
 			lists(rule.sourceReferences) &&
-			datedReview(rule) &&
+			datedWindow(rule) &&
 			protocol.reviewStatus === "APPROVED",
 		"Invalid or unapproved personal risk rule"
 	);
@@ -136,16 +172,23 @@ for (const key of ["incident_timing", "incident_details"]) {
 }
 const releaseApproved =
 	policy.review.status === "APPROVED" &&
-	datedReview(policy.review) &&
+	datedWindow(policy.review) &&
 	lists(policy.review.sourceReferences) &&
 	nonempty(policy.review.evaluationReference) &&
 	policy.outputReview.status === "APPROVED" &&
+	datedWindow(policy.outputReview) &&
 	lists(policy.outputReview.sourceReferences) &&
-	mandatoryIds.every((id) => protocols.get(id).reviewStatus === "APPROVED");
+	mandatoryIds.every(
+		(id) => protocols.get(id).reviewStatus === "APPROVED" && datedWindow(protocols.get(id))
+	);
 
 if (process.argv.includes("--release"))
 	assert(
-		releaseApproved,
+		releaseApproved &&
+			current(policy.review) &&
+			current(policy.outputReview) &&
+			policy.personalRiskRules.every(current) &&
+			mandatoryIds.every((id) => current(protocols.get(id))),
 		"CTMS-075 release blocked: reviewed policy, evaluation, and approved mandatory content required"
 	);
 
@@ -169,6 +212,10 @@ const dart = [
 	`const emergencySafetyReleaseApproved = ${releaseApproved};`,
 	"const emergencySafetyPolicyJson = r" + "'''",
 	JSON.stringify(policy, null, 2),
+	"''';",
+	`const emergencyBaselineReleaseApproved = ${baselineApproved};`,
+	"const emergencyBaselinePolicyJson = r" + "'''",
+	JSON.stringify(baseline, null, 2),
 	"''';",
 	"const emergencySafetyUnicodeJson = r" + "'''",
 	JSON.stringify(unicode),

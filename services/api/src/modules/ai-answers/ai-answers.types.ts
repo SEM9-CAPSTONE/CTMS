@@ -5,13 +5,23 @@ import { Classification } from "../survival-documents/survival-documents.types";
 import { answerSafetyV1 } from "./ai-answer-safety-v1";
 import { type ProviderInferenceTrace, TRACE_SCHEMA_VERSION } from "./ai-inference-trace";
 
-export const AI_PROMPT_VERSION = "ctms-069-grounded-v3";
+export const AI_PROMPT_VERSION = "ctms-069-grounded-v4";
+export const LEGACY_AI_PROMPT_VERSION = "ctms-069-grounded-v3";
+
+export const GENERATION_REFUSAL_REASONS = [
+	"PROVIDER_SAFETY_BLOCK",
+	"MODEL_SEMANTIC_REFUSAL",
+	"GROUNDING_REJECTED",
+	"CITATION_REJECTED",
+	"MEDICAL_SAFETY_REJECTED",
+] as const;
+export type GenerationRefusalReason = (typeof GENERATION_REFUSAL_REASONS)[number];
 export const MAX_GENERATED_ANSWER_CHARS = 2600;
 export const MAX_ANSWER_CHARS = answerSafetyV1.maxAnswerChars;
 export const MAX_AI_PAYLOAD_BYTES = 16384;
 export const MAX_ANSWER_REQUEST_MS = 8000;
 export const AI_REQUEST_LIMIT_MS = 3000;
-export const AI_REQUEST_LEASE_MS = 12000;
+export const AI_REQUEST_LEASE_MS = 15000;
 
 export type GenerationResult =
 	| {
@@ -20,10 +30,11 @@ export type GenerationResult =
 			usedEvidenceIds: string[];
 			provider: "openai" | "gemini";
 			model: string;
-			promptVersion: typeof AI_PROMPT_VERSION;
+			promptVersion: typeof AI_PROMPT_VERSION | typeof LEGACY_AI_PROMPT_VERSION;
 			trace: ProviderInferenceTrace;
 	  }
-	| { status: "REFUSED" | "INSUFFICIENT_CONTEXT" };
+	| { status: "REFUSED"; reason?: GenerationRefusalReason }
+	| { status: "INSUFFICIENT_CONTEXT" };
 
 export type StoredGeneration = Pick<
 	Extract<GenerationResult, { status: "ANSWERED" }>,
@@ -117,6 +128,8 @@ export function answered(row: StoredAnswer) {
 			title: source.sourceTitle,
 			classification: source.classification,
 			locale: source.locale,
+			...(source.attribution ? { attribution: source.attribution } : {}),
+			...(source.licenseUrl ? { licenseUrl: source.licenseUrl } : {}),
 			locations: locations.map(({ page, itemRef }) => ({ page, itemRef })),
 		})),
 	};

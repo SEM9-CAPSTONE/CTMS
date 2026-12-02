@@ -188,18 +188,26 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 		input.guidance[0].excludedConditions = ["diving"];
 		rejects(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 	});
-	it("accepts approved current guidance from a published source without a separate rights review", () => {
+	it("keeps approved guidance out of packages when the document lacks redistribution rights", () => {
 		const source = input.guidance[0].source;
 		source.rights = { ...UNREVIEWED_RIGHTS };
 		source.reviewedBy = null;
 		source.reviewedAt = null;
-		expect(validate).not.toThrow();
+		rejects(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 	});
-	it("blocks guidance from an unlisted source even when its matching active set is ready", () => {
+	it("uses existing documented source verification without requiring another allowlist entry", () => {
 		input.guidance[0].source.metadata = {
 			...input.guidance[0].source.metadata,
 			sourceUrl: "https://unlisted.example.com/manual.pdf",
 		};
+		expect(validate).not.toThrow();
+	});
+	it("accepts an explicit text grant and excludes a whole-PDF-only grant", () => {
+		const { source } = input.guidance[0];
+		expect(source.rights.offlineRedistributionAllowed).toBe(false);
+		expect(validate).not.toThrow();
+		source.rights.offlineTextRedistributionAllowed = false;
+		source.rights.offlineRedistributionAllowed = true;
 		rejects(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 	});
 	it.each([
