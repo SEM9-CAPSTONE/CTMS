@@ -65,6 +65,43 @@ describe("Cross-language planning and safety corroboration", () => {
 			)
 		).toBe(true);
 	});
+	it.each([
+		[
+			"vi",
+			"Làm gì trước khi tiếp cận nạn nhân để sơ cứu?",
+			"en",
+			"Before helping a casualty, assess the situation and make the area safe.",
+			"Assess the situation before updating the campsite booking.",
+		],
+		[
+			"en",
+			"How should a first aider assess scene safety?",
+			"vi",
+			"Khi sơ cứu, hãy đánh giá tình huống và bảo đảm an toàn hiện trường.",
+			"Đánh giá tình huống rồi cập nhật kế hoạch vận hành.",
+		],
+		[
+			"vi",
+			"Cẩm nang sơ cứu có thay thế việc đào tạo sơ cứu không?",
+			"en",
+			"Written first aid guidance is not a substitute for effective training.",
+			"Our first aid training timetable includes three practical classes.",
+		],
+		[
+			"en",
+			"Can a first aid leaflet replace first aid training?",
+			"vi",
+			"Tài liệu sơ cứu không thay thế việc đào tạo thực hành.",
+			"Khóa đào tạo sơ cứu sẽ mở vào tuần sau.",
+		],
+	])(
+		"requires topic and first-aid context in the passage for %s: %s",
+		(questionLocale, question, passageLocale, relevant, unrelated) => {
+			const corroborates = crossLingualCorroboration(question, questionLocale);
+			expect(corroborates(relevant, passageLocale)).toBe(true);
+			expect(corroborates(unrelated, passageLocale)).toBe(false);
+		}
+	);
 	it("keeps unknown intents and unsupported language pairs ineligible", () => {
 		expect(
 			crossLingualCorroboration("Mua cổ phiếu nào?", "vi")(TRIP_PLANNING_CHECKLIST, "en")

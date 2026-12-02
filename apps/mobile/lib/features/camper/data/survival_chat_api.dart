@@ -153,6 +153,8 @@ class SurvivalChatSource {
     required this.classification,
     required this.locale,
     required this.locations,
+    this.attribution,
+    this.licenseUrl,
   });
 
   static final _uuid = RegExp(
@@ -186,6 +188,8 @@ class SurvivalChatSource {
             locale.trim().isNotEmpty) {
       final version = json['sourceVersion'];
       final locations = json['locations'];
+      final attribution = json['attribution'];
+      final licenseUrl = json['licenseUrl'];
       return SurvivalChatSource(
         documentId: documentId,
         documentVersionId: documentVersionId,
@@ -196,6 +200,13 @@ class SurvivalChatSource {
         title: title.trim(),
         classification: classification,
         locale: locale,
+        attribution: attribution is String && attribution.trim().isNotEmpty
+            ? attribution.trim()
+            : null,
+        licenseUrl:
+            licenseUrl is String && Uri.tryParse(licenseUrl)?.scheme == 'https'
+            ? licenseUrl
+            : null,
         locations: List.unmodifiable([
           if (locations is List)
             for (final location in locations)
@@ -219,6 +230,8 @@ class SurvivalChatSource {
   final String title;
   final String classification;
   final String locale;
+  final String? attribution;
+  final String? licenseUrl;
   final List<({int page, String itemRef})> locations;
 }
 

@@ -7,14 +7,17 @@ import type { AuthenticatedUser } from "../auth/jwt.strategy";
 import { contextBlocks } from "../rag/rag-context";
 import { MAX_CONTEXT_BLOCKS, RAG_LOCALE_PATTERN, type RagResult } from "../rag/rag.types";
 import { UserRole, UserStatus } from "../users/entities/user.entity";
-import { answerSafetyV1 } from "./ai-answer-safety-v1";
+import { answerSafetyV2, medicalSafetyPattern } from "./ai-answer-safety-v1";
 import {
 	AI_PROMPT_VERSION,
+	GENERATION_REFUSAL_REASONS,
 	type GenerationResult,
+	LEGACY_AI_PROMPT_VERSION,
 	MAX_AI_PAYLOAD_BYTES,
 	MAX_GENERATED_ANSWER_CHARS,
 } from "./ai-answers.types";
 import { MODEL_IDENTIFIER, parseProviderInferenceTrace } from "./ai-inference-trace";
+import { publisherEvidenceText } from "./ai-publisher-evidence";
 
 const MAX_CITED_CHUNKS = 5;
 
@@ -58,18 +61,30 @@ export function generationInput(
 		)
 	)
 		throw aiUnavailable("RETRIEVAL_UNAVAILABLE");
-	const body = JSON.stringify({ question, locale, evidence: JSON.parse(context) as unknown });
+	const evidence = selectedChunks.map(({ chunkId, source, headings, content, publisherUrl }) => ({
+		chunkId,
+		locale: source.locale,
+		headings: headings
+			.filter((heading) => !content.split(/\r?\n/u).some((line) => line.trim() === heading.trim()))
+			.map((heading) => publisherEvidenceText(heading, publisherUrl)),
+		content: publisherEvidenceText(content, publisherUrl),
+	}));
+	if (evidence.some(({ content }) => !content.trim())) return null;
+	const body = JSON.stringify({ question, locale, evidence });
 	return Buffer.byteLength(body) <= MAX_AI_PAYLOAD_BYTES ? body : null;
 }
 
 export function parseGeneration(value: unknown): GenerationResult {
 	if (!value || typeof value !== "object") throw aiUnavailable();
 	const result = value as Record<string, unknown>;
-	if (
-		(result.status === "REFUSED" || result.status === "INSUFFICIENT_CONTEXT") &&
-		Object.keys(result).length === 1
-	)
+	if (result.status === "INSUFFICIENT_CONTEXT" && Object.keys(result).length === 1)
 		return { status: result.status };
+	if (result.status === "REFUSED") {
+		if (Object.keys(result).length === 1) return { status: result.status };
+		const reason = GENERATION_REFUSAL_REASONS.find((value) => value === result.reason);
+		if (reason && Object.keys(result).length === 2) return { status: result.status, reason };
+		throw aiUnavailable();
+	}
 	const { answerText, usedEvidenceIds, provider, model, promptVersion } = result;
 	if (
 		result.status !== "ANSWERED" ||
@@ -89,7 +104,7 @@ export function parseGeneration(value: unknown): GenerationResult {
 		(provider !== "openai" && provider !== "gemini") ||
 		typeof model !== "string" ||
 		!MODEL_IDENTIFIER.test(model) ||
-		promptVersion !== AI_PROMPT_VERSION
+		(promptVersion !== AI_PROMPT_VERSION && promptVersion !== LEGACY_AI_PROMPT_VERSION)
 	)
 		throw aiUnavailable();
 	const trace = parseProviderInferenceTrace(result.trace, provider);
@@ -100,18 +115,39 @@ export function parseGeneration(value: unknown): GenerationResult {
 export function groundedAnswer(
 	generation: Extract<GenerationResult, { status: "ANSWERED" }>,
 	chunks: Extract<RagResult, { status: "GROUNDED" }>["selectedChunks"],
-	locale: string
+	locale: string,
+	onRejected?: (
+		reason: "MEDICAL_SAFETY_REJECTED" | "CITATION_REJECTED" | "ANSWER_SAFETY_REJECTED"
+	) => void
 ) {
 	const byId = new Map(chunks.map((chunk) => [chunk.chunkId, chunk]));
 	const cited = generation.usedEvidenceIds.map((id) => {
 		const chunk = byId.get(id);
-		if (!chunk) throw aiUnavailable();
+		if (!chunk) {
+			onRejected?.("CITATION_REJECTED");
+			throw aiUnavailable();
+		}
 		return chunk;
 	});
-	const answer = answerSafetyV1.apply(
-		generation.answerText,
-		cited.map(({ content }) => content),
-		locale
+	const excerpts = cited.map(({ content, publisherUrl }) =>
+		publisherEvidenceText(content, publisherUrl)
 	);
-	return answer === null ? null : { answer, cited };
+	const normalize = (text: string) =>
+		text.normalize(answerSafetyV2.normalization).replace(answerSafetyV2.whitespace, " ");
+	const sourceHasLink = [
+		...excerpts,
+		...cited.flatMap(({ headings, publisherUrl }) =>
+			headings.map((heading) => publisherEvidenceText(heading, publisherUrl))
+		),
+	].some((text) => answerSafetyV2.hasExternalLink(text));
+	const answer = answerSafetyV2.apply(generation.answerText, excerpts, locale);
+	if (answer !== null && !sourceHasLink) return { answer, cited };
+	onRejected?.(
+		[generation.answerText, ...excerpts].some((text) => medicalSafetyPattern.test(normalize(text)))
+			? "MEDICAL_SAFETY_REJECTED"
+			: sourceHasLink || excerpts.some((text) => answerSafetyV2.unsafeExcerpt.test(normalize(text)))
+				? "CITATION_REJECTED"
+				: "ANSWER_SAFETY_REJECTED"
+	);
+	return null;
 }

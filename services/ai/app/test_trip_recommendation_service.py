@@ -139,10 +139,10 @@ def test_recommendations_use_google_independently_of_reviews(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     get_trip_recommendation_service.cache_clear()
     try:
-        with patch("app.main.OpenAI") as factory:
+        with patch("app.main.OpenAI") as factory, patch("app.main.background_http_client") as admission:
             get_trip_recommendation_service()
             factory.assert_called_once_with(api_key="fake-key", timeout=4.0, max_retries=0,
-                base_url="https://generativelanguage.googleapis.com/v1beta/openai/")
+                base_url="https://generativelanguage.googleapis.com/v1beta/openai/", http_client=admission.return_value)
     finally:
         get_trip_recommendation_service.cache_clear()
 

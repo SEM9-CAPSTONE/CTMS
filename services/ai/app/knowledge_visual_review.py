@@ -13,6 +13,8 @@ from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from .gemini_quota import GeminiQuotaLimited, GeminiQuotaUnavailable, admit_generation
+
 
 VISION_BATCH_SIZE = 6
 MAX_VISION_CANDIDATES = 80
@@ -55,6 +57,7 @@ def assess_icons(batch, api_key, model, timeout=45):
         "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         data=body, headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
     )
+    admit_generation(model, background=True)
     with urlopen(request, timeout=timeout) as response:
         result = json.loads(json.load(response)["choices"][0]["message"]["content"])
     entries = result.get("results") if isinstance(result, dict) else None
@@ -233,6 +236,11 @@ def redundant_icon_pictures(pdf, document, reports, known_artifacts, version=Non
                         outcome = "incomplete_response"
                         pending = True
                     break
+                except (GeminiQuotaLimited, GeminiQuotaUnavailable) as error:
+                    pending = True
+                    outcome = "shared_quota_deferred"
+                    deferred_seconds = max(deferred_seconds, error.retry_after if isinstance(error, GeminiQuotaLimited) else 30)
+                    break
                 except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
                     if isinstance(error, HTTPError):
                         outcome = f"http_{error.code}"
@@ -254,7 +262,7 @@ def redundant_icon_pictures(pdf, document, reports, known_artifacts, version=Non
                         break
                     sleep(delay)
             if pending and (deferred_seconds > 15 or outcome in (
-                "http_429", "http_401", "http_403", "vision_budget_exhausted",
+                "http_429", "http_401", "http_403", "vision_budget_exhausted", "shared_quota_deferred",
             )):
                 break
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, IndexError) as error:

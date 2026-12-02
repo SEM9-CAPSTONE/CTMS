@@ -68,6 +68,7 @@
 		"socket.io": "^4.8.1",
 		"socket.io-client": "^4.8.1",
 		"twilio": "^6.0.2",
+		"tldts": "7.4.10",
 		"typeorm": "^1.1.0",
 		"undici": "7.29.0"
 	},
