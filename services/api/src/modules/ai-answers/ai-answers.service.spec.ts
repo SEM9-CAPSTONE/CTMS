@@ -21,6 +21,7 @@ import {
 	recordedInferenceTrace,
 } from "./ai-answers.types";
 import { AiGenerationProvider } from "./ai-generation.provider";
+import { VerifiedAnswerCache, cacheableQuestion } from "./verified-answer-cache";
 
 const input = { requestId: randomUUID(), question: "Đọc bản đồ địa hình thế nào?", locale: "vi" };
 const actor = { userId: randomUUID(), roles: [UserRole.CAMPER], status: UserStatus.ACTIVE };
@@ -169,7 +170,7 @@ it("requests trace metadata over the authenticated internal generation contract"
 	}
 });
 
-function setup() {
+function setup(config?: ConfigService, cache?: VerifiedAnswerCache) {
 	const rag = { retrieve: jest.fn().mockResolvedValue(grounded(chunk, unused)) };
 	const evidence = {
 		withCurrentEvidence: jest.fn(async (_refs, _timeout, work: (tx: EntityManager) => unknown) =>
@@ -203,10 +204,213 @@ function setup() {
 		rag as unknown as RagRetrievalService,
 		evidence as unknown as RagRepository,
 		provider as unknown as AiGenerationProvider,
-		repo as unknown as AiAnswersRepository
+		repo as unknown as AiAnswersRepository,
+		undefined,
+		config,
+		cache
 	);
 	return { service, repo, rag, evidence, provider };
 }
+
+it("accepts only complete generic questions into the exact cache namespace", () => {
+	expect(
+		cacheableQuestion("Can first aid guidance replace first aid training?", "en")
+	).toBeDefined();
+	expect(
+		cacheableQuestion("   Hướng dẫn sơ cứu có thay thế việc đào tạo sơ cứu không?   ", "vi")
+	).toBe("Hướng dẫn sơ cứu có thay thế việc đào tạo sơ cứu không?");
+	for (const value of [
+		"Can first aid guidance replace first aid training? My child can't breathe.",
+		"I have asthma. Can I hike tomorrow?",
+		"What weather is expected for my trip?",
+		"How much of my prescription should I take before hiking?",
+		"How do I reset my password?",
+	])
+		expect(cacheableQuestion(value, "en")).toBeUndefined();
+});
+
+it("withholds production emergency, ambiguous and personal requests before Redis, RAG, or Gemini", async () => {
+	const previous = process.env.NODE_ENV;
+	process.env.NODE_ENV = "production";
+	const cache = {
+		key: jest.fn(() => {
+			throw new Error("Redis unavailable");
+		}),
+	};
+	try {
+		const { service, provider, rag, repo } = setup(
+			undefined,
+			cache as unknown as VerifiedAnswerCache
+		);
+		provider.generate.mockRejectedValue(new Error("Gemini unavailable"));
+		for (const question of [
+			"I can't breathe right now.",
+			"They are bleeding heavily.",
+			"I have asthma. Should I take my medication before hiking?",
+			"I am not sure if they are breathing.",
+		]) {
+			await expect(service.ask(actor, { ...input, question, locale: "en" })).resolves.toMatchObject(
+				{
+					status: "REFUSED",
+					code: "AI_SAFETY_REFUSAL",
+					answer: null,
+					sources: [],
+				}
+			);
+		}
+		expect(cache.key).not.toHaveBeenCalled();
+		expect(rag.retrieve).not.toHaveBeenCalled();
+		expect(provider.generate).not.toHaveBeenCalled();
+		expect(repo.acquire).not.toHaveBeenCalled();
+		for (const question of ["There is no severe bleeding.", "What should I bring on a hike?"]) {
+			await expect(service.ask(actor, { ...input, question, locale: "en" })).rejects.toMatchObject({
+				response: { code: "AI_UNAVAILABLE" },
+			});
+		}
+		expect(rag.retrieve).toHaveBeenCalledTimes(2);
+	} finally {
+		process.env.NODE_ENV = previous;
+	}
+});
+
+it("coalesces exact concurrent inference while keeping a surviving caller's cancellation independent", async () => {
+	const cache = new VerifiedAnswerCache(new ConfigService());
+	const first = new AbortController();
+	const second = new AbortController();
+	let complete: (result: ReturnType<typeof answerForTest>) => void = () => undefined;
+	const result = new Promise<ReturnType<typeof answerForTest>>((resolve) => {
+		complete = resolve;
+	});
+	const generate = jest.fn(() => result);
+	const canceled = cache.coalesce("exact", first.signal, generate);
+	const joined = cache.coalesce("exact", second.signal, generate);
+	first.abort();
+	await expect(canceled).rejects.toMatchObject({ name: "AbortError" });
+	complete(answerForTest());
+	await expect(joined).resolves.toEqual(answerForTest());
+	expect(generate).toHaveBeenCalledTimes(1);
+});
+
+it("rechecks permissions before serving a cached answer and never stores revoked evidence", async () => {
+	const cache = {
+		key: jest.fn().mockReturnValue("exact"),
+		read: jest.fn().mockResolvedValue(answerForTest()),
+		remember: jest.fn(),
+	};
+	const { service, provider, evidence, repo } = setup(
+		undefined,
+		cache as unknown as VerifiedAnswerCache
+	);
+	const request = { ...input, question: "Hướng dẫn sơ cứu có thay thế việc đào tạo sơ cứu không?" };
+	evidence.withCurrentEvidence.mockResolvedValueOnce(null);
+	const result = await service.ask(actor, request);
+	expect(result.status).toBe("INSUFFICIENT_CONTEXT");
+	expect(cache.read).toHaveBeenCalledTimes(1);
+	expect(provider.generate).not.toHaveBeenCalled();
+	expect(repo.save).not.toHaveBeenCalled();
+	expect(cache.remember).not.toHaveBeenCalled();
+});
+
+it("changes the cache namespace when published evidence or safety policy changes", () => {
+	const cache = new VerifiedAnswerCache(
+		new ConfigService({
+			AI_SURVIVAL_VERIFIED_CACHE_ENABLED: "true",
+			AI_SURVIVAL_MODEL: "gemini-3.1-flash-lite",
+			AI_SURVIVAL_PROVIDER: "gemini",
+			REDIS_URL: "redis://localhost:6379",
+			JWT_SECRET: "test-cache-signing-key",
+		})
+	);
+	try {
+		const ref = evidenceRef(chunk);
+		const key = cache.key("body", [ref], "retrieval", "safety");
+		expect(key).toMatch(/^ctms:ai:verified:v1:/u);
+		expect(cache.key("body", [ref], "retrieval", "updated")).not.toBe(key);
+		expect(cache.key("body", [{ ...ref, fingerprint: "changed" }], "retrieval", "safety")).not.toBe(
+			key
+		);
+		expect(
+			cache.key(
+				"body",
+				[{ ...ref, source: { ...ref.source, documentVersionId: randomUUID() } }],
+				"retrieval",
+				"safety"
+			)
+		).not.toBe(key);
+	} finally {
+		cache.onModuleDestroy();
+	}
+});
+
+it("passes the full remaining canary budget to generation and caps only the final evidence transaction", async () => {
+	const { service, provider, evidence } = setup(
+		new ConfigService({ AI_SURVIVAL_REQUEST_TIMEOUT_MS: 12000 })
+	);
+	await service.ask(actor, {
+		question: "How do I read a trail map?",
+		locale: "en",
+		requestId: randomUUID(),
+	});
+	const [, signal, remaining] = provider.generate.mock.calls[0];
+	expect(signal.aborted).toBe(false);
+	expect(remaining).toBeGreaterThan(11000);
+	expect(remaining).toBeLessThanOrEqual(12000);
+	expect(evidence.withCurrentEvidence.mock.calls[0][1]).toBe(1500);
+});
+
+it("propagates only the remaining time and recognizes canary traces", async () => {
+	const adapter = new AiGenerationProvider(
+		new ConfigService({
+			AI_SURVIVAL_SERVICE_TOKEN: "test-token",
+			AI_SURVIVAL_INTERNAL_TIMEOUT_MS: 10500,
+		})
+	);
+	const answer = structuredClone(selection);
+	answer.trace.configuration.providerTimeoutMs = 10000;
+	const request = jest
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValueOnce(new Response(JSON.stringify(answer)))
+		.mockResolvedValueOnce(new Response(null, { status: 429 }));
+	try {
+		const signal = new AbortController().signal;
+		await expect(adapter.generate("{}", signal, 11800)).resolves.toEqual(answer);
+		await expect(adapter.generate("{}", signal, 800)).rejects.toMatchObject({
+			response: { code: "AI_PROVIDER_RATE_LIMITED" },
+			status: 429,
+		});
+		expect(request.mock.calls[0][1]?.headers).toMatchObject({
+			"X-CTMS-Inference-Budget-Ms": "10450",
+		});
+		expect(request.mock.calls[1][1]?.headers).toMatchObject({
+			"X-CTMS-Inference-Budget-Ms": "750",
+		});
+	} finally {
+		request.mockRestore();
+	}
+});
+
+it("cancels the FastAPI request when the caller disconnects", async () => {
+	const client = new AbortController();
+	const adapter = new AiGenerationProvider(
+		new ConfigService({
+			AI_SURVIVAL_SERVICE_TOKEN: "test-token",
+			AI_SURVIVAL_INTERNAL_TIMEOUT_MS: 10500,
+		})
+	);
+	const request = jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+		const downstream = options?.signal as AbortSignal;
+		return await new Promise<Response>((_resolve, reject) => {
+			downstream.addEventListener("abort", () => reject(downstream.reason), { once: true });
+		});
+	});
+	try {
+		const pending = adapter.generate("{}", client.signal, 11500);
+		client.abort();
+		await expect(pending).rejects.toMatchObject({ response: { code: "AI_TIMEOUT" } });
+	} finally {
+		request.mockRestore();
+	}
+});
 
 describe("CTMS-071 recorded answer sources", () => {
 	it("returns only cited chunks for the requested answer, including multiple documents", async () => {
@@ -312,14 +516,15 @@ describe("CTMS-069 survival answers", () => {
 			...providerInferenceTraceFixture,
 			schemaVersion: 1,
 			retrievalSettings,
-			safetyPolicyVersion: answerSafetyV1.version,
+			safetyPolicyVersion: answerSafetyV2.version,
 			responseLocale: "vi",
 			sourceLocales: ["vi"],
 		});
 		expect(saved.retrieval_config_version).toBe(retrievalConfigVersion);
 		expect(resolveAnswerSafetyArtifact(saved.generation.trace.safetyPolicyVersion)).toBe(
-			answerSafetyV1
+			answerSafetyV2
 		);
+		expect(resolveAnswerSafetyArtifact(answerSafetyV1.version)).toBe(answerSafetyV1);
 		expect(resolveAnswerSafetyArtifact("historical-unavailable")).toBeUndefined();
 		expect(JSON.stringify(saved.generation)).not.toContain(input.question);
 		expect(JSON.stringify(saved.generation)).not.toContain(chunk.content);

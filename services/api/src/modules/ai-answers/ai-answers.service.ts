@@ -10,13 +10,15 @@ import {
 	NotFoundException,
 	Optional,
 } from "@nestjs/common";
+// biome-ignore lint/style/useImportType: Nest injection
+import { ConfigService } from "@nestjs/config";
 import type { AuthenticatedUser } from "../auth/jwt.strategy";
 // biome-ignore lint/style/useImportType: Nest injection
 import { RagRetrievalService } from "../rag/rag-retrieval.service";
 // biome-ignore lint/style/useImportType: Nest injection
 import { RagRepository, evidenceRef } from "../rag/rag.repository";
 import { MAX_QUERY_LENGTH } from "../rag/rag.types";
-import { answerSafetyV1 } from "./ai-answer-safety-v1";
+import { answerSafetyV2 } from "./ai-answer-safety-v1";
 import {
 	aiUnavailable,
 	ensureCamper,
@@ -37,6 +39,11 @@ import {
 import { AiGenerationProvider } from "./ai-generation.provider";
 import { TRACE_SCHEMA_VERSION } from "./ai-inference-trace";
 import {
+	approvedBaselineProtocol,
+	baselineDisposition,
+	baselineVersion,
+} from "./emergency-baseline";
+import {
 	EMERGENCY_HEALTH_SOURCE,
 	type EmergencyHealthSource,
 	generalEmergencyContinuation,
@@ -49,7 +56,10 @@ import {
 	blocksEmergencyConflictingOutput,
 	emergencySafetyEnabled,
 	emergencySafetyFallback,
+	fullEmergencyPolicyAvailable,
 } from "./emergency-safety-engine";
+// biome-ignore lint/style/useImportType: Nest injection
+import { VerifiedAnswerCache, cacheableQuestion } from "./verified-answer-cache";
 
 function withinDeadline<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
 	return new Promise((resolve, reject) => {
@@ -78,24 +88,60 @@ export class AiAnswersService {
 		private readonly repository: AiAnswersRepository,
 		@Optional()
 		@Inject(EMERGENCY_HEALTH_SOURCE)
-		private readonly emergencyHealthSource?: EmergencyHealthSource
+		private readonly emergencyHealthSource?: EmergencyHealthSource,
+		@Optional() private readonly config?: ConfigService,
+		@Optional() private readonly verifiedCache?: VerifiedAnswerCache
 	) {}
 
-	async ask(actor: AuthenticatedUser, input: AnswerInput) {
+	async ask(actor: AuthenticatedUser, input: AnswerInput, clientSignal?: AbortSignal) {
 		ensureCamper(actor);
 		const { requestId, locale } = input;
 		const question = input.question.trim();
 		if (!question || input.question.length > MAX_QUERY_LENGTH || question.includes("\0")) {
 			throw invalidQuery();
 		}
+		const startedAt = performance.now();
+		const configured = Number(
+			this.config?.get("AI_SURVIVAL_REQUEST_TIMEOUT_MS") ?? MAX_ANSWER_REQUEST_MS
+		);
+		const budget =
+			Number.isInteger(configured) && configured >= 1000 && configured <= 13000
+				? configured
+				: MAX_ANSWER_REQUEST_MS;
+		const deadline = startedAt + budget;
+		const timeout = AbortSignal.timeout(budget);
+		const signal = clientSignal ? AbortSignal.any([timeout, clientSignal]) : timeout;
 		const safetyEnabled = emergencySafetyEnabled();
+		if (!safetyEnabled) {
+			const disposition = baselineDisposition(question);
+			if (disposition || input.emergencyContext !== undefined) {
+				const protocol = disposition === "EMERGENCY" ? approvedBaselineProtocol(locale) : null;
+				if (!protocol) return this.fallback("AI_SAFETY_REFUSAL", locale, false);
+				return {
+					status: "SAFETY_ASSESSMENT" as const,
+					severity: "EMERGENCY" as const,
+					completeness: "SUFFICIENT" as const,
+					protocol,
+					clarificationId: null,
+					policyVersion: baselineVersion,
+					emergencyContext: null,
+					answer: null,
+					sources: [],
+				};
+			}
+		}
+		const publicQuestion =
+			!input.emergencyContext && this.verifiedCache && fullEmergencyPolicyAvailable
+				? cacheableQuestion(question, locale)
+				: undefined;
+		const publicAssessment = publicQuestion ? assessEmergency(question) : undefined;
 		if (safetyEnabled) {
 			const previous =
 				typeof input.emergencyContext === "string"
 					? openEmergencyContext(actor.userId, input.emergencyContext)
 					: undefined;
 			if (previous === null) throw invalidQuery();
-			const general = assessEmergency(question, previous);
+			const general = publicAssessment ?? assessEmergency(question, previous);
 			const assessment =
 				this.emergencyHealthSource && general.severity === "WARNING"
 					? await personalizeEmergencyAssessment(
@@ -125,8 +171,6 @@ export class AiAnswersService {
 		const requestHash = createHash("sha256")
 			.update(JSON.stringify({ question, locale }))
 			.digest("hex");
-		const signal = AbortSignal.timeout(MAX_ANSWER_REQUEST_MS);
-		const startedAt = performance.now();
 		const timings: Record<string, number> = {};
 		const telemetry: Record<string, string> = { requestId, outcome: "AI_UNAVAILABLE" };
 		const measure = async <T>(stage: string, task: () => Promise<T>): Promise<T> => {
@@ -145,7 +189,14 @@ export class AiAnswersService {
 				signal
 			);
 			if (stored) {
-				const result = await this.replay(stored, requestHash, signal, locale, safetyEnabled);
+				const result = await this.replay(
+					stored,
+					requestHash,
+					signal,
+					deadline,
+					locale,
+					safetyEnabled
+				);
 				telemetry.outcome = result.status;
 				return result;
 			}
@@ -165,18 +216,37 @@ export class AiAnswersService {
 				signal
 			);
 			if (completed) {
-				const result = await this.replay(completed, requestHash, signal, locale, safetyEnabled);
+				const result = await this.replay(
+					completed,
+					requestHash,
+					signal,
+					deadline,
+					locale,
+					safetyEnabled
+				);
 				telemetry.outcome = result.status;
 				return result;
 			}
 
+			const generationQuestion =
+				publicAssessment?.severity === "NORMAL" ? (publicQuestion ?? question) : question;
 			const rag = await measure("retrievalMs", () =>
-				withinDeadline(this.rag.retrieve(actor, { question, locale }), signal).catch(
-					(error: unknown) => {
-						if (error instanceof BadRequestException) throw invalidQuery();
-						throw aiUnavailable(signal.aborted ? "AI_TIMEOUT" : "RETRIEVAL_UNAVAILABLE");
-					}
-				)
+				withinDeadline(
+					this.rag.retrieve(
+						actor,
+						{ question: generationQuestion, locale },
+						deadline,
+						publicAssessment?.severity === "NORMAL"
+					),
+					signal
+				).catch((error: unknown) => {
+					if (error instanceof BadRequestException) throw invalidQuery();
+					throw aiUnavailable(
+						signal.aborted || performance.now() >= deadline - 1
+							? "AI_TIMEOUT"
+							: "RETRIEVAL_UNAVAILABLE"
+					);
+				})
 			);
 			telemetry.retrievalConfigVersion = rag.retrievalConfigVersion;
 			telemetry.outcome = "INSUFFICIENT_CONTEXT";
@@ -184,30 +254,74 @@ export class AiAnswersService {
 				telemetry.reason = rag.reason;
 				return this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
 			}
-			const body = generationInput(rag, question, locale);
-			if (!body) return this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
+			const body = generationInput(rag, generationQuestion, locale);
+			if (!body) {
+				telemetry.reason = "CONTEXT_BUDGET";
+				return this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
+			}
 
-			const generation = await measure("providerMs", () => this.provider.generate(body, signal));
+			const retrieved = rag.selectedChunks.map(evidenceRef);
+			const verifiedCache = this.verifiedCache;
+			const cacheKey =
+				publicAssessment?.severity === "NORMAL"
+					? verifiedCache?.key(
+							body,
+							retrieved,
+							rag.retrievalConfigVersion,
+							publicAssessment.policyVersion
+						)
+					: undefined;
+			const cached =
+				cacheKey && verifiedCache
+					? await measure("cacheLookupMs", () =>
+							withinDeadline(verifiedCache.read(cacheKey), signal)
+						)
+					: undefined;
+			if (cacheKey) telemetry.cache = cached ? "HIT" : "MISS";
+			const generation =
+				cached ||
+				(await measure("providerMs", () => {
+					const remaining = this.remaining(deadline);
+					return cacheKey && verifiedCache
+						? verifiedCache.coalesce(cacheKey, signal, (sharedSignal) =>
+								this.provider.generate(body, sharedSignal, remaining)
+							)
+						: this.provider.generate(body, signal, remaining);
+				}).catch((error: unknown) => {
+					const response = error instanceof HttpException ? error.getResponse() : null;
+					const code =
+						response && typeof response === "object" && "code" in response ? response.code : null;
+					telemetry.reason =
+						signal.aborted || code === "AI_TIMEOUT"
+							? "PROVIDER_DEADLINE_EXCEEDED"
+							: code === "AI_PROVIDER_RATE_LIMITED"
+								? "PROVIDER_RATE_LIMITED"
+								: code === "AI_PROVIDER_TRANSPORT"
+									? "PROVIDER_TRANSPORT_FAILURE"
+									: "PROVIDER_UNAVAILABLE";
+					throw error;
+				}));
 			if (generation.status === "INSUFFICIENT_CONTEXT") {
 				telemetry.reason = "GENERATION_TOKEN_BUDGET";
 				return this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
 			}
 			const validateAndSave = async () => {
-				const verified =
-					generation.status === "ANSWERED"
-						? groundedAnswer(generation, rag.selectedChunks, locale)
-						: null;
-				if (
-					!verified ||
-					generation.status !== "ANSWERED" ||
-					(safetyEnabled && blocksEmergencyConflictingOutput(generation.answerText))
-				)
+				if (generation.status === "REFUSED") {
+					telemetry.reason = generation.reason ?? "MODEL_SEMANTIC_REFUSAL";
 					return this.fallback("AI_SAFETY_REFUSAL", locale, safetyEnabled);
-				const retrieved = rag.selectedChunks.map(evidenceRef);
+				}
+				const verified = groundedAnswer(generation, rag.selectedChunks, locale, (reason) => {
+					telemetry.reason = reason;
+				});
+				if (!verified) return this.fallback("AI_SAFETY_REFUSAL", locale, safetyEnabled);
+				if (safetyEnabled && blocksEmergencyConflictingOutput(generation.answerText)) {
+					telemetry.reason = "MEDICAL_SAFETY_REJECTED";
+					return this.fallback("AI_SAFETY_REFUSAL", locale, safetyEnabled);
+				}
 				const cited = verified.cited.map(evidenceRef);
 				const saved = await this.evidence.withCurrentEvidence(
 					retrieved,
-					this.remaining(startedAt),
+					Math.min(this.remaining(deadline), 1500),
 					(manager) => {
 						if (signal.aborted) throw aiUnavailable("AI_TIMEOUT");
 						return this.repository.save(
@@ -231,7 +345,7 @@ export class AiAnswersService {
 									...generation.trace,
 									schemaVersion: TRACE_SCHEMA_VERSION,
 									retrievalSettings: rag.retrievalSettings,
-									safetyPolicyVersion: answerSafetyV1.version,
+									safetyPolicyVersion: answerSafetyV2.version,
 									responseLocale: locale,
 									sourceLocales: [...new Set(retrieved.map(({ source }) => source.locale))],
 								},
@@ -242,6 +356,7 @@ export class AiAnswersService {
 					cited
 				);
 				if (signal.aborted) throw aiUnavailable("AI_TIMEOUT");
+				if (!saved) telemetry.reason = "SOURCE_CHANGED";
 				return saved
 					? answered(saved)
 					: this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
@@ -252,6 +367,8 @@ export class AiAnswersService {
 			if (generation.status === "ANSWERED") {
 				const { model, provider, promptVersion } = generation;
 				Object.assign(telemetry, { model, provider, promptVersion });
+				if (cacheKey && !cached && result.status === "ANSWERED")
+					void this.verifiedCache?.remember(cacheKey, generation);
 			}
 			telemetry.outcome = result.status;
 			return result;
@@ -269,7 +386,13 @@ export class AiAnswersService {
 			if (
 				safetyEnabled &&
 				typeof response === "object" &&
-				["AI_TIMEOUT", "AI_UNAVAILABLE", "RETRIEVAL_UNAVAILABLE"].includes(telemetry.outcome)
+				[
+					"AI_TIMEOUT",
+					"AI_UNAVAILABLE",
+					"AI_PROVIDER_RATE_LIMITED",
+					"AI_PROVIDER_TRANSPORT",
+					"RETRIEVAL_UNAVAILABLE",
+				].includes(telemetry.outcome)
 			) {
 				const safetyFallback = emergencySafetyFallback(locale);
 				if (safetyFallback) {
@@ -304,10 +427,10 @@ export class AiAnswersService {
 			.catch(() => this.logger.warn({ requestId, outcome: "AI_LEASE_RELEASE_FAILED" }));
 	}
 
-	private remaining(startedAt: number): number {
-		const remaining = MAX_ANSWER_REQUEST_MS - Math.ceil(performance.now() - startedAt);
+	private remaining(deadline: number): number {
+		const remaining = Math.floor(deadline - performance.now());
 		if (remaining < 1) throw aiUnavailable("AI_TIMEOUT");
-		return Math.min(remaining, 1500);
+		return remaining;
 	}
 
 	private fallback(
@@ -324,6 +447,7 @@ export class AiAnswersService {
 		row: StoredAnswer,
 		requestHash: string,
 		signal: AbortSignal,
+		deadline: number,
 		locale: string,
 		safetyEnabled: boolean
 	) {
@@ -341,7 +465,7 @@ export class AiAnswersService {
 			(await withinDeadline(
 				this.evidence.withCurrentEvidence(
 					row.retrieved_evidence,
-					1500,
+					Math.min(this.remaining(deadline), 1500),
 					async () => answered(row),
 					cited
 				),

@@ -1,10 +1,10 @@
+import { fullSafetyPolicy } from "./emergency-policy-review";
 import type { EmergencyAssessment } from "./emergency-safety-engine";
 import {
 	approvedSafetyProtocol,
 	personalWarningSignals,
 	safetyProtocolReference,
 } from "./emergency-safety-engine";
-import policy from "./emergency-safety-policy.json";
 
 export const EMERGENCY_HEALTH_SOURCE = Symbol("EMERGENCY_HEALTH_SOURCE");
 
@@ -42,7 +42,7 @@ export async function personalizeEmergencyAssessment(
 	question: string,
 	accountId: string,
 	source: EmergencyHealthSource,
-	rules: readonly PersonalRiskRule[] = policy.personalRiskRules,
+	rules: readonly PersonalRiskRule[] = fullSafetyPolicy?.personalRiskRules ?? [],
 	now = Date.now,
 	protocolEligible = (id: string) => approvedSafetyProtocol(id, "vi") !== null
 ): Promise<EmergencyAssessment> {
