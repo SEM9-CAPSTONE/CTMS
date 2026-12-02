@@ -8,7 +8,7 @@ import {
 	MAX_TOKENS,
 	chunkConfiguration,
 } from "../knowledge-chunks/knowledge-chunks.types";
-import { assertRights, isEligiblePublishedSource } from "../survival-documents/source-policy";
+import { publishedSourceIssue } from "../survival-documents/source-policy";
 import {
 	DocumentStatus,
 	type SourceVersion,
@@ -28,6 +28,19 @@ const COMPATIBLE_PIPELINES = new Set([
 	"ctms-hybrid-ocr-v4",
 	...INTEGRITY_PIPELINES,
 ]);
+const activeChunkIdentity = `s.document_id=v."documentId" AND s.document_version_id=v.id
+	AND s.source_version=v."versionNumber" AND s.checksum=v.checksum AND s.locale=v.metadata->>'locale'
+	AND s.input_revision=v."knowledgeRevision" AND s.source_title=v.metadata->>'sourceTitle'`;
+const readyQuality = `s.quality_report->>'status'='PASSED' AND s.quality_report->'issues'='[]'::jsonb
+	AND (s.configuration->>'pipeline_version' NOT IN (${INTEGRITY_PIPELINES.map((version) => `'${version}'`).join(",")})
+		OR s.quality_report->'integrity'->>'complete'='true')`;
+const completeSets = `WITH expected AS (
+	SELECT * FROM unnest($1::uuid[], $2::int[]) AS s(id, chunk_count)
+), complete_sets AS MATERIALIZED (
+	SELECT s.id FROM expected s JOIN knowledge_chunks c ON c.chunk_set_id=s.id
+	GROUP BY s.id,s.chunk_count
+	HAVING count(*)=s.chunk_count AND min(c.chunk_index)=0 AND max(c.chunk_index)=s.chunk_count-1
+)`;
 
 export function evidenceRef(chunk: RagChunk): RagEvidenceRef {
 	const { chunkId, chunkIndex, source, locations, content, headings } = chunk;
@@ -67,9 +80,32 @@ interface Publication extends SourceVersion {
 	pageCount: number;
 }
 
+function validPublicationSize({
+	pageCount,
+	chunkCount,
+}: Pick<Publication, "pageCount" | "chunkCount">) {
+	return (
+		Number.isInteger(pageCount) &&
+		pageCount >= 1 &&
+		pageCount <= MAX_PAGE_COUNT &&
+		Number.isInteger(chunkCount) &&
+		chunkCount >= 1
+	);
+}
+
+function usableEmbedding(column: string, dimensions: string) {
+	return `array_ndims(${column})=1 AND cardinality(${column})=${dimensions}
+		AND NOT EXISTS (SELECT 1 FROM unnest(${column}) AS v(value) WHERE value IS NULL OR NOT (abs(value)<=1.001))
+		AND EXISTS (SELECT 1 FROM unnest(${column}) AS v(value) WHERE value<>0)`;
+}
+
 export function isEligibleRagPublication(version: Publication): boolean {
-	// The stored chunk pointer is not an authorization to serve a historical PDF.
-	if (!isEligiblePublishedSource(version, version.currentVersionId)) return false;
+	return (
+		!publishedSourceIssue(version, version.currentVersionId, "AI") && compatibleEmbedding(version)
+	);
+}
+
+function compatibleEmbedding(version: Pick<Publication, "configuration" | "configHash">): boolean {
 	const configuration = version.configuration;
 	if (
 		!configuration ||
@@ -146,6 +182,7 @@ function asChunk(row: CandidateRow, publication: Publication, source: RagSource)
 		locations: [...references.values()],
 		headings,
 		content: row.content,
+		publisherUrl: publication.metadata.sourceUrl,
 		score: row.score,
 	};
 }
@@ -161,6 +198,8 @@ function toSource(version: Publication): RagSource {
 		sourceTitle: version.metadata.sourceTitle,
 		classification: version.metadata.classification,
 		...(version.metadata.publisher ? { publisher: version.metadata.publisher } : {}),
+		...(version.metadata.attribution ? { attribution: version.metadata.attribution } : {}),
+		...(version.metadata.licenseUrl ? { licenseUrl: version.metadata.licenseUrl } : {}),
 		embeddingModel: EMBEDDING.embedding_model,
 		embeddingRevision: EMBEDDING.embedding_revision,
 		embeddingDimensions: EMBEDDING.embedding_dimensions,
@@ -176,10 +215,105 @@ export class RagRepository {
 		private readonly config: RagConfig
 	) {}
 
+	/** Admin document detail uses the same publication identity, quality and model checks as retrieval. */
+	async diagnoseDocument(
+		manager: EntityManager,
+		documentId: string,
+		version: SourceVersion | undefined,
+		currentId: string | null
+	) {
+		const sourceIssue = publishedSourceIssue(version, currentId, "AI");
+		const offlineIssue = publishedSourceIssue(version, currentId, "OFFLINE");
+		const offlineTextIssue = publishedSourceIssue(version, currentId, "OFFLINE_TEXT");
+		if (sourceIssue === "NO_PUBLICATION")
+			return {
+				sourceIssue,
+				offlineIssue,
+				offlineTextIssue,
+				chunkIssue: null,
+				readyChunks: 0,
+				retrievableChunks: 0,
+			};
+		try {
+			const settings = this.config.settings();
+			const [set]: Array<
+				Pick<Publication, "configuration" | "configHash" | "chunkCount" | "pageCount"> & {
+					identityMatches: boolean;
+					qualityPassed: boolean;
+					status: ChunkSetStatus;
+				}
+			> = await manager.query(
+				`SELECT s.configuration,s.config_hash AS "configHash",s.chunk_count AS "chunkCount",
+					s.status,s.quality_report->'page_count' AS "pageCount",
+					(${activeChunkIdentity}) AS "identityMatches",(${readyQuality}) AS "qualityPassed"
+				FROM knowledge_chunk_publications p JOIN knowledge_chunk_sets s ON s.id=p.chunk_set_id
+				JOIN (${VERSION_SELECT}) v ON v.id=$2 WHERE p.document_id=$1`,
+				[documentId, currentId]
+			);
+			const readyChunks = set?.status === ChunkSetStatus.READY ? set.chunkCount : 0;
+			let chunkIssue: string | null = null;
+			let usable = 0;
+			if (!set || set.status !== ChunkSetStatus.READY || !set.identityMatches)
+				chunkIssue = "NO_ACTIVE_READY_SET";
+			else if (!set.qualityPassed || !validPublicationSize(set)) chunkIssue = "INVALID_CHUNK_SET";
+			else if (!settings.sourceLocales.includes(version?.metadata.locale ?? ""))
+				chunkIssue = "SOURCE_LOCALE_DISABLED";
+			else if (!compatibleEmbedding(set)) chunkIssue = "INCOMPATIBLE_EMBEDDINGS";
+			else {
+				const [counts]: Array<{ complete: boolean; usable: number }> = await manager.query(
+					`SELECT count(*)=$2::int AND min(c.chunk_index)=0 AND max(c.chunk_index)=$2::int-1 AS complete,
+						count(*) FILTER (WHERE ${usableEmbedding("COALESCE(e.embedding,c.embedding)", "$3")})::int AS usable
+					FROM knowledge_chunks c LEFT JOIN knowledge_embeddings e ON e.id=c.embedding_id
+					WHERE c.chunk_set_id=(SELECT chunk_set_id FROM knowledge_chunk_publications WHERE document_id=$1)`,
+					[documentId, set.chunkCount, EMBEDDING.embedding_dimensions]
+				);
+				if (!counts.complete) chunkIssue = "INVALID_CHUNK_SET";
+				else {
+					usable = counts.usable;
+					if (usable !== set.chunkCount) chunkIssue = "INCOMPATIBLE_EMBEDDINGS";
+				}
+			}
+			return {
+				sourceIssue,
+				offlineIssue,
+				offlineTextIssue,
+				chunkIssue,
+				readyChunks,
+				retrievableChunks: sourceIssue ? 0 : usable,
+			};
+		} catch (error) {
+			if (!(error instanceof ServiceUnavailableException)) throw error;
+			return {
+				sourceIssue,
+				offlineIssue,
+				offlineTextIssue,
+				chunkIssue: "INVALID_RETRIEVAL_CONFIGURATION",
+				readyChunks: 0,
+				retrievableChunks: 0,
+			};
+		}
+	}
+
 	async hasEligibleCorpus(settings: RagSettings): Promise<boolean> {
 		return this.read(settings.databaseTimeoutMs, async (manager) => {
-			const { candidateCount } = await this.boundedCorpus(manager, settings);
-			return candidateCount > 0;
+			const { publications } = await this.boundedCorpus(manager, settings);
+			if (!publications.length) return false;
+			const [result]: Array<{ usable: boolean }> = await manager.query(
+				`${completeSets}
+				SELECT EXISTS (
+					SELECT 1 FROM complete_sets s JOIN knowledge_chunks c ON c.chunk_set_id=s.id
+					LEFT JOIN knowledge_embeddings e ON e.id=c.embedding_id
+					WHERE ${usableEmbedding("COALESCE(e.embedding,c.embedding)", "$3")}
+						AND octet_length(c.content)<=$4 AND octet_length(c.metadata::text)<=$4
+				) AS usable`,
+				[
+					publications.map((set) => set.chunkSetId),
+					publications.map((set) => set.chunkCount),
+					EMBEDDING.embedding_dimensions,
+					MAX_BLOCK_BYTES,
+				]
+			);
+			return result.usable;
 		});
 	}
 
@@ -191,9 +325,11 @@ export class RagRepository {
 			]);
 			if (!publication || publication.id !== versionId) return false;
 			const [result]: Array<{ complete: boolean }> = await manager.query(
-				`SELECT count(*)=$2::int AND min(chunk_index)=0 AND max(chunk_index)=$2::int-1 AS complete
-				 FROM knowledge_chunks WHERE chunk_set_id=$1`,
-				[publication.chunkSetId, publication.chunkCount]
+				`SELECT count(*)=$2::int AND min(c.chunk_index)=0 AND max(c.chunk_index)=$2::int-1
+					AND bool_or(${usableEmbedding("COALESCE(e.embedding,c.embedding)", "$3")}) AS complete
+				FROM knowledge_chunks c LEFT JOIN knowledge_embeddings e ON e.id=c.embedding_id
+				WHERE c.chunk_set_id=$1`,
+				[publication.chunkSetId, publication.chunkCount, EMBEDDING.embedding_dimensions]
 			);
 			return result?.complete === true;
 		});
@@ -207,13 +343,7 @@ export class RagRepository {
 			const bySet = new Map(publications.map((set) => [set.chunkSetId, set]));
 			const sources = new Map(publications.map((set) => [set.chunkSetId, toSource(set)]));
 			const rows: CandidateRow[] = await manager.query(
-				`WITH expected AS (
-					SELECT * FROM unnest($1::uuid[], $2::int[]) AS s(id, chunk_count)
-				), complete_sets AS MATERIALIZED (
-					SELECT s.id FROM expected s JOIN knowledge_chunks c ON c.chunk_set_id=s.id
-					GROUP BY s.id,s.chunk_count
-					HAVING count(*)=s.chunk_count AND min(c.chunk_index)=0 AND max(c.chunk_index)=s.chunk_count-1
-				), eligible_chunks AS MATERIALIZED (
+				`${completeSets}, eligible_chunks AS MATERIALIZED (
 					SELECT c.id,c.chunk_set_id,c.chunk_index,c.content,c.metadata,v.embedding
 					FROM complete_sets s JOIN knowledge_chunks c ON c.chunk_set_id=s.id
 					LEFT JOIN knowledge_embeddings e ON e.id=c.embedding_id
@@ -275,15 +405,7 @@ export class RagRepository {
 				documentIds.length,
 				documentIds
 			);
-			const allowed = publications.filter((version) => {
-				try {
-					assertRights(version.metadata, version.rights);
-					return true;
-				} catch {
-					return false;
-				}
-			});
-			const bySet = new Map(allowed.map((version) => [version.chunkSetId, version]));
+			const bySet = new Map(publications.map((version) => [version.chunkSetId, version]));
 			const byId = new Map(refs.map((ref) => [ref.chunkId, ref]));
 			const rows: Omit<CandidateRow, "score">[] = await manager.query(
 				`SELECT id,chunk_set_id,chunk_index,content,metadata FROM knowledge_chunks
@@ -433,15 +555,12 @@ export class RagRepository {
 			JOIN knowledge_chunk_sets s ON s.id=p.chunk_set_id AND s.document_id=d.id
 			JOIN (${VERSION_SELECT}) v ON v.id=d.current_published_version_id AND v.id=s.document_version_id AND v."documentId"=d.id
 			WHERE v.status=$1 AND v."publishedAt" IS NOT NULL AND s.status=$2
-				AND s.document_version_id=v.id AND s.source_version=v."versionNumber"
-				AND s.checksum=v.checksum AND s.locale=v.metadata->>'locale' AND s.locale=ANY($3::text[])
-				AND s.input_revision=v."knowledgeRevision" AND s.source_title=v.metadata->>'sourceTitle'
+				AND ${activeChunkIdentity} AND s.locale=ANY($3::text[])
 				AND s.configuration->>'embedding_model'=($4::jsonb)->>'embedding_model'
 				AND s.configuration->>'embedding_revision'=($4::jsonb)->>'embedding_revision'
 				AND s.configuration->>'embedding_dimensions'=($4::jsonb)->>'embedding_dimensions'
 				AND s.configuration->>'max_tokens'=($4::jsonb)->>'max_tokens'
-				AND s.quality_report->>'status'='PASSED' AND s.quality_report->'issues'='[]'::jsonb
-				AND (s.configuration->>'pipeline_version' NOT IN (${INTEGRITY_PIPELINES.map((version) => `'${version}'`).join(",")}) OR s.quality_report->'integrity'->>'complete'='true')
+				AND ${readyQuality}
 				AND ($5::uuid[] IS NULL OR d.id=ANY($5))
 			ORDER BY d.id LIMIT $6`,
 			[
@@ -457,13 +576,7 @@ export class RagRepository {
 			throw new ServiceUnavailableException({ code: "RAG_CORPUS_LIMIT" });
 		}
 		return rows.filter(
-			(version) =>
-				isEligibleRagPublication(version) &&
-				Number.isInteger(version.pageCount) &&
-				version.pageCount >= 1 &&
-				version.pageCount <= MAX_PAGE_COUNT &&
-				Number.isInteger(version.chunkCount) &&
-				version.chunkCount >= 1
+			(version) => isEligibleRagPublication(version) && validPublicationSize(version)
 		);
 	}
 }

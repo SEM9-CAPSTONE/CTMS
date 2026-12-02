@@ -39,6 +39,7 @@ import {
 	ListSourcesDto,
 	PublishSourceDto,
 	RestoreSourceDto,
+	ReviewSourceRightsDto,
 	RevisionDto,
 	UploadSourceDto,
 } from "./dto/source.dto";
@@ -94,6 +95,16 @@ export class SurvivalDocumentsController {
 	@ApiOperation({ summary: "Read complete immutable version history" })
 	async versions(@Param("id", uuid) id: string) {
 		return (await this.documents.detail(id)).versions;
+	}
+	@Post(":id/versions/:versionId/rights")
+	@HttpCode(200)
+	reviewRights(
+		@Param("id", uuid) id: string,
+		@Param("versionId", uuid) versionId: string,
+		@CurrentUser() actor: AuthenticatedUser,
+		@Body() dto: ReviewSourceRightsDto
+	) {
+		return this.documents.reviewRights(actor.userId, id, versionId, dto);
 	}
 	@Post()
 	@ApiOperation({ summary: "Upload private PDF and create unreviewed draft v1" })

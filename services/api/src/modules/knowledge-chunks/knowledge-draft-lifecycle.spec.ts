@@ -7,7 +7,7 @@ import { withIntegrity } from "../../../test/support/knowledge-integrity-fixture
 import { fictionalMetadata, fictionalRights } from "../../../test/support/survival-source-fixture";
 import {
 	isEligiblePreparationSource,
-	isEligiblePublishedSource,
+	isEligiblePublishedPreparationSource,
 } from "../survival-documents/source-policy";
 import { SurvivalDocumentsModule } from "../survival-documents/survival-documents.module";
 import {
@@ -136,7 +136,7 @@ describe("Draft knowledge lifecycle", () => {
 	it("T01/T02/T03: completes an independent draft without publishing or changing the active pointer", async () => {
 		const f = fixture();
 		expect(isEligiblePreparationSource(f.version, "active-v1")).toBe(true);
-		expect(isEligiblePublishedSource(f.version, "active-v1")).toBe(false);
+		expect(isEligiblePublishedPreparationSource(f.version, "active-v1")).toBe(false);
 		await expect(f.repo.finish(f.set, f.output)).resolves.toBe(true);
 		const writes = f.query.mock.calls.filter(([sql]) => !sql.startsWith("SELECT"));
 		expect(
@@ -250,7 +250,7 @@ describe("Draft knowledge lifecycle", () => {
 		async (status) => {
 			const f = fixture(status);
 			expect(isEligiblePreparationSource(f.version, f.version.id)).toBe(false);
-			expect(isEligiblePublishedSource(f.version, f.version.id)).toBe(false);
+			expect(isEligiblePublishedPreparationSource(f.version, f.version.id)).toBe(false);
 			await f.repo.finish(f.set, f.output);
 			expect(
 				f.query.mock.calls.some(([sql]) => sql.includes("INSERT INTO knowledge_chunk_publications"))

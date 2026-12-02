@@ -38,7 +38,12 @@ export function isConfiguredKnowledgeSource(
 	if (/^[a-f0-9]{64}$/.test(source.checksum) && checksums.includes(source.checksum)) return true;
 	const sourceUrl = source.metadata.sourceUrl;
 	if (sourceUrl) {
-		const url = new URL(sourceUrl);
+		let url: URL;
+		try {
+			url = new URL(sourceUrl);
+		} catch {
+			return false;
+		}
 		const host = url.hostname.toLowerCase().replace(/\.$/, "");
 		const hosts = (process.env.SURVIVAL_KNOWLEDGE_APPROVED_HOSTS ?? "")
 			.trim()
@@ -56,20 +61,19 @@ export function isConfiguredKnowledgeSource(
 	return false;
 }
 
+export function hasRecordedSourceVerification(source: SourceIdentity): boolean {
+	return (
+		source.rights?.sourceReviewConfirmed === true &&
+		!!(
+			(source.publishedBy && source.publishedAt) ||
+			(source.preparationConfirmedBy && source.preparationConfirmedAt) ||
+			(source.reviewedBy && source.reviewedAt)
+		)
+	);
+}
+
 export function assertApprovedSource(source: SourceIdentity): void {
-	if (isConfiguredKnowledgeSource(source)) return;
-	if (
-		((source.publishedBy && source.publishedAt) ||
-			(source.preparationConfirmedBy && source.preparationConfirmedAt)) &&
-		source.rights?.rightsReviewStatus === RightsStatus.NOT_REVIEWED &&
-		source.rights.sourceReviewConfirmed === true
-	)
-		return;
-	if (source.reviewedBy && source.reviewedAt && source.rights) {
-		validatePublicationMetadata(source.metadata);
-		assertRights(source.metadata, source.rights);
-		return;
-	}
+	if (isConfiguredKnowledgeSource(source) || hasRecordedSourceVerification(source)) return;
 	throw invalidSource(SOURCE_NOT_APPROVED);
 }
 
@@ -138,8 +142,8 @@ export function validatePublishedSourceMetadata(metadata: SourceMetadata): void 
 		throw invalidSource("Bản dịch cần phiên bản gốc và thông báo trách nhiệm bản dịch.");
 }
 
-/** Production retrieval and approved offline guidance remain publication-only. */
-export function isEligiblePublishedSource(
+/** Current published input for the preparation worker. Grants no consumer access. */
+export function isEligiblePublishedPreparationSource(
 	version: SourceVersion | undefined,
 	currentId: string | null
 ): boolean {
@@ -157,13 +161,82 @@ export function isEligiblePublishedSource(
 	return isEligibleSourceContent(version);
 }
 
+export type PublishedSourceIssue =
+	| "NO_PUBLICATION"
+	| "INVALID_SOURCE"
+	| "UNVERIFIED_SOURCE"
+	| "RIGHTS_NOT_REVIEWED"
+	| "RIGHTS_RESTRICTED"
+	| "RIGHTS_EVIDENCE_MISSING"
+	| "USAGE_NOT_PERMITTED"
+	| "TRANSLATION_NOT_PERMITTED"
+	| "MEDICAL_CONTENT_REJECTED";
+
+/** Every production consumer checks the current version and its specific usage rights. */
+export function publishedSourceIssue(
+	version: SourceVersion | undefined,
+	currentId: string | null,
+	use: SourceUse
+): PublishedSourceIssue | null {
+	if (
+		!version ||
+		version.id !== currentId ||
+		version.status !== DocumentStatus.PUBLISHED ||
+		!version.publishedBy ||
+		!version.publishedAt
+	)
+		return "NO_PUBLICATION";
+	if (
+		!version.fileRef ||
+		version.contentType !== "application/pdf" ||
+		!/^[a-f0-9]{64}$/.test(version.checksum)
+	)
+		return "INVALID_SOURCE";
+	try {
+		validatePublishedSourceMetadata(version.metadata);
+	} catch {
+		return "INVALID_SOURCE";
+	}
+	if (!isConfiguredKnowledgeSource(version) && !hasRecordedSourceVerification(version))
+		return "UNVERIFIED_SOURCE";
+	const { metadata, rights } = version;
+	if (
+		rights?.medicalContentReviewStatus === MedicalStatus.REJECTED &&
+		[Classification.FIRST_AID, Classification.MEDICAL_REFERENCE].includes(metadata.classification)
+	)
+		return "MEDICAL_CONTENT_REJECTED";
+	if (rights?.rightsReviewStatus === RightsStatus.RESTRICTED) return "RIGHTS_RESTRICTED";
+	if (
+		rights?.rightsReviewStatus !== RightsStatus.PERMITTED ||
+		!version.reviewedBy ||
+		!version.reviewedAt
+	)
+		return "RIGHTS_NOT_REVIEWED";
+	try {
+		validatePublicationMetadata(metadata);
+	} catch {
+		return "RIGHTS_EVIDENCE_MISSING";
+	}
+	if (typeof rights.evidence !== "string" || rights.evidence.trim().length < 10)
+		return "RIGHTS_EVIDENCE_MISSING";
+	if ((isTranslation(metadata) || use === "TRANSLATION") && rights.translationAllowed !== true)
+		return "TRANSLATION_NOT_PERMITTED";
+	if (use === "AI" && rights.internalRagUseAllowed !== true) return "USAGE_NOT_PERMITTED";
+	if (use === "OFFLINE" && rights.offlineRedistributionAllowed !== true)
+		return "USAGE_NOT_PERMITTED";
+	if (use === "OFFLINE_TEXT" && rights.offlineTextRedistributionAllowed !== true)
+		return "USAGE_NOT_PERMITTED";
+	return null;
+}
+
 /** A private draft can be prepared; this never grants production retrieval. */
 export function isEligiblePreparationSource(
 	version: SourceVersion | undefined,
 	currentId: string | null
 ): boolean {
 	if (!version) return false;
-	if (version.status !== DocumentStatus.DRAFT) return isEligiblePublishedSource(version, currentId);
+	if (version.status !== DocumentStatus.DRAFT)
+		return isEligiblePublishedPreparationSource(version, currentId);
 	return (
 		!!version.fileRef &&
 		version.contentType === "application/pdf" &&
@@ -212,19 +285,21 @@ export function validatePublicationMetadata(metadata: SourceMetadata): void {
 	)
 		throw invalidSource("Cần giấy phép, minh chứng quyền sử dụng và ghi công trước khi xuất bản.");
 }
-export function assertRights(
-	metadata: SourceMetadata,
-	rights: SourceRights,
-	use: SourceUse = "AI"
-): void {
+export function assertReviewedRights(metadata: SourceMetadata, rights: SourceRights): void {
 	if (
 		rights?.rightsReviewStatus !== RightsStatus.PERMITTED ||
 		rights.sourceReviewConfirmed !== true ||
-		rights.internalRagUseAllowed !== true ||
 		typeof rights.evidence !== "string" ||
 		rights.evidence.trim().length < 10
 	)
-		throw invalidSource("Chưa xác minh nguồn và quyền lưu trữ, xử lý bằng AI cho đúng tài liệu.");
+		throw invalidSource("Chưa xác minh nguồn và minh chứng quyền sử dụng cho đúng tài liệu.");
+	if (
+		!rights.internalRagUseAllowed &&
+		!rights.offlineRedistributionAllowed &&
+		!rights.offlineTextRedistributionAllowed &&
+		!rights.translationAllowed
+	)
+		throw invalidSource("Hãy chọn ít nhất một phạm vi sử dụng đã được xác minh.");
 	if (
 		[Classification.FIRST_AID, Classification.MEDICAL_REFERENCE].includes(
 			metadata.classification
@@ -232,8 +307,22 @@ export function assertRights(
 		rights.medicalContentReviewStatus === MedicalStatus.REJECTED
 	)
 		throw invalidSource("Nội dung sơ cứu hoặc y tế đã bị từ chối sử dụng.");
-	if ((isTranslation(metadata) || use === "TRANSLATION") && rights.translationAllowed !== true)
+	if (isTranslation(metadata) && rights.translationAllowed !== true)
 		throw invalidSource("Chưa xác minh quyền dịch hoặc chuyển thể.");
+}
+
+export function assertRights(
+	metadata: SourceMetadata,
+	rights: SourceRights,
+	use: SourceUse = "AI"
+): void {
+	assertReviewedRights(metadata, rights);
+	if (use === "AI" && rights.internalRagUseAllowed !== true)
+		throw invalidSource("Chưa xác minh quyền xử lý nội bộ bằng AI.");
 	if (use === "OFFLINE" && rights.offlineRedistributionAllowed !== true)
 		throw invalidSource("Chưa xác minh quyền phân phối ngoại tuyến.");
+	if (use === "OFFLINE_TEXT" && rights.offlineTextRedistributionAllowed !== true)
+		throw invalidSource("Chưa xác minh quyền phân phối văn bản trích xuất ngoại tuyến.");
+	if (use === "TRANSLATION" && rights.translationAllowed !== true)
+		throw invalidSource("Chưa xác minh quyền dịch hoặc chuyển thể.");
 }

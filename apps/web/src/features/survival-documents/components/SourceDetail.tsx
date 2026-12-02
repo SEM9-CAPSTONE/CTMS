@@ -8,6 +8,7 @@ import { ArchiveSourceVersionDialog } from "./ArchiveSourceVersionDialog";
 import { PrivateSourcePreview } from "./PrivateSourcePreview";
 import { SourceChunkingStatus } from "./SourceChunkingStatus";
 import { SourceDetailTabs } from "./SourceDetailTabs";
+import { SourceRightsPanel } from "./SourceRightsPanel";
 import { SourceVersionActions } from "./SourceVersionActions";
 
 const vietnameseDate = new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
@@ -174,7 +175,15 @@ export function SourceDetail({
 							Xác nhận nguồn và chuẩn bị nội dung
 						</button>
 					)}
-					{draft && !automaticPublication}
+					{(draft || isCurrent) && (
+						<SourceRightsPanel
+							key={`${version.id}:${version.revision}`}
+							version={version}
+							eligibility={isCurrent ? document.knowledgeEligibility : undefined}
+							busy={busy}
+							onSave={(decision) => onAction(version, "rights", decision)}
+						/>
+					)}
 					{version.status === "SUPERSEDED" && version.restorationEligible !== false && (
 						<button
 							type="button"

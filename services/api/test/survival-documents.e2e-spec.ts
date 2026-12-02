@@ -14,6 +14,7 @@ import {
 import {
 	type SourceTestDetail,
 	fictionalMetadata,
+	fictionalRights,
 	uniqueFictionalPdf,
 } from "./support/survival-source-fixture";
 
@@ -126,6 +127,38 @@ describe("CTMS-050 HTTP E2E with real login", () => {
 		expect(queued.body).toEqual([
 			expect.objectContaining({ document_version_id: id, status: "READY", active: true }),
 		]);
+		const camperLogin = await request(app.getHttpServer())
+			.post("/api/auth/login")
+			.send({ identifier: sourceTestEmail("camper"), password: sourceTestPassword })
+			.expect(200);
+		const camperBearer = `Bearer ${camperLogin.body.accessToken}`;
+		const reviewPath = `${endpoint}/${doc.id}/versions/${id}/rights`;
+		const decision = {
+			expectedRevision: doc.versions[0].revision,
+			expectedDocumentRevision: doc.revision,
+			licenseType: fictionalMetadata.licenseType,
+			attribution: fictionalMetadata.attribution,
+			rights: fictionalRights,
+		};
+		await request(app.getHttpServer())
+			.get(`${endpoint}/${doc.id}`)
+			.set("Authorization", camperBearer)
+			.expect(403);
+		await request(app.getHttpServer())
+			.post(reviewPath)
+			.set("Authorization", camperBearer)
+			.send(decision)
+			.expect(403);
+		const reviewed = await request(app.getHttpServer())
+			.post(reviewPath)
+			.set("Authorization", bearer)
+			.send(decision)
+			.expect(200);
+		expect(reviewed.body.knowledgeEligibility).toMatchObject({
+			sourceIssue: null,
+			offlineIssue: "USAGE_NOT_PERMITTED",
+		});
+		doc = reviewed.body as SourceTestDetail;
 		await request(app.getHttpServer()).get(`${endpoint}/${doc.id}/versions/${id}/file`).expect(401);
 		const bytes = await request(app.getHttpServer())
 			.get(`${endpoint}/${doc.id}/versions/${id}/file`)

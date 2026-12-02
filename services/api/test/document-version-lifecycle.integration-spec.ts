@@ -25,6 +25,7 @@ import { withIntegrity } from "./support/knowledge-integrity-fixture";
 import {
 	type SourceTestDetail,
 	fictionalMetadata,
+	fictionalRights,
 	uniqueFictionalPdf,
 } from "./support/survival-source-fixture";
 
@@ -166,7 +167,7 @@ describe("Document version preparation, atomic publication and retained embeddin
 		expect(await worker.processOne()).toBe(true);
 		return (await documents.detail(document.id)) as unknown as SourceTestDetail;
 	}
-	function publication(document: SourceTestDetail) {
+	function publication(document: SourceTestDetail, grant = true) {
 		return request(app.getHttpServer())
 			.post(`${endpoint}/${document.id}/versions/${document.versions[0].id}/publish`)
 			.set("Authorization", auth)
@@ -174,6 +175,7 @@ describe("Document version preparation, atomic publication and retained embeddin
 				expectedRevision: document.versions[0].revision,
 				expectedDocumentRevision: document.revision,
 				confirmSource: true,
+				...(grant ? { rights: fictionalRights } : {}),
 			});
 	}
 	async function publish(document: SourceTestDetail) {
@@ -217,6 +219,52 @@ describe("Document version preparation, atomic publication and retained embeddin
 		const active = await publish(ready);
 		expect(await repo.readCurrent(document.id)).toHaveLength(4);
 		expect(await rag.hasEligibleDocument(document.id, active.versions[0].id)).toBe(true);
+	});
+	it("uses the same READY chunks after an audited rights update and preserves the authorized publication until its replacement is eligible", async () => {
+		const ready = await prepare(await draft());
+		const active = (await publication(ready, false).expect(201)).body as SourceTestDetail;
+		const version = active.versions[0];
+		const originalChunks = await chunks(active.id, version.id);
+		expect(await rag.hasEligibleDocument(active.id, version.id)).toBe(false);
+		const review = (document: SourceTestDetail, rights = fictionalRights) =>
+			request(app.getHttpServer())
+				.post(`${endpoint}/${active.id}/versions/${version.id}/rights`)
+				.set("Authorization", auth)
+				.send({
+					expectedRevision: document.versions[0].revision,
+					expectedDocumentRevision: document.revision,
+					rights,
+				});
+		const allowed = (await review(active).expect(200)).body as SourceTestDetail;
+		expect(allowed.history[0].action).toBe("survival_document.review_rights");
+		expect(await rag.hasEligibleDocument(active.id, version.id)).toBe(true);
+		await review(active).expect(409);
+
+		const replacement = await prepare(await draft(allowed));
+		await publication(replacement, false)
+			.expect(409)
+			.expect(({ body }) => expect(body.code).toBe("SOURCE_REPLACEMENT_NOT_ELIGIBLE"));
+		expect(await rag.hasEligibleDocument(active.id, version.id)).toBe(true);
+		const reviewed = await documents.detail(active.id);
+		const sameVersion = {
+			...reviewed,
+			versions: [reviewed.versions.find(({ id }) => id === version.id)],
+		};
+		await review(sameVersion as SourceTestDetail, {
+			...fictionalRights,
+			internalRagUseAllowed: false,
+			offlineTextRedistributionAllowed: true,
+		})
+			.expect(200)
+			.expect(({ body }) =>
+				expect(body.knowledgeEligibility).toMatchObject({
+					sourceIssue: "USAGE_NOT_PERMITTED",
+					offlineIssue: "USAGE_NOT_PERMITTED",
+					offlineTextIssue: null,
+				})
+			);
+		expect(await rag.hasEligibleDocument(active.id, version.id)).toBe(false);
+		expect(await chunks(active.id, version.id)).toEqual(originalChunks);
 	});
 	it("T02/T04: V1 remains eligible during running V2 and a failed replacement", async () => {
 		const active = await publish(await prepare(await draft()));

@@ -898,7 +898,10 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 			expect(await worker.processOne()).toBe(true);
 			expect(generate).toHaveBeenCalledTimes(1);
 			expect(await worker.processOne()).toBe(false);
-			expect(await repo.readCurrent(doc.id)).toHaveLength(2);
+			expect(await repo.status(doc.id, doc.versions[0].id)).toMatchObject([
+				{ status: ChunkSetStatus.READY, active: true, chunk_count: 2 },
+			]);
+			expect(await repo.readCurrent(doc.id)).toEqual([]);
 		} finally {
 			generate.mockRestore();
 		}
@@ -1144,12 +1147,12 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 		}
 	);
 	it("waits for replacement retention, document readers and restrictive approval references", async () => {
-		const v1 = await publish(await draft(), false);
+		const v1 = await publish(await draft());
 		await enqueue(v1);
 		const first = await claim();
 		await repo.finish(first, output(first));
 		const [firstChunk] = await repo.readCurrent(v1.id);
-		const v2 = await publish(await draft(v1), false);
+		const v2 = await publish(await draft(v1));
 		await enqueue(v2);
 		const second = await claim();
 		const replacement = output(second);
@@ -1382,7 +1385,7 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 							...providerInferenceTraceFixture,
 							schemaVersion: 1,
 							retrievalSettings: { minScore: 0.8 },
-							safetyPolicyVersion: "ctms-069-answer-safety-v1",
+							safetyPolicyVersion: "ctms-069-answer-safety-v2",
 						},
 					},
 					retention_days: 30,
@@ -1533,7 +1536,7 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 			await expect(retrieve()).rejects.toMatchObject({ response: { code: "RAG_CORPUS_LIMIT" } });
 		});
 
-		it("keeps a published medical PDF out of retrieval until automatic extraction is READY", async () => {
+		it("keeps a published medical PDF out of retrieval when usage rights are unreviewed even after extraction", async () => {
 			const unreviewed = await publish(
 				await draft(undefined, Classification.FIRST_AID, "en"),
 				false
@@ -1542,9 +1545,11 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 			expect(await repo.status(unreviewed.id, unreviewed.versions[0].id)).toMatchObject([
 				{ status: ChunkSetStatus.PENDING },
 			]);
+			const prepared = await claim();
+			await repo.finish(prepared, output(prepared));
 			expect(await retrieve({ question: "Sơ cứu bong gân thế nào?", locale: "vi" })).toMatchObject({
 				status: "INSUFFICIENT_CONTEXT",
-				reason: "NO_MATCH",
+				reason: "NO_ELIGIBLE_CORPUS",
 				sources: [],
 			});
 			expect(ragProvider.embed).not.toHaveBeenCalled();
@@ -1568,7 +1573,7 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 			await enqueue(v2);
 			expect(await retrieve()).toMatchObject({
 				status: "INSUFFICIENT_CONTEXT",
-				reason: "NO_MATCH",
+				reason: "NO_ELIGIBLE_CORPUS",
 			});
 			await ready(v2);
 			expect(await retrieve()).toMatchObject({
@@ -1627,16 +1632,16 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 			]);
 			expect(await retrieve()).toMatchObject({
 				status: "INSUFFICIENT_CONTEXT",
-				reason: "NO_MATCH",
+				reason: "NO_ELIGIBLE_CORPUS",
 			});
 		});
 
-		it("fails closed when the approved-host policy is removed", async () => {
-			await ready(await publish(await draft(), false));
+		it("retains a verified publication when its host is removed from configuration", async () => {
+			await ready(await publish(await draft()));
 			const hosts = process.env.SURVIVAL_KNOWLEDGE_APPROVED_HOSTS;
 			process.env.SURVIVAL_KNOWLEDGE_APPROVED_HOSTS = "";
 			try {
-				expect(await retrieve()).toMatchObject({ status: "INSUFFICIENT_CONTEXT", sources: [] });
+				expect(await retrieve()).toMatchObject({ status: "GROUNDED" });
 			} finally {
 				if (hosts === undefined)
 					Reflect.deleteProperty(process.env, "SURVIVAL_KNOWLEDGE_APPROVED_HOSTS");

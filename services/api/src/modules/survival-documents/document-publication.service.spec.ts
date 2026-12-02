@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import type { EntityManager } from "typeorm";
 import { fictionalMetadata, fictionalRights } from "../../../test/support/survival-source-fixture";
 import type { KnowledgeChunksRepository } from "../knowledge-chunks/knowledge-chunks.repository";
+import type { RagRepository } from "../rag/rag.repository";
 import {
 	EditAction,
 	applyEditorOperations,
@@ -63,7 +64,8 @@ function fixture() {
 		files as unknown as SourceFilesService,
 		{} as PdfSourceService,
 		{} as SourceUploadCleanupService,
-		knowledge as unknown as KnowledgeChunksRepository
+		knowledge as unknown as KnowledgeChunksRepository,
+		{} as RagRepository
 	);
 	jest.spyOn(service, "detail").mockResolvedValue({} as never);
 	return { service, knowledge, repo, query, manager };
