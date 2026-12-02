@@ -26,11 +26,7 @@ import type { SafetyGeometry } from "../src/modules/route-safety/route-safety.ty
 import { VndmsSafetyService } from "../src/modules/route-safety/vndms-safety.service";
 import { assertSafeTestDatabase } from "./support/assert-safe-test-database";
 import { withIntegrity } from "./support/knowledge-integrity-fixture";
-import {
-	fictionalMetadata,
-	fictionalRights,
-	uniqueFictionalPdf,
-} from "./support/survival-source-fixture";
+import { fictionalMetadata, uniqueFictionalPdf } from "./support/survival-source-fixture";
 
 const line = {
 	type: "LineString",
@@ -214,11 +210,6 @@ it("publishes and classifies prepared knowledge, then generates and locks the ap
 					.expect(201)
 			).body;
 			const versionPath = `${documents}/${draft.id}/versions/${draft.versions[0].id}`;
-			const rights = {
-				...fictionalRights,
-				internalRagUseAllowed: false,
-				offlineTextRedistributionAllowed: true,
-			};
 			const prepared = (
 				await http
 					.post(`${versionPath}/prepare`)
@@ -226,7 +217,6 @@ it("publishes and classifies prepared knowledge, then generates and locks the ap
 					.send({
 						expectedRevision: draft.versions[0].revision,
 						expectedDocumentRevision: draft.revision,
-						rights,
 					})
 					.expect(201)
 			).body;
@@ -244,7 +234,6 @@ it("publishes and classifies prepared knowledge, then generates and locks the ap
 				.send({
 					expectedRevision: prepared.versions[0].revision,
 					expectedDocumentRevision: prepared.revision,
-					rights,
 				})
 				.expect(201);
 			await knowledge.consumeEvents(chunkConfiguration());
@@ -253,7 +242,7 @@ it("publishes and classifies prepared knowledge, then generates and locks the ap
 					expect.objectContaining({ active: true, status: "READY", chunk_count: topics.length }),
 				])
 			);
-			expect(await knowledge.readCurrent(draft.id)).toEqual([]);
+			expect(await knowledge.readCurrent(draft.id)).toHaveLength(topics.length);
 
 			const routeId = (
 				await http
@@ -408,6 +397,7 @@ it("publishes and classifies prepared knowledge, then generates and locks the ap
 				.expect(({ body }) => expect(body.code).toBe("PACKAGE_DEPARTURE_NOT_READY"));
 			expect((await binary(1, porterAuth)).body).toEqual(firstZip);
 			const files = unzipSync(firstZip);
+			expect(Object.keys(files).some((path) => path.toLowerCase().endsWith(".pdf"))).toBe(false);
 			const manifest = await packages.getManifest(tripId, 1);
 			expect(manifest?.guidance).toHaveLength(topics.length);
 			expect(

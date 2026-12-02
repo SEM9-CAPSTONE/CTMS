@@ -2,6 +2,7 @@ import {
 	fictionalPackageCore,
 	fictionalPackageSafety,
 } from "../../../test/support/offline-package-fixture";
+import { INTERNAL_COMPOSITION_LICENSE } from "../survival-documents/source-policy";
 import { RightsStatus, UNREVIEWED_RIGHTS } from "../survival-documents/survival-documents.types";
 import { TripStatus } from "../trips/entities/trip.entity";
 import type {
@@ -198,11 +199,16 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 		input.guidance[0].excludedConditions = ["diving"];
 		rejects(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 	});
-	it("keeps approved guidance out of packages when the document lacks redistribution rights", () => {
+	it("selects verified guidance without a usage grant and still requires source provenance", () => {
 		const source = input.guidance[0].source;
 		source.rights = { ...UNREVIEWED_RIGHTS };
 		source.reviewedBy = null;
 		source.reviewedAt = null;
+		source.metadata = { ...source.metadata, sourceUrl: "https://unlisted.example.com/manual.pdf" };
+		source.preparationConfirmedBy = source.publishedBy;
+		source.preparationConfirmedAt = source.publishedAt;
+		expect(validate).not.toThrow();
+		source.preparationConfirmedAt = null;
 		rejects(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 	});
 	it("uses existing documented source verification without requiring another allowlist entry", () => {
@@ -212,12 +218,10 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 		};
 		expect(validate).not.toThrow();
 	});
-	it("accepts an explicit text grant and excludes a whole-PDF-only grant", () => {
+	it("preserves the source restriction for internal compositions", () => {
 		const { source } = input.guidance[0];
-		expect(source.rights.offlineRedistributionAllowed).toBe(false);
 		expect(validate).not.toThrow();
-		source.rights.offlineTextRedistributionAllowed = false;
-		source.rights.offlineRedistributionAllowed = true;
+		source.metadata = { ...source.metadata, licenseType: INTERNAL_COMPOSITION_LICENSE };
 		rejects(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
 	});
 	it.each([

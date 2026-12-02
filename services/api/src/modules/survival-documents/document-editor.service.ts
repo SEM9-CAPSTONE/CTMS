@@ -23,7 +23,7 @@ import { invalidSource } from "./dto/source.dto";
 import { sourceMaxBytes, validatePdf } from "./pdf-file-validator";
 // biome-ignore lint/style/useImportType: Nest injection
 import { SourceFilesService } from "./source-files.service";
-import { isEligibleSourceContent } from "./source-policy";
+import { INTERNAL_COMPOSITION_LICENSE, isEligibleSourceContent } from "./source-policy";
 // biome-ignore lint/style/useImportType: Nest injection
 import { SurvivalDocumentsRepository, sourceConflict } from "./survival-documents.repository";
 // biome-ignore lint/style/useImportType: Nest injection
@@ -259,7 +259,7 @@ export class DocumentEditorService {
 			locale: base.metadata.locale,
 			adaptationDisclaimer: versionAttribution,
 			attribution: versionAttribution,
-			licenseType: "Quyền biên soạn nội bộ",
+			licenseType: INTERNAL_COMPOSITION_LICENSE,
 			changeSummary: reviewBasis,
 			permissionEvidence:
 				"Đã xác nhận quyền biên soạn nội bộ cho đúng các PDF nguồn trong hồ sơ biên soạn.",

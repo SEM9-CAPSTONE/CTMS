@@ -91,7 +91,7 @@ export class PublishedOfflineSafetySources extends OfflineSafetySources {
 					[set.document_version_id, set.document_id]
 				);
 				if (!source) continue;
-				// Check current rights even on a hit. The stamp covers in-place repair,
+				// Check current source restrictions even on a hit. The stamp covers in-place repair,
 				// and the set ID separates ordinary ingestion replacements.
 				const key = digest(
 					canonical({

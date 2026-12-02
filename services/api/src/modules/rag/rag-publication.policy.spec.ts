@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import type { DataSource, EntityManager } from "typeorm";
 import { fictionalMetadata, fictionalRights } from "../../../test/support/survival-source-fixture";
 import { chunkConfiguration } from "../knowledge-chunks/knowledge-chunks.types";
-import { DocumentStatus, UNREVIEWED_RIGHTS } from "../survival-documents/survival-documents.types";
+import {
+	DocumentStatus,
+	RightsStatus,
+	UNREVIEWED_RIGHTS,
+} from "../survival-documents/survival-documents.types";
 import type { RagConfig } from "./rag.config";
 import { RagRepository, isEligibleRagPublication } from "./rag.repository";
 
@@ -27,9 +31,20 @@ function active(status = DocumentStatus.PUBLISHED, revision = 0) {
 	} as Parameters<typeof isEligibleRagPublication>[0];
 }
 describe("RAG publication eligibility", () => {
-	it("does not treat exact source confirmation as permission for AI", () => {
+	it("uses source confirmation independently of usage grants and still excludes explicit holds", () => {
 		const row = active();
-		row.rights = { ...UNREVIEWED_RIGHTS, sourceReviewConfirmed: true };
+		row.rights = UNREVIEWED_RIGHTS;
+		row.preparationConfirmedBy = "admin";
+		row.preparationConfirmedAt = row.publishedAt;
+		row.reviewedBy = null;
+		row.reviewedAt = null;
+		expect(isEligibleRagPublication(row)).toBe(true);
+		const rights = row.rights;
+		Reflect.deleteProperty(row, "rights");
+		expect(isEligibleRagPublication(row)).toBe(true);
+		row.rights = { ...rights, rightsReviewStatus: RightsStatus.RESTRICTED };
+		expect(isEligibleRagPublication(row)).toBe(false);
+		row.rights = { ...rights, rightsReviewStatus: RightsStatus.REVIEW_REQUIRED };
 		expect(isEligibleRagPublication(row)).toBe(false);
 	});
 	it("rejects a superseded V1 even when its chunk publication pointer is retained", () => {

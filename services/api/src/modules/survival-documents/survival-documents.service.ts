@@ -25,7 +25,6 @@ import {
 	type ListSourcesDto,
 	type PublishSourceDto,
 	type RestoreSourceDto,
-	type ReviewSourceRightsDto,
 	type RevisionDto,
 	type UploadSourceDto,
 	invalidSource,
@@ -533,98 +532,6 @@ export class SurvivalDocumentsService {
 					this.logger.error("Private files from deleted survival document are queued for cleanup.")
 				);
 	}
-	async reviewRights(
-		actorId: string,
-		documentId: string,
-		versionId: string,
-		dto: ReviewSourceRightsDto
-	) {
-		await this.repo.db.transaction(async (manager) => {
-			const document = await this.repo.document(manager, documentId, true);
-			const before = await this.repo.version(manager, documentId, versionId);
-			if (
-				document.revision !== dto.expectedDocumentRevision ||
-				before.revision !== dto.expectedRevision ||
-				(before.status !== DocumentStatus.DRAFT &&
-					(before.status !== DocumentStatus.PUBLISHED ||
-						document.currentPublishedVersionId !== versionId))
-			)
-				sourceConflict();
-
-			const rights = {
-				...dto.rights,
-				offlineTextRedistributionAllowed:
-					dto.rights.offlineTextRedistributionAllowed ??
-					(dto.rights.rightsReviewStatus === RightsStatus.PERMITTED &&
-						before.rights.offlineTextRedistributionAllowed === true),
-				medicalContentReviewStatus: before.rights.medicalContentReviewStatus,
-				sourceReviewConfirmed:
-					dto.confirmSource === true ||
-					hasRecordedSourceVerification(before) ||
-					isConfiguredKnowledgeSource(before),
-			};
-			const metadata = {
-				...before.metadata,
-				...(dto.licenseType === undefined ? {} : { licenseType: dto.licenseType }),
-				...(dto.licenseUrl === undefined ? {} : { licenseUrl: dto.licenseUrl }),
-				...(dto.attribution === undefined ? {} : { attribution: dto.attribution }),
-				permissionEvidence: rights.evidence,
-			};
-			validatePublishedSourceMetadata(metadata);
-			if (rights.rightsReviewStatus === RightsStatus.PERMITTED) {
-				validatePublicationMetadata(metadata);
-				if (rights.medicalContentReviewStatus === MedicalStatus.REJECTED)
-					throw invalidSource("Không thể cho phép sử dụng khi nội dung y tế đã bị từ chối.");
-				assertReviewedRights(metadata, rights);
-				const composition = await compositionContext(manager, documentId, versionId);
-				if (composition || before.restoredFromVersionId) {
-					if (
-						rights.offlineRedistributionAllowed ||
-						rights.offlineTextRedistributionAllowed ||
-						rights.translationAllowed
-					)
-						throw invalidSource(
-							"Chưa có quyền phân phối hoặc chuyển thể cho nội dung đã biên soạn."
-						);
-					await assertPreparationAdaptation(manager, { ...before, metadata, rights });
-				}
-			} else if (
-				rights.internalRagUseAllowed ||
-				rights.offlineRedistributionAllowed ||
-				rights.offlineTextRedistributionAllowed ||
-				rights.translationAllowed
-			) {
-				throw invalidSource("Chỉ cấp quyền sử dụng khi đã có minh chứng phù hợp.");
-			}
-			await manager.query(
-				`UPDATE survival_document_versions SET metadata=$2::jsonb,rights=$3::jsonb,
-					reviewed_by=$4,reviewed_at=now(),revision=revision+1
-					WHERE id=$1`,
-				[versionId, JSON.stringify(metadata), JSON.stringify(rights), actorId]
-			);
-			await manager.query(
-				"UPDATE survival_documents SET revision=revision+1,updated_at=now() WHERE id=$1",
-				[documentId]
-			);
-			const reviewed = await this.repo.version(manager, documentId, versionId);
-			if (
-				reviewed.status === DocumentStatus.DRAFT &&
-				isEligiblePreparationSource(reviewed, document.currentPublishedVersionId)
-			) {
-				await this.event(manager, documentId, reviewed, null, "draft_preparation_requested", true);
-			}
-			await this.repo.audit(
-				manager,
-				actorId,
-				"review_rights",
-				documentId,
-				reviewed,
-				before,
-				dto.reason
-			);
-		});
-		return this.detail(documentId);
-	}
 	async change(
 		actorId: string,
 		documentId: string,
@@ -719,9 +626,7 @@ export class SurvivalDocumentsService {
 						[documentId, before.versionNumber]
 					);
 					if (newer.length) sourceConflict();
-					const confirmSource =
-						dto.confirmSource === true &&
-						before.rights.rightsReviewStatus === RightsStatus.NOT_REVIEWED;
+					const confirmSource = dto.confirmSource === true;
 					const rights = dto.rights
 						? {
 								...dto.rights,
@@ -729,7 +634,7 @@ export class SurvivalDocumentsService {
 									dto.rights.offlineTextRedistributionAllowed ??
 									(!composition && before.rights.offlineTextRedistributionAllowed === true),
 							}
-						: confirmSource
+						: confirmSource && before.rights.rightsReviewStatus === RightsStatus.NOT_REVIEWED
 							? { ...before.rights, sourceReviewConfirmed: true }
 							: before.rights;
 					if (dto.rights) {
@@ -742,7 +647,7 @@ export class SurvivalDocumentsService {
 					const publication = {
 						...before,
 						rights,
-						...(dto.confirmSource === true
+						...(confirmSource
 							? { preparationConfirmedBy: actorId, preparationConfirmedAt: publishedAt }
 							: {}),
 						...(action === "publish" ? { publishedBy: actorId, publishedAt } : {}),
@@ -757,10 +662,11 @@ export class SurvivalDocumentsService {
 						if (processingIssue) throw invalidSource(processingIssue);
 						await manager.query(
 							`UPDATE survival_document_versions SET rights=$2::jsonb,
-						 preparation_confirmed_by=$3,preparation_confirmed_at=$4,
+						 preparation_confirmed_by=CASE WHEN $6 THEN $3 ELSE preparation_confirmed_by END,
+						 preparation_confirmed_at=CASE WHEN $6 THEN $4::timestamptz ELSE preparation_confirmed_at END,
 						 reviewed_by=CASE WHEN $5 THEN $3 ELSE reviewed_by END,
 						 reviewed_at=CASE WHEN $5 THEN $4::timestamptz ELSE reviewed_at END WHERE id=$1`,
-							[versionId, JSON.stringify(rights), actorId, publishedAt, !!dto.rights]
+							[versionId, JSON.stringify(rights), actorId, publishedAt, !!dto.rights, confirmSource]
 						);
 						await this.event(
 							manager,
@@ -782,15 +688,14 @@ export class SurvivalDocumentsService {
 						);
 						if (previous.versionNumber >= before.versionNumber) sourceConflict();
 						const replacement = { ...publication, status: DocumentStatus.PUBLISHED };
-						const losesAccess = (["AI", "OFFLINE", "OFFLINE_TEXT"] as const).some(
-							(use) =>
-								!publishedSourceIssue(previous, previous.id, use) &&
-								!!publishedSourceIssue(replacement, replacement.id, use)
-						);
+						const losesAccess =
+							!publishedSourceIssue(previous, previous.id, "AI") &&
+							!!publishedSourceIssue(replacement, replacement.id, "AI");
 						if (losesAccess) {
 							throw new ConflictException({
 								code: "SOURCE_REPLACEMENT_NOT_ELIGIBLE",
-								message: "Phiên bản mới chưa có quyền sử dụng tương ứng với phiên bản hiện hành.",
+								message:
+									"Phiên bản mới chưa đáp ứng điều kiện sử dụng nội dung. Phiên bản hiện hành vẫn được giữ.",
 							});
 						}
 						await manager.query(
@@ -811,9 +716,11 @@ export class SurvivalDocumentsService {
 						`UPDATE survival_document_versions
 						 SET published_by=$2,published_at=now(),rights=$3::jsonb,
 						 reviewed_by=CASE WHEN $4 THEN $2 ELSE reviewed_by END,
-						 reviewed_at=CASE WHEN $4 THEN now() ELSE reviewed_at END
+						 reviewed_at=CASE WHEN $4 THEN now() ELSE reviewed_at END,
+						 preparation_confirmed_by=CASE WHEN $5 THEN $2 ELSE preparation_confirmed_by END,
+						 preparation_confirmed_at=CASE WHEN $5 THEN now() ELSE preparation_confirmed_at END
 						 WHERE id=$1`,
-						[versionId, actorId, JSON.stringify(rights), !!dto.rights]
+						[versionId, actorId, JSON.stringify(rights), !!dto.rights, confirmSource]
 					);
 					await manager.query(
 						"UPDATE survival_documents SET current_published_version_id=$2 WHERE id=$1",

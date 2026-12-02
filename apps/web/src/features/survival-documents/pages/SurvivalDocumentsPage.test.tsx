@@ -552,40 +552,18 @@ describe("CTMS-050 Admin source management", () => {
 			})
 		);
 	});
-	it("records explicit usage rights in the existing document detail without reconfirming the source", async () => {
+	it("shows published content without usage permission controls", async () => {
+		const version = { ...doc.versions[0], status: "PUBLISHED" as const };
 		vi.mocked(service.detail).mockResolvedValue({
 			...doc,
-			versions: [{ ...doc.versions[0], metadata, sourceVerified: true }],
+			currentPublishedVersionId: version.id,
+			versions: [version],
 		});
 		const panel = await detail();
-		await userEvent.click(panel.getByRole("button", { name: "Cập nhật quyền sử dụng" }));
-		expect(
-			panel.queryByLabelText("Đã xác minh nguồn của đúng phiên bản PDF này")
-		).not.toBeInTheDocument();
-		await userEvent.selectOptions(panel.getByLabelText("Quyết định sử dụng"), "PERMITTED");
-		await userEvent.click(panel.getByLabelText("Xử lý nội bộ và trả lời từ tài liệu bằng AI"));
-		await userEvent.click(panel.getByLabelText("Phân phối văn bản trích xuất ngoại tuyến"));
-		await userEvent.click(panel.getByRole("button", { name: "Lưu quyền sử dụng" }));
-		await waitFor(() =>
-			expect(service.action).toHaveBeenCalledWith(doc.id, doc.versions[0].id, "rights", {
-				expectedRevision: doc.versions[0].revision,
-				expectedDocumentRevision: doc.revision,
-				confirmSource: false,
-				licenseType: metadata.licenseType,
-				licenseUrl: metadata.licenseUrl,
-				attribution: metadata.attribution,
-				rights: {
-					rightsReviewStatus: "PERMITTED",
-					sourceReviewConfirmed: true,
-					internalRagUseAllowed: true,
-					offlineRedistributionAllowed: false,
-					offlineTextRedistributionAllowed: true,
-					translationAllowed: false,
-					medicalContentReviewStatus: "NOT_REVIEWED",
-					evidence: metadata.permissionEvidence,
-				},
-			})
-		);
+		expect(panel.getByRole("button", { name: "Ngừng sử dụng" })).toBeVisible();
+		expect(panel.queryByText("Quyền sử dụng tài liệu")).not.toBeInTheDocument();
+		expect(panel.queryByRole("button", { name: "Cập nhật quyền sử dụng" })).not.toBeInTheDocument();
+		expect(panel.queryByRole("checkbox")).not.toBeInTheDocument();
 	});
 	it.each(["PENDING", "RUNNING", "FAILED", "NEEDS_REVIEW", "OBSOLETE"] as const)(
 		"blocks publication while preparation is %s",

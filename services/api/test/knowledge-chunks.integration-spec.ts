@@ -169,13 +169,17 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 		expect(published.processingSyncStatus).toBe("NOT_PROCESSED");
 		return published;
 	}
-	async function publish(input: SourceTestDetail, rights = true): Promise<SourceTestDetail> {
+	async function publish(
+		input: SourceTestDetail,
+		rights = true,
+		confirmSource = false
+	): Promise<SourceTestDetail> {
 		const doc = await prepareSurvivalSourceFixture(
 			app,
 			db,
 			auth,
 			input,
-			rights ? { rights: fictionalRights } : {}
+			rights ? { rights: fictionalRights } : { confirmSource }
 		);
 		const published = await publishPrepared(doc, rights);
 		// These existing cases exercise recovery/rebuild of published sources.
@@ -901,7 +905,7 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 			expect(await repo.status(doc.id, doc.versions[0].id)).toMatchObject([
 				{ status: ChunkSetStatus.READY, active: true, chunk_count: 2 },
 			]);
-			expect(await repo.readCurrent(doc.id)).toEqual([]);
+			expect(await repo.readCurrent(doc.id)).toHaveLength(2);
 		} finally {
 			generate.mockRestore();
 		}
@@ -1288,10 +1292,10 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 				});
 			});
 
-			it("answers from a PDF with recorded provenance and rights without a configured source host", async () => {
+			it("answers from a PDF with recorded source provenance and no usage grant", async () => {
 				const hosts = jest.replaceProperty(process.env, "SURVIVAL_KNOWLEDGE_APPROVED_HOSTS", "");
 				try {
-					const doc = await publish(await draft());
+					const doc = await publish(await draft(), false, true);
 					await ready(doc);
 					const answer = await postAnswer(randomUUID()).expect(200);
 					expect(answer.body).toMatchObject({
@@ -1536,9 +1540,9 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 			await expect(retrieve()).rejects.toMatchObject({ response: { code: "RAG_CORPUS_LIMIT" } });
 		});
 
-		it("keeps a published medical PDF out of retrieval when usage rights are unreviewed even after extraction", async () => {
+		it("retrieves a published medical PDF without a usage grant when its READY evidence is relevant", async () => {
 			const unreviewed = await publish(
-				await draft(undefined, Classification.FIRST_AID, "en"),
+				await draft(undefined, Classification.FIRST_AID, "vi"),
 				false
 			);
 			await repo.consumeEvents(configuration);
@@ -1547,12 +1551,10 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 			]);
 			const prepared = await claim();
 			await repo.finish(prepared, output(prepared));
-			expect(await retrieve({ question: "Sơ cứu bong gân thế nào?", locale: "vi" })).toMatchObject({
-				status: "INSUFFICIENT_CONTEXT",
-				reason: "NO_ELIGIBLE_CORPUS",
-				sources: [],
+			expect(await retrieve()).toMatchObject({
+				status: "GROUNDED",
+				sources: [{ documentVersionId: unreviewed.versions[0].id }],
 			});
-			expect(ragProvider.embed).not.toHaveBeenCalled();
 		});
 
 		it("serves only active READY versions with verified provenance, fencing V1 during V2 rebuild", async () => {

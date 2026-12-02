@@ -88,6 +88,9 @@ async function openPublished(page: Page, title: string) {
 	const publish = draft.getByRole("button", { name: "Xuất bản", exact: true });
 	await expect(publish).toBeEnabled();
 	await publish.click();
+	await waitForPublishedDocument(page, title);
+}
+async function waitForPublishedDocument(page: Page, title: string) {
 	await expect(page.getByTestId("toast-success").last()).toContainText("Đã xuất bản tài liệu.");
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 	await page.getByRole("button", { name: `Xem ${title}`, exact: true }).click();
@@ -105,9 +108,10 @@ test("Admin uploads, publishes, replaces and archives versions with real API and
 	const firstPdf = pdf(`${title} v1`);
 	const changedPdf = pdf(`${title} v2`);
 	await page.getByRole("button", { name: "Thêm tài liệu", exact: true }).click();
-	await fillSource(page, title, firstPdf, firstName, "Lưu và chuẩn bị nội dung");
-	await openPublished(page, title);
+	await fillSource(page, title, firstPdf, firstName, "Xuất bản");
+	await waitForPublishedDocument(page, title);
 	const panel = page.getByRole("dialog");
+	await expect(panel.getByRole("button", { name: "Cập nhật quyền sử dụng" })).toHaveCount(0);
 	const firstPage = panel.getByRole("img", { name: "Trang PDF 1" });
 	await expect(firstPage).toBeVisible();
 	expect(
@@ -117,7 +121,7 @@ test("Admin uploads, publishes, replaces and archives versions with real API and
 		)
 	).toBe(102);
 	const idle = await firstPage.evaluate(async (element: HTMLCanvasElement) => {
-		const scrollport = element.closest('[aria-label="Các trang PDF"]') as HTMLElement;
+		const scrollport = element.closest('[aria-label="Trang PDF đang xem"]') as HTMLElement;
 		scrollport.scrollTop = 50;
 		const start = scrollport.scrollTop;
 		let mutations = 0;
@@ -139,15 +143,15 @@ test("Admin uploads, publishes, replaces and archives versions with real API and
 	expect(idle.mutations).toBe(0);
 	expect(idle.start).toBeGreaterThan(0);
 	expect(idle.finish).toBe(idle.start);
-	const pages = panel.getByLabel("Các trang PDF");
-	await pages.locator(":scope > div").nth(1).scrollIntoViewIfNeeded();
+	const pages = panel.getByRole("region", { name: "Trang PDF đang xem" });
+	await panel.getByRole("button", { name: "Đến trang 2" }).click();
 	await expect(panel.getByRole("img", { name: "Trang PDF 2" })).toBeVisible();
-	await expect(panel.getByText("2 trang", { exact: true })).toBeVisible();
-	await expect(panel.getByRole("button", { name: "Trang sau" })).toHaveCount(0);
+	await expect(panel.getByText(/· 2 trang$/)).toBeVisible();
+	await expect(panel.getByRole("button", { name: "Trang sau" })).toBeDisabled();
 	await expect.poll(() => pages.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 	const secondPage = panel.getByRole("img", { name: "Trang PDF 2" });
 	const unzoomed = await secondPage.evaluate((element: HTMLCanvasElement) => element.width);
-	await panel.getByRole("button", { name: "Phóng to PDF (100%)", exact: true }).click();
+	await panel.getByRole("button", { name: "Phóng to PDF", exact: true }).click();
 	await expect
 		.poll(() => secondPage.evaluate((element: HTMLCanvasElement) => element.width))
 		.toBeGreaterThan(unzoomed);
