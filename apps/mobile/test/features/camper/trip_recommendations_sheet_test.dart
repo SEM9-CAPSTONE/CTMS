@@ -458,10 +458,7 @@ void main() {
     await tester.tap(find.text('Vì sao gợi ý chuyến này cho bạn'));
     await tester.pumpAndSettle();
     expect(find.text('Phù hợp mức giá bạn chọn · Phù hợp'), findsOneWidget);
-    expect(
-      find.text('Bạn đã cung cấp · Sở thích chuyến đi · Mức giá'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Bạn đã cung cấp'), findsNothing);
     expect(find.text('“Đến 2.000.000 đ”'), findsOneWidget);
     expect(
       find.text('Vì vậy chi phí đúng với ngân sách bạn đã đặt ra.'),

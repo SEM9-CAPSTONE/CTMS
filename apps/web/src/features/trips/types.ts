@@ -69,7 +69,6 @@ export interface CreateTripInput {
 	routeId: string;
 	title: string;
 	description?: string;
-	areaCode?: string;
 	coverImageUrl?: string;
 	tripType: TripType;
 	startsAt: string;

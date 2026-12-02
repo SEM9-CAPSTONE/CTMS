@@ -7,6 +7,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../domain/gps_tracking_models.dart';
 
+final _tripIdPattern = RegExp(r'^[a-fA-F0-9-]{36}$');
+
 abstract interface class GpsLogStore {
   Future<List<LocalGpsLog>> read(String tripId);
 
@@ -16,6 +18,10 @@ abstract interface class GpsLogStore {
     String tripId,
     List<LocalGpsLog> Function(List<LocalGpsLog> current) transform,
   );
+
+  /// Trips of this account that still have a local buffer, so reconnection sync
+  /// can upload pending logs even when the Trip screen is closed.
+  Future<List<String>> tripIds();
 
   factory GpsLogStore.create(String userId) {
     if (kIsWeb) {
@@ -35,6 +41,21 @@ class WebGpsLogStore implements GpsLogStore {
 
   String _storageKey(String tripId) => 'ctms_gps_logs_${userId}_$tripId';
   final Map<String, List<LocalGpsLog>> _cache = {};
+
+  @override
+  Future<List<String>> tripIds() async {
+    final prefix = _storageKey('');
+    final ids = <String>{..._cache.keys};
+    try {
+      final all = await _storage.readAll();
+      for (final key in all.keys) {
+        if (!key.startsWith(prefix)) continue;
+        final tripId = key.substring(prefix.length);
+        if (_tripIdPattern.hasMatch(tripId)) ids.add(tripId);
+      }
+    } catch (_) {}
+    return ids.toList();
+  }
 
   Future<List<LocalGpsLog>> _ensureLoaded(String tripId) async {
     if (_cache.containsKey(tripId)) return _cache[tripId]!;
@@ -90,10 +111,7 @@ class FileGpsLogStore implements GpsLogStore {
   final Directory? root;
   Future<void> _writes = Future.value();
 
-  Future<File> _file(String tripId) async {
-    if (!RegExp(r'^[a-fA-F0-9-]{36}$').hasMatch(tripId)) {
-      throw ArgumentError('Invalid trip identity');
-    }
+  Future<Directory> _accountDirectory() async {
     final Directory base;
     if (root != null) {
       base = root!;
@@ -103,8 +121,31 @@ class FileGpsLogStore implements GpsLogStore {
       base = await getApplicationSupportDirectory();
     }
     final account = base64Url.encode(utf8.encode(userId));
-    final directory = await Directory('${base.path}/gps-logs/$account').create(recursive: true);
+    return Directory('${base.path}/gps-logs/$account');
+  }
+
+  Future<File> _file(String tripId) async {
+    if (!_tripIdPattern.hasMatch(tripId)) {
+      throw ArgumentError('Invalid trip identity');
+    }
+    final directory = await (await _accountDirectory()).create(recursive: true);
     return File('${directory.path}/$tripId.json');
+  }
+
+  @override
+  Future<List<String>> tripIds() async {
+    await _writes;
+    final directory = await _accountDirectory();
+    if (!await directory.exists()) return [];
+    final ids = <String>[];
+    await for (final entry in directory.list()) {
+      if (entry is! File) continue;
+      final name = entry.uri.pathSegments.last;
+      if (!name.endsWith('.json')) continue;
+      final tripId = name.substring(0, name.length - '.json'.length);
+      if (_tripIdPattern.hasMatch(tripId)) ids.add(tripId);
+    }
+    return ids;
   }
 
   Future<List<LocalGpsLog>> _readFile(String tripId) async {

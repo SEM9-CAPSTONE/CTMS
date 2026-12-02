@@ -1,6 +1,5 @@
 import { Module } from "@nestjs/common";
-import { NchmfSafetyService } from "../route-safety/nchmf-safety.service";
-import { VndmsSafetyService } from "../route-safety/vndms-safety.service";
+import { RouteSafetyModule } from "../route-safety/route-safety.module";
 import { OfflinePackagesRepository } from "./offline-packages.repository";
 import { OfflinePackagesService } from "./offline-packages.service";
 import { OfflineSafetySources } from "./offline-packages.types";
@@ -23,9 +22,8 @@ import { PublishedOfflineSafetySources } from "./published-offline-safety-source
 import { PublishedPackageFreshnessSource } from "./published-package-freshness.source";
 
 @Module({
+	imports: [RouteSafetyModule],
 	providers: [
-		NchmfSafetyService,
-		VndmsSafetyService,
 		PackageHazardCollector,
 		PackageCamperPreparationService,
 		PackageDepartureNotificationsService,

@@ -7,7 +7,7 @@ import { NCHMF, nchmfHour } from "./nchmf-safety.policy";
 import type { LiveSafetySnapshot, NchmfWarning } from "./nchmf-safety.types";
 import { parseNchmfWarnings, warningCandidates } from "./nchmf-warning";
 import { routeEnvelope } from "./route-context.policy";
-import { configuredNumber } from "./route-safety.policy";
+import { configuredNumber, routeSafetyProximity } from "./route-safety.policy";
 import { isSafetyGeometry } from "./safety-input";
 
 @Injectable()
@@ -42,11 +42,8 @@ export class NchmfSafetyService {
 			const url = providerUrl(
 				this.config.get<string>("ROUTE_SAFETY_NCHMF_BOUNDARIES_URL") ?? NCHMF.boundariesUrl
 			);
-			const proximity = configuredNumber(
-				this.config.get<string>("ROUTE_SAFETY_PROXIMITY_METERS"),
-				300,
-				1,
-				5000
+			const proximity = routeSafetyProximity(
+				this.config.get<string>("ROUTE_SAFETY_PROXIMITY_METERS")
 			);
 			const bbox = routeEnvelope(geometry, proximity);
 			for (const [key, value] of Object.entries({

@@ -4,7 +4,10 @@ import 'dart:typed_data';
 import '../domain/offline_trip.dart';
 
 /// Decodes schema 1 entries inside the integrity verifier's worker isolate.
-OfflineTrip decodeOfflineTrip(Map<String, Uint8List> files, {String? packageId}) {
+OfflineTrip decodeOfflineTrip(
+  Map<String, Uint8List> files, {
+  String? packageId,
+}) {
   Object? decode(String path) => jsonDecode(utf8.decode(files[path]!));
 
   final manifest = _object(decode('manifest.json'));
@@ -39,14 +42,41 @@ OfflineTrip decodeOfflineTrip(Map<String, Uint8List> files, {String? packageId})
   });
 
   final guides = _list(decode('guidance.json')).map(_guide);
+  final hazards = _object(decode('hazards.geojson'));
+  final warningFeatures = hazards['features'];
+  final warnings = warningFeatures == null
+      ? const <OfflineWarning>[]
+      : _list(warningFeatures).map(_warning).nonNulls;
   return OfflineTrip(
     packageId: packageId,
     route: List.unmodifiable(positions),
     checkpoints: List.unmodifiable(checkpoints),
     guides: List.unmodifiable(guides),
+    warnings: List.unmodifiable(warnings),
     hazardSources: List.unmodifiable(
       _list(manifest['hazardSourceSummary']).map(_hazardSource),
     ),
+  );
+}
+
+OfflineWarning? _warning(Object? entry) {
+  final feature = _object(entry);
+  final value = feature['properties'];
+  if (value == null) return null;
+  final properties = _object(value);
+  final evidence = properties['evidence'];
+  if (evidence != 'AUTHORITATIVE' && evidence != 'INFORMATIONAL') return null;
+  final distance = properties['distanceMeters'];
+  return OfflineWarning(
+    source: _string(properties['sourceId']),
+    hazardType: _string(properties['hazardType']),
+    informational: evidence == 'INFORMATIONAL',
+    limitations: List.unmodifiable(
+      _list(properties['limitations'] ?? const []).map((code) => _string(code)),
+    ),
+    distanceMeters: distance is num && distance.isFinite && distance >= 0
+        ? distance.toDouble()
+        : null,
   );
 }
 

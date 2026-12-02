@@ -38,6 +38,7 @@ import { RefundsController } from "./refunds.controller";
 import { RefundsService } from "./refunds.service";
 import { SettlementsController } from "./settlements.controller";
 import { SettlementsService } from "./settlements.service";
+import { SettlementsWorker } from "./settlements.worker";
 import { TripBookingsController } from "./trip-bookings.controller";
 import { TripBookingsService } from "./trip-bookings.service";
 import { TripRosterController } from "./trip-roster.controller";
@@ -76,6 +77,7 @@ import { WeatherPenaltyPaymentsService } from "./weather-penalty-payments.servic
 		PayOSService,
 		RefundsService,
 		SettlementsService,
+		SettlementsWorker,
 		WeatherPenaltyPaymentsService,
 		JwtAuthGuard,
 		RolesGuard,

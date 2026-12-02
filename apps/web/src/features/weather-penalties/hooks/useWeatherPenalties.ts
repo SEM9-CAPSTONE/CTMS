@@ -39,7 +39,7 @@ export function useMyWeatherPenalties(
 				`Bạn bị phạt vì không quyết định thời tiết đúng hạn${
 					event?.tripTitle ? ` cho Trip "${event.tripTitle}"` : ""
 				}. Xem chi tiết trong Ví Host.`,
-				"Phạt thời tiết"
+				"Tiền phạt do trễ hạn xử lý thời tiết xấu"
 			);
 		},
 		enabled,

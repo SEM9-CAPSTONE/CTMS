@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
+import { unzipSync } from "fflate";
 import { DataSource, type EntityManager } from "typeorm";
 import { CreateKnowledgeChunks1794100000000 } from "../src/migrations/1794100000000-CreateKnowledgeChunks";
 import { CreateOfflinePackages1794200000000 } from "../src/migrations/1794200000000-CreateOfflinePackages";
@@ -13,7 +14,10 @@ import { ShareKnowledgeEmbeddings1797200000000 } from "../src/migrations/1797200
 import { PublishedOfflineKnowledge1799100000000 } from "../src/migrations/1799100000000-PublishedOfflineKnowledge";
 import { ReconcileOfflineKnowledgeSchema1799100000001 } from "../src/migrations/1799100000001-ReconcileOfflineKnowledgeSchema";
 import { RecoverOfflinePackageHazardSources1799200000000 } from "../src/migrations/1799200000000-RecoverOfflinePackageHazardSources";
+import { TrackOfflinePackageWeatherEvidence1799400000000 } from "../src/migrations/1799400000000-TrackOfflinePackageWeatherEvidence";
 import { KnowledgeChunksRepository } from "../src/modules/knowledge-chunks/knowledge-chunks.repository";
+import { OfflinePackageAccessRepository } from "../src/modules/offline-package-download/offline-package-access.repository";
+import { OfflinePackageDownloadService } from "../src/modules/offline-package-download/offline-package-download.service";
 import { OfflinePackagesModule } from "../src/modules/offline-packages/offline-packages.module";
 import { OfflinePackagesRepository } from "../src/modules/offline-packages/offline-packages.repository";
 import { OfflinePackagesService } from "../src/modules/offline-packages/offline-packages.service";
@@ -34,13 +38,21 @@ import { PackageArtifactBuilder } from "../src/modules/offline-packages/package-
 import { LocalPackageArtifactStorage } from "../src/modules/offline-packages/package-artifact.storage";
 import { PackageCoreReader } from "../src/modules/offline-packages/package-core.reader";
 import { UnavailablePackageFreshnessSource } from "../src/modules/offline-packages/package-freshness.source";
+import { readGovernmentEvidence } from "../src/modules/offline-packages/package-government-evidence";
 import {
 	ApprovedGuidanceSelector,
 	EligibleHazardResolver,
 	PackageEligibilityValidator,
 	TripSafetyContextResolver,
 } from "../src/modules/offline-packages/package-policy";
+import { publishedTripConditions } from "../src/modules/offline-packages/package-trip-conditions";
 import { NchmfSafetyService } from "../src/modules/route-safety/nchmf-safety.service";
+import type {
+	SafetyCandidate,
+	SafetyGeometry,
+} from "../src/modules/route-safety/route-safety.types";
+import { VndmsSafetyService } from "../src/modules/route-safety/vndms-safety.service";
+import { TripStatus } from "../src/modules/trips/entities/trip.entity";
 import { assertSafeTestDatabase } from "./support/assert-safe-test-database";
 import { fictionalPackageSafety } from "./support/offline-package-fixture";
 
@@ -112,12 +124,18 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 		 CREATE TABLE checkpoints(id uuid PRIMARY KEY,route_id uuid NOT NULL REFERENCES trekking_routes(id),name text,type text,location geography(Point,4326),radius_m integer,expected_arrival_offset integer,instructions text,route_position double precision);
 		 CREATE TABLE trip_waypoints(id uuid PRIMARY KEY,trip_id uuid NOT NULL REFERENCES trips(id),checkpoint_id uuid,type text,name text,location geography(Point,4326),day_number integer,sequence_order integer,planned_at timestamptz,duration_minutes integer);
 		 CREATE TABLE test_safety_revision(id integer PRIMARY KEY,inputs jsonb NOT NULL);
+		 CREATE TABLE weather_risk_rules(id uuid PRIMARY KEY,temp_low_yellow float8,temp_high_yellow float8);
+		 CREATE TABLE trip_weather_forecasts(id uuid PRIMARY KEY,trip_id uuid,route_id uuid,
+		  status text,trip_starts_at timestamptz,trip_ends_at timestamptz,forecast_from timestamptz,
+		  forecast_to timestamptz,worst_reading jsonb,rule_version_id uuid,
+		  checked_at timestamptz,created_at timestamptz);
 		`);
 		const runner = db.createQueryRunner();
 		try {
 			await new CreateOfflinePackages1794200000000().up(runner);
 			await new CreatePackageActivationPolicy1795100000000().up(runner);
 			await new TrackOfflinePackageImpacts1796600000000().up(runner);
+			await new TrackOfflinePackageWeatherEvidence1799400000000().up(runner);
 		} finally {
 			await runner.release();
 		}
@@ -149,7 +167,7 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 			throw new Error("Refusing cleanup outside the private test schema");
 		// Only the private schema is truncated; READY immutability forbids individual deletion.
 		await db.query(
-			"TRUNCATE offline_package_audit,offline_package_artifact_cleanup,offline_package_jobs,offline_packages,trip_waypoints,checkpoints,trips,trekking_routes,test_safety_revision CASCADE"
+			"TRUNCATE offline_package_audit,offline_package_artifact_cleanup,offline_package_jobs,offline_packages,trip_waypoints,checkpoints,trips,trekking_routes,test_safety_revision,trip_weather_forecasts,weather_risk_rules CASCADE"
 		);
 		await db.query("INSERT INTO test_safety_revision VALUES(1,$1::jsonb)", [
 			JSON.stringify(fictionalPackageSafety()),
@@ -192,6 +210,225 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 			JSON.stringify(input),
 		]);
 	}
+	it("confirms an extreme only from the latest fresh forecast for the exact published schedule", async () => {
+		await publish();
+		const now = Date.now();
+		const startsAt = new Date(now + 3600_000).toISOString();
+		const endsAt = new Date(now + 7200_000).toISOString();
+		const forecastId = randomUUID();
+		const rule = randomUUID();
+		const checkedAt = new Date(now - 60_000).toISOString();
+		await db.query("UPDATE trips SET starts_at=$2,ends_at=$3 WHERE id=$1", [
+			tripId,
+			startsAt,
+			endsAt,
+		]);
+		await db.query("INSERT INTO weather_risk_rules VALUES($1,8,35)", [rule]);
+		await db.query(
+			`INSERT INTO trip_weather_forecasts VALUES($1,$2,$3,'available',$4,$5,$4,$5,$6,$7,$8,$8)`,
+			[
+				forecastId,
+				tripId,
+				routeId,
+				startsAt,
+				endsAt,
+				{ temperatureAt: startsAt, temperatureC: 36 },
+				rule,
+				checkedAt,
+			]
+		);
+		const core = await new PackageCoreReader().read(db.manager, tripId);
+		const condition = await publishedTripConditions(db.manager, core, now);
+		expect(condition).toEqual([
+			{
+				code: "high_temperature_exposure",
+				state: "CONFIRMED",
+				evidenceRef: `trip-weather:${rule}:${forecastId}`,
+			},
+		]);
+		expect(
+			await publishedTripConditions(db.manager, { ...core, routeId: randomUUID() }, now)
+		).toEqual([]);
+		expect(await publishedTripConditions(db.manager, core, now + 7 * 3600_000)).toEqual([]);
+		expect(
+			(await repo.pendingImpacts()).filter((impact) =>
+				impact.source_reference.startsWith("trip-weather:")
+			)
+		).toHaveLength(1);
+		await db.query("UPDATE trip_weather_forecasts SET checked_at=now() WHERE id=$1", [forecastId]);
+		expect(
+			(await repo.pendingImpacts()).filter((impact) =>
+				impact.source_reference.startsWith("trip-weather:")
+			)
+		).toHaveLength(1);
+		await db.query("UPDATE trip_weather_forecasts SET status='out_of_range' WHERE id=$1", [
+			forecastId,
+		]);
+		expect(await publishedTripConditions(db.manager, core, Date.now())).toEqual([]);
+		expect(
+			(await repo.pendingImpacts()).filter((impact) =>
+				impact.source_reference.startsWith("trip-weather:")
+			)
+		).toHaveLength(2);
+	});
+	it("matches original government warning shapes in meters and preserves informational limitations", async () => {
+		const core = await new PackageCoreReader().read(db.manager, tripId);
+		const checkedAt = "2026-12-02T01:00:00Z";
+		const now = Date.parse("2026-12-02T01:10:00Z");
+		const validUntil = "2026-12-02T02:00:00Z";
+		const candidate = (id: string, geometry: SafetyGeometry): SafetyCandidate => ({
+			id,
+			geometry,
+			source: "NCHMF",
+			sourceType: "OFFICIAL_CURRENT",
+			sourceReference: "https://example.org/warnings",
+			hazardType: "landslide",
+			severity: "UNKNOWN",
+			geometryRole: "provider_warning",
+			description: "Cảnh báo sạt lở",
+			observedAt: null,
+			issuedAt: checkedAt,
+			fetchedAt: checkedAt,
+			updatedAt: checkedAt,
+			validFrom: checkedAt,
+			validUntil,
+			lifecycleStatus: "ACTIVE",
+			verificationStatus: "SOURCE_PROVIDED",
+			radiusMeters: null,
+			accuracyMeters: null,
+			distanceMeters: 0,
+			intersects: false,
+		});
+		const direct = candidate("direct", { type: "Point", coordinates: [108, 16] });
+		const nearby = candidate("nearby", { type: "Point", coordinates: [108.005, 16.006] });
+		const far = candidate("far", { type: "Point", coordinates: [108.005, 16.02] });
+		const ring = (latitude: number): [number, number][] => [
+			[108.0048, latitude],
+			[108.0052, latitude],
+			[108.0052, latitude + 0.0004],
+			[108.0048, latitude + 0.0004],
+			[108.0048, latitude],
+		];
+		const intersects = candidate("area", { type: "Polygon", coordinates: [ring(16.0049)] });
+		const nearArea = candidate("near-area", {
+			type: "MultiPolygon",
+			coordinates: [[ring(16.006)]],
+		});
+		const multiple = candidate("multipoint", {
+			type: "MultiPoint",
+			coordinates: [
+				[108.003, 16.003],
+				[108, 16.03],
+			],
+		});
+		const line = candidate("line", {
+			type: "LineString",
+			coordinates: [
+				[108.003, 16.004],
+				[108.004, 16.004],
+			],
+		});
+		const multiLine = candidate("multiline", {
+			type: "MultiLineString",
+			coordinates: [
+				[
+					[108.005, 16.006],
+					[108.006, 16.007],
+				],
+			],
+		});
+		const expired = { ...nearby, id: "expired", validUntil: "2026-12-02T01:05:00Z" };
+		const warning = {
+			...nearby,
+			id: "partial-event",
+			source: "VNDMS",
+			geometryRole: "representative_event_location",
+			validFrom: null,
+			validUntil: null,
+		};
+		const evidence = await readGovernmentEvidence(
+			db.manager,
+			core,
+			[
+				{
+					source_id: "NCHMF",
+					snapshot: {
+						routeGeometry: core.geometry,
+						proximityMeters: 300,
+						source: { source: "NCHMF", status: "LIVE", checkedAt, validUntil, dataTime: checkedAt },
+						candidates: [
+							direct,
+							nearby,
+							far,
+							intersects,
+							nearArea,
+							multiple,
+							line,
+							multiLine,
+							direct,
+							expired,
+						],
+					},
+				},
+				{
+					source_id: "VNDMS",
+					snapshot: {
+						routeGeometry: core.geometry,
+						proximityMeters: 300,
+						source: {
+							source: "VNDMS",
+							status: "PARTIAL",
+							checkedAt,
+							validUntil: null,
+							dataTime: checkedAt,
+						},
+						candidates: [warning],
+					},
+				},
+			],
+			300,
+			now
+		);
+		expect(evidence.hazards.map(({ id }) => id)).toEqual([
+			"direct",
+			"nearby",
+			"area",
+			"near-area",
+			"multipoint",
+			"line",
+			"multiline",
+		]);
+		const matching = new Map(evidence.hazards.map((hazard) => [hazard.id, hazard]));
+		expect(matching.get("direct")?.match).toMatchObject({ distanceMeters: 0, intersects: true });
+		expect(matching.get("nearby")?.geometry).toEqual(nearby.geometry);
+		expect(matching.get("nearby")?.match.distanceMeters).toBeGreaterThan(0);
+		expect(matching.get("nearby")?.match.distanceMeters).toBeLessThan(300);
+		expect(matching.get("area")?.match.intersects).toBe(true);
+		expect(matching.get("near-area")?.match.intersects).toBe(false);
+		expect(evidence.informationalWarnings).toMatchObject([
+			{ id: "expired", limitations: ["NOT_CURRENT"] },
+			{
+				id: "partial-event",
+				providerStatus: "PARTIAL",
+				geometry: warning.geometry,
+				limitations: ["PROVIDER_COVERAGE_INCOMPLETE", "AFFECTED_AREA_UNKNOWN", "VALIDITY_UNKNOWN"],
+			},
+		]);
+		const input = { ...fictionalPackageSafety(), ...evidence };
+		if (input.policy) input.policy.requiredGovernmentSources = ["NCHMF", "VNDMS"];
+		const context = new TripSafetyContextResolver().resolve(core, input);
+		expect(new EligibleHazardResolver().resolve(input, context, now)).toHaveLength(7);
+		expect(() =>
+			new PackageEligibilityValidator().validate(
+				{ ...core, status: TripStatus.PUBLISHED },
+				input,
+				context,
+				evidence.hazards,
+				input.guidance,
+				now
+			)
+		).toThrow(PackageReason.HAZARD_FEED_UNAVAILABLE);
+	});
 	it("rolls back the initial request with publication and deduplicates repeated publish", async () => {
 		await expect(
 			db.transaction(async (manager) => {
@@ -204,6 +441,21 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 		await publish();
 		const jobs: { count: string }[] = await db.query("SELECT count(*) FROM offline_package_jobs");
 		expect(jobs[0].count).toBe("1");
+	});
+	it("makes the first READY version applicable under system-managed coverage", async () => {
+		await updateSafety((input) => {
+			if (!input.policy) throw new Error("Missing fixture policy");
+			input.policy.configurationSha256 = "a".repeat(64);
+		});
+		await publish();
+		await service.generate(await claim());
+		const first = await service.getReadyMetadata(tripId, 1);
+		expect(first?.packageVersion).toBe(1);
+		expect(
+			await db.query("SELECT package_id FROM offline_package_requirements WHERE trip_id=$1", [
+				tripId,
+			])
+		).toEqual([{ package_id: first?.id }]);
 	});
 	it("backfills previously published Trips and supports migration rollback/reapply", async () => {
 		const runner = db.createQueryRunner();
@@ -371,7 +623,8 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 				checksum text NOT NULL, size integer DEFAULT 100, content_type text DEFAULT 'application/pdf',
 				original_version_id uuid, created_by text DEFAULT 'fixture-admin', created_at timestamptz DEFAULT now(),
 				reviewed_by text, reviewed_at timestamptz, published_by text DEFAULT 'fixture-admin',
-				published_at timestamptz DEFAULT now(), reason text, UNIQUE(document_id,id)
+				published_at timestamptz DEFAULT now(), reason text,
+				UNIQUE(document_id,id)
 			);
 			CREATE TABLE survival_document_outbox(
 				id uuid PRIMARY KEY,
@@ -382,8 +635,8 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 		const runner = db.createQueryRunner();
 		try {
 			await new CreateKnowledgeChunks1794100000000().up(runner);
-			await new ShareKnowledgeEmbeddings1797200000000().up(runner);
 			await new ApproveSurvivalDocumentProcessing1796700000000().up(runner);
+			await new ShareKnowledgeEmbeddings1797200000000().up(runner);
 		} finally {
 			await runner.release();
 		}
@@ -406,8 +659,8 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 				);
 				await manager.query(
 					`
-					INSERT INTO survival_document_versions(id,document_id,version_number,status,metadata,rights,file_ref,checksum)
-					VALUES($1,$2,$3,'PUBLISHED',$4,$5,$6,$7)`,
+					INSERT INTO survival_document_versions(id,document_id,version_number,status,metadata,rights,file_ref,checksum,reviewed_by,reviewed_at)
+					VALUES($1,$2,$3,'PUBLISHED',$4,$5,$6,$7,$8,$9)`,
 					[
 						versionId,
 						documentId,
@@ -416,6 +669,8 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 						source.rights,
 						source.fileRef,
 						source.checksum,
+						source.reviewedBy,
+						source.reviewedAt,
 					]
 				);
 				await manager.query(
@@ -559,6 +814,7 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 			const core = await new PackageCoreReader().read(db.manager, tripId);
 			const adapter = module.get(OfflineSafetySources);
 			const production = module.get(OfflinePackagesService);
+			const worker = module.get(OfflinePackagesWorker);
 			const initial = await db.transaction((m) => adapter.read(m, core, true));
 			expect(initial.policy).toMatchObject({ version: "offline-coverage-v1" });
 			expect(initial.policy?.approvalId).toBeUndefined();
@@ -572,12 +828,13 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 			expect(initial.guidance[0].content).toContain("WARNING: Preserve original ordering.");
 
 			const request = await production.requestImpact(tripId, "published-source-adapter");
-			await module.get(OfflinePackagesWorker).processOne();
+			await worker.processOne();
 			const blocked = await production.getJobStatus(tripId, request.id);
 			expect(blocked?.status).toBe(PackageJobStatus.BLOCKED);
 			expect(blocked?.reason_codes).toEqual(
 				expect.arrayContaining([
 					PackageReason.GUIDANCE_COVERAGE_INCOMPLETE,
+					PackageReason.GUIDANCE_TOPIC_MISSING,
 					PackageReason.HAZARD_FEED_UNAVAILABLE,
 				])
 			);
@@ -648,6 +905,125 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 					impact.source_reference.startsWith("verified-danger-zone:")
 				)
 			).toHaveLength(2);
+
+			// Complete the corpus only in this private schema. Only the external
+			// provider boundary is controlled; use the real source reader and worker.
+			const rules = initial.policy?.topicRules ?? [];
+			const missing = (initial.policy?.baselineTopics ?? []).filter(
+				(topic) => topic !== "emergency_response"
+			);
+			await db.transaction(async (m) => {
+				for (const [index, topic] of missing.entries()) {
+					const heading = rules.find((rule) => rule.topic === topic)?.headings[0];
+					const content = "1. Check the printed instructions.\n2. Follow the indicated sequence.";
+					await m.query(
+						`INSERT INTO knowledge_chunks(id,chunk_set_id,document_version_id,source_version,
+						locale,chunk_index,content,embedding_text,metadata,embedding)
+						VALUES($1,$2,$3,2,$4,$5,$6,$6,$7,ARRAY[1.0])`,
+						[
+							randomUUID(),
+							second.setId,
+							initial.guidance[0].source.id,
+							initial.guidance[0].source.metadata.locale,
+							index + 1,
+							content,
+							{
+								headings: [heading],
+								locations: [{ page: index + 2, item_ref: `#/texts/${index + 2}` }],
+							},
+						]
+					);
+				}
+				await m.query("UPDATE knowledge_chunk_sets SET chunk_count=$2 WHERE id=$1", [
+					second.setId,
+					missing.length + 1,
+				]);
+			});
+			const providerTime = new Date().toISOString();
+			jest.spyOn(module.get(VndmsSafetyService), "collect").mockResolvedValue({
+				source: {
+					source: "VNDMS",
+					status: "EMPTY",
+					checkedAt: providerTime,
+					dataTime: providerTime,
+					validUntil: new Date(Date.now() + 3600000).toISOString(),
+				},
+				candidates: [],
+			});
+			await production.dispatchPendingImpacts();
+			const recoveredInputs = await adapter.read(db.manager, core, false);
+			expect(recoveredInputs.guidance.map((unit) => unit.topic)).toEqual(
+				expect.arrayContaining(initial.policy?.baselineTopics ?? [])
+			);
+			while (await worker.processOne()) {
+				// Drain the durable impact requests from the recovery and publication changes.
+			}
+			const ready = await production.getReadyMetadata(tripId, 3);
+			expect(ready?.packageVersion).toBe(3);
+			const porter = randomUUID();
+			await db.query("INSERT INTO users VALUES($1)", [porter]);
+			await db.query("INSERT INTO trip_porters VALUES($1,$2,'assigned')", [tripId, porter]);
+			const activation = module.get(PackageActivationService);
+			const download = new OfflinePackageDownloadService(
+				new OfflinePackageAccessRepository(db),
+				production,
+				activation
+			);
+			await expect(download.download(randomUUID(), tripId, 3)).rejects.toMatchObject({
+				status: 404,
+			});
+			const { bytes, status } = await download.download(porter, tripId, 3);
+			expect(status).toBe(200);
+			expect(createHash("sha256").update(bytes).digest("hex")).toBe(ready?.sha256);
+			const files = unzipSync(bytes);
+			const manifest = await production.getManifest(tripId, 3);
+			expect(manifest?.guidance).toHaveLength(missing.length + 1);
+			expect(manifest?.guidance.every((unit) => unit.chunkSetId === second.setId)).toBe(true);
+			expect(manifest?.hazardSourceSummary).toContainEqual(
+				expect.objectContaining({
+					sourceId: "VNDMS",
+					dataTime: providerTime,
+					outcome: "NO_ACTIVE_ALERT",
+				})
+			);
+			for (const { path, sha256 } of manifest?.files ?? [])
+				expect(createHash("sha256").update(files[path]).digest("hex")).toBe(sha256);
+
+			await db.query("UPDATE checkpoints SET instructions=$2 WHERE route_id=$1", [
+				routeId,
+				"Tập trung bên lối vào phía đông.",
+			]);
+			await production.dispatchPendingImpacts();
+			expect(await worker.processOne()).toBe(true);
+			const replacement = await download.metadata(porter, tripId);
+			expect(replacement.packageVersion).toBe(4);
+			expect((await download.download(porter, tripId, 3)).bytes).toEqual(bytes);
+			const report = {
+				status: "active" as const,
+				deviceId: randomUUID(),
+				packageId: replacement.id,
+				sha256: replacement.sha256,
+			};
+			await activation.report(porter, tripId, report);
+			await activation.confirmDeparture(porter, tripId, report);
+			await db.transaction(async (m) => {
+				await m.query("SELECT id FROM trips WHERE id=$1 FOR UPDATE", [tripId]);
+				expect(await activation.assertDepartureReady(m, tripId)).toMatchObject({
+					ready: true,
+					packageId: replacement.id,
+				});
+				await m.query("UPDATE trips SET status='ongoing' WHERE id=$1", [tripId]);
+			});
+			expect(await download.metadata(porter, tripId)).toMatchObject({
+				packageVersion: 4,
+				activationAllowed: false,
+			});
+			expect(
+				await db.query(
+					"SELECT package_id FROM offline_package_departures WHERE trip_id=$1 AND locked_at IS NOT NULL",
+					[tripId]
+				)
+			).toEqual([{ package_id: replacement.id }]);
 			await db.query("UPDATE survival_document_versions SET status='ARCHIVED' WHERE id=$1", [
 				initial.guidance[0].source.id,
 			]);

@@ -39,6 +39,21 @@ Uint8List _tripZip({String tripId = testTripId, bool malformed = false}) =>
         ],
       },
       payloads: {
+        'hazards.geojson': {
+          'type': 'FeatureCollection',
+          'features': [
+            {
+              'type': 'Feature',
+              'properties': {
+                'sourceId': 'VNDMS',
+                'hazardType': 'landslide',
+                'evidence': 'INFORMATIONAL',
+                'distanceMeters': 85,
+                'limitations': ['VALIDITY_UNKNOWN', 'AFFECTED_AREA_UNKNOWN'],
+              },
+            },
+          ],
+        },
         'route.geojson': {
           'type': 'Feature',
           'properties': {
@@ -115,6 +130,9 @@ void main() {
     expect(trip.guides.single.content, _guideText);
     expect(trip.guides.single.documentVersionId, _versionId);
     expect(trip.hazardSources.single.outcome, OfflineHazardOutcome.unknown);
+    expect(trip.warnings.single.informational, isTrue);
+    expect(trip.warnings.single.distanceMeters, 85);
+    expect(trip.warnings.single.limitations, contains('AFFECTED_AREA_UNKNOWN'));
     expect(
       (await store.activePackages()).single.package.sameArtifact(package),
       isTrue,

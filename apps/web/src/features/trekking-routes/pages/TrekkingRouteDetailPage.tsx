@@ -22,7 +22,7 @@ export interface TrekkingRouteDetailPageProps {
 }
 
 export function TrekkingRouteDetailPage({ routeId, onBack, onEdit }: TrekkingRouteDetailPageProps) {
-	const routes = useTrekkingRoutes();
+	const routes = useTrekkingRoutes({ loadAll: true });
 	const route = routes.items.find((item) => item.id === routeId);
 
 	return (

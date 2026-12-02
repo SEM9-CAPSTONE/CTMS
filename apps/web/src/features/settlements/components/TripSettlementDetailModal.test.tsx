@@ -3,6 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { TripSettlementEvaluation } from "../types";
 import { TripSettlementDetailModal } from "./TripSettlementDetailModal";
 
+const { useEvaluation } = vi.hoisted(() => ({
+	useEvaluation: vi.fn<() => { data?: TripSettlementEvaluation }>(() => ({})),
+}));
+
+vi.mock("../hooks/useSettlements", () => ({
+	useTripSettlementEvaluation: useEvaluation,
+}));
+
 vi.mock("../../trips/hooks/useTripDetail", () => ({
 	useTripDetail: vi.fn(() => ({
 		trip: {
@@ -92,22 +100,17 @@ describe("TripSettlementDetailModal", () => {
 		expect(onClose).toHaveBeenCalled();
 	});
 
-	it("calls onSettle when eligible and 'Quyết toán ngay' is clicked", async () => {
-		const onSettle = vi.fn().mockResolvedValue(undefined);
-		const onClose = vi.fn();
+	it("updates the open detail when the trip settles automatically", () => {
+		const props = { item: mockItem, isOpen: true, onClose: vi.fn() };
+		const view = render(<TripSettlementDetailModal {...props} />);
+		expect(screen.getByText("Chờ tự động quyết toán")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Quyết toán ngay" })).not.toBeInTheDocument();
 
-		render(
-			<TripSettlementDetailModal
-				item={mockItem}
-				isOpen={true}
-				onClose={onClose}
-				onSettle={onSettle}
-			/>
-		);
+		useEvaluation.mockReturnValueOnce({
+			data: { ...mockItem, isEligible: false, isSettled: true },
+		});
+		view.rerender(<TripSettlementDetailModal {...props} />);
 
-		const settleButton = screen.getByRole("button", { name: "Quyết toán ngay" });
-		fireEvent.click(settleButton);
-
-		expect(onSettle).toHaveBeenCalledWith(mockItem.tripId);
+		expect(screen.getByText("Đã quyết toán")).toBeVisible();
 	});
 });

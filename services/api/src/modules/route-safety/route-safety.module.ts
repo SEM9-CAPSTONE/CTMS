@@ -28,6 +28,6 @@ import { WalkingTerrainService } from "./walking-terrain.service";
 		JwtAuthGuard,
 		RolesGuard,
 	],
-	exports: [TerrainService],
+	exports: [TerrainService, NchmfSafetyService, VndmsSafetyService],
 })
 export class RouteSafetyModule {}

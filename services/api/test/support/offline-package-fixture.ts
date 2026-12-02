@@ -103,7 +103,7 @@ export function fictionalPackageSafety(): PackageSafetyInputs {
 					revision: 1,
 					status: DocumentStatus.PUBLISHED,
 					metadata: fictionalMetadata,
-					rights: { ...fictionalRights, offlineRedistributionAllowed: true },
+					rights: { ...fictionalRights, offlineTextRedistributionAllowed: true },
 					originalVersionId: null,
 					fileRef: "private-pdf",
 					originalFilename: "fictional.pdf",

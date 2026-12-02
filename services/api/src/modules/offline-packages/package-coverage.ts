@@ -52,7 +52,7 @@ export function packageCoverageMatrix(
 					chunkSetId: unit.chunkSet.id,
 					pageRefs: unit.pageRefs,
 					complete: unit.complete,
-					offlineDistributionAllowed: unit.source.rights.offlineRedistributionAllowed,
+					offlineDistributionAllowed: unit.source.rights.offlineTextRedistributionAllowed === true,
 				})),
 			};
 		});

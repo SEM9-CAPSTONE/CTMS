@@ -35,6 +35,8 @@ describe("Immutable original PDF reader", () => {
 			status: DocumentStatus.PUBLISHED,
 			publishedBy: randomUUID(),
 			publishedAt: new Date().toISOString(),
+			reviewedBy: randomUUID(),
+			reviewedAt: new Date().toISOString(),
 			metadata: fictionalMetadata,
 			rights: fictionalRights,
 			fileRef: randomUUID(),
@@ -86,6 +88,18 @@ describe("Immutable original PDF reader", () => {
 			response: { code: "SOURCE_FILE_UNAVAILABLE" },
 		});
 		expect(version.checksum).toBe(originalChecksum);
+	});
+	it("keeps offline text permission separate from access to the original PDF", async () => {
+		const { version, reader, storage } = await fixture();
+		version.rights = { ...version.rights, offlineTextRedistributionAllowed: true };
+		const read = jest.spyOn(storage, "read");
+		await expect(reader.readPublished(version.id, "OFFLINE_TEXT")).rejects.toMatchObject({
+			status: 422,
+		});
+		await expect(reader.readPublished(version.id, "OFFLINE")).rejects.toMatchObject({
+			status: 422,
+		});
+		expect(read).not.toHaveBeenCalled();
 	});
 	it("does not read a superseded or non-current original for new ingestion", async () => {
 		const { version, reader, storage, repository } = await fixture();

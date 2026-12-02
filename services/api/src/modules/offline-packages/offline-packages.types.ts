@@ -1,4 +1,5 @@
 import type { EntityManager } from "typeorm";
+import type { LiveSafetySource } from "../route-safety/live-safety.types";
 import type { SafetyGeometry } from "../route-safety/route-safety.types";
 import type { SourceVersion } from "../survival-documents/survival-documents.types";
 import type { CheckpointType } from "../trekking-routes/entities/checkpoint.entity";
@@ -27,9 +28,14 @@ export enum PackageReason {
 	HAZARD_FEED_UNAVAILABLE = "HAZARD_FEED_UNAVAILABLE",
 	HAZARD_FEED_STALE = "HAZARD_FEED_STALE",
 	HAZARD_FEED_INVALID = "HAZARD_FEED_INVALID",
+	VERIFIED_ZONE_VALIDITY_MISSING = "VERIFIED_ZONE_VALIDITY_MISSING",
 	GUIDANCE_APPROVAL_UNAVAILABLE = "GUIDANCE_APPROVAL_UNAVAILABLE",
 	GUIDANCE_POLICY_UNAVAILABLE = "GUIDANCE_POLICY_UNAVAILABLE",
 	GUIDANCE_COVERAGE_INCOMPLETE = "GUIDANCE_COVERAGE_INCOMPLETE",
+	GUIDANCE_TOPIC_MISSING = "GUIDANCE_TOPIC_MISSING",
+	GUIDANCE_CONTENT_UNSUPPORTED = "GUIDANCE_CONTENT_UNSUPPORTED",
+	GUIDANCE_PROCEDURE_INCOMPLETE = "GUIDANCE_PROCEDURE_INCOMPLETE",
+	GUIDANCE_SOURCE_INELIGIBLE = "GUIDANCE_SOURCE_INELIGIBLE",
 	CONTEXT_UNKNOWN = "CONTEXT_UNKNOWN",
 	PERSONAL_DATA_FORBIDDEN = "PERSONAL_DATA_FORBIDDEN",
 	SOURCE_CHANGED = "SOURCE_CHANGED",
@@ -42,7 +48,11 @@ export enum PackageReason {
 export class PackageFailure extends Error {
 	constructor(
 		readonly reasons: PackageReason[],
-		readonly retryable = false
+		readonly retryable = false,
+		readonly diagnostics?: {
+			missingTopics: string[];
+			requiredFeeds: Array<{ sourceId: string; status: HazardFeed["status"] | "MISSING" }>;
+		}
 	) {
 		super(reasons.join(","));
 	}
@@ -111,12 +121,17 @@ export interface HazardFeed {
 	sourceType: "GOVERNMENT" | "FIELD_VERIFIED";
 	sourceVersion: string;
 	sourceReference: string;
-	status: "AVAILABLE" | "EMPTY" | "UNAVAILABLE" | "PARTIAL" | "STALE";
+	status: "AVAILABLE" | "EMPTY" | "UNAVAILABLE" | "PARTIAL" | "STALE" | "INVALID";
+	providerStatus?: LiveSafetySource["status"];
+	proximityMeters?: number;
 	checkedAt: string;
+	dataTime?: string | null;
 	validUntil: string | null;
 }
 export interface NormalizedPackageHazard {
 	id: string;
+	providerId?: string;
+	providerSeverity?: string | null;
 	sourceType: "GOVERNMENT" | "FIELD_VERIFIED" | "HOST_DEFINED" | "FIELD_OBSERVATION";
 	sourceId: string;
 	sourceVersion: string;
@@ -128,6 +143,9 @@ export interface NormalizedPackageHazard {
 	severity: string;
 	issuedAt: string | null;
 	observedAt: string | null;
+	fetchedAt?: string | null;
+	providerUpdatedAt?: string;
+	providerStatus?: LiveSafetySource["status"];
 	validFrom: string;
 	validUntil: string;
 	lifecycle: "ACTIVE" | "EXPIRED" | "RESOLVED" | "REVOKED";
@@ -151,6 +169,19 @@ export interface NormalizedPackageHazard {
 	};
 	containsPersonalData: boolean;
 }
+export interface InformationalPackageWarning
+	extends Omit<NormalizedPackageHazard, "validFrom" | "validUntil" | "lifecycle" | "hostDecision"> {
+	validFrom: string | null;
+	validUntil: string | null;
+	providerLifecycle: import("../route-safety/route-safety.types").SafetyLifecycle;
+	limitations: Array<
+		| "PROVIDER_COVERAGE_INCOMPLETE"
+		| "AFFECTED_AREA_UNKNOWN"
+		| "VALIDITY_UNKNOWN"
+		| "NOT_CURRENT"
+		| "PROVENANCE_UNVERIFIED"
+	>;
+}
 export interface ApprovedGuidanceUnit {
 	id: string;
 	topic: string;
@@ -171,6 +202,8 @@ export interface ApprovedGuidanceUnit {
 		policyVersion: string;
 		ruleId: string;
 		matchedHeading?: string;
+		classificationVersion?: string;
+		topicEvidence?: "HEADING" | "SEMANTIC";
 		sectionEvidenceRef?: string;
 		contentHash: string;
 	};
@@ -210,6 +243,20 @@ export interface PackageCoveragePolicy {
 		excludedConditions: string[];
 	}[];
 }
+export interface GuidanceCoverageIssue {
+	topic: string;
+	sourceTitle?: string;
+	documentVersionId?: string;
+	versionNumber?: number;
+	chunkSetId?: string;
+	pageRefs?: ApprovedGuidanceUnit["pageRefs"];
+	sourceEligibilityIssue?: string;
+	reason:
+		| PackageReason.GUIDANCE_CONTENT_UNSUPPORTED
+		| PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE
+		| PackageReason.GUIDANCE_SOURCE_INELIGIBLE;
+}
+
 export interface PackageSafetyInputs {
 	// Immutable revision covering source insert/delete, publication/rights/decision and policy changes.
 	revision: string;
@@ -217,7 +264,9 @@ export interface PackageSafetyInputs {
 	conditionEvidence: ContextCondition[];
 	feeds: HazardFeed[];
 	hazards: NormalizedPackageHazard[];
+	informationalWarnings?: InformationalPackageWarning[];
 	guidance: ApprovedGuidanceUnit[];
+	guidanceIssues?: GuidanceCoverageIssue[];
 	blockers: PackageReason[];
 }
 /**

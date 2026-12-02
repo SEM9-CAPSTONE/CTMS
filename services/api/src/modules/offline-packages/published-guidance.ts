@@ -1,72 +1,122 @@
 import type { StoredKnowledgeChunk } from "../knowledge-chunks/knowledge-chunks.types";
-import {
-	assertRights,
-	isConfiguredKnowledgeSource,
-	isEligiblePublishedSource,
-} from "../survival-documents/source-policy";
+import { publishedSourceIssue } from "../survival-documents/source-policy";
 import type { SourceVersion } from "../survival-documents/survival-documents.types";
-import { normalizeTopicHeading } from "./coverage-policy-v1";
-import type { ApprovedGuidanceUnit, PackageCoveragePolicy } from "./offline-packages.types";
+import { GUIDANCE_CLASSIFIER_VERSION, discoverGuidanceTopics } from "./guidance-topic-discovery";
+import {
+	type ApprovedGuidanceUnit,
+	type GuidanceCoverageIssue,
+	type PackageCoveragePolicy,
+	PackageReason,
+} from "./offline-packages.types";
 import { canonical, digest } from "./package-policy";
 
 type SectionRule = NonNullable<PackageCoveragePolicy["guidanceRules"]>[number] & {
 	matchedHeading?: string;
+	method?: "HEADING" | "SEMANTIC";
+	titleChunkIndex?: number;
 };
 
-function classifiedSections(
-	chunks: StoredKnowledgeChunk[],
-	policy: PackageCoveragePolicy
-): SectionRule[] {
-	const sections = new Map<string, SectionRule>();
-	for (const chunk of chunks) {
-		const path = chunk.metadata.headings;
-		for (const [index, heading] of path.entries()) {
-			const normalized = normalizeTopicHeading(heading);
-			const rule = policy.topicRules?.find((topic) => topic.headings.includes(normalized));
-			if (!rule) continue;
-			const headings = path.slice(0, index + 1);
-			sections.set(canonical(headings), {
-				id: rule.topic,
-				topic: rule.topic,
-				headings,
-				matchedHeading: normalized,
-				classification: "",
-				applicableConditions: [],
-				excludedConditions: [],
-			});
-			break;
-		}
-	}
-	return [...sections.values()];
+const action =
+	/^(?:call|contact|check|follow|avoid|move|stop|keep|stay|place|remove|apply|use|protect|wait|leave|take|turn|do not|don't|ensure|seek|monitor|retrace|assess|make|send|shout|open|look|listen|lift|raise|support|clean|cover|drink|find|rest|alert|signal|gọi|liên hệ|kiểm tra|thực hiện|tránh|di chuyển|dừng|giữ|đặt|bỏ|dùng|bảo vệ|chờ|rời|không|đảm bảo|theo dõi|đánh giá|quan sát|nâng|làm sạch|che|uống|tìm|nghỉ)(?=\s|$)/iu;
+const numberedStep = /^[ \t]*(?:[+*\-][ \t]+)?\(?(\d+)[.)][ \t]+(\S.*)$/;
+
+function startsWithHeading(chunk: StoredKnowledgeChunk, headings: readonly string[]): boolean {
+	return headings.every((heading, index) => chunk.metadata.headings[index] === heading);
 }
 
-function isStandaloneProcedure(selected: StoredKnowledgeChunk[]): boolean {
+function sectionChunks(chunks: StoredKnowledgeChunk[], rule: SectionRule) {
+	const selected =
+		rule.titleChunkIndex === undefined
+			? chunks.filter((chunk) => startsWithHeading(chunk, rule.headings))
+			: [chunks[rule.titleChunkIndex]];
+	if (!selected.length) return { selected, headingSteps: [] };
+	const owned = new Set(
+		selected.flatMap((chunk) => chunk.metadata.locations.map((loc) => loc.item_ref))
+	);
+	const continuation = (chunk: StoredKnowledgeChunk) =>
+		!chunk.metadata.headings.length &&
+		chunk.metadata.locations.every((loc) => owned.has(loc.item_ref));
+	const first = selected[0].chunk_index;
+	const last = selected[selected.length - 1].chunk_index;
+	const initial = new Set(selected);
+	const intervening = chunks.slice(first, last + 1);
+	if (intervening.every((chunk) => initial.has(chunk) || continuation(chunk)))
+		selected.splice(0, selected.length, ...intervening);
+	for (let index = first - 1; index >= 0 && continuation(chunks[index]); index--)
+		selected.unshift(chunks[index]);
+	for (let index = last + 1; index < chunks.length && continuation(chunks[index]); index++)
+		selected.push(chunks[index]);
+	if (!rule.matchedHeading || selected.length !== 1) return { selected, headingSteps: [] };
+	const parent = rule.headings.slice(0, -1);
+	const index = parent.length;
+	const headingSteps: RegExpMatchArray[] = [];
+	// Some extracts flatten the numbered children into siblings. Only consume an
+	// adjacent, explicitly numbered run at the same depth under the same parent.
+	for (const chunk of chunks.slice(selected[0].chunk_index + 1)) {
+		if (!startsWithHeading(chunk, parent)) break;
+		const heading = chunk.metadata.headings[index];
+		const step = heading?.match(numberedStep);
+		if (!step || chunk.metadata.headings.length !== index + 1) break;
+		if (step[0] !== headingSteps.at(-1)?.[0]) headingSteps.push(step);
+		selected.push(chunk);
+	}
+	return { selected, headingSteps };
+}
+
+function procedureIssue(
+	selected: StoredKnowledgeChunk[],
+	headingSteps: RegExpMatchArray[]
+): GuidanceCoverageIssue["reason"] | null {
 	const text = selected.map((chunk) => chunk.content).join("\n");
 	const scope = selected.flatMap((chunk) => chunk.metadata.headings).join("\n");
-	// Reject specialized populations and excerpts that delegate steps to another section.
+	const foreignEmergencyNumber = /\b(?:call|dial|phone|contact)\s+(?:911|9-1-1|999|9-9-9|000)\b/iu;
+	// Foreign emergency numbers need an authorized local adaptation. Preserve the
+	// original pages and wording instead of changing individual instructions.
 	if (
+		foreignEmergencyNumber.test(text) ||
+		foreignEmergencyNumber.test(scope) ||
+		/\b(?:call|contact|notify)\s+(?:the\s+)?(?:NHS|NPS|park dispatch)\b/iu.test(text) ||
+		/!\[[^\]]*\]\(|<img\b/iu.test(text) ||
+		selected.some((chunk) =>
+			chunk.metadata.locations.some((loc) => /^#\/(?:pictures|figures)\//i.test(loc.item_ref))
+		) ||
 		/\b(pediatric|paediatric|neonatal|infants?|children only|for children|pregnancy|pregnant|clinicians only)\b|trẻ sơ sinh|dành cho trẻ|phụ nữ mang thai/iu.test(
 			scope
-		) ||
+		)
+	)
+		return PackageReason.GUIDANCE_CONTENT_UNSUPPORTED;
+	// Excerpts that delegate essential instructions cannot stand alone.
+	if (
 		/\b(?:see|refer to)\s+(?:the\s+)?(?:section|chapter|appendix|page|table|figure)|\bcontinued (?:on|from)\b|(?:xem|tham khảo)\s+(?:mục|chương|trang|phụ lục|bảng|hình)/iu.test(
 			text
 		)
 	)
-		return false;
-	const instructions = [...text.matchAll(/^\s*(\d+)[.)]\s+(\S.*)$/gm)];
-	const action =
-		/^(?:call|contact|check|follow|avoid|move|stop|keep|stay|place|remove|apply|use|protect|wait|leave|take|turn|do not|don't|ensure|seek|monitor|gọi|liên hệ|kiểm tra|thực hiện|tránh|di chuyển|dừng|giữ|đặt|bỏ|dùng|bảo vệ|chờ|rời|không|đảm bảo|theo dõi)(?=\s|$)/iu;
+		return PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE;
+	const instructions = headingSteps.length
+		? headingSteps
+		: [...text.matchAll(new RegExp(numberedStep.source, "gm"))];
 	if (instructions.length)
-		return (
-			instructions.length >= 2 &&
+		return instructions.length >= 2 &&
 			instructions.every(
 				([, number, instruction], index) => Number(number) === index + 1 && action.test(instruction)
 			)
-		);
+			? null
+			: PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE;
 	// Docling uses a Markdown marker followed by the source glyph for some
 	// printed lists. Keep the entire list and require actionable items.
-	const bullets = [...text.matchAll(/^[ \t]*[-•■▪][ \t]+(?:[■▪][ \t]+)?(\S.*)$/gm)];
-	return bullets.length >= 2 && bullets.every(([, instruction]) => action.test(instruction));
+	const bullets = [...text.matchAll(/^[ \t]*[-+*–—•●■▪][ \t]+(?:[■▪][ \t]+)?(\S.*)$/gm)];
+	const lettered = [...text.matchAll(/^[ \t]*\(?([a-z])[.)][ \t]+(\S.*)$/gim)];
+	if (lettered.length)
+		return lettered.length >= 2 &&
+			lettered.every(
+				([, letter, instruction], index) =>
+					letter.toLowerCase().charCodeAt(0) === 97 + index && action.test(instruction)
+			)
+			? null
+			: PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE;
+	return bullets.length >= 2 && bullets.every(([, instruction]) => action.test(instruction))
+		? null
+		: PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE;
 }
 
 /** Prepare whole contiguous published procedures using structural and topical evidence. */
@@ -80,14 +130,10 @@ export function publishedGuidance(
 		chunk_count: number;
 	},
 	chunks: StoredKnowledgeChunk[],
-	policy: PackageCoveragePolicy
+	policy: PackageCoveragePolicy,
+	issues: GuidanceCoverageIssue[] = []
 ): ApprovedGuidanceUnit[] {
 	if (
-		!source.publishedBy ||
-		!source.publishedAt ||
-		!isEligiblePublishedSource(source, source.id) ||
-		!isConfiguredKnowledgeSource(source) ||
-		!source.rights.offlineRedistributionAllowed ||
 		set.checksum !== source.checksum ||
 		set.source_version !== source.versionNumber ||
 		set.locale !== source.metadata.locale ||
@@ -111,42 +157,73 @@ export function publishedGuidance(
 		)
 	)
 		return [];
-	try {
-		assertRights(source.metadata, source.rights, "OFFLINE");
-	} catch {
-		return [];
-	}
+	const rightsIssue = publishedSourceIssue(source, source.id, "OFFLINE_TEXT");
+	const { publishedBy, publishedAt } = source;
 	const result: ApprovedGuidanceUnit[] = [];
 	const rules: SectionRule[] = policy.topicRules
-		? classifiedSections(chunks, policy)
+		? discoverGuidanceTopics(chunks, policy.topicRules).map((candidate) => ({
+				...candidate,
+				id: candidate.topic,
+				classification: "",
+				applicableConditions: [],
+				excludedConditions: [],
+			}))
 		: (policy.guidanceRules ?? []);
 	for (const rule of rules) {
 		if (
-			!rule.headings.length ||
+			(!rule.headings.length && rule.titleChunkIndex === undefined) ||
 			(rule.documentId && rule.documentId !== source.documentId) ||
 			(!rule.matchedHeading && rule.classification !== source.metadata.classification)
 		)
 			continue;
-		const selected = chunks.filter((chunk) =>
-			rule.headings.every((heading, index) => chunk.metadata.headings[index] === heading)
+		const { selected, headingSteps } = sectionChunks(chunks, rule);
+		if (!selected.length) continue;
+		const pageRefs = selected.flatMap((chunk) =>
+			chunk.metadata.locations.map((loc) => ({
+				chunkId: chunk.id,
+				page: loc.page,
+				itemRef: loc.item_ref,
+			}))
 		);
+		const report = (reason: GuidanceCoverageIssue["reason"]) =>
+			issues.push({
+				topic: rule.topic,
+				reason,
+				sourceTitle: source.metadata.sourceTitle,
+				documentVersionId: source.id,
+				versionNumber: source.versionNumber,
+				chunkSetId: set.id,
+				pageRefs,
+				sourceEligibilityIssue: rightsIssue ?? undefined,
+			});
+		if (rightsIssue) {
+			report(PackageReason.GUIDANCE_SOURCE_INELIGIBLE);
+		}
 		if (
-			!selected.length ||
 			selected.some(
 				(chunk, index) => index > 0 && chunk.chunk_index !== selected[index - 1].chunk_index + 1
 			)
-		)
+		) {
+			report(PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE);
 			continue;
+		}
 		if (rule.matchedHeading) {
 			const preceding = chunks[selected[0].chunk_index - 1];
-			if (
-				(preceding &&
+			const following = chunks[selected[selected.length - 1].chunk_index + 1];
+			const adjacentUnscopedWarning = [preceding, following].some(
+				(chunk) =>
+					chunk?.metadata.headings.every((heading, index) => heading === rule.headings[index]) &&
 					/(?:^|\n)\s*(?:warning|caution|contraindications?|cảnh báo|chống chỉ định)\s*:/iu.test(
-						preceding.content
-					)) ||
-				!isStandaloneProcedure(selected)
-			)
+						chunk.content
+					)
+			);
+			const issue = adjacentUnscopedWarning
+				? PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE
+				: procedureIssue(selected, headingSteps);
+			if (issue) {
+				report(issue);
 				continue;
+			}
 		}
 		// An item referenced outside the selection proves the section is incomplete.
 		const refs = new Set(
@@ -159,8 +236,11 @@ export function publishedGuidance(
 					!selectedIds.has(chunk.id) &&
 					chunk.metadata.locations.some((loc) => refs.has(loc.item_ref))
 			)
-		)
+		) {
+			report(PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE);
 			continue;
+		}
+		if (rightsIssue || !publishedBy || !publishedAt) continue;
 		const content = selected
 			.map((chunk) => [...chunk.metadata.headings, chunk.content].join("\n"))
 			.join("\n\n");
@@ -179,23 +259,19 @@ export function publishedGuidance(
 				status: "READY",
 			},
 			chunkIds: selected.map((chunk) => chunk.id),
-			pageRefs: selected.flatMap((chunk) =>
-				chunk.metadata.locations.map((loc) => ({
-					chunkId: chunk.id,
-					page: loc.page,
-					itemRef: loc.item_ref,
-				}))
-			),
+			pageRefs,
 			content,
 			complete: true,
 			containsPersonalData: false,
 			publication: {
 				documentVersionId: source.id,
-				publishedBy: source.publishedBy,
-				publishedAt: source.publishedAt,
+				publishedBy,
+				publishedAt,
 				policyVersion: policy.version,
 				ruleId: rule.id,
 				matchedHeading: rule.matchedHeading,
+				classificationVersion: rule.method ? GUIDANCE_CLASSIFIER_VERSION : undefined,
+				topicEvidence: rule.method,
 				sectionEvidenceRef: rule.sectionEvidenceRef,
 				contentHash: digest(content),
 			},

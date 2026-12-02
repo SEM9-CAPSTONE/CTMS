@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection metadata
-import { DataSource } from "typeorm";
+import { DataSource, type EntityManager } from "typeorm";
 import type { GeoLineString } from "../trekking-routes/entities/trekking-route.entity";
 import {
 	LATEST_REVIEW_AUDIT_JOIN,
@@ -13,6 +13,38 @@ import {
 	VERIFIED_DANGER_ZONES_CTE,
 	VERIFIED_DANGER_ZONE_COLUMNS,
 } from "./verified-danger-zones.sql";
+
+const routeGeography = "ST_SetSRID(ST_GeomFromGeoJSON($1),4326)::geography";
+const candidateGeography = "ST_SetSRID(ST_GeomFromGeoJSON((v->'geometry')::text),4326)::geography";
+const nearRoute = (geometry: string, meters: string) => `ST_DWithin(${geometry},r.geom,${meters})`;
+
+/** Uses the same WGS84 geography, meter threshold and boundary rule as Route Safety. */
+export async function matchLiveRouteWarnings(
+	manager: EntityManager,
+	geometry: GeoLineString,
+	proximity: number,
+	candidates: SafetyCandidate[]
+): Promise<Array<{ index: number; intersects: boolean; distanceMeters: number | null }>> {
+	if (!candidates.length) return [];
+	return manager.query(
+		`WITH route AS (SELECT ${routeGeography} AS geom),
+		 candidates AS (
+		  SELECT ordinality::int-1 AS index,${candidateGeography} AS geom
+		  FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS points(v,ordinality)
+		 ), checked AS (
+		  SELECT c.index,c.geom,ST_IsValid(c.geom::geometry) AS valid FROM candidates c
+		 )
+		 SELECT c.index,CASE WHEN c.valid THEN ST_Intersects(c.geom,r.geom) ELSE false END AS intersects,
+		  CASE WHEN c.valid THEN ST_Distance(c.geom,r.geom) END AS "distanceMeters"
+		 FROM checked c CROSS JOIN route r WHERE CASE WHEN c.valid THEN ${nearRoute("c.geom", "$3")} ELSE true END
+		 ORDER BY c.index`,
+		[
+			JSON.stringify(geometry),
+			JSON.stringify(candidates.map(({ geometry }) => ({ geometry }))),
+			proximity,
+		]
+	);
+}
 
 @Injectable()
 export class RouteSafetyRepository {
@@ -52,9 +84,9 @@ export class RouteSafetyRepository {
 		// Geographies and the matching GiST indexes keep distance thresholds in meters.
 		return this.db.query(
 			`
-		WITH ${VERIFIED_DANGER_ZONES_CTE}, route AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1),4326)::geography AS geom),
+		WITH ${VERIFIED_DANGER_ZONES_CTE}, route AS (SELECT ${routeGeography} AS geom),
 		live_records AS (
-		 SELECT v, ST_SetSRID(ST_GeomFromGeoJSON((v->'geometry')::text),4326)::geography AS geom
+		 SELECT v, ${candidateGeography} AS geom
 		 FROM jsonb_array_elements($6::jsonb) AS v
 		),
 		candidates AS (
@@ -76,7 +108,7 @@ export class RouteSafetyRepository {
 		 (s.v->>'validUntil')::timestamptz, (s.v->>'updatedAt')::timestamptz,
 		 s.v->>'lifecycleStatus', s.v->>'verificationStatus', NULL::float8, NULL::float8, NULL::jsonb
 		 FROM live_records s CROSS JOIN route r
-		 WHERE ST_DWithin(s.geom,r.geom,$4)
+		 WHERE ${nearRoute("s.geom", "$4")}
 		 UNION ALL
 		 SELECT 'host:' || z.id, 'HOST_DEFINED', 'CTMS', z.id::text, 'host_defined',
 		 upper(z.severity::text), t.name, z.geom, 'host_defined_area', z.description,

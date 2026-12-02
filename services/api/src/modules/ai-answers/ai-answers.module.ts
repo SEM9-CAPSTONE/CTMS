@@ -7,10 +7,17 @@ import { AiAnswersRepository } from "./ai-answers.repository";
 import { AiAnswersService } from "./ai-answers.service";
 import { AiFeedbackService } from "./ai-feedback.service";
 import { AiGenerationProvider } from "./ai-generation.provider";
+import { VerifiedAnswerCache } from "./verified-answer-cache";
 
 @Module({
 	imports: [AuthModule, RagModule, AiInvestigationModule],
 	controllers: [AiAnswersController],
-	providers: [AiAnswersService, AiAnswersRepository, AiGenerationProvider, AiFeedbackService],
+	providers: [
+		AiAnswersService,
+		AiAnswersRepository,
+		AiGenerationProvider,
+		AiFeedbackService,
+		VerifiedAnswerCache,
+	],
 })
 export class AiAnswersModule {}

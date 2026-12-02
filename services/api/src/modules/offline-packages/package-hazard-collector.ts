@@ -1,8 +1,12 @@
 import { Injectable } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection
+import { ConfigService } from "@nestjs/config";
+// biome-ignore lint/style/useImportType: Nest injection
 import { DataSource } from "typeorm";
+import type { RouteScopedSafetySnapshot } from "../route-safety/live-safety.types";
 // biome-ignore lint/style/useImportType: Nest injection
 import { NchmfSafetyService } from "../route-safety/nchmf-safety.service";
+import { routeSafetyProximity } from "../route-safety/route-safety.policy";
 // biome-ignore lint/style/useImportType: Nest injection
 import { VndmsSafetyService } from "../route-safety/vndms-safety.service";
 import { loadOfflineCoveragePolicy } from "./coverage-policy-v1";
@@ -14,7 +18,8 @@ export class PackageHazardCollector {
 	constructor(
 		private readonly db: DataSource,
 		private readonly nchmf: NchmfSafetyService,
-		private readonly vndms: VndmsSafetyService
+		private readonly vndms: VndmsSafetyService,
+		private readonly config: ConfigService
 	) {}
 
 	async refreshDue(): Promise<void> {
@@ -40,16 +45,46 @@ export class PackageHazardCollector {
 				WHERE offline_package_hazard_refresh.next_check_at<=clock_timestamp()
 				RETURNING route_id
 			) SELECT due.trip_id FROM due JOIN claimed USING(route_id)`);
-		if (claim) await this.collect(claim.trip_id);
+		if (claim) await this.collect(claim.trip_id, true);
 	}
 
-	async collect(tripId: string): Promise<void> {
+	get proximityMeters(): number {
+		return routeSafetyProximity(this.config.get<string>("ROUTE_SAFETY_PROXIMITY_METERS"));
+	}
+
+	async collect(tripId: string, refresh = false): Promise<void> {
 		const policy = loadOfflineCoveragePolicy();
 		if (!policy) return;
 		const core = await new PackageCoreReader().read(this.db.manager, tripId);
 		if (core.status !== "published") return;
 		const route = digest(canonical(core.geometry));
+		const proximityMeters = this.proximityMeters;
+		const stored: { source_id: string; snapshot: RouteScopedSafetySnapshot }[] = refresh
+			? []
+			: await this.db.query(
+					"SELECT source_id,snapshot FROM offline_package_hazard_snapshots WHERE route_fingerprint=$1",
+					[route]
+				);
+		const now = Date.now();
 		for (const sourceId of [...new Set(policy.requiredGovernmentSources)].sort()) {
+			const previous = stored.find((row) => row.source_id === sourceId)?.snapshot;
+			const enabled =
+				this.config.get<string>(
+					sourceId === "NCHMF" ? "ROUTE_SAFETY_LIVE_ENABLED" : "ROUTE_SAFETY_VNDMS_ENABLED"
+				) !== "false";
+			if (
+				enabled &&
+				previous?.source.source === sourceId &&
+				previous.proximityMeters === proximityMeters &&
+				previous.routeGeometry &&
+				canonical(previous.routeGeometry) === canonical(core.geometry) &&
+				["LIVE", "EMPTY"].includes(previous.source.status) &&
+				previous.source.validUntil &&
+				Date.parse(previous.source.validUntil) > now &&
+				Date.parse(previous.source.checkedAt) <= now &&
+				Date.parse(previous.source.checkedAt) > now - 15 * 60_000
+			)
+				continue;
 			// Unsupported providers stay unavailable. No request occurs in a package transaction.
 			const snapshot =
 				sourceId === "NCHMF"
@@ -64,7 +99,11 @@ export class PackageHazardCollector {
 				DO UPDATE SET snapshot=EXCLUDED.snapshot
 				WHERE (offline_package_hazard_snapshots.snapshot->'source'->>'checkedAt')::timestamptz
 				<= (EXCLUDED.snapshot->'source'->>'checkedAt')::timestamptz`,
-				[route, sourceId, JSON.stringify({ ...snapshot, routeGeometry: core.geometry })]
+				[
+					route,
+					sourceId,
+					JSON.stringify({ ...snapshot, routeGeometry: core.geometry, proximityMeters }),
+				]
 			);
 		}
 	}

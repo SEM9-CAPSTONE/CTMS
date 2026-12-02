@@ -116,7 +116,7 @@ class ReconnectionSyncCoordinator extends ChangeNotifier {
       _isOnline = await connectivitySource.isConnected();
       _changed();
       if (_isOnline) {
-        unawaited(synchronizeAll());
+        unawaited(synchronizeAll(resetGpsBackoff: true));
       }
     }());
   }
@@ -133,7 +133,7 @@ class ReconnectionSyncCoordinator extends ChangeNotifier {
       _cancelRetryTimer();
       _consecutiveFailures = 0;
       _feedbackFailures = 0;
-      unawaited(synchronizeAll());
+      unawaited(synchronizeAll(resetGpsBackoff: true));
     }
   }
 
@@ -217,7 +217,11 @@ class ReconnectionSyncCoordinator extends ChangeNotifier {
   /// 2. PRIORITY 1: SOS Alerts (Emergency / Highest Priority)
   /// 3. PRIORITY 2: Incidents & Hazard Events
   /// 4. PRIORITY 3: Ordinary GPS Telemetry Logs
-  Future<void> synchronizeAll({bool force = false}) async {
+  ///
+  /// [resetGpsBackoff] is set on reconnection and on start-up: pending GPS logs
+  /// are retried immediately instead of waiting for the backoff they earned
+  /// while offline. Unlike [force], it never re-sends already synced records.
+  Future<void> synchronizeAll({bool force = false, bool resetGpsBackoff = false}) async {
     if (_isSyncing || _disposed) return;
     _isSyncing = true;
     _feedbackRequested = false;
@@ -295,6 +299,10 @@ class ReconnectionSyncCoordinator extends ChangeNotifier {
       final dangerPending = _isOnline && !_disposed
           ? await dangerReportQueue?.flush() == true : false;
 
+      // Trips whose only offline data is GPS telemetry (no SOS or incident) must
+      // still be synchronized, including Trips that already ended.
+      tripIds.addAll(await _tripsWithPendingGps());
+
       // 4. PRIORITY 3: Synchronize GPS logs and Route Deviation events per trip (BR-257)
       for (final tripId in tripIds) {
         if (safetyEventStore != null && safetyEventApi != null) {
@@ -353,7 +361,7 @@ class ReconnectionSyncCoordinator extends ChangeNotifier {
 
         if (gpsStore != null && gpsApi != null) {
           try {
-            if (force) {
+            if (force || resetGpsBackoff) {
               await gpsStore!.update(
                 tripId,
                 (current) => [
@@ -416,6 +424,23 @@ class ReconnectionSyncCoordinator extends ChangeNotifier {
       _changed();
       if (_feedbackRequested) _requestFeedbackSync();
     }
+  }
+
+  Future<Set<String>> _tripsWithPendingGps() async {
+    final store = gpsStore;
+    if (store == null || gpsApi == null) return {};
+    final pending = <String>{};
+    try {
+      for (final tripId in await store.tripIds()) {
+        final logs = await store.read(tripId);
+        if (logs.any((log) => log.syncState == GpsLogSyncState.pending)) {
+          pending.add(tripId);
+        }
+      }
+    } catch (_) {
+      // A broken local buffer must not block SOS, incident or other Trips' sync.
+    }
+    return pending;
   }
 
   /// Synchronize a specific trip's data.

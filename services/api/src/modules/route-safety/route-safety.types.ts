@@ -2,7 +2,9 @@ import type { GeoLineString } from "../trekking-routes/entities/trekking-route.e
 
 export type SafetyGeometry =
 	| { type: "Point"; coordinates: [number, number] }
+	| { type: "MultiPoint"; coordinates: Array<[number, number]> }
 	| GeoLineString
+	| { type: "MultiLineString"; coordinates: GeoLineString["coordinates"][] }
 	| { type: "Polygon"; coordinates: Array<Array<[number, number]>> }
 	| { type: "MultiPolygon"; coordinates: Array<Array<Array<[number, number]>>> };
 export type SafetySourceType =
@@ -25,6 +27,8 @@ export type SafetyVerification = "SOURCE_PROVIDED" | "UNVERIFIED" | "VERIFIED";
 
 export interface SafetyCandidate {
 	id: string;
+	providerId?: string;
+	providerSeverity?: string | null;
 	sourceType: SafetySourceType;
 	source: string;
 	sourceReference: string;

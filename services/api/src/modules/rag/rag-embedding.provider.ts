@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { BadRequestException, Injectable, ServiceUnavailableException } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection
 import { ConfigService } from "@nestjs/config";
@@ -17,9 +18,14 @@ function unavailable() {
 
 @Injectable()
 export class RagEmbeddingProvider {
+	private readonly publicResults = new Map<string, { expires: number; values: number[] }>();
+
 	constructor(private readonly config: ConfigService) {}
 
-	async embed(question: string, timeoutMs: number): Promise<number[]> {
+	async embed(question: string, timeoutMs: number, reuse = false): Promise<number[]> {
+		const key = reuse ? this.publicKey(EMBEDDING_REVISION, question) : undefined;
+		const cached = this.readPublic(key);
+		if (cached) return cached;
 		const result = await this.request("query-embedding", { question }, timeoutMs);
 		const vector = result.embedding;
 		if (
@@ -31,10 +37,14 @@ export class RagEmbeddingProvider {
 		) {
 			throw unavailable();
 		}
+		this.rememberPublic(key, vector);
 		return vector;
 	}
 
-	async countPrefixes(blocks: string[], timeoutMs: number): Promise<number[]> {
+	async countPrefixes(blocks: string[], timeoutMs: number, reuse = false): Promise<number[]> {
+		const key = reuse ? this.publicKey(CONTEXT_TOKENIZER, JSON.stringify(blocks)) : undefined;
+		const cached = this.readPublic(key);
+		if (cached) return cached;
 		const result = await this.request("context-token-counts", { blocks }, timeoutMs);
 		const counts = result.counts;
 		if (
@@ -45,7 +55,31 @@ export class RagEmbeddingProvider {
 		) {
 			throw unavailable();
 		}
+		this.rememberPublic(key, counts);
 		return counts;
+	}
+
+	private publicKey(revision: string, input: string) {
+		return createHash("sha256").update(revision).update("\0").update(input).digest("hex");
+	}
+
+	private readPublic(key: string | undefined) {
+		if (!key) return;
+		const cached = this.publicResults.get(key);
+		if (!cached || cached.expires <= performance.now()) return;
+		this.publicResults.delete(key);
+		this.publicResults.set(key, cached);
+		return [...cached.values];
+	}
+
+	private rememberPublic(key: string | undefined, values: number[]) {
+		if (!key) return;
+		this.publicResults.delete(key);
+		this.publicResults.set(key, { expires: performance.now() + 300_000, values: [...values] });
+		if (this.publicResults.size > 128) {
+			const oldest = this.publicResults.keys().next().value;
+			if (oldest) this.publicResults.delete(oldest);
+		}
 	}
 
 	private async request(

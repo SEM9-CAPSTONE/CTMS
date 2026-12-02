@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { type EntityManager, Repository } from "typeorm";
 import { moneyToMinor } from "../../bookings/cancellation-policy";
+import daNangDistricts from "../../geo-areas/data/da-nang-district-boundaries.json";
 import {
 	type TrekkingRouteDifficulty,
 	TrekkingRouteStatus,
@@ -33,6 +34,22 @@ import {
 	PORTER_TRIP_OPERATIONS_QUERY,
 	PORTER_VISIBLE_TRIP_STATUSES_SQL,
 } from "./porter-trip-operations.query";
+
+const DA_NANG_DISTRICT_BOUNDARIES = JSON.stringify(daNangDistricts.boundaries);
+const ROUTE_AREA_SNAPSHOT_SQL = `
+	WITH route_area AS (
+		SELECT area."code", area."name", area."province_code", area."province_name"
+		FROM jsonb_each_text($20::jsonb) AS boundary(code, wkt)
+		JOIN "geo_areas" area ON area."code" = boundary.code AND area."active"
+		JOIN "trekking_routes" route ON route."id" = $2
+		WHERE ST_Covers(
+			ST_GeomFromText(boundary.wkt, 4326),
+			ST_StartPoint(route."route_geom"::geometry)
+		)
+		ORDER BY area."sort_order", area."code"
+		LIMIT 1
+	)
+`;
 
 export interface PorterTripOperationsRow
 	extends Omit<PorterTripOperationsResponseDto, "weather" | "offlinePackage" | "retrievedAt"> {
@@ -74,11 +91,6 @@ export interface CreateTripInput {
 	capacityMax: number | null;
 	pricePerPerson: number;
 	cancellationPolicy: Record<string, unknown> | null;
-	/**
-	 * CTMS-110 / BR-319. Area code chosen by the Host; names are copied from `geo_areas` into the
-	 * Trip snapshot. `undefined` on update keeps the stored snapshot.
-	 */
-	areaCode?: string;
 	waypoints: CreateTripWaypointInput[];
 }
 
@@ -707,19 +719,10 @@ export class TripsRepository extends Repository<Trip> {
 		return rows.map((row) => row.checkpointId);
 	}
 
-	/** CTMS-110. Active reporting area, or null when the code is unknown or retired. */
-	async findActiveArea(code: string): Promise<TripAreaDto | null> {
-		const rows = (await this.query(
-			`SELECT "code", "name", "province_code" AS "provinceCode", "province_name" AS "provinceName"
-			 FROM "geo_areas" WHERE "code" = $1 AND "active" = true`,
-			[code]
-		)) as TripAreaDto[];
-		return rows[0] ?? null;
-	}
-
 	async createDraft(input: CreateTripInput): Promise<TripResponseDto> {
 		const tripRows = (await this.query(
 			`
+			${ROUTE_AREA_SNAPSHOT_SQL}
 			INSERT INTO "trips" (
 				"host_id",
 				"route_id",
@@ -750,11 +753,11 @@ export class TripsRepository extends Repository<Trip> {
 			VALUES (
 				$1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10,
 				$11, $12, ST_SetSRID(ST_GeomFromGeoJSON($13), 4326)::geography, $14,
-				$15, $16, $17, 0, $18, $19::jsonb, $20,
-				(SELECT ga."code" FROM "geo_areas" ga WHERE ga."code" = $21),
-				(SELECT ga."name" FROM "geo_areas" ga WHERE ga."code" = $21),
-				(SELECT ga."province_code" FROM "geo_areas" ga WHERE ga."code" = $21),
-				(SELECT ga."province_name" FROM "geo_areas" ga WHERE ga."code" = $21)
+				$15, $16, $17, 0, $18, $19::jsonb, $21,
+				(SELECT "code" FROM route_area),
+				(SELECT "name" FROM route_area),
+				(SELECT "province_code" FROM route_area),
+				(SELECT "province_name" FROM route_area)
 			)
 			RETURNING "id"
 			`,
@@ -778,8 +781,8 @@ export class TripsRepository extends Repository<Trip> {
 				input.capacityMax,
 				input.pricePerPerson,
 				JSON.stringify(input.cancellationPolicy),
+				DA_NANG_DISTRICT_BOUNDARIES,
 				TripStatus.DRAFT,
-				input.areaCode ?? null,
 			]
 		)) as Array<{ id: string }>;
 
@@ -829,6 +832,7 @@ export class TripsRepository extends Repository<Trip> {
 	async updateDraft(tripId: string, input: CreateTripInput): Promise<TripResponseDto> {
 		await this.query(
 			`
+			${ROUTE_AREA_SNAPSHOT_SQL}
 			UPDATE "trips"
 			SET
 				"route_id" = $2,
@@ -849,10 +853,9 @@ export class TripsRepository extends Repository<Trip> {
 				"capacity_max" = $17,
 				"price_per_person" = $18,
 				"cancellation_policy" = $19::jsonb,
-				"area_code" = COALESCE((SELECT ga."code" FROM "geo_areas" ga WHERE ga."code" = $20), "area_code"),
-				"area_name" = COALESCE((SELECT ga."name" FROM "geo_areas" ga WHERE ga."code" = $20), "area_name"),
-				"province_code" = COALESCE((SELECT ga."province_code" FROM "geo_areas" ga WHERE ga."code" = $20), "province_code"),
-				"province_name" = COALESCE((SELECT ga."province_name" FROM "geo_areas" ga WHERE ga."code" = $20), "province_name"),
+				("area_code", "area_name", "province_code", "province_name") = (
+					SELECT "code", "name", "province_code", "province_name" FROM route_area
+				),
 				"updated_at" = GREATEST(date_trunc('milliseconds', clock_timestamp()), "updated_at" + interval '1 millisecond')
 			WHERE "id" = $1
 			`,
@@ -876,7 +879,7 @@ export class TripsRepository extends Repository<Trip> {
 				input.capacityMax,
 				input.pricePerPerson,
 				JSON.stringify(input.cancellationPolicy),
-				input.areaCode ?? null,
+				DA_NANG_DISTRICT_BOUNDARIES,
 			]
 		);
 

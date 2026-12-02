@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import datetime
 from hashlib import sha256
@@ -14,12 +15,13 @@ app = FastAPI()
 app.include_router(survival_answers.router)
 client = TestClient(app)
 AsyncClient = httpx.AsyncClient
-headers = {"X-CTMS-Survival-Token": "test-survival-token"}
+headers = {"X-CTMS-Survival-Token": "test-survival-token", "X-CTMS-Answer-Policy": survival_answers.PROMPT_VERSION}
 endpoint = "/internal/survival-answer"
 
 
 @pytest.fixture
 def question(monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_TOKEN_COUNT_CACHE_ENABLED", "false")
     monkeypatch.setenv("AI_SURVIVAL_SERVICE_TOKEN", headers["X-CTMS-Survival-Token"])
     monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "openai")
     monkeypatch.setenv("AI_SURVIVAL_MODEL", "test-model")
@@ -205,8 +207,12 @@ def test_invalid_model_output_is_rejected(question, monkeypatch, problem):
 
     monkeypatch.setattr(survival_answers, "request_completion", fake)
     result = client.post(endpoint, headers=headers, json=question)
-    assert result.status_code == 503
-    assert result.json() == {"detail": {"code": "AI_UNAVAILABLE"}}
+    if problem == "invented":
+        assert result.status_code == 200
+        assert result.json() == {"status": "REFUSED"}
+    else:
+        assert result.status_code == 503
+        assert result.json() == {"detail": {"code": "AI_UNAVAILABLE"}}
 
 
 @pytest.mark.parametrize("error", [TimeoutError, httpx.ConnectError])
@@ -216,14 +222,14 @@ def test_provider_unavailable(question, monkeypatch, error):
 
     monkeypatch.setattr(survival_answers, "request_completion", fake)
     result = client.post(endpoint, headers=headers, json=question)
-    assert result.status_code == (504 if error is TimeoutError else 503)
+    assert result.status_code == (504 if error is TimeoutError else 502)
     assert "Private" not in result.text
 
 
 def test_withholds_unsupported_or_unqualified_synthesis(question, monkeypatch):
     chunk = question["evidence"][0]["chunkId"]
 
-    async def fake(_client, _provider, _model, _key, prompt, evidence, _tokens):
+    async def fake(_client, _provider, _model, _key, prompt, evidence, *_args):
         if prompt == survival_answers.SYSTEM_PROMPT:
             return completion(json.dumps({
                 "status": "ANSWERED",
@@ -239,15 +245,215 @@ def test_withholds_unsupported_or_unqualified_synthesis(question, monkeypatch):
     assert result.json() == {"status": "REFUSED"}
 
 
-@pytest.mark.parametrize("response", [
-    completion(None, "content_filter"),
-    completion(None, refusal="Private refusal"),
-    completion('{"status":"REFUSED"}'),
+@pytest.mark.parametrize(("response", "reason"), [
+    (completion(None, "content_filter"), "PROVIDER_SAFETY_BLOCK"),
+    ({"promptFeedback": {"blockReason": "SAFETY"}}, "PROVIDER_SAFETY_BLOCK"),
+    (completion(None, refusal="Private refusal"), "PROVIDER_SAFETY_BLOCK"),
+    (completion('{"status":"REFUSED"}'), "MODEL_SEMANTIC_REFUSAL"),
 ])
-def test_safe_refusal(question, monkeypatch, response):
+def test_safe_refusal(question, monkeypatch, response, reason):
     async def fake(*args):
         return response
 
     monkeypatch.setattr(survival_answers, "request_completion", fake)
-    result = client.post(endpoint, headers=headers, json=question)
-    assert result.json() == {"status": "REFUSED"}
+    result = client.post(endpoint, headers=headers | {"X-CTMS-Inference-Trace": "1"}, json=question)
+    assert result.json() == {"status": "REFUSED", "reason": reason}
+
+
+@pytest.mark.parametrize("failed_call", [1, 2, 4])
+@pytest.mark.parametrize("status", [429, 503])
+def test_gemini_recovers_once_for_token_count_draft_or_verification(question, monkeypatch, failed_call, status):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    calls = []
+    chunk = question["evidence"][0]["chunkId"]
+    completions = 0
+
+    def handle(request):
+        nonlocal completions
+        calls.append(str(request.url))
+        if len(calls) == failed_call:
+            if status == 429:
+                return httpx.Response(429, json={"error": {"status": "RESOURCE_EXHAUSTED", "details": [
+                    {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "0.01s"},
+                ]}})
+            return httpx.Response(status, json={"error": {"status": "UNAVAILABLE"}})
+        if request.url.path.endswith(":countTokens"):
+            return httpx.Response(200, json={"totalTokens": 100})
+        completions += 1
+        body = (
+            {"status": "ANSWERED", "answerText": "Đọc chú giải trước.", "usedEvidenceIds": [chunk]}
+            if completions == 1 else {"supported": True}
+        )
+        return httpx.Response(200, json=completion(json.dumps(body)))
+
+    monkeypatch.setattr(
+        survival_answers.httpx, "AsyncClient",
+        lambda **kwargs: AsyncClient(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    result = client.post(endpoint, headers=headers | {"X-CTMS-Inference-Trace": "1"}, json=question)
+    assert result.status_code == 200 and result.json()["status"] == "ANSWERED"
+    assert len(calls) == 5
+    assert calls[failed_call - 1] == calls[failed_call]
+
+
+@pytest.mark.parametrize(("status", "retry_after", "budget_ms", "attempts"), [
+    (503, None, 350, 1),
+    (503, None, 6000, 2),
+    (503, "9", 6000, 1),
+    (400, None, 6000, 1),
+    (429, None, 6000, 1),
+])
+def test_gemini_does_not_retry_permanent_failures_or_exhaust_the_budget(
+    question, monkeypatch, status, retry_after, budget_ms, attempts,
+):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(status, headers={"Retry-After": retry_after} if retry_after else {})
+
+    monkeypatch.setattr(
+        survival_answers.httpx, "AsyncClient",
+        lambda **kwargs: AsyncClient(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    result = client.post(endpoint, headers=headers | {"X-CTMS-Inference-Budget-Ms": str(budget_ms)}, json=question)
+    assert result.status_code == (429 if status == 429 else 503)
+    assert result.json()["detail"]["code"] == ("AI_PROVIDER_RATE_LIMITED" if status == 429 else "AI_UNAVAILABLE")
+    assert len(calls) == attempts
+
+
+def test_gemini_preserves_the_propagated_deadline_and_cancellation(question, monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    calls = []
+
+    async def handle(request):
+        calls.append(request.url.path)
+        await asyncio.sleep(0.4)
+        raise AssertionError("The upstream call should have been cancelled.")
+
+    monkeypatch.setattr(
+        survival_answers.httpx, "AsyncClient",
+        lambda **kwargs: AsyncClient(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    result = client.post(endpoint, headers=headers | {"X-CTMS-Inference-Budget-Ms": "150"}, json=question)
+    assert result.status_code == 504 and result.json()["detail"]["code"] == "AI_TIMEOUT"
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("hint", "quota_id", "budget", "attempts"), [
+    ("0.01s", "GenerateRequestsPerMinute", 10000, 2),
+    ("58s", "GenerateRequestsPerMinute", 10000, 1),
+    ("0.01s", "GenerateRequestsPerDay", 10000, 1),
+    ("0.01s", "GenerateRequestsPerMinute", 400, 1),
+])
+def test_gemini_quota_retry_is_guided_and_bounded(question, monkeypatch, hint, quota_id, budget, attempts):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("AI_SURVIVAL_LLM_TIMEOUT_MS", "10000")
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(429, json={"error": {"status": "RESOURCE_EXHAUSTED", "details": [
+            {"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": [{"quotaId": quota_id}]},
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": hint},
+        ]}})
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient",
+                        lambda **kw: AsyncClient(transport=httpx.MockTransport(handle), **kw))
+    result = client.post(endpoint, headers=headers | {"X-CTMS-Inference-Budget-Ms": str(budget)}, json=question)
+    assert result.status_code == 429
+    assert result.json()["detail"]["code"] == "AI_PROVIDER_RATE_LIMITED"
+    assert len(calls) == attempts
+
+
+def test_uses_the_later_quota_hint():
+    error = b'{"error":{"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"1.5s"}]}}'
+    assert survival_answers.quota_guidance(error, "3") == 3
+    assert survival_answers.quota_guidance(error, None) == 1.5
+    assert survival_answers.quota_guidance(b"", "Thu, 01 Jan 1970 00:00:00 GMT") == 0
+    assert survival_answers.quota_guidance(b"{}", "invalid") is None
+
+
+def test_token_cache_reuses_exact_input_and_recounts_changed_revision(monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_TOKEN_COUNT_CACHE_ENABLED", "true")
+    monkeypatch.setattr(survival_answers, "_count_cache", survival_answers.OrderedDict())
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith(":countTokens"):
+            return httpx.Response(200, json={"totalTokens": 100})
+        return httpx.Response(200, json=completion('{"supported":true}'))
+
+    async def exercise():
+        async with AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            for model, evidence in [("model-a", "evidence"), ("model-a", "evidence"),
+                                    ("model-a", "changed"), ("model-b", "evidence")]:
+                await survival_answers.request_completion(http, "gemini", model, "test-key",
+                                                          "prompt", evidence, 64, None, "verification")
+
+    asyncio.run(exercise())
+    assert sum(call.endswith(":countTokens") for call in calls) == 3
+    assert sum(call.endswith("/chat/completions") for call in calls) == 4
+
+
+def test_slow_draft_retry_cannot_run_into_verification_reserve(question, monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setattr(survival_answers, "MINIMUM_RETRY_WINDOW_SECONDS", 0.05)
+    monkeypatch.setattr(survival_answers, "uniform", lambda *_: 0)
+    times = []
+    started = []
+
+    async def handle(request):
+        now = asyncio.get_running_loop().time
+        times.append(now())
+        if len(times) == 1:
+            return httpx.Response(503)
+        started.append(True)
+        try:
+            await asyncio.sleep(10)
+        finally:
+            times.append(now())
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient",
+                        lambda **kw: AsyncClient(transport=httpx.MockTransport(handle), **kw))
+    result = client.post(endpoint, headers=headers | {"X-CTMS-Inference-Budget-Ms": "650"}, json=question)
+    assert result.status_code == 504
+    assert started == [True]
+    assert 0.30 < times[-1] - times[0] < 0.58
+
+
+def test_disconnect_cancels_provider_and_releases_slot(question, monkeypatch):
+    from fastapi import HTTPException, Request
+
+    async def exercise():
+        started = asyncio.Event()
+        canceled = asyncio.Event()
+
+        async def generate(*args, **kwargs):
+            started.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                canceled.set()
+
+        async def receive():
+            await started.wait()
+            return {"type": "http.disconnect"}
+
+        monkeypatch.setattr(survival_answers, "generate_answer", generate)
+        request = Request({"type": "http"}, receive=receive)
+        with pytest.raises(HTTPException) as error:
+            await survival_answers.survival_answer(
+                request, survival_answers.GenerationInput.model_validate(question), None, 10000, None
+            )
+        assert error.value.status_code == 499
+        assert canceled.is_set()
+
+    asyncio.run(exercise())

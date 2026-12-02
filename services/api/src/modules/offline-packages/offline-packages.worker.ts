@@ -84,6 +84,7 @@ export class OfflinePackagesWorker implements OnModuleInit, OnModuleDestroy {
 					jobId: job.id,
 					attempt: job.attempts,
 					reasonCodes: failure.reasons,
+					diagnostics: failure.diagnostics,
 					durationMs: Date.now() - started,
 				})
 			);

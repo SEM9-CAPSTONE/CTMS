@@ -157,7 +157,7 @@ export class OfflinePackagesService {
 			// A provider can recover without a publication event. Retry only
 			// outages, using the existing durable attempt window and backoff.
 			if (error instanceof PackageFailure && hasRetryableHazardOutage(error.reasons))
-				throw new PackageFailure(error.reasons, true);
+				throw new PackageFailure(error.reasons, true, error.diagnostics);
 			throw error;
 		}
 		const snapshot: PackageSnapshot = {
@@ -210,6 +210,7 @@ export class OfflinePackagesService {
 				throw new PackageFailure([PackageReason.SOURCE_CHANGED], true);
 			const isImpact =
 				job.request_key.startsWith("impact:") && (await this.jobs.hasImpact(manager, job.id));
+			const automaticPolicy = !!safety.policy?.configurationSha256;
 			const [latest]: PackageMetadata[] = await manager.query(
 				"SELECT * FROM offline_packages WHERE trip_id=$1 ORDER BY package_version DESC LIMIT 1",
 				[job.trip_id]
@@ -230,6 +231,8 @@ export class OfflinePackagesService {
 					await this.storage.read(previous.artifact_key, previous.sha256, previous.size_bytes),
 					previous.manifest
 				);
+				if (automaticPolicy)
+					await this.activation.requirePackage(manager, job.trip_id, previous.id);
 				await this.jobs.complete(manager, job, previous);
 				return;
 			}
@@ -276,7 +279,8 @@ export class OfflinePackagesService {
 					generatedAt,
 				]
 			);
-			if (isImpact) await this.activation.requirePackage(manager, job.trip_id, packages[0].id);
+			if (automaticPolicy || isImpact)
+				await this.activation.requirePackage(manager, job.trip_id, packages[0].id);
 			await this.jobs.complete(manager, job, packages[0]);
 			await manager.query("DELETE FROM offline_package_artifact_cleanup WHERE artifact_key=$1", [
 				key,

@@ -588,6 +588,22 @@ void main() {
     expect(failure.onlineAttemptUncertain, isTrue);
   });
 
+  test('shows a distinct Vietnamese message for Gemini quota exhaustion', () {
+    final failure = SurvivalChatFailure.fromError(
+      ApiException(
+        '',
+        statusCode: 429,
+        kind: ApiExceptionKind.response,
+        errorData: {'code': 'AI_PROVIDER_RATE_LIMITED'},
+      ),
+    );
+    expect(
+      failure.message,
+      'Trợ lý đang tạm hết lượt xử lý. Vui lòng đợi một lát rồi thử lại.',
+    );
+    expect(failure.retryable, isTrue);
+  });
+
   testWidgets(
     'shows a service error while online without bypassing an uncertain server request',
     (tester) async {
@@ -1041,6 +1057,7 @@ void main() {
       expect(pending, containsPair('packageId', packageId));
       expect(pending, containsPair('packageVersion', 2));
       expect(pending, containsPair('localTrace', answer!.localTrace!.toJson()));
+      network.online = true;
       expect(controller.send(question, trip: replacement), isTrue);
       await tester.pumpAndSettle();
       final latest = container.read(survivalChatControllerProvider).last;

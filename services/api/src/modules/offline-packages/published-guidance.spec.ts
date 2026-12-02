@@ -6,6 +6,7 @@ import type { StoredKnowledgeChunk } from "../knowledge-chunks/knowledge-chunks.
 import { DocumentStatus } from "../survival-documents/survival-documents.types";
 import { TripType } from "../trips/entities/trip.entity";
 import { loadOfflineCoveragePolicy } from "./coverage-policy-v1";
+import { type GuidanceCoverageIssue, PackageReason } from "./offline-packages.types";
 import { ApprovedGuidanceSelector, TripSafetyContextResolver } from "./package-policy";
 import { publishedGuidance } from "./published-guidance";
 
@@ -125,6 +126,86 @@ describe("published knowledge guidance", () => {
 		rows[1].content = "- ■ An overview of instructions.";
 		expect(publishedGuidance(source, set, rows, policy)).toEqual([]);
 	});
+	it("uses existing embeddings to propose a nonmatching section and requires independent topic and procedure evidence", () => {
+		const policy = loadOfflineCoveragePolicy();
+		if (!policy) throw new Error("Configured policy missing");
+		const safety = fictionalPackageSafety();
+		const source = safety.guidance[0].source;
+		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+		const rows = chunks();
+		rows[0].metadata.headings = ["Safety", "Emergency response"];
+		rows[0].content = "Index entry";
+		rows[1].metadata.headings = ["Safety", "On the trail"];
+		rows[1].content =
+			"The emergency response sequence follows.\n(a) Check the posted directions.\n(b) Follow the indicated sequence.\nWARNING: Preserve the order.";
+		for (const row of rows) row.embedding = [1, 0];
+		safety.policy = policy;
+		safety.guidance = publishedGuidance(source, set, rows, policy);
+		expect(safety.guidance).toHaveLength(1);
+		expect(safety.guidance[0].publication?.topicEvidence).toBe("SEMANTIC");
+		const context = new TripSafetyContextResolver().resolve(fictionalPackageCore(), safety);
+		expect(new ApprovedGuidanceSelector().select(safety, context, Date.now())).toHaveLength(1);
+		rows[1].content = rows[1].content.replace("emergency response", "posted");
+		expect(publishedGuidance(source, set, rows, policy)).toEqual([]);
+	});
+
+	it("joins unlabelled continuation chunks by original item reference", () => {
+		const policy = loadOfflineCoveragePolicy();
+		if (!policy) throw new Error("Configured policy missing");
+		const source = fictionalPackageSafety().guidance[0].source;
+		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+		const rows = chunks();
+		rows[0].metadata.headings = ["Field instructions for basic first aid"];
+		rows[0].content = "* Check the posted directions.";
+		rows[1].metadata.headings = [];
+		rows[1].metadata.locations[0].item_ref = rows[0].metadata.locations[0].item_ref;
+		rows[1].content = "* Follow the posted directions.\nWARNING: Preserve the order.";
+		const [section] = publishedGuidance(source, set, rows, policy);
+		expect(section.topic).toBe("basic_first_aid");
+		expect(section.pageRefs.map((ref) => ref.page)).toEqual([1, 2]);
+		expect(section.content).toContain("WARNING:");
+	});
+	it("reconstructs adjacent flattened numbered headings with their original pages and warnings", () => {
+		const policy = loadOfflineCoveragePolicy();
+		if (!policy) throw new Error("Configured policy missing");
+		const source = fictionalPackageSafety().guidance[0].source;
+		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+		source.rights.internalRagUseAllowed = false;
+		source.rights.offlineRedistributionAllowed = false;
+		const rows = chunks();
+		rows[0].metadata.headings = ["Emergency response"];
+		rows[0].content = "Follow these steps in order.";
+		rows[1].metadata.headings = ["1. Check the area"];
+		rows.push({
+			...rows[1],
+			id: "chunk-2",
+			chunk_index: 2,
+			content: "Do not continue if the area is unsafe.",
+			metadata: { ...rows[1].metadata, headings: ["2. Wait for help"] },
+		});
+		const candidate = { ...set, chunk_count: rows.length };
+		const [guidance] = publishedGuidance(source, candidate, rows, policy);
+		expect(guidance?.chunkIds).toEqual(["chunk-0", "chunk-1", "chunk-2"]);
+		expect(guidance?.pageRefs.map(({ page }) => page)).toEqual([1, 2, 2]);
+		expect(guidance?.content).toContain(rows[2].content);
+
+		rows[2].content = "Call 911 and wait for help.";
+		source.rights.offlineTextRedistributionAllowed = false;
+		source.rights.internalRagUseAllowed = true;
+		source.rights.offlineRedistributionAllowed = true;
+		const issues: GuidanceCoverageIssue[] = [];
+		expect(publishedGuidance(source, candidate, rows, policy, issues)).toEqual([]);
+		expect(issues).toEqual([
+			expect.objectContaining({
+				topic: "emergency_response",
+				reason: PackageReason.GUIDANCE_SOURCE_INELIGIBLE,
+			}),
+			expect.objectContaining({
+				topic: "emergency_response",
+				reason: PackageReason.GUIDANCE_CONTENT_UNSUPPORTED,
+			}),
+		]);
+	});
 	it.each(["heading only", "skipped step", "external instruction", "restricted audience"] as const)(
 		"rejects %s under the repository policy",
 		(fault) => {
@@ -158,7 +239,7 @@ describe("published knowledge guidance", () => {
 		const candidate = { ...set };
 		if (fault === "draft") source.status = DocumentStatus.DRAFT;
 		if (fault === "withdrawn") source.status = DocumentStatus.ARCHIVED;
-		if (fault === "rights") source.rights.offlineRedistributionAllowed = false;
+		if (fault === "rights") source.rights.offlineTextRedistributionAllowed = false;
 		if (fault === "different document" && safety.policy?.guidanceRules)
 			safety.policy.guidanceRules[0].documentId = "different-document";
 		if (fault === "checksum") candidate.checksum = "b".repeat(64);

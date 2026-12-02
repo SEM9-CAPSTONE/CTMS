@@ -4,6 +4,8 @@ export const SAFETY_FEATURE_LIMIT = 500;
 export const SAFETY_IMPORT_LIMIT = 1000;
 export const SAFETY_ROUTE_VERTEX_LIMIT = 10000;
 export const SAFETY_DEFAULT_PROXIMITY_METERS = 300;
+export const routeSafetyProximity = (value?: string) =>
+	configuredNumber(value, SAFETY_DEFAULT_PROXIMITY_METERS, 1, 5000);
 export const SAFETY_DEFAULT_CURRENT_AGE_MINUTES = 360;
 export const SAFETY_DEFAULT_INCIDENT_AGE_MINUTES = 1440;
 export const SEVERITY_ORDER: Record<SafetySeverity, number> = {

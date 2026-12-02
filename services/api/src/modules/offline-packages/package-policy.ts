@@ -2,13 +2,11 @@ import { createHash } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { ChunkSetStatus } from "../knowledge-chunks/knowledge-chunks.types";
 import { isSafetyGeometry } from "../route-safety/safety-input";
-import {
-	isConfiguredKnowledgeSource,
-	isEligiblePublishedSource,
-} from "../survival-documents/source-policy";
+import { publishedSourceIssue } from "../survival-documents/source-policy";
 import { isCanonicalLineStringCoordinates } from "../trekking-routes/validators/line-string.validator";
 import { WaypointType } from "../trips/entities/trip-waypoint.entity";
 import { TripStatus, TripType } from "../trips/entities/trip.entity";
+import { GUIDANCE_CLASSIFIER_VERSION, matchesTopicWords } from "./guidance-topic-discovery";
 import {
 	type ApprovedGuidanceUnit,
 	MAX_ITEMS,
@@ -43,14 +41,28 @@ export function digest(value: string | Buffer): string {
 	return createHash("sha256").update(value).digest("hex");
 }
 export function sourceFingerprint(input: PackageSafetyInputs): string {
-	const { revision: _revision, feeds, ...semantic } = input;
+	const { revision: _revision, guidanceIssues: _guidanceIssues, feeds, ...semantic } = input;
 	const sorted = <T>(items: T[]): T[] =>
 		[...items].sort((a, b) => canonical(a).localeCompare(canonical(b), "en"));
 	return digest(
 		canonical({
 			...semantic,
-			conditionEvidence: sorted(input.conditionEvidence),
-			hazards: sorted(input.hazards),
+			conditionEvidence: sorted(
+				input.conditionEvidence.map((condition) => ({
+					...condition,
+					evidenceRef: condition.evidenceRef?.startsWith("trip-weather:")
+						? condition.evidenceRef.split(":").slice(0, 2).join(":")
+						: condition.evidenceRef,
+				}))
+			),
+			hazards: sorted(input.hazards.map(({ fetchedAt: _fetched, ...hazard }) => hazard)),
+			informationalWarnings: input.informationalWarnings?.length
+				? sorted(
+						input.informationalWarnings.map(
+							({ fetchedAt: _fetched, sourceVersion: _version, ...warning }) => warning
+						)
+					)
+				: undefined,
 			guidance: sorted(
 				input.guidance.map((unit) =>
 					unit.publication
@@ -61,6 +73,11 @@ export function sourceFingerprint(input: PackageSafetyInputs): string {
 								applicableConditions: unit.applicableConditions,
 								excludedConditions: unit.excludedConditions,
 								documentId: unit.source.documentId,
+								documentVersion: unit.source.versionNumber,
+								documentChecksum: unit.source.checksum,
+								pageRefs: [
+									...new Set(unit.pageRefs.map((ref) => `${ref.page}:${ref.itemRef}`)),
+								].sort(),
 								metadata: {
 									sourceTitle: unit.source.metadata.sourceTitle,
 									locale: unit.source.metadata.locale,
@@ -69,10 +86,11 @@ export function sourceFingerprint(input: PackageSafetyInputs): string {
 									sourceUrl: unit.source.metadata.sourceUrl,
 									licenseType: unit.source.metadata.licenseType,
 									licenseUrl: unit.source.metadata.licenseUrl,
+									adaptationDisclaimer: unit.source.metadata.adaptationDisclaimer,
 								},
 								rights: {
 									status: unit.source.rights.rightsReviewStatus,
-									offline: unit.source.rights.offlineRedistributionAllowed,
+									offlineText: unit.source.rights.offlineTextRedistributionAllowed,
 									medical: unit.source.rights.medicalContentReviewStatus,
 									translation: unit.source.rights.translationAllowed,
 								},
@@ -83,7 +101,7 @@ export function sourceFingerprint(input: PackageSafetyInputs): string {
 				)
 			),
 			blockers: [...input.blockers].sort(),
-			feeds: sorted(feeds.map(({ checkedAt: _checkedAt, ...feed }) => feed)),
+			feeds: sorted(feeds.map(({ checkedAt: _checkedAt, dataTime: _dataTime, ...feed }) => feed)),
 		})
 	);
 }
@@ -207,7 +225,7 @@ export class EligibleHazardResolver {
 				)
 					return false;
 				if (
-					hazard.geometry.type === "Point"
+					hazard.sourceType === "GOVERNMENT" || hazard.geometry.type === "Point"
 						? match.distanceMeters > match.proximityMeters
 						: !match.intersects
 				)
@@ -269,7 +287,14 @@ export class ApprovedGuidanceSelector {
 				const classified =
 					!!publication?.matchedHeading &&
 					configuredTopic?.topic === publication.ruleId &&
-					configuredTopic.headings.includes(publication.matchedHeading) &&
+					(configuredTopic.headings.includes(publication.matchedHeading) ||
+						(publication.classificationVersion === GUIDANCE_CLASSIFIER_VERSION &&
+							matchesTopicWords(
+								publication.topicEvidence === "SEMANTIC"
+									? unit.content
+									: publication.matchedHeading,
+								configuredTopic
+							))) &&
 					!unit.applicableConditions.length &&
 					!unit.excludedConditions.length;
 				const publishedAuthority =
@@ -304,10 +329,7 @@ export class ApprovedGuidanceSelector {
 					Date.parse(approval.approvedAt) <= now;
 				if (!unit.complete || !unit.content.trim() || !(publishedAuthority || legacyAuthority))
 					return false;
-				if (
-					!isEligiblePublishedSource(unit.source, unit.currentPublishedVersionId) ||
-					!isConfiguredKnowledgeSource(unit.source)
-				)
+				if (publishedSourceIssue(unit.source, unit.currentPublishedVersionId, "OFFLINE_TEXT"))
 					return false;
 				if (
 					unit.chunkSet.status !== ChunkSetStatus.READY ||
@@ -360,6 +382,8 @@ export class PackageEligibilityValidator {
 		now: number
 	): void {
 		const reasons = new Set(input.blockers);
+		const missingTopics: string[] = [];
+		const requiredFeeds: NonNullable<PackageFailure["diagnostics"]>["requiredFeeds"] = [];
 		if (core.status !== TripStatus.PUBLISHED) reasons.add(PackageReason.TRIP_NOT_PUBLISHED);
 		if (
 			!core.geometry ||
@@ -376,6 +400,7 @@ export class PackageEligibilityValidator {
 			core.checkpoints.length > MAX_ITEMS ||
 			core.waypoints.length > MAX_ITEMS ||
 			input.hazards.length > MAX_ITEMS ||
+			(input.informationalWarnings?.length ?? 0) > MAX_ITEMS ||
 			input.guidance.length > MAX_ITEMS
 		)
 			reasons.add(PackageReason.PACKAGE_TOO_LARGE);
@@ -450,7 +475,19 @@ export class PackageEligibilityValidator {
 					(feed) => feed.sourceId === sourceId && feed.sourceType === "GOVERNMENT"
 				);
 				const feed = feeds[0];
-				if (feeds.length !== 1 || !feed || !["AVAILABLE", "EMPTY"].includes(feed.status)) {
+				requiredFeeds.push({
+					sourceId,
+					status: feeds.length > 1 ? "INVALID" : (feed?.status ?? "MISSING"),
+				});
+				if (feeds.length > 1 || feed?.status === "INVALID") {
+					reasons.add(PackageReason.HAZARD_FEED_INVALID);
+					continue;
+				}
+				if (feed?.status === "STALE") {
+					reasons.add(PackageReason.HAZARD_FEED_STALE);
+					continue;
+				}
+				if (!feed || !["AVAILABLE", "EMPTY"].includes(feed.status)) {
 					reasons.add(PackageReason.HAZARD_FEED_UNAVAILABLE);
 					continue;
 				}
@@ -461,12 +498,7 @@ export class PackageEligibilityValidator {
 					Date.parse(feed.checkedAt) > now
 				)
 					reasons.add(PackageReason.HAZARD_FEED_INVALID);
-				if (
-					feed.validUntil !== null &&
-					(!validTime(feed.validUntil) || Date.parse(feed.validUntil) <= now)
-				)
-					reasons.add(PackageReason.HAZARD_FEED_STALE);
-				if (feed.status === "AVAILABLE" && !validTime(feed.validUntil))
+				if (!validTime(feed.validUntil) || Date.parse(feed.validUntil) <= now)
 					reasons.add(PackageReason.HAZARD_FEED_STALE);
 				// Any ACTIVE matched record that fails provenance/verification cannot disappear as 'no alert'.
 				const active = input.hazards.filter(
@@ -481,18 +513,22 @@ export class PackageEligibilityValidator {
 				)
 					reasons.add(PackageReason.HAZARD_FEED_INVALID);
 			}
-			if (
-				packageCoverageMatrix(policy, context, hazards, guidance).some(
-					(row) => row.coverage === "MISSING"
-				)
-			)
+			for (const row of packageCoverageMatrix(policy, context, hazards, guidance)) {
+				if (row.coverage !== "MISSING") continue;
+				missingTopics.push(row.topic);
 				reasons.add(PackageReason.GUIDANCE_COVERAGE_INCOMPLETE);
+				const issues = input.guidanceIssues?.filter((issue) => issue.topic === row.topic) ?? [];
+				if (!issues.length) reasons.add(PackageReason.GUIDANCE_TOPIC_MISSING);
+				for (const issue of issues) reasons.add(issue.reason);
+			}
 		}
 		if (
 			hazards.some((hazard) => hazard.containsPersonalData) ||
+			input.informationalWarnings?.some((warning) => warning.containsPersonalData) ||
 			guidance.some((unit) => unit.containsPersonalData)
 		)
 			reasons.add(PackageReason.PERSONAL_DATA_FORBIDDEN);
-		if (reasons.size) throw new PackageFailure([...reasons].sort());
+		if (reasons.size)
+			throw new PackageFailure([...reasons].sort(), false, { missingTopics, requiredFeeds });
 	}
 }

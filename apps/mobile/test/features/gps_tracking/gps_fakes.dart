@@ -40,6 +40,9 @@ class MemoryGpsLogStore implements GpsLogStore {
     logs[tripId] = next;
     return List.of(next);
   }
+
+  @override
+  Future<List<String>> tripIds() async => logs.keys.toList();
 }
 
 class FakeGpsTrackingApi implements GpsTrackingApi {

@@ -1,6 +1,7 @@
 import { SAFETY_PROVIDERS } from "../route-safety/live-safety.types";
 import { WaypointType } from "../trips/entities/trip-waypoint.entity";
 import { TripType } from "../trips/entities/trip.entity";
+import { normalizeTopicHeading } from "./guidance-topic-discovery";
 import type { PackageCoveragePolicy } from "./offline-packages.types";
 import { canonical, digest } from "./package-policy";
 
@@ -44,7 +45,10 @@ export const OFFLINE_COVERAGE_V1 = {
 	requiredWaypointTypes: [WaypointType.START, WaypointType.FINISH],
 	topicRules: [
 		{ topic: "emergency_response", headings: ["emergency response", "ứng phó khẩn cấp"] },
-		{ topic: "basic_first_aid", headings: ["basic first aid", "sơ cứu cơ bản"] },
+		{
+			topic: "basic_first_aid",
+			headings: ["basic first aid", "sơ cứu cơ bản"],
+		},
 		{ topic: "bleeding_and_wounds", headings: ["bleeding and wounds", "chảy máu và vết thương"] },
 		{
 			topic: "musculoskeletal_injury",
@@ -93,16 +97,6 @@ type PackageCoveragePolicyDefinition = Omit<
 	PackageCoveragePolicy,
 	"approvalId" | "configurationSha256" | "guidanceRules"
 > & { topicRules: NonNullable<PackageCoveragePolicy["topicRules"]> };
-
-export function normalizeTopicHeading(value: string): string {
-	return value
-		.normalize("NFC")
-		.toLocaleLowerCase("vi")
-		.replace(/^\s*\d+(?:\.\d+)*[.)]?\s+/, "")
-		.trim()
-		.replace(/[:\s]+$/, "")
-		.replace(/\s+/g, " ");
-}
 
 function uniqueNonempty(values: readonly string[]): boolean {
 	return (

@@ -6,7 +6,6 @@ import { ConfirmModal } from "../../../shared/components/ConfirmModal";
 import { toast } from "../../../shared/components/Toast";
 import { getStoredAuthUser } from "../../auth/utils/tokenStorage";
 import { formatMonthVi } from "../../host-analytics/constants";
-import { useGeoAreas } from "../../revenue-analytics/hooks/useRevenueAnalytics";
 import { useTrekkingRoutes } from "../../trekking-routes/hooks/useTrekkingRoutes";
 import { ConfigureTripWaypointsPanel } from "../components/ConfigureTripWaypointsPanel";
 import { CreateTripForm, type CreateTripFormHandle } from "../components/CreateTripForm";
@@ -57,8 +56,7 @@ export function CreateTripPage({
 	const finalizingRef = useRef(false);
 	const creation = useCreateTrip();
 	const updateDraft = useUpdateTripDraft(editTripId);
-	const routes = useTrekkingRoutes();
-	const geoAreas = useGeoAreas();
+	const routes = useTrekkingRoutes({ loadAll: true });
 	const isEditMode = Boolean(editTripId);
 	const session = useTripDraftSession(formDraftId, !isEditMode);
 	const formDraft = useTripFormDraft(session.remoteId);
@@ -471,7 +469,6 @@ export function CreateTripPage({
 					key={isEditMode ? `edit-${editTripId}` : `create-prefill-${quickCreate.prefillVersion}`}
 					draftHandle={draftForm}
 					activeRoutes={activeRoutes}
-					areas={geoAreas.data ?? []}
 					isRouteLoading={routes.isLoading}
 					routeError={routes.error}
 					isSubmitting={

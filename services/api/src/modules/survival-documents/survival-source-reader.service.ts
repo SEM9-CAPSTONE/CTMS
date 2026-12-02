@@ -3,11 +3,7 @@ import { assertPreparationAdaptation } from "./document-editor.policy";
 import { invalidSource } from "./dto/source.dto";
 // biome-ignore lint/style/useImportType: Nest injection
 import { SourceFilesService } from "./source-files.service";
-import {
-	assertRights,
-	isEligiblePreparationSource,
-	isEligiblePublishedSource,
-} from "./source-policy";
+import { isEligiblePreparationSource, publishedSourceIssue } from "./source-policy";
 // biome-ignore lint/style/useImportType: Nest injection
 import { SurvivalDocumentsRepository, sourceConflict } from "./survival-documents.repository";
 import {
@@ -48,6 +44,8 @@ export class SurvivalSourceReader {
 		};
 	}
 	async readPublished(versionId: string, use: SourceUse = "AI") {
+		if (use === "OFFLINE_TEXT")
+			throw invalidSource("Quyền phân phối văn bản trích xuất không cấp quyền đọc tệp PDF gốc.");
 		return this.repo.db.transaction(async (manager) => {
 			const identity: Array<{ documentId: string }> = await manager.query(
 				'SELECT document_id AS "documentId" FROM survival_document_versions WHERE id=$1',
@@ -64,14 +62,8 @@ export class SurvivalSourceReader {
 				document.currentPublishedVersionId !== version.id
 			)
 				sourceConflict();
-			if (!isEligiblePublishedSource(version, document.currentPublishedVersionId))
+			if (publishedSourceIssue(version, document.currentPublishedVersionId, use))
 				throw invalidSource("Phiên bản hiện hành chưa đủ điều kiện xử lý tri thức.");
-			// Offline Packages distribute approved guidance. This reader returns the original PDF.
-			if (use !== "AI") {
-				if (!version.reviewedBy || !version.reviewedAt)
-					throw invalidSource("Chưa ghi nhận quyền sử dụng tệp PDF gốc.");
-				assertRights(version.metadata, version.rights, use);
-			}
 			return {
 				manifest: {
 					documentId: document.id,

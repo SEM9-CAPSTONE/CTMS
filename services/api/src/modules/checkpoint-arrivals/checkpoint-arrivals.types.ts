@@ -1,4 +1,5 @@
-export const CHECKPOINT_ARRIVAL_DISTANCE_METERS = 20;
+/** BR-239 arrival radius (updated 2026-12-01: 20 m -> 50 m); must match the mobile detector. */
+export const CHECKPOINT_ARRIVAL_DISTANCE_METERS = 50;
 export const CHECKPOINT_ARRIVAL_SAMPLE_COUNT = 3;
 export const CHECKPOINT_ARRIVAL_BATCH_SIZE = 100;
 

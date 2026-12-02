@@ -1,23 +1,39 @@
 import { Injectable } from "@nestjs/common";
 import type { EntityManager } from "typeorm";
 import type { StoredKnowledgeChunk } from "../knowledge-chunks/knowledge-chunks.types";
-import type { LiveSafetySnapshot } from "../route-safety/live-safety.types";
 import { VERIFIED_DANGER_ZONES_CTE } from "../route-safety/verified-danger-zones.sql";
+import { publishedSourceIssue } from "../survival-documents/source-policy";
 import { type SourceVersion, VERSION_SELECT } from "../survival-documents/survival-documents.types";
 import { loadOfflineCoveragePolicy } from "./coverage-policy-v1";
+import { GUIDANCE_CLASSIFIER_VERSION } from "./guidance-topic-discovery";
 import {
+	type GuidanceCoverageIssue,
 	OfflineSafetySources,
 	type PackageCore,
 	PackageReason,
 	type PackageSafetyInputs,
 } from "./offline-packages.types";
+import {
+	type StoredGovernmentSnapshot,
+	readGovernmentEvidence,
+} from "./package-government-evidence";
 // biome-ignore lint/style/useImportType: Nest injection
 import { PackageHazardCollector } from "./package-hazard-collector";
 import { canonical, digest } from "./package-policy";
+import { publishedTripConditions } from "./package-trip-conditions";
 import { publishedGuidance } from "./published-guidance";
 
 @Injectable()
 export class PublishedOfflineSafetySources extends OfflineSafetySources {
+	private readonly catalog = new Map<
+		string,
+		{
+			key: string;
+			guidance: PackageSafetyInputs["guidance"];
+			issues: GuidanceCoverageIssue[];
+		}
+	>();
+
 	constructor(private readonly collector: PackageHazardCollector) {
 		super();
 	}
@@ -37,7 +53,8 @@ export class PublishedOfflineSafetySources extends OfflineSafetySources {
 			// writers, including inserts, cleanup and publication pointer changes.
 			await manager.query(`LOCK TABLE survival_documents,
 				survival_document_versions, knowledge_chunk_publications, knowledge_chunk_sets,
-				knowledge_chunks, offline_package_hazard_snapshots IN SHARE MODE NOWAIT`);
+				knowledge_chunks, knowledge_embeddings, offline_package_hazard_snapshots,
+				trip_weather_forecasts, weather_risk_rules IN SHARE MODE NOWAIT`);
 			await manager.query("SELECT id FROM survival_documents ORDER BY id FOR SHARE");
 		}
 		const policy = loadOfflineCoveragePolicy();
@@ -49,16 +66,24 @@ export class PublishedOfflineSafetySources extends OfflineSafetySources {
 			source_version: number;
 			locale: string;
 			chunk_count: number;
+			content_stamp: string;
 		}[] = await manager.query(`
-			SELECT s.* FROM knowledge_chunk_publications p
+			SELECT s.*, stamp.content_stamp FROM knowledge_chunk_publications p
 			JOIN knowledge_chunk_sets s ON s.id=p.chunk_set_id AND s.document_id=p.document_id
 			JOIN survival_documents d ON d.id=p.document_id
+			CROSS JOIN LATERAL (
+				SELECT md5(COALESCE(string_agg(c.id::text || ':' || c.xmin::text || ':' ||
+					COALESCE(e.xmin::text,''), ',' ORDER BY c.chunk_index),'')) AS content_stamp
+				FROM knowledge_chunks c LEFT JOIN knowledge_embeddings e ON e.id=c.embedding_id
+				WHERE c.chunk_set_id=s.id
+			) stamp
 			WHERE s.status='READY' AND d.current_published_version_id=s.document_version_id
 			AND s.quality_report->>'status'='PASSED'
 			AND s.quality_report->'issues'='[]'::jsonb
 			AND s.quality_report->'integrity'->>'complete'='true'
 			ORDER BY d.id`);
 		const guidance: PackageSafetyInputs["guidance"] = [];
+		const guidanceIssues: GuidanceCoverageIssue[] = [];
 		if (policy) {
 			for (const set of sets) {
 				const [source]: SourceVersion[] = await manager.query(
@@ -66,43 +91,56 @@ export class PublishedOfflineSafetySources extends OfflineSafetySources {
 					[set.document_version_id, set.document_id]
 				);
 				if (!source) continue;
+				// Check current rights even on a hit. The stamp covers in-place repair,
+				// and the set ID separates ordinary ingestion replacements.
+				const key = digest(
+					canonical({
+						source,
+						set,
+						policy: policy.configurationSha256,
+						classifier: GUIDANCE_CLASSIFIER_VERSION,
+						eligibility: publishedSourceIssue(source, set.document_version_id, "OFFLINE_TEXT"),
+					})
+				);
+				const cached = this.catalog.get(source.documentId);
+				if (cached?.key === key) {
+					guidance.push(...cached.guidance);
+					guidanceIssues.push(...cached.issues);
+					continue;
+				}
 				const chunks: StoredKnowledgeChunk[] = await manager.query(
-					"SELECT * FROM knowledge_chunks WHERE chunk_set_id=$1 ORDER BY chunk_index",
+					`SELECT c.*,COALESCE(e.embedding,c.embedding) AS embedding
+					FROM knowledge_chunks c LEFT JOIN knowledge_embeddings e ON e.id=c.embedding_id
+					WHERE c.chunk_set_id=$1 ORDER BY c.chunk_index`,
 					[set.id]
 				);
-				guidance.push(...publishedGuidance(source, set, chunks, policy));
+				const issues: GuidanceCoverageIssue[] = [];
+				const units = publishedGuidance(source, set, chunks, policy, issues);
+				this.catalog.delete(source.documentId);
+				this.catalog.set(source.documentId, { key, guidance: units, issues });
+				if (this.catalog.size > 256) {
+					const first = this.catalog.keys().next().value;
+					if (first) this.catalog.delete(first);
+				}
+				guidance.push(...units);
+				guidanceIssues.push(...issues);
 			}
 		}
 		const route = digest(canonical(core.geometry));
-		const snapshots: { source_id: string; snapshot: LiveSafetySnapshot }[] = await manager.query(
+		const snapshots: StoredGovernmentSnapshot[] = await manager.query(
 			`SELECT source_id,snapshot FROM offline_package_hazard_snapshots
 			 WHERE route_fingerprint=$1 AND ($2::text[] IS NULL OR source_id=ANY($2))
 			 ORDER BY source_id`,
 			[route, policy?.requiredGovernmentSources ?? null]
 		);
-		const feeds: PackageSafetyInputs["feeds"] = snapshots.map(({ source_id, snapshot }) => ({
-			sourceId: source_id,
-			sourceType: "GOVERNMENT",
-			sourceVersion: digest(
-				canonical({
-					source: { ...snapshot.source, checkedAt: undefined },
-					candidates: snapshot.candidates.map(
-						({ fetchedAt: _fetched, updatedAt: _updated, ...item }) => item
-					),
-				})
-			),
-			sourceReference: source_id,
-			status:
-				snapshot.source.status === "LIVE"
-					? "AVAILABLE"
-					: snapshot.source.status === "DISABLED"
-						? "UNAVAILABLE"
-						: snapshot.source.status,
-			checkedAt: snapshot.source.checkedAt,
-			validUntil: snapshot.source.validUntil,
-		}));
-		const hazards: PackageSafetyInputs["hazards"] = [];
-		const blockers: PackageReason[] = [];
+		const evidence = await readGovernmentEvidence(
+			manager,
+			core,
+			snapshots,
+			this.collector.proximityMeters,
+			Date.now()
+		);
+		const { blockers } = evidence;
 		if (policy?.requireVerifiedDangerZones) {
 			if (lock)
 				await manager.query(`LOCK TABLE danger_zone_proposals, hotspot_corrective_actions,
@@ -115,81 +153,27 @@ export class PublishedOfflineSafetySources extends OfflineSafetySources {
 				[JSON.stringify(core.geometry)]
 			);
 			// Map verification has no package validity contract yet.
-			if (verified.length) blockers.push(PackageReason.HAZARD_FEED_INVALID);
-		}
-		for (const { source_id, snapshot } of snapshots) {
-			const feed = feeds.find((value) => value.sourceId === source_id);
-			if (!feed) continue;
-			if (snapshot.source.source !== source_id) {
-				blockers.push(PackageReason.HAZARD_FEED_INVALID);
-				continue;
-			}
-			for (const candidate of snapshot.candidates) {
-				if (candidate.sourceType !== "OFFICIAL_CURRENT") continue;
-				if (!candidate.validFrom || !candidate.validUntil) {
-					if (candidate.lifecycleStatus === "ACTIVE")
-						blockers.push(PackageReason.HAZARD_FEED_INVALID);
-					continue;
-				}
-				const [match]: { intersects: boolean; distance: number }[] = await manager.query(
-					`SELECT ST_Intersects(r,g) AS intersects,ST_Distance(r::geography,g::geography) AS distance
-					FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1),4326) r,
-						ST_SetSRID(ST_GeomFromGeoJSON($2),4326) g) shapes`,
-					[JSON.stringify(core.geometry), JSON.stringify(candidate.geometry)]
+			if (verified.length)
+				blockers.push(
+					PackageReason.HAZARD_FEED_INVALID,
+					PackageReason.VERIFIED_ZONE_VALIDITY_MISSING
 				);
-				// Current package area policy requires an actual intersection.
-				if (!match?.intersects) continue;
-				hazards.push({
-					id: candidate.id,
-					sourceType: "GOVERNMENT",
-					sourceId: source_id,
-					sourceVersion: feed.sourceVersion,
-					sourceReference: candidate.sourceReference,
-					geometry: candidate.geometry,
-					geometryRole: candidate.geometryRole,
-					accuracyMeters: candidate.accuracyMeters,
-					hazardType: candidate.hazardType,
-					severity: candidate.severity,
-					issuedAt: candidate.issuedAt,
-					observedAt: candidate.observedAt,
-					validFrom: candidate.validFrom,
-					validUntil: candidate.validUntil,
-					lifecycle: candidate.lifecycleStatus === "ACTIVE" ? "ACTIVE" : "EXPIRED",
-					verification: candidate.verificationStatus,
-					match: {
-						routeFingerprint: route,
-						intersects: match.intersects,
-						distanceMeters: match.distance,
-						proximityMeters: 0,
-					},
-					containsPersonalData: false,
-				});
-			}
 		}
 		if (
-			!policy ||
-			policy.requiredGovernmentSources.some((id) => !feeds.some((feed) => feed.sourceId === id))
-		)
-			blockers.push(PackageReason.HAZARD_FEED_UNAVAILABLE);
-		if (
-			policy &&
-			feeds.some(
-				(feed) =>
-					policy.requiredGovernmentSources.includes(feed.sourceId) &&
-					["AVAILABLE", "EMPTY"].includes(feed.status) &&
-					(!feed.validUntil || !Number.isFinite(Date.parse(feed.validUntil)))
+			policy?.requiredGovernmentSources.some(
+				(id) => !evidence.feeds.some((feed) => feed.sourceId === id)
 			)
 		)
-			blockers.push(PackageReason.HAZARD_FEED_STALE);
+			blockers.push(PackageReason.HAZARD_FEED_UNAVAILABLE);
 		if (!policy) blockers.push(PackageReason.GUIDANCE_POLICY_UNAVAILABLE);
+		const conditionEvidence = await publishedTripConditions(manager, core, Date.now());
 		return {
-			revision: digest(canonical({ policy, guidance, snapshots })),
+			revision: digest(canonical({ policy, guidance, snapshots, conditionEvidence })),
 			policy,
 			guidance,
-			conditionEvidence: [],
-			feeds,
-			hazards,
-			blockers,
+			guidanceIssues,
+			conditionEvidence,
+			...evidence,
 		};
 	}
 }

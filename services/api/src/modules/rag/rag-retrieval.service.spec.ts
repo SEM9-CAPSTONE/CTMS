@@ -12,6 +12,7 @@ import {
 } from "../knowledge-chunks/knowledge-chunks.types";
 import { Classification } from "../survival-documents/survival-documents.types";
 import { UserRole, UserStatus } from "../users/entities/user.entity";
+import { completeContextPrefix } from "./rag-context";
 import { RagEmbeddingProvider } from "./rag-embedding.provider";
 import { RagRetrievalService } from "./rag-retrieval.service";
 import { RagConfig } from "./rag.config";
@@ -21,6 +22,14 @@ import type { RagChunk } from "./rag.types";
 const actor = { userId: "camper", roles: [UserRole.CAMPER], status: UserStatus.ACTIVE };
 const query = { question: "Cách kiểm tra lều trại?", locale: "vi" };
 
+it("keeps a complete prefix when the token boundary intersects a split item", () => {
+	const independent = chunk("a", "first");
+	const left = { ...chunk("b", "left"), locations: [{ page: 2, itemRef: "#/texts/2" }] };
+	const right = { ...chunk("c", "right"), locations: left.locations };
+	expect(completeContextPrefix([independent, left, right], 2)).toBe(1);
+	expect(completeContextPrefix([independent, left, right], 3)).toBe(3);
+});
+
 function chunk(chunkId: string, content: string, score = 0.95, locale = "vi"): RagChunk {
 	return {
 		chunkId,
@@ -28,7 +37,7 @@ function chunk(chunkId: string, content: string, score = 0.95, locale = "vi"): R
 		content,
 		score,
 		headings: [],
-		locations: [{ page: 1, itemRef: "#/texts/0" }],
+		locations: [{ page: 1, itemRef: `#/texts/${chunkId}` }],
 		source: {
 			documentId: "document",
 			documentVersionId: "version",
@@ -261,12 +270,57 @@ describe("RagRetrievalService", () => {
 		hasEligibleCorpus.mockResolvedValue(false);
 		expect(await service.retrieve(actor, query)).toMatchObject({
 			status: "INSUFFICIENT_CONTEXT",
-			reason: "NO_MATCH",
+			reason: "NO_ELIGIBLE_CORPUS",
 			context: "",
 			sources: [],
 		});
 		expect(embed).not.toHaveBeenCalled();
 		expect(search).not.toHaveBeenCalled();
+	});
+
+	it("distinguishes a high-scoring uncorroborated translation from an empty search", async () => {
+		const { service, search, count } = setup();
+		search.mockResolvedValue({
+			candidates: [chunk("unrelated", "Read the map legend before leaving camp.", 0.96, "en")],
+			candidateCount: 20,
+		});
+		const request = { question: "Làm gì trước khi tiếp cận nạn nhân để sơ cứu?", locale: "vi" };
+		expect(await service.retrieve(actor, request)).toMatchObject({
+			status: "INSUFFICIENT_CONTEXT",
+			reason: "CROSS_LANGUAGE_RELEVANCE_REJECTED",
+		});
+		expect(count).not.toHaveBeenCalled();
+	});
+
+	it("uses first-aid corroboration without weakening the English similarity floor", async () => {
+		const { service, search } = setup();
+		const guidance =
+			"Your priorities are to assess the situation and make the area safe before helping casualties.";
+		const relevant = chunk("scene-safety", guidance, 0.81, "en");
+		search.mockResolvedValue({
+			candidates: [
+				chunk(
+					"unrelated",
+					"The first aid leaflet lists supplies needed for a hiking trip.",
+					0.99,
+					"en"
+				),
+				relevant,
+				chunk(
+					"below-floor",
+					"First aid: make the area safe before assessing all casualties.",
+					0.79,
+					"en"
+				),
+			],
+			candidateCount: 20,
+		});
+		expect(
+			await service.retrieve(actor, {
+				question: "What does first aid say about assessing the situation before helping?",
+				locale: "en",
+			})
+		).toMatchObject({ status: "GROUNDED", selectedChunks: [relevant] });
 	});
 
 	it("keeps absence of evidence distinct from provider failure", async () => {

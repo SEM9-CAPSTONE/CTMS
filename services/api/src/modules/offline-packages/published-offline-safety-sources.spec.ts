@@ -4,7 +4,7 @@ import type { PackageHazardCollector } from "./package-hazard-collector";
 import { PublishedOfflineSafetySources } from "./published-offline-safety-sources";
 
 describe("published source database read", () => {
-	const collector = { collect: jest.fn() };
+	const collector = { collect: jest.fn(), proximityMeters: 300 };
 	const adapter = new PublishedOfflineSafetySources(collector as unknown as PackageHazardCollector);
 	it("collects upstream before the transactional read", async () => {
 		await adapter.prepare("trip");
@@ -42,12 +42,66 @@ describe("published source database read", () => {
 							},
 						},
 					])
-					.mockResolvedValueOnce([]),
+					.mockResolvedValueOnce([])
+					.mockResolvedValue([]),
 			};
 			const result = await adapter.read(manager as never, fictionalPackageCore(), false);
-			expect(result.feeds[0].status).toBe(status);
+			expect(result.feeds[0].providerStatus).toBe(status);
+			expect(result.feeds[0].status).toBe(status === "EMPTY" ? "STALE" : status);
 			expect(result.feeds[0].validUntil).toBeNull();
 			expect(result.hazards).toEqual([]);
+		}
+	);
+	it.each([
+		["VNDMS", "VNDMS", "representative_event_location"],
+		["NCHMF", "VNDMS", "administrative_warning_area"],
+	])(
+		"blocks an active %s snapshot whose candidate has unusable scope or provenance",
+		async (sourceId, candidateSource, geometryRole) => {
+			const checkedAt = "2026-01-01T00:00:00Z";
+			const validUntil = "2099-01-01T00:00:00Z";
+			const core = fictionalPackageCore();
+			const scoped = sourceId === candidateSource;
+			const manager = {
+				query: jest
+					.fn()
+					.mockResolvedValueOnce([])
+					.mockResolvedValueOnce([
+						{
+							source_id: sourceId,
+							snapshot: {
+								routeGeometry: core.geometry,
+								proximityMeters: 300,
+								source: { source: sourceId, status: "LIVE", checkedAt, validUntil },
+								candidates: [
+									{
+										source: candidateSource,
+										sourceType: "OFFICIAL_CURRENT",
+										id: "provider-warning",
+										sourceReference: "https://example.org/warning",
+										hazardType: "landslide",
+										lifecycleStatus: "ACTIVE",
+										geometry: { type: "Point", coordinates: [108, 16] },
+										geometryRole,
+										validFrom: checkedAt,
+										validUntil,
+									},
+								],
+							},
+						},
+					])
+					.mockResolvedValueOnce(
+						scoped ? [{ index: 0, intersects: false, distanceMeters: 50 }] : []
+					)
+					.mockResolvedValueOnce([])
+					.mockResolvedValue([]),
+			};
+			const result = await adapter.read(manager as never, core, false);
+			expect(result.blockers).toContain(PackageReason.HAZARD_FEED_INVALID);
+			expect(result.hazards).toEqual([]);
+			expect(manager.query).toHaveBeenCalledTimes(scoped ? 5 : 4);
+			if (scoped)
+				expect(result.informationalWarnings?.[0].limitations).toContain("AFFECTED_AREA_UNKNOWN");
 		}
 	);
 });

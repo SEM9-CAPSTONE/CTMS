@@ -222,6 +222,25 @@ class _ReviewFormState extends State<ReviewForm> {
                 maxLines: 6,
                 maxLength: 2000,
                 maxLengthEnforcement: MaxLengthEnforcement.none,
+                buildCounter: (
+                  BuildContext context, {
+                  required int currentLength,
+                  required bool isFocused,
+                  required int? maxLength,
+                }) {
+                  final limit = maxLength ?? 2000;
+                  final remaining = limit - currentLength;
+                  return Text(
+                    remaining >= 0
+                        ? 'Còn $remaining ký tự'
+                        : 'Vượt quá ${-remaining} ký tự',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: remaining < 0
+                          ? Theme.of(context).colorScheme.error
+                          : null,
+                    ),
+                  );
+                },
                 decoration: InputDecoration(
                   labelText: 'Nhận xét (không bắt buộc)',
                   hintText: 'Chia sẻ trải nghiệm của bạn',

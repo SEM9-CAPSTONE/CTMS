@@ -370,7 +370,6 @@ export const API_ENDPOINTS = {
 	},
 	SETTLEMENTS: {
 		EVALUATION: (tripId: string) => `/settlements/trips/${tripId}/evaluation`,
-		SETTLE: (tripId: string) => `/settlements/trips/${tripId}/settle`,
 		ADMIN_LIST: "/settlements/admin",
 		HOST_WALLET: "/settlements/host/wallet",
 		HOST_PAYOUT: "/settlements/host/payout",
