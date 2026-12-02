@@ -18,11 +18,11 @@ import { OsmWaterService } from "./osm-water.service";
 import {
 	SAFETY_DEFAULT_CURRENT_AGE_MINUTES,
 	SAFETY_DEFAULT_INCIDENT_AGE_MINUTES,
-	SAFETY_DEFAULT_PROXIMITY_METERS,
 	SAFETY_FEATURE_LIMIT,
 	SAFETY_ROUTE_VERTEX_LIMIT,
 	SEVERITY_ORDER,
 	configuredNumber,
+	routeSafetyProximity,
 	safetyLifecycle,
 } from "./route-safety.policy";
 // biome-ignore lint/style/useImportType: Nest injection metadata
@@ -78,11 +78,8 @@ export class RouteSafetyService {
 				"A non-zero LineString with at most 10000 WGS84 positions is required"
 			);
 		}
-		const proximity = configuredNumber(
-			this.config.get<string>("ROUTE_SAFETY_PROXIMITY_METERS"),
-			SAFETY_DEFAULT_PROXIMITY_METERS,
-			1,
-			5000
+		const proximity = routeSafetyProximity(
+			this.config.get<string>("ROUTE_SAFETY_PROXIMITY_METERS")
 		);
 		const snapshots = await Promise.all(
 			SAFETY_PROVIDERS.filter((source) => !dto.source || source === dto.source).map((source) => {

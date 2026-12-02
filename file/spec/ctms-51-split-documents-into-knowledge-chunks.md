@@ -175,3 +175,31 @@ Retrieval acceptance uses 30–50 human-labelled questions from the actual PDF c
 Pipeline `ctms-content-integrity-v5` adds a private version/checksum/configuration-bound extraction snapshot in `knowledge_chunk_sets.extraction_snapshot`, localized source evidence and audited human decisions. Pictures and nonliteral tables require explicit interpretation/relationship verification; confidence and a native text layer are insufficient. Minor confirmed captions no longer block eligibility. A correction preserves source structure and rechunks only its dependent semantic interval; unchanged embedding inputs reuse the existing vector cache. A READY revision is immutable and edits create a candidate generation (`verification_revision`) without altering the active pointer. See [content integrity design and verification](../../docs/features/CTMS-051-Content-Integrity.md).
 
 See [implementation and data documentation](../../docs/features/CTMS-051-Implementation.md) for deployment, state/data contracts and verification commands.
+
+
+## Approved amendment — automated packages from published knowledge (2026-11-30)
+
+Document publication under CTMS-050/051/220 is the administrative authorization boundary.
+The separate mandatory Guidance Unit approval workflow is superseded. The system selects
+complete source sections under a versioned coverage and applicability policy. Administrators
+manage source verification, publication and distribution rights through the existing document
+workflow. Individual Trips and packages require no additional administrative approval.
+
+BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+does not grant offline redistribution. Active READY publication pointers, checksum and version
+consistency, textual integrity, complete ordered instructions, warnings, page provenance,
+configured source restrictions and confirmed applicability remain mandatory.
+
+The repository-managed coverage policy is loaded without a separate approval record.
+Missing required condition evidence,
+unavailable/partial/stale hazard feeds or incomplete coverage block READY. A successful empty
+authoritative feed must have durable evidence independent of stored hazard features.
+Admin verification replaces Host verification for map hazards as specified by Route Safety v2.
+Package eligibility must additionally establish validity, geometry, attribution and source freshness.
+
+Material source publication, withdrawal, rights and safety changes must use CTMS-119 durable
+impact evaluation. Draft and failed replacements retain current published availability. Existing
+package bytes remain immutable, ongoing Trips retain their departure lock, and unchanged
+semantic content should not cause unnecessary package versions.
+
+Implementation checkpoint is recorded in docs/planning/automated-offline-package-checkpoint.md.

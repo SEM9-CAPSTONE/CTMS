@@ -1,6 +1,7 @@
 import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
 import { DataSource } from "typeorm";
+import { fictionalPackageCore } from "../../../test/support/offline-package-fixture";
 import { OfflinePackagesModule } from "./offline-packages.module";
 import type { OfflinePackagesRepository } from "./offline-packages.repository";
 import { OfflinePackagesService } from "./offline-packages.service";
@@ -32,6 +33,7 @@ describe("CTMS-052 worker and dependency wiring", () => {
 		generate: jest.fn(),
 		dispatchPendingImpacts: jest.fn(),
 		cleanupOrphans: jest.fn(),
+		refreshSafetySources: jest.fn(),
 	};
 	const worker = new OfflinePackagesWorker(
 		new ConfigService({ OFFLINE_PACKAGE_WORKER_ENABLED: "false" }),
@@ -83,6 +85,7 @@ describe("CTMS-052 worker and dependency wiring", () => {
 		await first;
 		await worker.onModuleDestroy();
 		expect(packages.cleanupOrphans).toHaveBeenCalledTimes(1);
+		expect(packages.refreshSafetySources).toHaveBeenCalledTimes(1);
 	});
 	it("resolves real Nest constructor dependencies and keeps production sources blocked", async () => {
 		const module = await Test.createTestingModule({ imports: [OfflinePackagesModule] })
@@ -95,14 +98,14 @@ describe("CTMS-052 worker and dependency wiring", () => {
 			.compile();
 		expect(module.get(OfflinePackagesService)).toBeInstanceOf(OfflinePackagesService);
 		const source = module.get(OfflineSafetySources);
-		const read = await source.read({} as never, {} as never, false);
-		expect(read.blockers).toEqual(
-			expect.arrayContaining([
-				PackageReason.HAZARD_FEED_UNAVAILABLE,
-				PackageReason.GUIDANCE_APPROVAL_UNAVAILABLE,
-				PackageReason.GUIDANCE_POLICY_UNAVAILABLE,
-			])
+		const read = await source.read(
+			{ query: jest.fn().mockResolvedValue([]) } as never,
+			fictionalPackageCore(),
+			false
 		);
+		expect(read.policy?.version).toBe("offline-coverage-v1");
+		expect(read.policy?.approvalId).toBeUndefined();
+		expect(read.blockers).toEqual([PackageReason.HAZARD_FEED_UNAVAILABLE]);
 		await module.close();
 	});
 });

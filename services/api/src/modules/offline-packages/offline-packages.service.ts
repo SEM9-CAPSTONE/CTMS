@@ -16,6 +16,7 @@ import {
 	type PackageSnapshot,
 	type ReadyPackageMetadata,
 	type TripSafetyContext,
+	hasRetryableHazardOutage,
 } from "./offline-packages.types";
 // biome-ignore lint/style/useImportType: Nest injection
 import { PackageActivationService } from "./package-activation.service";
@@ -25,6 +26,7 @@ import { PackageArtifactBuilder } from "./package-artifact.builder";
 import { PackageArtifactStorage } from "./package-artifact.storage";
 // biome-ignore lint/style/useImportType: Nest injection
 import { PackageCoreReader } from "./package-core.reader";
+import { packageCoverageMatrix } from "./package-coverage";
 // biome-ignore lint/style/useImportType: Nest injection
 import {
 	ApprovedGuidanceSelector,
@@ -34,7 +36,7 @@ import {
 	canonical,
 	digest,
 	generationKey,
-	sourceFingerprint,
+	selectedSourceFingerprint,
 } from "./package-policy";
 import { readVerifiedPackageRoute } from "./package-route.reader";
 
@@ -74,6 +76,9 @@ export class OfflinePackagesService {
 					throw error;
 			}
 		}
+	}
+	async refreshSafetySources(): Promise<void> {
+		await this.sources.refreshDue();
 	}
 	getJobStatus(tripId: string, jobId: string): Promise<PackageJob | null> {
 		return this.jobs.status(tripId, jobId);
@@ -116,7 +121,7 @@ export class OfflinePackagesService {
 		this.builder.verify(bytes, metadata.manifest);
 		return bytes;
 	}
-	private selection(snapshot: PackageSnapshot): {
+	private selection(snapshot: Pick<PackageSnapshot, "core" | "safety">): {
 		context: TripSafetyContext;
 		hazards: NormalizedPackageHazard[];
 		guidance: ApprovedGuidanceUnit[];
@@ -124,31 +129,45 @@ export class OfflinePackagesService {
 		const now = Date.now();
 		const context = this.contextResolver.resolve(snapshot.core, snapshot.safety);
 		const hazards = this.hazardResolver.resolve(snapshot.safety, context, now);
-		const guidance = this.guidanceSelector.select(snapshot.safety, context, now);
+		const guidance = this.guidanceSelector.select(snapshot.safety, context, now, hazards);
 		this.validator.validate(snapshot.core, snapshot.safety, context, hazards, guidance, now);
 		return { context, hazards, guidance };
 	}
 	async generate(job: PackageJob): Promise<void> {
-		const snapshot = await this.db.transaction(
-			"REPEATABLE READ",
-			async (manager): Promise<PackageSnapshot> => {
-				await manager.query("SET LOCAL statement_timeout='15s'");
-				const core = await this.coreReader.read(manager, job.trip_id);
-				const safety = await this.sources.read(manager, core, false);
-				const versions: { version: number }[] = await manager.query(
-					"SELECT COALESCE(max(package_version),0)+1 AS version FROM offline_packages WHERE trip_id=$1",
-					[job.trip_id]
-				);
-				return {
-					core,
-					safety,
-					coreFingerprint: digest(canonical(core)),
-					sourceFingerprint: sourceFingerprint(safety),
-					nextVersion: versions[0].version,
-				};
-			}
-		);
-		const selected = this.selection(snapshot);
+		await this.sources.prepare(job.trip_id);
+		const inputs = await this.db.transaction("REPEATABLE READ", async (manager) => {
+			await manager.query("SET LOCAL statement_timeout='15s'");
+			const core = await this.coreReader.read(manager, job.trip_id);
+			const safety = await this.sources.read(manager, core, false);
+			const versions: { version: number }[] = await manager.query(
+				"SELECT COALESCE(max(package_version),0)+1 AS version FROM offline_packages WHERE trip_id=$1",
+				[job.trip_id]
+			);
+			return {
+				core,
+				safety,
+				coreFingerprint: digest(canonical(core)),
+				nextVersion: versions[0].version,
+			};
+		});
+		let selected: ReturnType<OfflinePackagesService["selection"]>;
+		try {
+			selected = this.selection(inputs);
+		} catch (error) {
+			// A provider can recover without a publication event. Retry only
+			// outages, using the existing durable attempt window and backoff.
+			if (error instanceof PackageFailure && hasRetryableHazardOutage(error.reasons))
+				throw new PackageFailure(error.reasons, true, error.diagnostics);
+			throw error;
+		}
+		const snapshot: PackageSnapshot = {
+			...inputs,
+			sourceFingerprint: selectedSourceFingerprint(
+				inputs.safety,
+				selected.guidance,
+				selected.hazards
+			),
+		};
 		const identity = generationKey(snapshot.coreFingerprint, snapshot.sourceFingerprint);
 		// Stable across retries of the durable request, including process restarts.
 		const generatedAt = new Date(job.generation_started_at ?? job.created_at).toISOString();
@@ -179,15 +198,19 @@ export class OfflinePackagesService {
 			const safety = await this.sources.read(manager, core, true);
 			if (
 				digest(canonical(core)) !== snapshot.coreFingerprint ||
-				sourceFingerprint(safety) !== snapshot.sourceFingerprint ||
 				safety.revision !== snapshot.safety.revision
 			)
 				throw new PackageFailure([PackageReason.SOURCE_CHANGED], true);
 			const currentSelection = this.selection({ ...snapshot, core, safety });
-			if (canonical(currentSelection) !== canonical(selected))
+			if (
+				canonical(currentSelection) !== canonical(selected) ||
+				selectedSourceFingerprint(safety, currentSelection.guidance, currentSelection.hazards) !==
+					snapshot.sourceFingerprint
+			)
 				throw new PackageFailure([PackageReason.SOURCE_CHANGED], true);
 			const isImpact =
 				job.request_key.startsWith("impact:") && (await this.jobs.hasImpact(manager, job.id));
+			const automaticPolicy = !!safety.policy?.configurationSha256;
 			const [latest]: PackageMetadata[] = await manager.query(
 				"SELECT * FROM offline_packages WHERE trip_id=$1 ORDER BY package_version DESC LIMIT 1",
 				[job.trip_id]
@@ -208,6 +231,8 @@ export class OfflinePackagesService {
 					await this.storage.read(previous.artifact_key, previous.sha256, previous.size_bytes),
 					previous.manifest
 				);
+				if (automaticPolicy)
+					await this.activation.requirePackage(manager, job.trip_id, previous.id);
 				await this.jobs.complete(manager, job, previous);
 				return;
 			}
@@ -236,14 +261,26 @@ export class OfflinePackagesService {
 					publicationIdentity,
 					PACKAGE_SCHEMA_VERSION,
 					canonical(artifact.manifest),
-					canonical(snapshot.safety),
+					canonical({
+						...snapshot.safety,
+						guidance: selected.guidance,
+						coverage:
+							snapshot.safety.policy &&
+							packageCoverageMatrix(
+								snapshot.safety.policy,
+								selected.context,
+								selected.hazards,
+								selected.guidance
+							),
+					}),
 					artifact.sha256,
 					artifact.bytes.length,
 					key,
 					generatedAt,
 				]
 			);
-			if (isImpact) await this.activation.requirePackage(manager, job.trip_id, packages[0].id);
+			if (automaticPolicy || isImpact)
+				await this.activation.requirePackage(manager, job.trip_id, packages[0].id);
 			await this.jobs.complete(manager, job, packages[0]);
 			await manager.query("DELETE FROM offline_package_artifact_cleanup WHERE artifact_key=$1", [
 				key,

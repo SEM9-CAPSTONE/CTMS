@@ -11,6 +11,8 @@ import {
 	PACKAGE_SCHEMA_VERSION,
 	PackageFailure,
 } from "../offline-packages/offline-packages.types";
+// biome-ignore lint/style/useImportType: Nest injection metadata
+import { PackageActivationService } from "../offline-packages/package-activation.service";
 import { TripStatus } from "../trips/entities/trip.entity";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { OfflinePackageAccessRepository } from "./offline-package-access.repository";
@@ -38,7 +40,8 @@ export interface PackageDownloadResponse {
 export class OfflinePackageDownloadService {
 	constructor(
 		private readonly access: OfflinePackageAccessRepository,
-		private readonly packages: OfflinePackagesService
+		private readonly packages: OfflinePackagesService,
+		private readonly activation: PackageActivationService
 	) {}
 	private async authorize(userId: string, tripId: string): Promise<TripStatus> {
 		const status = await this.access.downloadableTripStatus(tripId, userId);
@@ -88,7 +91,8 @@ export class OfflinePackageDownloadService {
 			etag: `"${row.sha256}"`,
 			activationAllowed:
 				tripStatus === TripStatus.PUBLISHED &&
-				(applicable === undefined || row.packageVersion === applicable),
+				(applicable === undefined || row.packageVersion === applicable) &&
+				(await this.activation.canActivate(tripId, row.id)),
 		};
 	}
 	async download(

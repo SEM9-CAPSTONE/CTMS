@@ -26,8 +26,22 @@ export function isSafetyGeometry(value: unknown): value is SafetyGeometry {
 	switch (value.type) {
 		case "Point":
 			return position(value.coordinates);
+		case "MultiPoint":
+			return (
+				Array.isArray(value.coordinates) &&
+				value.coordinates.length > 0 &&
+				value.coordinates.length <= 10000 &&
+				value.coordinates.every(position)
+			);
 		case "LineString":
 			return line(value.coordinates);
+		case "MultiLineString":
+			return (
+				Array.isArray(value.coordinates) &&
+				value.coordinates.length > 0 &&
+				value.coordinates.length <= 1000 &&
+				value.coordinates.every(line)
+			);
 		case "Polygon":
 			return polygon(value.coordinates);
 		case "MultiPolygon":

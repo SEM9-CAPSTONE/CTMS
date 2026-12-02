@@ -10,6 +10,7 @@ import {
 	PackageJobStatus,
 	type PackageMetadata,
 	PackageReason,
+	hasRetryableHazardOutage,
 } from "./offline-packages.types";
 
 @Injectable()
@@ -126,7 +127,9 @@ export class OfflinePackagesRepository {
 			: failure.retryable
 				? job.attempts < MAX_ATTEMPTS
 					? PackageJobStatus.RETRYABLE_FAILED
-					: PackageJobStatus.FAILED
+					: hasRetryableHazardOutage(failure.reasons)
+						? PackageJobStatus.BLOCKED
+						: PackageJobStatus.FAILED
 				: PackageJobStatus.BLOCKED;
 		await this.db.transaction(async (manager) => {
 			const rows: { id: string }[] = await manager.query(

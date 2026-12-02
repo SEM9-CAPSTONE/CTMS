@@ -1,4 +1,5 @@
 import type { EntityManager } from "typeorm";
+import type { LiveSafetySource } from "../route-safety/live-safety.types";
 import type { SafetyGeometry } from "../route-safety/route-safety.types";
 import type { SourceVersion } from "../survival-documents/survival-documents.types";
 import type { CheckpointType } from "../trekking-routes/entities/checkpoint.entity";
@@ -27,9 +28,14 @@ export enum PackageReason {
 	HAZARD_FEED_UNAVAILABLE = "HAZARD_FEED_UNAVAILABLE",
 	HAZARD_FEED_STALE = "HAZARD_FEED_STALE",
 	HAZARD_FEED_INVALID = "HAZARD_FEED_INVALID",
+	VERIFIED_ZONE_VALIDITY_MISSING = "VERIFIED_ZONE_VALIDITY_MISSING",
 	GUIDANCE_APPROVAL_UNAVAILABLE = "GUIDANCE_APPROVAL_UNAVAILABLE",
 	GUIDANCE_POLICY_UNAVAILABLE = "GUIDANCE_POLICY_UNAVAILABLE",
 	GUIDANCE_COVERAGE_INCOMPLETE = "GUIDANCE_COVERAGE_INCOMPLETE",
+	GUIDANCE_TOPIC_MISSING = "GUIDANCE_TOPIC_MISSING",
+	GUIDANCE_CONTENT_UNSUPPORTED = "GUIDANCE_CONTENT_UNSUPPORTED",
+	GUIDANCE_PROCEDURE_INCOMPLETE = "GUIDANCE_PROCEDURE_INCOMPLETE",
+	GUIDANCE_SOURCE_INELIGIBLE = "GUIDANCE_SOURCE_INELIGIBLE",
 	CONTEXT_UNKNOWN = "CONTEXT_UNKNOWN",
 	PERSONAL_DATA_FORBIDDEN = "PERSONAL_DATA_FORBIDDEN",
 	SOURCE_CHANGED = "SOURCE_CHANGED",
@@ -42,10 +48,24 @@ export enum PackageReason {
 export class PackageFailure extends Error {
 	constructor(
 		readonly reasons: PackageReason[],
-		readonly retryable = false
+		readonly retryable = false,
+		readonly diagnostics?: {
+			missingTopics: string[];
+			requiredFeeds: Array<{ sourceId: string; status: HazardFeed["status"] | "MISSING" }>;
+		}
 	) {
 		super(reasons.join(","));
 	}
+}
+export function hasRetryableHazardOutage(reasons: PackageReason[]): boolean {
+	return (
+		reasons.length > 0 &&
+		reasons.every(
+			(reason) =>
+				reason === PackageReason.HAZARD_FEED_UNAVAILABLE ||
+				reason === PackageReason.HAZARD_FEED_STALE
+		)
+	);
 }
 export interface PackageCheckpoint {
 	id: string;
@@ -101,12 +121,17 @@ export interface HazardFeed {
 	sourceType: "GOVERNMENT" | "FIELD_VERIFIED";
 	sourceVersion: string;
 	sourceReference: string;
-	status: "AVAILABLE" | "EMPTY" | "UNAVAILABLE" | "PARTIAL" | "STALE";
+	status: "AVAILABLE" | "EMPTY" | "UNAVAILABLE" | "PARTIAL" | "STALE" | "INVALID";
+	providerStatus?: LiveSafetySource["status"];
+	proximityMeters?: number;
 	checkedAt: string;
+	dataTime?: string | null;
 	validUntil: string | null;
 }
 export interface NormalizedPackageHazard {
 	id: string;
+	providerId?: string;
+	providerSeverity?: string | null;
 	sourceType: "GOVERNMENT" | "FIELD_VERIFIED" | "HOST_DEFINED" | "FIELD_OBSERVATION";
 	sourceId: string;
 	sourceVersion: string;
@@ -118,6 +143,9 @@ export interface NormalizedPackageHazard {
 	severity: string;
 	issuedAt: string | null;
 	observedAt: string | null;
+	fetchedAt?: string | null;
+	providerUpdatedAt?: string;
+	providerStatus?: LiveSafetySource["status"];
 	validFrom: string;
 	validUntil: string;
 	lifecycle: "ACTIVE" | "EXPIRED" | "RESOLVED" | "REVOKED";
@@ -141,18 +169,43 @@ export interface NormalizedPackageHazard {
 	};
 	containsPersonalData: boolean;
 }
+export interface InformationalPackageWarning
+	extends Omit<NormalizedPackageHazard, "validFrom" | "validUntil" | "lifecycle" | "hostDecision"> {
+	validFrom: string | null;
+	validUntil: string | null;
+	providerLifecycle: import("../route-safety/route-safety.types").SafetyLifecycle;
+	limitations: Array<
+		| "PROVIDER_COVERAGE_INCOMPLETE"
+		| "AFFECTED_AREA_UNKNOWN"
+		| "VALIDITY_UNKNOWN"
+		| "NOT_CURRENT"
+		| "PROVENANCE_UNVERIFIED"
+	>;
+}
 export interface ApprovedGuidanceUnit {
 	id: string;
 	topic: string;
 	applicableConditions: string[];
 	excludedConditions: string[];
-	approval: {
+	approval?: {
 		id: string;
 		version: string;
 		approvedBy: string;
 		approvedAt: string;
 		taxonomyVersion: string;
 		status: "APPROVED" | "REVOKED";
+	};
+	publication?: {
+		documentVersionId: string;
+		publishedBy: string;
+		publishedAt: string;
+		policyVersion: string;
+		ruleId: string;
+		matchedHeading?: string;
+		classificationVersion?: string;
+		topicEvidence?: "HEADING" | "SEMANTIC";
+		sectionEvidenceRef?: string;
+		contentHash: string;
 	};
 	source: SourceVersion;
 	currentPublishedVersionId: string;
@@ -164,25 +217,56 @@ export interface ApprovedGuidanceUnit {
 	complete: boolean;
 	containsPersonalData: boolean;
 }
-export interface ApprovedPackagePolicy {
+export interface PackageCoveragePolicy {
 	version: string;
-	approvalId: string;
+	/** Historical schema 1 packages may still contain policy approval metadata. */
+	approvalId?: string;
+	configurationSha256?: string;
 	requiredGovernmentSources: string[];
 	baselineTopics: string[];
 	conditionTopics: { condition: string; topic: string }[];
 	hazardTopics: { hazardType: string; topic: string }[];
 	requiredConditions: string[];
 	requireCheckpoints: boolean;
+	requireVerifiedDangerZones?: boolean;
+	topicRules?: { topic: string; headings: readonly string[] }[];
 	requiredWaypointTypes: WaypointType[];
+	/** Versioned policy rules apply to source sections across Trips. */
+	guidanceRules?: {
+		id: string;
+		documentId?: string;
+		sectionEvidenceRef?: string;
+		classification: string;
+		headings: string[];
+		topic: string;
+		applicableConditions: string[];
+		excludedConditions: string[];
+	}[];
 }
+export interface GuidanceCoverageIssue {
+	topic: string;
+	sourceTitle?: string;
+	documentVersionId?: string;
+	versionNumber?: number;
+	chunkSetId?: string;
+	pageRefs?: ApprovedGuidanceUnit["pageRefs"];
+	sourceEligibilityIssue?: string;
+	reason:
+		| PackageReason.GUIDANCE_CONTENT_UNSUPPORTED
+		| PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE
+		| PackageReason.GUIDANCE_SOURCE_INELIGIBLE;
+}
+
 export interface PackageSafetyInputs {
 	// Immutable revision covering source insert/delete, publication/rights/decision and policy changes.
 	revision: string;
-	policy: ApprovedPackagePolicy | null;
+	policy: PackageCoveragePolicy | null;
 	conditionEvidence: ContextCondition[];
 	feeds: HazardFeed[];
 	hazards: NormalizedPackageHazard[];
+	informationalWarnings?: InformationalPackageWarning[];
 	guidance: ApprovedGuidanceUnit[];
+	guidanceIssues?: GuidanceCoverageIssue[];
 	blockers: PackageReason[];
 }
 /**
@@ -192,6 +276,9 @@ export interface PackageSafetyInputs {
  * Durable approvals that still resolve live chunks must restrict deletion through FKs.
  */
 export abstract class OfflineSafetySources {
+	/** External collection finishes before the caller opens its package snapshot. */
+	async prepare(_tripId: string): Promise<void> {}
+	async refreshDue(): Promise<void> {}
 	abstract read(
 		manager: EntityManager,
 		core: PackageCore,
@@ -218,7 +305,12 @@ export interface PackageManifest {
 	generatedAt: string;
 	route: { routeId: string; fingerprint: string };
 	snapshots: { core: string; sources: string };
-	policy: { generator: string; coverage: string; approvalId: string };
+	policy: {
+		generator: string;
+		coverage: string;
+		approvalId?: string;
+		configurationSha256?: string;
+	};
 	context: TripSafetyContext;
 	hazardSourceSummary: (HazardFeed & {
 		outcome: "ACTIVE_ALERTS" | "NO_ACTIVE_ALERT" | "UNKNOWN";
@@ -228,7 +320,8 @@ export interface PackageManifest {
 		documentVersionId: string;
 		chunkSetId: string;
 		chunkIds: string[];
-		approvalVersion: string;
+		approvalVersion?: string;
+		publication?: Omit<NonNullable<ApprovedGuidanceUnit["publication"]>, "publishedBy">;
 	}[];
 	files: { path: string; sha256: string; sizeBytes: number }[];
 }

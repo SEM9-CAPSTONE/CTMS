@@ -10,6 +10,15 @@ BR-473/474/476/477/479/480 retain their preview meaning. Package eligibility is 
 
 ## Rule changes
 
+CTMS-052 uses system-managed, versioned coverage configuration. Document publication
+is the authority for source content. The system classifies published procedures and
+validates coverage without approval records for the policy, mappings or individual packages. Admin verification is
+the existing authority for published danger zones. A package also needs attributable
+geometry, spatial applicability and explicit validity. Preview completeness does not
+establish package completeness. A missing or stale required feed keeps hazard coverage
+unknown. A complete current feed with no alerts proves only that no applicable
+active alert was returned for its declared scope.
+
 | Rule | Decision | Current wording |
 | --- | --- | --- |
 | BR-027 | Clarify the implemented route contract | A Route belongs to `host_id`. It stores name, optional description, a valid non-zero WGS84 LineString, computed positive `length_meters`, difficulty, positive Host-entered `expected_duration_minutes`, status and timestamps. Start and finish are derived from the first and last coordinates. Creation produces an internal DRAFT route. Route Safety does not introduce mandatory persisted start/end fields, route version or porter-required flags. |

@@ -17,7 +17,9 @@ import { PackageCamperPreparationService } from "../src/modules/offline-packages
 import { PackageDepartureNotificationsService } from "../src/modules/offline-packages/package-departure-notifications.service";
 import type { PackageSourceFreshness } from "../src/modules/offline-packages/package-freshness.source";
 import { Trip, TripStatus } from "../src/modules/trips/entities/trip.entity";
+import { TripLifecycleRepository } from "../src/modules/trips/repositories/trip-lifecycle.repository";
 import { TripsRepository } from "../src/modules/trips/repositories/trips.repository";
+import { TripLifecycleService } from "../src/modules/trips/services/trip-lifecycle.service";
 import { TripStatusScheduleService } from "../src/modules/trips/services/trip-status-schedule.service";
 import { UserRole, UserStatus } from "../src/modules/users/entities/user.entity";
 import { UsersRepository } from "../src/modules/users/users.repository";
@@ -53,6 +55,7 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 	let db: DataSource;
 	let app: INestApplication;
 	let service: PackageActivationService;
+	let lifecycle: TripLifecycleService;
 	let state: PackageSourceFreshness["state"] = "current";
 	const storage = new MemoryArtifacts();
 	const input = () => ({
@@ -75,15 +78,18 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 		await assertSafeTestDatabase(db);
 		await db.query(`CREATE SCHEMA ${schema};
    CREATE TABLE users(id uuid PRIMARY KEY);
-   CREATE TABLE trips(id uuid PRIMARY KEY,host_id uuid,status text,starts_at timestamptz DEFAULT now()-interval '1 hour',ends_at timestamptz DEFAULT now()+interval '1 day',updated_at timestamptz DEFAULT now(),weather_paused_at timestamptz,participation_evaluated_at timestamptz);
+   CREATE TABLE trekking_routes(id uuid PRIMARY KEY,status text);
+   CREATE TABLE trips(id uuid PRIMARY KEY,host_id uuid,status text,starts_at timestamptz DEFAULT now()-interval '1 hour',ends_at timestamptz DEFAULT now()+interval '1 day',updated_at timestamptz DEFAULT now(),weather_paused_at timestamptz,actual_started_at timestamptz,participation_evaluated_at timestamptz,
+    route_id uuid,title text DEFAULT 'Khám phá bán đảo Sơn Trà',capacity_min int DEFAULT 1,actual_ended_at timestamptz,started_by_id uuid);
    CREATE TABLE trip_porters(trip_id uuid,porter_id uuid,status text);
-   CREATE TABLE bookings(id uuid PRIMARY KEY,trip_id uuid,status text);
+   CREATE TABLE bookings(id uuid PRIMARY KEY,trip_id uuid,status text,num_people int DEFAULT 1);
    CREATE TABLE booking_members(booking_id uuid,user_id uuid,member_status text,left_at timestamptz);
    CREATE TABLE offline_packages(id uuid PRIMARY KEY,trip_id uuid,package_version int,generation_key text,schema_version int,manifest jsonb,sha256 text,size_bytes int,artifact_key text,generated_at timestamptz,UNIQUE(id,trip_id));
    CREATE TABLE audit_logs(actor_id uuid,action text,target_type text,target_id uuid,"before" jsonb,"after" jsonb,reason text);`);
 		const runner = db.createQueryRunner();
 		await new CreatePackageActivationPolicy1795100000000().up(runner);
 		await runner.release();
+		await db.query("INSERT INTO trekking_routes VALUES($1,'active')", [routeId]);
 		service = new PackageActivationService(
 			db,
 			{
@@ -96,6 +102,7 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 			storage,
 			new PackageArtifactBuilder()
 		);
+		lifecycle = new TripLifecycleService(db, new TripLifecycleRepository(), service);
 		const module = await Test.createTestingModule({
 			imports: [PassportModule],
 			controllers: [PackageFreshnessController, PackageDepartureNotificationsController],
@@ -118,6 +125,7 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 		await app.init();
 	}, 60000);
 	beforeEach(async () => {
+		jest.restoreAllMocks();
 		users.findOneWithRolesById.mockImplementation(async (id: string) => ({
 			id,
 			status: UserStatus.ACTIVE,
@@ -127,11 +135,16 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 			"TRUNCATE offline_package_departures,offline_package_requirements,offline_package_device_reports,offline_packages,trip_porters,booking_members,bookings,trips,users,audit_logs CASCADE"
 		);
 		await db.query("INSERT INTO users VALUES($1),($2),($3)", [userId, outsider, hostId]);
-		await db.query("INSERT INTO trips(id,host_id,status) VALUES($1,$2,'published')", [
+		await db.query("INSERT INTO trips(id,host_id,status,route_id) VALUES($1,$2,'published',$3)", [
 			tripId,
 			hostId,
+			routeId,
 		]);
 		await db.query("INSERT INTO trip_porters VALUES($1,$2,'assigned')", [tripId, userId]);
+		await db.query("INSERT INTO bookings(id,trip_id,status) VALUES($1,$2,'confirmed')", [
+			randomUUID(),
+			tripId,
+		]);
 		state = "current";
 		storage.files.clear();
 		for (const f of [first, second]) {
@@ -160,6 +173,7 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 	});
 	const requireFirst = () =>
 		db.transaction((m) => service.requirePackage(m, tripId, first.metadata.id));
+	const start = () => lifecycle.transition(userId, tripId, TripStatus.ONGOING);
 	async function ready() {
 		await requireFirst();
 		await service.report(userId, tripId, input());
@@ -203,6 +217,7 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 	});
 	it("transition path without enabled gate retains legacy behavior even when a requirement exists", async () => {
 		await requireFirst();
+		await db.query("DELETE FROM trip_porters WHERE trip_id=$1", [tripId]);
 		const repository = new TripsRepository(Trip, db.manager);
 		const config = { get: () => "false" } as unknown as ConfigService;
 		await new TripStatusScheduleService(repository, config, service).advanceDueTrips(10);
@@ -256,6 +271,16 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 			"PACKAGE_SOURCE_EXPIRED"
 		);
 	});
+	it.each([
+		["unknown", "SOURCE_FRESHNESS_UNAVAILABLE"],
+		["expired", "PACKAGE_SOURCE_EXPIRED"],
+	] as const)("does not activate while source freshness is %s", async (freshness, code) => {
+		state = freshness;
+		expect(await service.canActivate(tripId, first.metadata.id)).toBe(false);
+		await expect(service.report(userId, tripId, input())).rejects.toMatchObject({
+			response: { code },
+		});
+	});
 	it("new requirement published before departure blocks the stale confirmation", async () => {
 		await ready();
 		await db.transaction((m) => service.requirePackage(m, tripId, second.metadata.id));
@@ -266,7 +291,7 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 			(await db.query("SELECT locked_at FROM offline_package_departures"))[0].locked_at
 		).toBeNull();
 	});
-	it("new optional package between confirmation and worker does not replace the confirmed required package", async () => {
+	it("new optional package between confirmation and start does not replace the confirmed required package", async () => {
 		await db.query("DELETE FROM offline_packages WHERE id=$1", [second.metadata.id]);
 		await ready();
 		const p = second.metadata;
@@ -282,24 +307,19 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 			p.artifact_key,
 			p.generated_at,
 		]);
-		const repository = new TripsRepository(Trip, db.manager);
-		await repository.advanceTripStatusesByTime(TripStatus.ONGOING, 10, false, (m, id) =>
-			service.assertDepartureReady(m, id)
-		);
+		await start();
 		const context = await service.context(userId, tripId, deviceId, first.metadata.id);
 		expect(context.lockedPackageId).toBe(first.metadata.id);
 		expect(context.publication.newerAvailable).toBe(true);
 		expect(context.replaceAllowed).toBe(false);
 	});
-	it("blocked worker retries persist a visible reason without duplicate audits and recover after readiness", async () => {
+	it("blocked start retries persist a visible reason without duplicate audits and recover after readiness", async () => {
 		await requireFirst();
-		const repository = new TripsRepository(Trip, db.manager);
-		const tick = () =>
-			repository.advanceTripStatusesByTime(TripStatus.ONGOING, 10, false, (m, id) =>
-				service.assertDepartureReady(m, id)
-			);
-		await tick();
-		await tick();
+		for (let attempt = 0; attempt < 2; attempt++) {
+			await expect(start()).rejects.toMatchObject({
+				response: { code: "PACKAGE_DEPARTURE_NOT_READY" },
+			});
+		}
 		expect((await db.query("SELECT status FROM trips"))[0].status).toBe("published");
 		const context = await service.context(userId, tripId, deviceId, first.metadata.id);
 		expect(context.departureCheck?.reasonCode).toBe("PACKAGE_DEPARTURE_NOT_READY");
@@ -309,16 +329,15 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 		).toHaveLength(1);
 		await service.report(userId, tripId, input());
 		await service.confirmDeparture(userId, tripId, input());
-		await tick();
+		await start();
 		expect((await db.query("SELECT status FROM trips"))[0].status).toBe("ongoing");
 		expect(
 			(await service.context(userId, tripId, deviceId, first.metadata.id)).departureCheck
 				?.reasonCode
 		).toBe("PACKAGE_DEPARTURE_READY");
 	});
-	it("two workers skip the same locked Trip and never duplicate the version lock or start audit", async () => {
+	it("concurrent Porter starts never duplicate the version lock or start audit", async () => {
 		await ready();
-		const repository = new TripsRepository(Trip, db.manager);
 		let entered: () => void = () => {
 			throw Error("missing barrier");
 		};
@@ -331,36 +350,23 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 		const wait = new Promise<void>((r) => {
 			release = r;
 		});
-		const firstTick = repository.advanceTripStatusesByTime(
-			TripStatus.ONGOING,
-			10,
-			false,
-			async (m, id) => {
-				const check = await service.assertDepartureReady(m, id);
-				entered();
-				await wait;
-				return check;
-			}
-		);
+		const assertDepartureReady = service.assertDepartureReady.bind(service);
+		jest.spyOn(service, "assertDepartureReady").mockImplementationOnce(async (m, id, write) => {
+			const check = await assertDepartureReady(m, id, write);
+			entered();
+			await wait;
+			return check;
+		});
+		const firstStart = start();
 		await inside;
-		try {
-			expect(
-				await repository.advanceTripStatusesByTime(TripStatus.ONGOING, 10, false, (m, id) =>
-					service.assertDepartureReady(m, id)
-				)
-			).toEqual([]);
-		} finally {
-			release();
-		}
-		await firstTick;
+		const secondStart = start();
+		release();
+		expect((await firstStart).status).toBe(TripStatus.ONGOING);
+		expect((await secondStart).status).toBe(TripStatus.ONGOING);
 		const [before] = await db.query("SELECT * FROM offline_package_departures");
-		await repository.advanceTripStatusesByTime(TripStatus.ONGOING, 10, false, (m, id) =>
-			service.assertDepartureReady(m, id)
-		);
+		await start();
 		expect(await db.query("SELECT * FROM offline_package_departures")).toEqual([before]);
-		expect(
-			await db.query("SELECT * FROM audit_logs WHERE action='trip.status_advanced'")
-		).toHaveLength(1);
+		expect(await db.query("SELECT * FROM audit_logs WHERE action='trip.started'")).toHaveLength(1);
 	});
 	it("a blocked first Trip does not starve a later due Trip when batch size is one", async () => {
 		await requireFirst();
@@ -383,13 +389,8 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 	});
 	it("durable Host/Porter notifications are deduped on retry, scoped and acknowledgeable", async () => {
 		await requireFirst();
-		const repository = new TripsRepository(Trip, db.manager);
-		const tick = () =>
-			repository.advanceTripStatusesByTime(TripStatus.ONGOING, 10, false, (m, id) =>
-				service.assertDepartureReady(m, id)
-			);
-		await tick();
-		await tick();
+		await expect(start()).rejects.toMatchObject({ status: 409 });
+		await expect(start()).rejects.toMatchObject({ status: 409 });
 		const notifications = new PackageDepartureNotificationsService(db);
 		expect(await db.query("SELECT * FROM offline_package_departure_notifications")).toHaveLength(2);
 		const porter = await notifications.list(userId);
@@ -420,10 +421,7 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 	});
 	it("members without a downloaded package see blocked state, owning Host sees its inbox", async () => {
 		await requireFirst();
-		const repository = new TripsRepository(Trip, db.manager);
-		await repository.advanceTripStatusesByTime(TripStatus.ONGOING, 10, false, (m, id) =>
-			service.assertDepartureReady(m, id)
-		);
+		await expect(start()).rejects.toMatchObject({ status: 409 });
 		const booking = randomUUID();
 		await db.query("INSERT INTO bookings VALUES($1,$2,'confirmed')", [booking, tripId]);
 		await db.query("INSERT INTO booking_members VALUES($1,$2,'joined',NULL)", [booking, outsider]);
@@ -448,7 +446,7 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 			.set("Authorization", bearer(hostId))
 			.expect(201);
 	});
-	it("worker locks the verified version atomically and publisher racing after the lock cannot replace it", async () => {
+	it("Porter start locks the verified version atomically and a racing publisher cannot replace it", async () => {
 		await ready();
 		let entered: () => void = () => {
 			throw Error("Barrier not initialized");
@@ -462,13 +460,14 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 		const proceed = new Promise<void>((r) => {
 			release = r;
 		});
-		const repo = new TripsRepository(Trip, db.manager);
-		const start = repo.advanceTripStatusesByTime(TripStatus.ONGOING, 10, false, async (m, id) => {
-			const result = await service.assertDepartureReady(m, id);
+		const assertDepartureReady = service.assertDepartureReady.bind(service);
+		jest.spyOn(service, "assertDepartureReady").mockImplementationOnce(async (m, id, write) => {
+			const result = await assertDepartureReady(m, id, write);
 			entered();
 			await proceed;
 			return result;
 		});
+		const starting = start();
 		await inside;
 		const publication = db.transaction((m) =>
 			service.requirePackage(m, tripId, second.metadata.id)
@@ -477,7 +476,7 @@ describe("CTMS-305 real PostgreSQL policy, HTTP validation and atomic departure"
 			response: { code: "PACKAGE_VERSION_LOCKED" },
 		});
 		release();
-		await start;
+		await starting;
 		await rejected;
 		const [row] = await db.query(
 			"SELECT t.status,d.package_id,d.locked_at FROM trips t JOIN offline_package_departures d ON d.trip_id=t.id"

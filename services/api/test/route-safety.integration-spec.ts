@@ -533,7 +533,11 @@ describe("Route Safety v2 PostGIS and authorization", () => {
 			const importedAreas = await request(app.getHttpServer())
 				.post("/api/route-safety/import")
 				.set("Authorization", `Bearer ${token(admin, "admin")}`)
-				.send({ source, features: [nearArea, farArea] })
+				.send({
+					source,
+					permissionReference: "Approved fixture import",
+					features: [nearArea, farArea],
+				})
 				.expect(201);
 			expect(importedAreas.body.accepted).toBe(2);
 			const response = await request(app.getHttpServer())

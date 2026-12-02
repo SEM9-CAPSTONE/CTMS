@@ -10,9 +10,17 @@ import { vndmsEvent } from "./vndms-event";
 @Injectable()
 export class VndmsSafetyService {
 	private readonly logger = new Logger(VndmsSafetyService.name);
+	private inFlight?: Promise<LiveSafetySnapshot>;
 	constructor(private readonly config: ConfigService) {}
 
-	async collect(): Promise<LiveSafetySnapshot> {
+	collect(): Promise<LiveSafetySnapshot> {
+		this.inFlight ??= this.fetchEvents().finally(() => {
+			this.inFlight = undefined;
+		});
+		return this.inFlight;
+	}
+
+	private async fetchEvents(): Promise<LiveSafetySnapshot> {
 		const source = sourceStatus("VNDMS");
 		if (this.config.get<string>("ROUTE_SAFETY_VNDMS_ENABLED") === "false") {
 			return { source: { ...source, status: "DISABLED" }, candidates: [] };
@@ -56,8 +64,18 @@ export class VndmsSafetyService {
 							source.checkedAt,
 							new URL(ROUTE_CONTEXT.vndmsPath, base).href
 						);
-						if (event) candidates.set(event.id, event);
-						else partial = true;
+						if (!event) {
+							partial = true;
+							continue;
+						}
+						const previous = candidates.get(event.id);
+						if (!previous || Date.parse(event.updatedAt) > Date.parse(previous.updatedAt))
+							candidates.set(event.id, event);
+						else if (
+							previous.updatedAt === event.updatedAt &&
+							JSON.stringify(previous) !== JSON.stringify(event)
+						)
+							partial = true;
 					} catch {
 						partial = true;
 					}
