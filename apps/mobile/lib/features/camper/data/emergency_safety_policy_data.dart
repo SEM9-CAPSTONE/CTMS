@@ -361,8 +361,8 @@ const emergencySafetyPolicyJson = r'''
       "en": "Is this happening now, or are you asking to prepare?"
     },
     "incident_details": {
-      "vi": "Bạn có thể nói ngắn gọn chuyện gì đang xảy ra không?",
-      "en": "Can you briefly describe what is happening?"
+      "vi": "Tình trạng này bắt đầu khi nào? Có nặng lên hoặc xuất hiện dấu hiệu nào khác không?",
+      "en": "When did this start? Has it gotten worse, or have any other signs appeared?"
     }
   },
   "protocols": [

@@ -56,7 +56,13 @@ const CONCEPTS: ReadonlyArray<Record<SupportedLanguage, readonly string[]>> = [
 	},
 	{ vi: ["la bàn"], en: ["compass", "compasses"] },
 	{
-		vi: ["lạc đường", "bị lạc", "mất phương hướng"],
+		vi: [
+			"lạc đường",
+			"bị lạc",
+			"mất phương hướng",
+			"chưa biết đường ra",
+			"không tìm được đường ra",
+		],
 		en: [
 			"get lost",
 			"getting lost",
@@ -66,6 +72,7 @@ const CONCEPTS: ReadonlyArray<Record<SupportedLanguage, readonly string[]>> = [
 			"lost hiker",
 			"lost hikers",
 			"went off trail",
+			"retrace your steps if it is safe",
 		],
 	},
 	{ vi: ["còi", "thổi còi"], en: ["whistle", "whistles"] },

@@ -19,7 +19,7 @@ export type GenerationRefusalReason = (typeof GENERATION_REFUSAL_REASONS)[number
 export const MAX_GENERATED_ANSWER_CHARS = 2600;
 export const MAX_ANSWER_CHARS = answerSafetyV1.maxAnswerChars;
 export const MAX_AI_PAYLOAD_BYTES = 16384;
-export const MAX_ANSWER_REQUEST_MS = 8000;
+export const MAX_ANSWER_REQUEST_MS = 12000;
 export const AI_REQUEST_LIMIT_MS = 3000;
 export const AI_REQUEST_LEASE_MS = 15000;
 

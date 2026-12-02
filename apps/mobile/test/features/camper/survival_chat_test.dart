@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -849,7 +850,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(transport.requests, isEmpty);
     expect(model.requests, 0);
+    expect(find.text('Gọi cấp cứu y tế 115'), findsOneWidget);
+    expect(find.text('Gọi trợ giúp khẩn cấp 112'), findsOneWidget);
+    expect(find.text('Cần làm rõ tình huống'), findsNothing);
     expect(find.text('Xem vị trí hiện tại'), findsOneWidget);
+  });
+
+  testWidgets('opens emergency contacts without sending a chat question', (
+    tester,
+  ) async {
+    const dialer = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(dialer, (call) async {
+      calls.add(call.arguments['url'] as String);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(dialer, null));
+    network.online = false;
+    await open(tester);
+    await tester.tap(find.byTooltip('Gọi trợ giúp khẩn cấp'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gọi cấp cứu y tế 115'), findsOneWidget);
+    expect(find.text('Gọi trợ giúp khẩn cấp 112'), findsOneWidget);
+    expect(calls, isEmpty);
+    await tester.tap(find.text('Gọi cấp cứu y tế 115'));
+    await tester.tap(find.text('Gọi trợ giúp khẩn cấp 112'));
+    await tester.pumpAndSettle();
+    expect(calls, ['tel:115', 'tel:112']);
+    expect(transport.requests, isEmpty);
   });
 
   testWidgets('CTMS-075: retains an offline incident and isolates a new chat', (
@@ -860,13 +890,27 @@ void main() {
     final controller = container.read(survivalChatControllerProvider.notifier);
     List<SurvivalChatTurn> turns() =>
         container.read(survivalChatControllerProvider);
-    expect(controller.send('Tôi chóng mặt khi đi trekking'), isTrue);
+    expect(
+      controller.send('tôi hơi choáng, đang ở ngoài nắng. tôi nên làm gì'),
+      isTrue,
+    );
     await tester.pumpAndSettle();
     expect(find.text('Cần làm rõ tình huống'), findsOneWidget);
+    expect(
+      find.text(
+        'Tình trạng này bắt đầu khi nào? Có nặng lên hoặc xuất hiện dấu hiệu nào khác không?',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Chưa có hướng dẫn đã được thẩm định cho tình huống này.'),
+      findsNothing,
+    );
     expect(controller.send('Tôi không thở được'), isTrue);
     expect(controller.send('Tôi phải làm gì tiếp?'), isTrue);
     await tester.pumpAndSettle();
     expect(turns().last.failure?.emergency, isTrue);
+    expect(find.text('Gọi cấp cứu y tế 115'), findsOneWidget);
     expect(
       find.textContaining('Chưa thể gửi yêu cầu cứu hộ mới'),
       findsOneWidget,
@@ -878,6 +922,41 @@ void main() {
     expect(turns(), isEmpty);
     expect(find.text('Có dấu hiệu khẩn cấp'), findsNothing);
   });
+
+  for (final followUp in [
+    'tôi tìm thấy một con suối nhưng chưa biết đường ra. Tôi có nên đi theo không?',
+    'khát nước thì nên làm gì',
+  ]) {
+    testWidgets('moves a separate question into a new chat: $followUp', (
+      tester,
+    ) async {
+      await open(tester);
+      final controller = container.read(
+        survivalChatControllerProvider.notifier,
+      );
+      expect(controller.send('Tôi hơi choáng, đang ở ngoài nắng.'), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('Soạn lại trong cuộc trò chuyện mới'), findsNothing);
+      expect(controller.send(followUp), isTrue);
+      await tester.pumpAndSettle();
+      expect(transport.requests, isEmpty);
+
+      await toggle(tester, find.text('Soạn lại trong cuộc trò chuyện mới'));
+      expect(container.read(survivalChatControllerProvider), isEmpty);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller?.text,
+        followUp,
+      );
+      expect(transport.requests, isEmpty);
+
+      await tester.tap(find.byTooltip('Gửi câu hỏi'));
+      await tester.pumpAndSettle();
+      expect(
+        transport.requests.single.data,
+        containsPair('question', followUp),
+      );
+    });
+  }
 
   testWidgets('CTMS-075: shows unavailable GPS and retains guidance', (
     tester,

@@ -8,6 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/features/camper/presentation/widgets/survival_chat_input.dart';
 import 'package:web/web.dart' as web;
 
+const mobileWeb = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
+
 void main() {
   late TextEditingController controller;
   late List<String> changes;
@@ -60,7 +65,7 @@ void main() {
   }
 
   testWidgets(
-    'iOS web uses an enabled browser input with a text keyboard',
+    'mobile web uses an enabled browser input with a text keyboard',
     (tester) async {
       final input = await open(tester);
       expect(input.type, 'text');
@@ -80,13 +85,14 @@ void main() {
       expect(tester.getSize(find.byType(HtmlElementView)).height, 48);
 
       // The DOM field remains the same across focus changes and validation.
-      input.dispatchEvent(web.Event('focus'));
+      input.focus();
+      expect(input.matches(':focus'), isTrue);
       await tester.pumpAndSettle();
       expect(await open(tester, error: 'Hãy nhập câu hỏi.'), same(input));
       expect(input.getAttribute('aria-invalid'), 'true');
       expect(find.text('Hãy nhập câu hỏi.'), findsOneWidget);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: mobileWeb,
   );
 
   testWidgets(
@@ -106,7 +112,7 @@ void main() {
       expect(input.value, isEmpty);
       expect(changes, [question]);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: mobileWeb,
   );
 
   testWidgets(
@@ -132,7 +138,7 @@ void main() {
       );
       expect(submissions, ['đường']);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: mobileWeb,
   );
 
   testWidgets(
@@ -154,7 +160,7 @@ void main() {
       expect(next.text, isEmpty);
       expect(changes, ['Câu hỏi chưa gửi']);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: mobileWeb,
   );
 
   testWidgets(
@@ -174,6 +180,6 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
       expect(find.byType(HtmlElementView), findsNothing);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 }

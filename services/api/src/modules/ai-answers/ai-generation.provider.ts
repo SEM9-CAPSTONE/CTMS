@@ -5,7 +5,7 @@ import { aiUnavailable, parseGeneration } from "./ai-answers.policy";
 import { AI_PROMPT_VERSION } from "./ai-answers.types";
 
 const MAX_INTERNAL_RESPONSE_BYTES = 8192;
-const DEFAULT_PROVIDER_TIMEOUT_MS = 6500;
+const DEFAULT_PROVIDER_TIMEOUT_MS = 10500;
 
 @Injectable()
 export class AiGenerationProvider {

@@ -160,7 +160,7 @@ def provider_config() -> tuple[str, str, str, float]:
     model = os.getenv("AI_SURVIVAL_MODEL", "").strip()
     key = os.getenv("GEMINI_API_KEY" if provider == "gemini" else "OPENAI_API_KEY", "").strip()
     try:
-        timeout = int(os.getenv("AI_SURVIVAL_LLM_TIMEOUT_MS", "6000")) / 1000
+        timeout = int(os.getenv("AI_SURVIVAL_LLM_TIMEOUT_MS", "10000")) / 1000
     except ValueError:
         raise unavailable() from None
     if not key or not MODEL_NAME.fullmatch(model) or not 0.1 <= timeout <= 12:

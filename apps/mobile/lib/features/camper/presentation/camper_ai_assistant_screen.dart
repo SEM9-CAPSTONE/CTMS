@@ -21,6 +21,7 @@ import '../data/survival_chat_api.dart';
 import '../data/survival_local_model.dart';
 import 'widgets/ai_answer_feedback_actions.dart';
 import 'widgets/survival_chat_input.dart';
+import 'widgets/survival_emergency_contacts.dart';
 import 'widgets/survival_safety_card.dart';
 
 class _ChatMessage {
@@ -211,6 +212,15 @@ class _CamperAiAssistantScreenState
     });
   }
 
+  void _startNewConversation({String draft = ''}) {
+    ref.read(survivalChatControllerProvider.notifier).startNewConversation();
+    _inputController.value = TextEditingValue(
+      text: draft,
+      selection: TextSelection.collapsed(offset: draft.length),
+    );
+    setState(() => _inputError = null);
+  }
+
   @override
   Widget build(BuildContext context) {
     final turns = ref.watch(survivalChatControllerProvider);
@@ -235,19 +245,16 @@ class _CamperAiAssistantScreenState
       subtitle: 'Sơ cứu và sinh tồn khi đi trekking',
       isConnected: null,
       actions: [
+        IconButton(
+          tooltip: 'Gọi trợ giúp khẩn cấp',
+          icon: const Icon(Icons.emergency_outlined),
+          onPressed: () => SurvivalEmergencyContacts.show(context),
+        ),
         if (emergencySafetyEnabled && turns.isNotEmpty)
           IconButton(
             tooltip: 'Bắt đầu cuộc trò chuyện mới',
             icon: const Icon(Icons.edit_square),
-            onPressed: pending
-                ? null
-                : () {
-                    ref
-                        .read(survivalChatControllerProvider.notifier)
-                        .startNewConversation();
-                    _inputController.clear();
-                    setState(() => _inputError = null);
-                  },
+            onPressed: pending ? null : _startNewConversation,
           ),
       ],
       body: Column(
@@ -409,6 +416,8 @@ class _CamperAiAssistantScreenState
                           trip: turn.trip,
                           showActions: turns.last.id == turn.id,
                           showLocation: _showCurrentLocation,
+                          onStartNewConversation: () =>
+                              _startNewConversation(draft: turn.question),
                         )
                       else if (turn.failure case final failure?)
                         Semantics(
@@ -443,11 +452,13 @@ class _CamperAiAssistantScreenState
                                       'Mở chuyến đi để gửi SOS',
                                     ),
                                   ),
-                                if (failure.emergency)
+                                if (failure.emergency) ...[
+                                  const SurvivalEmergencyContacts(),
                                   TextButton(
                                     onPressed: _showCurrentLocation,
                                     child: const Text('Xem vị trí hiện tại'),
                                   ),
+                                ],
                                 if (failure.retryable)
                                   TextButton(
                                     onPressed: pending

@@ -39,6 +39,16 @@ describe("Cross-language planning and safety corroboration", () => {
 		expect(corroborates(TRIP_PLANNING_CHECKLIST, "en")).toBe(false);
 		expect(corroborates("Seek shelter during lightning.", "en")).toBe(true);
 	});
+	it("matches lost-route guidance for a question that describes being unable to find the way out", () => {
+		const corroborates = crossLingualCorroboration(
+			"Tôi tìm thấy một con suối nhưng chưa biết đường ra. Tôi có nên đi theo không?",
+			"vi"
+		);
+		expect(
+			corroborates("Use your knowledge to retrace your steps if it is safe to do so.", "en")
+		).toBe(true);
+		expect(corroborates("Are there currents or underwater hazards?", "en")).toBe(false);
+	});
 	it.each([
 		"Trước khi đi mình nên báo cho người nhà những thông tin nào?",
 		"Làm sao biết cung đường đó có quá sức với mình?",

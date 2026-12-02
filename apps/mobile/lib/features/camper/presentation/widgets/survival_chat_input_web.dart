@@ -8,8 +8,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import 'survival_chat_input_native.dart' as native;
 
-/// A browser-owned input lets iOS open its keyboard directly from a user tap,
-/// without depending on Flutter Web's hidden input and gesture/focus handoff.
+/// A browser-owned input opens the mobile keyboard directly from a user tap.
 class SurvivalChatInput extends StatefulWidget {
   const SurvivalChatInput({
     super.key,
@@ -146,7 +145,8 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
 
   @override
   Widget build(BuildContext context) {
-    if (defaultTargetPlatform != TargetPlatform.iOS) {
+    if (defaultTargetPlatform != TargetPlatform.iOS &&
+        defaultTargetPlatform != TargetPlatform.android) {
       return native.SurvivalChatInput(
         controller: widget.controller,
         errorText: widget.errorText,
