@@ -118,7 +118,42 @@ class _TripRecommendationExplanationCardState
               ],
               error: (_, _) => const [],
               data: (value) => [
-                if (value!.aiInsight != null &&
+                if (value!.healthAssessment != null)
+                  TripHealthAssessmentView(assessment: value.healthAssessment!),
+                for (final section in value.sections)
+                  if (value.healthAssessment == null ||
+                      section.kind != 'fitness')
+                    TripExplanationSectionTile(section: section),
+                if (value.hasDisplaySummary)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    decoration: BoxDecoration(
+                      color: AppColors.brandPrimary,
+                      borderRadius: AppRadius.cardBorderRadius,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Kết luận',
+                          style: AppTypography.caption.copyWith(
+                            color: Colors.white.withValues(alpha: 0.8),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          value.summary,
+                          style: AppTypography.bodyStrong.copyWith(
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (value.aiInsight != null &&
                     value.aiInsight!.insight.isNotEmpty)
                   Container(
                     width: double.infinity,
@@ -157,7 +192,10 @@ class _TripRecommendationExplanationCardState
                           for (final tip in value.aiInsight!.preparationTips)
                             Padding(
                               padding: const EdgeInsets.only(bottom: 4),
-                              child: Text('• $tip', style: AppTypography.caption),
+                              child: Text(
+                                '• $tip',
+                                style: AppTypography.caption,
+                              ),
                             ),
                         ],
                         if (value.aiInsight!.cautionNote != null &&
@@ -171,41 +209,6 @@ class _TripRecommendationExplanationCardState
                             ),
                           ),
                         ],
-                      ],
-                    ),
-                  ),
-                if (value.healthAssessment != null)
-                  TripHealthAssessmentView(assessment: value.healthAssessment!),
-                for (final section in value.sections)
-                  if (value.healthAssessment == null ||
-                      section.kind != 'fitness')
-                    TripExplanationSectionTile(section: section),
-                if (value.hasDisplaySummary)
-                  Container(
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: AppSpacing.sm),
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: AppColors.brandPrimary,
-                      borderRadius: AppRadius.cardBorderRadius,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Kết luận',
-                          style: AppTypography.caption.copyWith(
-                            color: Colors.white.withValues(alpha: 0.8),
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          value.summary,
-                          style: AppTypography.bodyStrong.copyWith(
-                            color: Colors.white,
-                          ),
-                        ),
                       ],
                     ),
                   ),

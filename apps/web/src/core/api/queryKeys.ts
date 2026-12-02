@@ -22,6 +22,8 @@ export const queryKeys = {
 		explanations: (user: string) => ["trip-recommendations", user, "explanation"] as const,
 		explanation: (user: string, trip: string) =>
 			["trip-recommendations", user, "explanation", trip] as const,
+		explanationInsight: (user: string, trip: string, dataUpdatedAt: number) =>
+			["trip-recommendations", user, "explanation", trip, "ai", dataUpdatedAt] as const,
 	},
 	packageDeparture: {
 		status: (actor: string, trip: string) => ["package-departure", actor, trip, "status"] as const,

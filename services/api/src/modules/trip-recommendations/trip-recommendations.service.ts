@@ -95,6 +95,13 @@ const TRIP_TYPE_LABELS_VI: Record<string, string> = {
 	overnight: "Qua đêm",
 };
 
+function healthConsentRequired(): ForbiddenException {
+	return new ForbiddenException({
+		code: "HEALTH_CONSENT_REQUIRED",
+		message: "Vui lòng vào Hồ sơ sức khỏe và bật chia sẻ thông tin trước khi xem phân tích gợi ý.",
+	});
+}
+
 @Injectable()
 export class TripRecommendationsService {
 	private readonly logger = new Logger(TripRecommendationsService.name);
@@ -296,14 +303,12 @@ export class TripRecommendationsService {
 	 * "Vì sao gợi ý chuyến này" for a Trip from the Camper's latest generation. Facts are re-read
 	 * now, so seats, price and the Camper's current preferences and fitness are what is explained.
 	 */
-	async getExplanation(userId: string, tripId: string): Promise<TripRecommendationExplanationDto> {
-		if (!(await this.repository.findHealthSignal(userId))) {
-			throw new ForbiddenException({
-				code: "HEALTH_CONSENT_REQUIRED",
-				message:
-					"Vui lòng vào Hồ sơ sức khỏe và bật chia sẻ thông tin trước khi xem phân tích gợi ý.",
-			});
-		}
+	async getExplanation(
+		userId: string,
+		tripId: string,
+		{ includeAi = true }: { includeAi?: boolean } = {}
+	): Promise<TripRecommendationExplanationDto> {
+		if (!(await this.repository.findHealthSignal(userId))) throw healthConsentRequired();
 		const latest = await this.repository.findLatestRun(userId);
 		const shown = latest?.results.find((result) => result.tripId === tripId);
 		const trip = shown ? await this.repository.findExplanationTrip(userId, tripId) : null;
@@ -315,13 +320,7 @@ export class TripRecommendationsService {
 			this.repository.findHistoryTrips(userId),
 			this.repository.findExplanationProfile(userId),
 		]);
-		if (!profile.health) {
-			throw new ForbiddenException({
-				code: "HEALTH_CONSENT_REQUIRED",
-				message:
-					"Vui lòng vào Hồ sơ sức khỏe và bật chia sẻ thông tin trước khi xem phân tích gợi ý.",
-			});
-		}
+		if (!profile.health) throw healthConsentRequired();
 		const now = new Date();
 		const history = summarizeHistory(historyTrips);
 		const { sections } = buildExplanation({
@@ -340,20 +339,29 @@ export class TripRecommendationsService {
 			(reason) => reason !== "fitness_match"
 		);
 		if (healthAssessment.status === "suitable") reasons.unshift("fitness_match");
-		const aiInsight = await this.generateAiInsight(
-			trip,
-			preferences,
-			history,
-			profile,
-			healthAssessment,
-			now
-		);
+		const model = this.provider.modelVersion();
+		const aiInsight =
+			includeAi && model
+				? await this.generateAiInsight(
+						model,
+						trip,
+						preferences,
+						history,
+						profile,
+						healthAssessment,
+						now
+					)
+				: null;
+		if (includeAi && model && !(await this.repository.findHealthSignal(userId))) {
+			throw healthConsentRequired();
+		}
 		return {
 			healthAssessment,
 			tripTitle: trip.title,
 			reasons: reasons.slice(0, 2),
 			sections,
 			summary: summarizeRecommendation(sections, healthAssessment),
+			aiInsightAvailable: model !== null,
 			aiInsight,
 			healthConsidered: profile.health !== null,
 			generatedAt: latest.generatedAt,
@@ -361,6 +369,7 @@ export class TripRecommendationsService {
 	}
 
 	private async generateAiInsight(
+		model: string,
 		trip: ExplanationTripRow,
 		preferences: TripPreferences,
 		history: HistoryProfile,
@@ -368,8 +377,7 @@ export class TripRecommendationsService {
 		healthAssessment: TripHealthAssessment,
 		now: Date
 	): Promise<AiTripExplanationResponse | null> {
-		const model = this.provider.modelVersion();
-		if (!model || !profile.health || typeof this.provider.explain !== "function") return null;
+		if (!profile.health || typeof this.provider.explain !== "function") return null;
 
 		const vnd = (amount: number) => `${new Intl.NumberFormat("vi-VN").format(amount)} đ`;
 		const budgetLabel =

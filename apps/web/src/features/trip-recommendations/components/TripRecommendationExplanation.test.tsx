@@ -104,7 +104,7 @@ describe("TripRecommendationExplanation", () => {
 		service.getExplanation.mockResolvedValue(explanation());
 		renderPanel();
 		await waitFor(() =>
-			expect(service.getExplanation).toHaveBeenCalledWith(TRIP_ID, expect.anything())
+			expect(service.getExplanation).toHaveBeenCalledWith(TRIP_ID, expect.anything(), false)
 		);
 		const trigger = screen.getByRole("button", { name: /Vì sao gợi ý chuyến này cho bạn/ });
 		expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -227,6 +227,20 @@ describe("TripRecommendationExplanation", () => {
 		expect(screen.queryByText("Kết luận")).not.toBeInTheDocument();
 	});
 
+	it("hides previously loaded reasons if the AI request finds that consent was revoked", async () => {
+		service.getExplanation
+			.mockResolvedValueOnce(explanation({ aiInsightAvailable: true }))
+			.mockRejectedValueOnce(
+				new HttpError("Consent required", 403, { code: "HEALTH_CONSENT_REQUIRED" })
+			);
+		renderPanel();
+		togglePanel();
+		expect(
+			await screen.findByRole("heading", { name: "Cần cho phép chia sẻ hồ sơ sức khỏe" })
+		).toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "Kết luận" })).not.toBeInTheDocument();
+	});
+
 	it("shows a Vietnamese error with retry, never the API message", async () => {
 		service.getExplanation
 			.mockRejectedValueOnce(new HttpError("Internal server error", 500, {}))
@@ -240,8 +254,23 @@ describe("TripRecommendationExplanation", () => {
 		expect(await screen.findByText("Vừa sức với thể lực của bạn")).toBeInTheDocument();
 	});
 
-	it("renders AI personalized insight, preparation tips and caution note when provided", async () => {
-		service.getExplanation.mockResolvedValue(
+	it("shows the reasons while the AI insight is pending and adds it when ready", async () => {
+		let finishInsight!: (result: Explanation) => void;
+		const pendingInsight = new Promise<Explanation>((resolve) => {
+			finishInsight = resolve;
+		});
+		const base = explanation({ aiInsightAvailable: true });
+		service.getExplanation.mockResolvedValueOnce(base).mockReturnValueOnce(pendingInsight);
+		renderPanel();
+		togglePanel();
+		expect(await screen.findByRole("region", { name: "Kết luận" })).toHaveTextContent(base.summary);
+		await waitFor(() => expect(service.getExplanation).toHaveBeenCalledTimes(2));
+		expect(screen.queryByText("Đang tải lý do gợi ý...")).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("region", { name: "Phân tích từ trợ lý AI" })
+		).not.toBeInTheDocument();
+
+		finishInsight(
 			explanation({
 				aiInsight: {
 					insight:
@@ -254,8 +283,6 @@ describe("TripRecommendationExplanation", () => {
 				},
 			})
 		);
-		renderPanel();
-		togglePanel();
 		const aiRegion = await screen.findByRole("region", { name: "Phân tích từ trợ lý AI" });
 		expect(within(aiRegion).getByText("Phân tích cá nhân hóa từ AI")).toBeInTheDocument();
 		expect(within(aiRegion).getByText(/Chuyến qua đêm Bà Nà chia đều/)).toBeInTheDocument();

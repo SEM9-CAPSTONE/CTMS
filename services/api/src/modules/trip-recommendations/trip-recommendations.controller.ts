@@ -5,13 +5,15 @@ import {
 	HttpCode,
 	HttpStatus,
 	Param,
+	ParseBoolPipe,
 	ParseUUIDPipe,
 	Post,
 	Put,
+	Query,
 	Req,
 	UseGuards,
 } from "@nestjs/common";
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from "@nestjs/swagger";
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
@@ -69,13 +71,15 @@ export class TripRecommendationsController {
 	@ApiOperation({
 		summary: "Why a Trip from the Camper's latest suggestions was suggested, in Vietnamese",
 	})
+	@ApiQuery({ name: "includeAi", required: false, type: Boolean })
 	@ApiResponse({ status: 200, type: TripRecommendationExplanationDto })
 	@ApiResponse({ status: 404, description: "The Trip is not in the Camper's latest suggestions" })
 	getExplanation(
 		@Req() request: AuthenticatedRequest,
-		@Param("tripId", new ParseUUIDPipe()) tripId: string
+		@Param("tripId", new ParseUUIDPipe()) tripId: string,
+		@Query("includeAi", new ParseBoolPipe({ optional: true })) includeAi?: boolean
 	): Promise<TripRecommendationExplanationDto> {
-		return this.service.getExplanation(request.user.userId, tripId);
+		return this.service.getExplanation(request.user.userId, tripId, { includeAi });
 	}
 
 	@Post("trip-recommendations/regenerate")

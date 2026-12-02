@@ -94,6 +94,9 @@ export class TripRecommendationExplanationDto {
 	@ApiProperty({ description: "Overall Vietnamese conclusion over all sections" })
 	summary!: string;
 
+	@ApiProperty({ description: "Whether an optional AI insight can be requested" })
+	aiInsightAvailable!: boolean;
+
 	@ApiProperty({
 		type: TripRecommendationAiInsightDto,
 		nullable: true,

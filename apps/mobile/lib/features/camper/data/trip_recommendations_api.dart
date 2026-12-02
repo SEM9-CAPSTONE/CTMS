@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_client.dart';
@@ -59,21 +60,50 @@ final tripRecommendationsProvider =
       TripRecommendations
     >(TripRecommendationsController.new);
 
-/// Null when the Trip is not in the Camper's latest suggestions (404): nothing is shown then.
-final tripRecommendationExplanationProvider = FutureProvider.autoDispose
-    .family<TripRecommendationExplanation?, String>((ref, tripId) async {
-      if (ref.watch(recommendationAccountProvider) == null) {
+/// Show the reasons first, then add the optional AI insight for the same Trip.
+final tripRecommendationExplanationProvider = StreamProvider.autoDispose
+    .family<TripRecommendationExplanation?, String>((ref, tripId) async* {
+      final account = ref.watch(recommendationAccountProvider);
+      if (account == null) {
         throw StateError('Chưa đăng nhập');
       }
       final client = ref.watch(apiClientProvider);
-      try {
+      final cancelToken = CancelToken();
+      ref.onDispose(cancelToken.cancel);
+
+      Future<TripRecommendationExplanation> load({
+        required bool includeAi,
+      }) async {
         final response = await client.get<Map<String, Object?>>(
           ApiEndpoints.trips.recommendationExplanation(tripId),
+          queryParameters: {'includeAi': includeAi},
+          expectedUserId: account,
+          cancelToken: cancelToken,
         );
         return TripRecommendationExplanation.fromJson(response.data!);
+      }
+
+      final TripRecommendationExplanation explanation;
+      try {
+        explanation = await load(includeAi: false);
       } on ApiException catch (error) {
-        if (error.statusCode == 404) return null;
+        if (error.statusCode == 404) {
+          yield null;
+          return;
+        }
         rethrow;
+      }
+      yield explanation;
+      if (!explanation.aiInsightAvailable || cancelToken.isCancelled) return;
+
+      try {
+        yield await load(includeAi: true);
+      } on ApiException catch (error) {
+        if (error.statusCode == 404) {
+          yield null;
+        } else if (error.statusCode == 401 || error.statusCode == 403) {
+          rethrow;
+        }
       }
     });
 

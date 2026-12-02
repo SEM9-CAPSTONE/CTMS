@@ -135,38 +135,6 @@ export function TripRecommendationExplanation({ tripId }: TripRecommendationExpl
 
 					{explanation.data && !explanation.isFetching && !explanation.isError && (
 						<>
-							{explanation.data.aiInsight && (
-								<section
-									aria-label="Phân tích từ trợ lý AI"
-									className="mt-3 rounded-xl border border-[#dce8de] bg-[#f7fbf8] p-3.5 text-[#10221b]"
-								>
-									<p className="text-[11px] font-bold uppercase tracking-wide text-[#164027]">
-										Phân tích cá nhân hóa từ AI
-									</p>
-									<p className="mt-1.5 text-xs leading-relaxed text-[#1d3126]">
-										{explanation.data.aiInsight.insight}
-									</p>
-									{explanation.data.aiInsight.preparationTips.length > 0 && (
-										<div className="mt-2.5 border-t border-[#e1ece4] pt-2.5">
-											<p className="text-[11px] font-bold text-[#164027]">Gợi ý chuẩn bị</p>
-											<ul className="mt-1 space-y-1 text-xs leading-relaxed text-[#354c40]">
-												{explanation.data.aiInsight.preparationTips.map((tip) => (
-													<li key={tip} className="flex items-start gap-2">
-														<span className="mt-1.5 size-1 shrink-0 rounded-full bg-[#164027]" />
-														<span>{tip}</span>
-													</li>
-												))}
-											</ul>
-										</div>
-									)}
-									{explanation.data.aiInsight.cautionNote && (
-										<p className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1.5 text-xs font-medium text-amber-900">
-											{explanation.data.aiInsight.cautionNote}
-										</p>
-									)}
-								</section>
-							)}
-
 							{sections.length > 0 && (
 								<div className="mt-3 border-t border-[#e8efe9] pt-3">
 									<div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
@@ -207,6 +175,38 @@ export function TripRecommendationExplanation({ tripId }: TripRecommendationExpl
 										Kết luận
 									</p>
 									<p className="mt-1 text-xs font-semibold leading-5 text-white">{summary}</p>
+								</section>
+							)}
+
+							{explanation.data.aiInsight && (
+								<section
+									aria-label="Phân tích từ trợ lý AI"
+									className="mt-3 rounded-xl border border-[#dce8de] bg-[#f7fbf8] p-3.5 text-[#10221b]"
+								>
+									<p className="text-[11px] font-bold uppercase tracking-wide text-[#164027]">
+										Phân tích cá nhân hóa từ AI
+									</p>
+									<p className="mt-1.5 text-xs leading-relaxed text-[#1d3126]">
+										{explanation.data.aiInsight.insight}
+									</p>
+									{explanation.data.aiInsight.preparationTips.length > 0 && (
+										<div className="mt-2.5 border-t border-[#e1ece4] pt-2.5">
+											<p className="text-[11px] font-bold text-[#164027]">Gợi ý chuẩn bị</p>
+											<ul className="mt-1 space-y-1 text-xs leading-relaxed text-[#354c40]">
+												{explanation.data.aiInsight.preparationTips.map((tip) => (
+													<li key={tip} className="flex items-start gap-2">
+														<span className="mt-1.5 size-1 shrink-0 rounded-full bg-[#164027]" />
+														<span>{tip}</span>
+													</li>
+												))}
+											</ul>
+										</div>
+									)}
+									{explanation.data.aiInsight.cautionNote && (
+										<p className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1.5 text-xs font-medium text-amber-900">
+											{explanation.data.aiInsight.cautionNote}
+										</p>
+									)}
 								</section>
 							)}
 

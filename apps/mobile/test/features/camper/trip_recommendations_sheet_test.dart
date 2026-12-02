@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -39,6 +40,7 @@ class _Adapter implements HttpClientAdapter {
   bool needsPreferences = false;
   bool needsHealthConsent = false;
   bool includeHealthBadge = false;
+  Completer<void>? pendingInsight;
   String recommendedTitle = 'Săn mây đỉnh Bà Nà';
 
   int get regenerationCalls => requests
@@ -64,6 +66,7 @@ class _Adapter implements HttpClientAdapter {
     final path = options.uri.path == '/api/trip-recommendations/regenerate'
         ? '/api/trip-recommendations'
         : options.uri.path;
+    final includeAi = options.uri.queryParameters['includeAi'] == 'true';
     if (path.endsWith('/explanation') && needsHealthConsent) {
       return ResponseBody.fromString(
         jsonEncode({
@@ -75,6 +78,9 @@ class _Adapter implements HttpClientAdapter {
           Headers.contentTypeHeader: [Headers.jsonContentType],
         },
       );
+    }
+    if (path.endsWith('/explanation') && includeAi) {
+      await pendingInsight?.future;
     }
     if (path == '/api/trip-recommendations' && recommendationFailures > 0) {
       recommendationFailures--;
@@ -149,6 +155,12 @@ class _Adapter implements HttpClientAdapter {
         'tripTitle': 'Săn mây đỉnh Bà Nà',
         'reasons': ['fitness_match', 'preferred_price'],
         'healthConsidered': false,
+        'aiInsightAvailable': pendingInsight != null,
+        if (includeAi && pendingInsight != null)
+          'aiInsight': {
+            'insight': 'Chi phí phù hợp với ngân sách bạn chọn.',
+            'preparationTips': <String>[],
+          },
         'summary': 'Chuyến đi phù hợp với ngân sách bạn đã chọn.',
         'generatedAt': '2026-11-14T03:00:00.000Z',
         'sections': [
@@ -190,7 +202,15 @@ class _Adapter implements HttpClientAdapter {
 }
 
 Future<_Adapter> _pump(WidgetTester tester, {_Adapter? adapter}) async {
-  FlutterSecureStorage.setMockInitialValues({'accessToken': 'camper-token'});
+  final claims = base64Url.encode(utf8.encode('{"sub":"camper-account"}'));
+  FlutterSecureStorage.setMockInitialValues({
+    'accessToken': 'header.$claims.signature',
+    'cachedUser': jsonEncode({
+      'id': 'camper-account',
+      'email': 'camper@ctms.local',
+      'role': 'camper',
+    }),
+  });
   final http = adapter ?? _Adapter();
   final apiClient = ApiClient(TokenStorage(const FlutterSecureStorage()));
   apiClient.dio.options.baseUrl = 'https://ctms.test/api';
@@ -441,8 +461,14 @@ void main() {
     );
   });
 
-  testWidgets('a suggested trip explains why it was suggested', (tester) async {
-    final adapter = await _pump(tester);
+  testWidgets('a suggested trip explains why while its AI insight is pending', (
+    tester,
+  ) async {
+    final pendingInsight = Completer<void>();
+    final adapter = await _pump(
+      tester,
+      adapter: _Adapter()..pendingInsight = pendingInsight,
+    );
     expect(find.text('Gợi ý chuyến đi dành cho bạn'), findsOneWidget);
     await _openSuggestions(tester);
     final sheetDetails = find.descendant(
@@ -469,12 +495,18 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Kết luận'), findsOneWidget);
+    expect(find.text('Phân tích cá nhân hóa từ AI'), findsNothing);
     expect(find.textContaining('Bật chia sẻ hồ sơ sức khỏe'), findsOneWidget);
     expect(find.textContaining(_tripId.substring(0, 8)), findsNothing);
     expect(
-      adapter.requests.where((r) => r.uri.path.endsWith('/explanation')),
-      hasLength(1),
+      adapter.requests
+          .where((r) => r.uri.path.endsWith('/explanation'))
+          .map((r) => r.uri.queryParameters['includeAi']),
+      ['false', 'true'],
     );
+    pendingInsight.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Phân tích cá nhân hóa từ AI'), findsOneWidget);
   });
 
   testWidgets('a trip opened from the normal list shows no explanation', (
