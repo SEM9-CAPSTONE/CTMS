@@ -11,7 +11,7 @@ import type { RagChunk, RagResult } from "../rag/rag.types";
 import { Classification } from "../survival-documents/survival-documents.types";
 import { UserRole, UserStatus } from "../users/entities/user.entity";
 import { answerSafetyV1, resolveAnswerSafetyArtifact } from "./ai-answer-safety-v1";
-import { parseGeneration } from "./ai-answers.policy";
+import { generationInput, groundedAnswer, parseGeneration } from "./ai-answers.policy";
 import type { AiAnswersRepository } from "./ai-answers.repository";
 import { AiAnswersService } from "./ai-answers.service";
 import {
@@ -71,6 +71,76 @@ const selection = {
 	promptVersion: AI_PROMPT_VERSION,
 	trace: providerInferenceTraceFixture,
 };
+
+function answerForTest(answerText = selection.answerText) {
+	const result = parseGeneration({ ...selection, answerText });
+	if (result.status !== "ANSWERED") throw new Error("Expected an answered fixture.");
+	return result;
+}
+
+it("projects a publisher reference without changing the stored excerpt or citation metadata", () => {
+	const hse = {
+		...chunk,
+		publisherUrl: "https://www.hse.gov.uk/pubns/indg347.pdf",
+		content:
+			"Written guidance does not replace training. Publisher catalogue: https://books.hse.gov.uk/.",
+		source: {
+			...chunk.source,
+			attribution: "Health and Safety Executive",
+			licenseUrl: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+		},
+	};
+	const result = grounded(hse);
+	if (result.status !== "GROUNDED") throw new Error("Expected grounded evidence.");
+	expect(generationInput(result, "Does written guidance replace training?", "en")).not.toContain(
+		"books.hse.gov.uk"
+	);
+	const verified = groundedAnswer(
+		answerForTest("Written guidance does not replace training."),
+		[hse],
+		"en"
+	);
+	expect(verified?.cited).toEqual([hse]);
+	expect(verified?.answer).not.toContain("https://");
+	expect(hse.content).toContain("https://books.hse.gov.uk/");
+});
+
+it.each([
+	"https://books.hse.gov.uk.attacker.example.com/",
+	"https://books.hse.gov.uk@attacker.example.com/",
+	"https://books.hse.gov.uk/?next=https://attacker.example.com/",
+	"http://books.hse.gov.uk/",
+])("rejects a cited unverified link even when the PDF is approved: %s", (url) => {
+	const source = {
+		...chunk,
+		publisherUrl: "https://www.hse.gov.uk/pubns/indg347.pdf",
+		content: `Reference: ${url}`,
+	};
+	const rejected = jest.fn();
+	expect(groundedAnswer(answerForTest(), [source], "en", rejected)).toBeNull();
+	expect(rejected).toHaveBeenCalledWith("CITATION_REJECTED");
+});
+
+it("blocks model-generated publisher links and preserves medical safety rejection", () => {
+	const rejected = jest.fn();
+	expect(
+		groundedAnswer(answerForTest("See https://books.hse.gov.uk/."), [chunk], "en", rejected)
+	).toBeNull();
+	expect(rejected).toHaveBeenLastCalledWith("ANSWER_SAFETY_REJECTED");
+	expect(
+		groundedAnswer(answerForTest("Use 10 mg of medication."), [chunk], "en", rejected)
+	).toBeNull();
+	expect(rejected).toHaveBeenLastCalledWith("MEDICAL_SAFETY_REJECTED");
+});
+
+it("accepts only allowlisted private refusal diagnostics", () => {
+	expect(parseGeneration({ status: "REFUSED", reason: "GROUNDING_REJECTED" })).toEqual({
+		status: "REFUSED",
+		reason: "GROUNDING_REJECTED",
+	});
+	expect(() => parseGeneration({ status: "REFUSED", reason: "private prompt" })).toThrow();
+});
+
 const manager = {} as EntityManager;
 
 it("requests trace metadata over the authenticated internal generation contract", async () => {

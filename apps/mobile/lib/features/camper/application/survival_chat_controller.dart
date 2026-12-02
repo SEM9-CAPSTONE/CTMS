@@ -43,6 +43,14 @@ class SurvivalChatFailure {
 
   factory SurvivalChatFailure.fromError(ApiException error) {
     final data = error.errorData;
+    if (data is Map && data['code'] == 'AI_PROVIDER_RATE_LIMITED') {
+      return SurvivalChatFailure(
+        'Trợ lý đang tạm hết lượt xử lý. Vui lòng đợi một lát rồi thử lại.',
+        retryable: true,
+        onlineAttemptUncertain: true,
+        showSafetyFallback: emergencySafetyEnabled,
+      );
+    }
     if (data is Map && data['code'] == 'RETRIEVAL_UNAVAILABLE') {
       return const SurvivalChatFailure(
         'Tạm thời chưa đọc được tài liệu sinh tồn.',

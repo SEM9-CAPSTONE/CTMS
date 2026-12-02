@@ -6,8 +6,13 @@ import json
 import logging
 import os
 import re
+from collections import OrderedDict
+from dataclasses import dataclass
+from random import uniform
 from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from hashlib import sha256
+from time import monotonic
 from typing import Literal
 from uuid import UUID
 
@@ -15,8 +20,9 @@ import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from . import survival_prompt_v2
-from .survival_prompt_v3 import PROMPT_VERSION, SYSTEM_PROMPT, VERIFICATION_PROMPT
+from . import survival_prompt_v2, survival_prompt_v3
+from .gemini_quota import GeminiQuotaLimited, GeminiQuotaUnavailable, admit_interactive
+from .survival_prompt_v4 import PROMPT_VERSION, SYSTEM_PROMPT, VERIFICATION_PROMPT
 
 router = APIRouter()
 MAX_REQUEST_BYTES = 16_384
@@ -25,6 +31,9 @@ MAX_MODEL_OUTPUT_BYTES = 4096
 MAX_ANSWER_CHARS = 2600
 MAX_PROVIDER_RESPONSE_BYTES = 16_384
 MAX_COMPLETIONS = 4
+TRANSIENT_GEMINI_STATUSES = frozenset({502, 503, 504})
+MINIMUM_RETRY_WINDOW_SECONDS = 0.75
+DRAFT_VERIFICATION_RESERVE_SECONDS = 2.5
 MODEL_NAME = re.compile(r"[\w.:-]{1,128}", re.ASCII)
 MAX_INPUT_TOKENS = 4096
 CHAT_FORMAT_RESERVE = 64
@@ -33,10 +42,14 @@ DRAFT_OUTPUT_TOKENS = 512
 VERIFICATION_OUTPUT_TOKENS = 64
 slots = asyncio.Semaphore(MAX_COMPLETIONS)
 logger = logging.getLogger(__name__)
+_count_cache: OrderedDict[str, tuple[float, int]] = OrderedDict()
 
 PROMPT_ARTIFACTS = {
     survival_prompt_v2.PROMPT_VERSION: {
         "draft": survival_prompt_v2.SYSTEM_PROMPT, "verification": survival_prompt_v2.VERIFICATION_PROMPT,
+    },
+    survival_prompt_v3.PROMPT_VERSION: {
+        "draft": survival_prompt_v3.SYSTEM_PROMPT, "verification": survival_prompt_v3.VERIFICATION_PROMPT,
     },
     PROMPT_VERSION: {"draft": SYSTEM_PROMPT, "verification": VERIFICATION_PROMPT},
 }
@@ -105,6 +118,13 @@ class Verification(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     supported: bool
+    reason: Literal["GROUNDING_REJECTED", "MEDICAL_SAFETY_REJECTED"] | None = None
+
+    @model_validator(mode="after")
+    def validate_reason(self):
+        if self.supported and self.reason is not None:
+            raise ValueError("Supported verification cannot have a rejection reason")
+        return self
 
 
 def unavailable():
@@ -140,17 +160,73 @@ def provider_config() -> tuple[str, str, str, float]:
     model = os.getenv("AI_SURVIVAL_MODEL", "").strip()
     key = os.getenv("GEMINI_API_KEY" if provider == "gemini" else "OPENAI_API_KEY", "").strip()
     try:
-        timeout = int(os.getenv("AI_SURVIVAL_LLM_TIMEOUT_MS", "3000")) / 1000
+        timeout = int(os.getenv("AI_SURVIVAL_LLM_TIMEOUT_MS", "6000")) / 1000
     except ValueError:
         raise unavailable() from None
-    if not key or not MODEL_NAME.fullmatch(model) or not 0.1 <= timeout <= 7:
+    if not key or not MODEL_NAME.fullmatch(model) or not 0.1 <= timeout <= 12:
         raise unavailable()
     return provider, model, key, timeout
 
 
+class ProviderRateLimited(httpx.HTTPStatusError):
+    def __init__(self, error: httpx.HTTPStatusError, guidance: float | None):
+        super().__init__("Provider returned HTTP 429", request=error.request, response=error.response)
+        self.guidance = guidance
+
+
+def retry_after_header(value: str | None) -> float | None:
+    if value is None:
+        return None
+    value = value.strip()
+    if re.fullmatch(r"[0-9]{1,12}", value):
+        return float(value)
+    try:
+        date = parsedate_to_datetime(value)
+        return max(0, (date - datetime.now(UTC)).total_seconds())
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def quota_guidance(body: bytes, header: str | None) -> float | None:
+    hints = [retry_after_header(header)]
+    try:
+        payload = json.loads(body)
+        if isinstance(payload, list):
+            payload = payload[0] if payload else None
+        details = payload.get("error", {}).get("details", []) if isinstance(payload, dict) else []
+        if isinstance(details, list):
+            for detail in details:
+                if not isinstance(detail, dict):
+                    continue
+                if detail.get("@type") == "type.googleapis.com/google.rpc.QuotaFailure":
+                    for violation in detail.get("violations") or []:
+                        if isinstance(violation, dict) and (
+                            str(violation.get("quotaValue")) == "0"
+                            or "perday" in str(violation.get("quotaId", "")).lower()
+                        ):
+                            return None
+                if detail.get("@type") == "type.googleapis.com/google.rpc.RetryInfo":
+                    value = detail.get("retryDelay")
+                    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,9})?s", value):
+                        hints.append(float(value[:-1]))
+    except (AttributeError, ValueError, TypeError):
+        pass
+    return max((hint for hint in hints if hint is not None), default=None)
+
+
 async def request_json(client: httpx.AsyncClient, url: str, headers: dict, request: dict) -> dict:
     async with client.stream("POST", url, json=request, headers=headers) as response:
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            if response.status_code != 429 or "generativelanguage.googleapis.com/" not in url:
+                raise
+            body = bytearray()
+            async for block in response.aiter_bytes():
+                if len(body) + len(block) > MAX_PROVIDER_RESPONSE_BYTES:
+                    break
+                body.extend(block)
+            raise ProviderRateLimited(error, quota_guidance(body, response.headers.get("Retry-After"))) from None
         body = bytearray()
         async for block in response.aiter_bytes():
             if len(body) + len(block) > MAX_PROVIDER_RESPONSE_BYTES:
@@ -162,9 +238,51 @@ async def request_json(client: httpx.AsyncClient, url: str, headers: dict, reque
         return result
 
 
+@dataclass
+class GeminiRetryBudget:
+    deadline: float
+    used: bool = False
+    draft_deadline: float | None = None
+
+
+async def request_gemini(
+    client: httpx.AsyncClient, url: str, headers: dict, request: dict,
+    retry: GeminiRetryBudget | None, stage: str,
+) -> dict:
+    async def attempt() -> dict:
+        if url.endswith("/chat/completions"):
+            await admit_interactive(request["model"])
+        return await request_json(client, url, headers, request)
+
+    try:
+        return await attempt()
+    except httpx.HTTPStatusError as error:
+        status = error.response.status_code
+        if retry is None or retry.used:
+            raise
+        if isinstance(error, ProviderRateLimited) and error.guidance is not None:
+            guidance = error.guidance
+        elif status in TRANSIENT_GEMINI_STATUSES:
+            hint = error.response.headers.get("Retry-After")
+            guidance = retry_after_header(hint)
+            if hint is not None and guidance is None:
+                raise
+        else:
+            raise
+        delay = max(0.1, guidance or 0) + uniform(0.0, 0.15)
+        cutoff = retry.draft_deadline if stage == "draft" and retry.draft_deadline is not None else retry.deadline
+        if asyncio.get_running_loop().time() + delay + MINIMUM_RETRY_WINDOW_SECONDS >= cutoff:
+            raise
+        retry.used = True
+        logger.warning("survival_provider_retry stage=%s status=%s attempt=2", stage, status)
+        await asyncio.sleep(delay)
+    return await attempt()
+
+
 async def request_completion(
     client: httpx.AsyncClient, provider: str, model: str, key: str,
     prompt: str, evidence: str, output_tokens: int,
+    retry: GeminiRetryBudget | None, stage: str,
 ) -> dict | None:
     messages = [
         {"role": "system", "content": prompt},
@@ -173,15 +291,29 @@ async def request_completion(
     bearer = {"Authorization": f"Bearer {key}"}
     if provider == "gemini":
         root = "https://generativelanguage.googleapis.com/v1beta"
-        count = await request_json(
-            client, f"{root}/models/{model}:countTokens", {"x-goog-api-key": key},
-            {"generateContentRequest": {
+        count_request = {"generateContentRequest": {
                 "model": f"models/{model}",
                 "systemInstruction": {"parts": [{"text": prompt}]},
                 "contents": [{"role": "user", "parts": [{"text": evidence}]}],
-            }},
-        )
-        tokens = count.get("totalTokens")
+        }}
+        fingerprint = None
+        if os.getenv("AI_SURVIVAL_TOKEN_COUNT_CACHE_ENABLED", "true") == "true":
+            fingerprint = sha256(json.dumps(count_request, separators=(",", ":")).encode()).hexdigest()
+        cached = _count_cache.get(fingerprint) if fingerprint else None
+        if fingerprint and cached and cached[0] > monotonic():
+            _count_cache.move_to_end(fingerprint)
+            tokens = cached[1]
+        else:
+            count = await request_gemini(
+                client, f"{root}/models/{model}:countTokens", {"x-goog-api-key": key},
+                count_request, retry, stage,
+            )
+            tokens = count.get("totalTokens")
+            if fingerprint and type(tokens) is int and tokens >= 1:
+                _count_cache[fingerprint] = (monotonic() + 300, tokens)
+                _count_cache.move_to_end(fingerprint)
+                if len(_count_cache) > 512:
+                    _count_cache.popitem(last=False)
         url = f"{root}/openai/chat/completions"
     else:
         root = "https://api.openai.com/v1"
@@ -194,12 +326,15 @@ async def request_completion(
         raise unavailable()
     if tokens + CHAT_FORMAT_RESERVE > MAX_INPUT_TOKENS:
         return None
-    return await request_json(client, url, bearer, {
+    request = {
         "model": model,
         "messages": messages,
         "response_format": {"type": RESPONSE_FORMAT},
         output_token_parameter(provider): output_tokens,
-    })
+    }
+    if provider == "gemini":
+        return await request_gemini(client, url, bearer, request, retry, stage)
+    return await request_json(client, url, bearer, request)
 
 
 def output_token_parameter(provider: str) -> str:
@@ -207,9 +342,16 @@ def output_token_parameter(provider: str) -> str:
 
 
 def completion_content(completion: dict) -> str | None:
+    feedback = completion.get("promptFeedback") or completion.get("prompt_feedback")
+    if isinstance(feedback, dict):
+        block = feedback.get("blockReason") or feedback.get("block_reason")
+        if isinstance(block, str) and block not in ("", "BLOCK_REASON_UNSPECIFIED"):
+            return None
     choice = completion["choices"][0]
+    if choice["finish_reason"] in ("content_filter", "SAFETY"):
+        return None
     message = choice["message"]
-    if choice["finish_reason"] == "content_filter" or message.get("refusal"):
+    if message.get("refusal"):
         return None
     raw = message.get("content")
     if (
@@ -220,31 +362,53 @@ def completion_content(completion: dict) -> str | None:
     return raw
 
 
-async def generate_answer(payload: GenerationInput, *, include_trace: bool = False) -> dict:
+def refused(reason: str, include_trace: bool) -> dict:
+    logger.info("survival_answer_rejected reason=%s", reason)
+    return {"status": "REFUSED", "reason": reason} if include_trace else {"status": "REFUSED"}
+
+
+async def generate_answer(
+    payload: GenerationInput, *, include_trace: bool = False, request_budget_ms: int | None = None,
+    use_current_policy: bool = True,
+) -> dict:
     provider, model, key, timeout = provider_config()
-    version = PROMPT_VERSION if payload.evidence[0].locale else survival_prompt_v2.PROMPT_VERSION
+    if request_budget_ms is not None:
+        timeout = min(timeout, request_budget_ms / 1000)
+    if timeout < 0.1:
+        raise HTTPException(504, detail={"code": "AI_TIMEOUT"})
+    version = PROMPT_VERSION if use_current_policy else survival_prompt_v3.PROMPT_VERSION
+    if not payload.evidence[0].locale:
+        version = survival_prompt_v2.PROMPT_VERSION
+    refusal_trace = include_trace and use_current_policy
     prompts = PROMPT_ARTIFACTS[version]
     digests = PROMPT_DIGESTS[version]
     evidence_message = payload.model_dump_json(exclude_none=True)
     if len(prompts["draft"].encode("utf-8")) + len(evidence_message.encode("utf-8")) > MAX_PROMPT_BYTES:
         raise HTTPException(413, detail={"code": "AI_INPUT_TOO_LARGE"})
+    stage = "draft"
+    deadline = asyncio.get_running_loop().time() + timeout
+    reserve = min(DRAFT_VERIFICATION_RESERVE_SECONDS, timeout * 0.35)
+    retry = GeminiRetryBudget(deadline, draft_deadline=deadline - reserve) if provider == "gemini" else None
     try:
-        async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+        async with asyncio.timeout_at(deadline), httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
             inference_started_at = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-            completion = await request_completion(
-                client, provider, model, key, prompts["draft"], evidence_message, DRAFT_OUTPUT_TOKENS
-            )
+            async with asyncio.timeout_at(retry.draft_deadline if retry else deadline):
+                completion = await request_completion(
+                    client, provider, model, key, prompts["draft"], evidence_message, DRAFT_OUTPUT_TOKENS, retry, stage
+                )
             if completion is None:
                 return {"status": "INSUFFICIENT_CONTEXT"}
             raw = completion_content(completion)
             if raw is None:
-                return {"status": "REFUSED"}
+                return refused("PROVIDER_SAFETY_BLOCK", refusal_trace)
             result = Draft.model_validate_json(raw)
             if result.status == "REFUSED":
-                return {"status": "REFUSED"}
+                return refused("MODEL_SEMANTIC_REFUSAL", refusal_trace)
             allowed = {chunk.chunkId: chunk for chunk in payload.evidence}
             resolved_model = completion["model"]
-            if not set(result.usedEvidenceIds) <= allowed.keys() or not MODEL_NAME.fullmatch(resolved_model):
+            if not set(result.usedEvidenceIds) <= allowed.keys():
+                return refused("CITATION_REJECTED", refusal_trace)
+            if not MODEL_NAME.fullmatch(resolved_model):
                 raise unavailable()
             used_evidence = [allowed[chunk_id] for chunk_id in result.usedEvidenceIds]
             verification_input = json.dumps({
@@ -255,14 +419,18 @@ async def generate_answer(payload: GenerationInput, *, include_trace: bool = Fal
             }, ensure_ascii=False, separators=(",", ":"))
             if len((prompts["verification"] + verification_input).encode("utf-8")) > MAX_PROMPT_BYTES:
                 return {"status": "INSUFFICIENT_CONTEXT"}
+            stage = "verification"
             verification = await request_completion(
-                client, provider, model, key, prompts["verification"], verification_input, VERIFICATION_OUTPUT_TOKENS
+                client, provider, model, key, prompts["verification"], verification_input, VERIFICATION_OUTPUT_TOKENS, retry, stage
             )
             if verification is None:
                 return {"status": "INSUFFICIENT_CONTEXT"}
             verdict = completion_content(verification)
-            if verdict is None or not Verification.model_validate_json(verdict).supported:
-                return {"status": "REFUSED"}
+            if verdict is None:
+                return refused("PROVIDER_SAFETY_BLOCK", refusal_trace)
+            verified = Verification.model_validate_json(verdict)
+            if not verified.supported:
+                return refused(verified.reason or "GROUNDING_REJECTED", refusal_trace)
             answered = {
                 "status": "ANSWERED",
                 "answerText": result.answerText,
@@ -294,14 +462,21 @@ async def generate_answer(payload: GenerationInput, *, include_trace: bool = Fal
                     },
                 }
             return answered
-    except (TimeoutError, httpx.TimeoutException):
-        logger.warning("survival_generation_failure provider=%s reason=timeout", provider)
+    except TimeoutError:
+        logger.warning("survival_generation_failure provider=%s stage=%s reason=PROVIDER_DEADLINE_EXCEEDED", provider, stage)
         raise HTTPException(504, detail={"code": "AI_TIMEOUT"}) from None
+    except (ProviderRateLimited, GeminiQuotaLimited):
+        logger.warning("survival_generation_failure provider=%s stage=%s reason=PROVIDER_RATE_LIMITED", provider, stage)
+        raise HTTPException(429, detail={"code": "AI_PROVIDER_RATE_LIMITED"}) from None
+    except (httpx.RequestError, GeminiQuotaUnavailable):
+        logger.warning("survival_generation_failure provider=%s stage=%s reason=PROVIDER_TRANSPORT_FAILURE", provider, stage)
+        raise HTTPException(502, detail={"code": "AI_PROVIDER_TRANSPORT"}) from None
     except httpx.HTTPStatusError as error:
         # Provider exceptions can include credentials, request URLs and content.
         # Only bounded operational metadata belongs in service diagnostics.
-        logger.warning("survival_generation_failure provider=%s reason=http status=%s",
-                       provider, error.response.status_code)
+        reason = "PROVIDER_OVERLOADED" if error.response.status_code == 503 and provider == "gemini" else "PROVIDER_UNAVAILABLE"
+        logger.warning("survival_generation_failure provider=%s stage=%s reason=%s status=%s",
+                       provider, stage, reason, error.response.status_code)
         raise unavailable() from None
     except (httpx.HTTPError, ValidationError, ValueError, IndexError, KeyError, AttributeError, TypeError):
         raise unavailable() from None
@@ -309,10 +484,27 @@ async def generate_answer(payload: GenerationInput, *, include_trace: bool = Fal
 
 @router.post("/internal/survival-answer", dependencies=[Depends(require_token)], include_in_schema=False)
 async def survival_answer(
+    request: Request,
     payload: GenerationInput = Depends(request_payload),
     x_ctms_inference_trace: str | None = Header(default=None),
+    x_ctms_inference_budget_ms: int | None = Header(default=None, ge=1, le=12500),
+    x_ctms_answer_policy: str | None = Header(default=None),
 ):
     if slots.locked():
         raise unavailable()
     async with slots:
-        return await generate_answer(payload, include_trace=x_ctms_inference_trace == "1")
+        generation = asyncio.create_task(generate_answer(
+            payload, include_trace=x_ctms_inference_trace == "1",
+            request_budget_ms=x_ctms_inference_budget_ms, use_current_policy=x_ctms_answer_policy == PROMPT_VERSION,
+        ))
+        disconnect = asyncio.create_task(request.receive())
+        try:
+            await asyncio.wait((generation, disconnect), return_when=asyncio.FIRST_COMPLETED)
+            if generation.done():
+                return generation.result()
+            raise HTTPException(499, detail={"code": "AI_REQUEST_DISCONNECTED"})
+        finally:
+            for task in (disconnect, generation):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(disconnect, generation, return_exceptions=True)

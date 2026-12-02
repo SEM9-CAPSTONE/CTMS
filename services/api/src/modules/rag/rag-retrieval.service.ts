@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger } from "@nestjs/common";
 import type { AuthenticatedUser } from "../auth/jwt.strategy";
 import { UserRole, UserStatus } from "../users/entities/user.entity";
-import { contextBlocks, selectRagChunks } from "./rag-context";
+import { completeContextPrefix, contextBlocks, selectRagChunks } from "./rag-context";
 // biome-ignore lint/style/useImportType: Nest injection
 import { RagEmbeddingProvider } from "./rag-embedding.provider";
 // biome-ignore lint/style/useImportType: Nest injection
@@ -21,7 +21,12 @@ export class RagRetrievalService {
 	) {}
 
 	/** The consumer supplies the backend-authenticated actor independently from the query. */
-	async retrieve(actor: AuthenticatedUser, query: RagQuery): Promise<RagResult> {
+	async retrieve(
+		actor: AuthenticatedUser,
+		query: RagQuery,
+		deadline?: number,
+		reusePublicInputs = false
+	): Promise<RagResult> {
 		if (
 			!actor?.userId ||
 			actor.status !== UserStatus.ACTIVE ||
@@ -42,6 +47,16 @@ export class RagRetrievalService {
 		}
 
 		const start = performance.now();
+		const remaining = (limit: number) => {
+			if (deadline === undefined) return limit;
+			const budget = Math.floor(deadline - performance.now());
+			if (budget < 1) throw new DOMException("Retrieval deadline exceeded", "TimeoutError");
+			return Math.min(limit, budget);
+		};
+		const databaseSettings = () => ({
+			...settings,
+			databaseTimeoutMs: remaining(settings.databaseTimeoutMs),
+		});
 		let candidateCount = 0;
 		const metrics = (selectedCount: number) => ({
 			candidateCount,
@@ -63,25 +78,38 @@ export class RagRetrievalService {
 			};
 		};
 
-		if (!(await this.repository.hasEligibleCorpus(settings))) {
-			return insufficient("NO_MATCH");
+		if (!(await this.repository.hasEligibleCorpus(databaseSettings()))) {
+			return insufficient("NO_ELIGIBLE_CORPUS");
 		}
-		const vector = await this.embedding.embed(question.trim(), settings.providerTimeoutMs);
-		const search = await this.repository.search(vector, settings);
+		const embeddingTimeout = remaining(settings.providerTimeoutMs);
+		const vector = await (reusePublicInputs
+			? this.embedding.embed(question.trim(), embeddingTimeout, true)
+			: this.embedding.embed(question.trim(), embeddingTimeout));
+		const search = await this.repository.search(vector, databaseSettings());
 		candidateCount = search.candidateCount;
-		const ranked = selectRagChunks({ question, locale }, search.candidates, settings);
-		if (!ranked.length) return insufficient("NO_MATCH");
+		let crossLanguageRejected = false;
+		const ranked = selectRagChunks({ question, locale }, search.candidates, settings, () => {
+			crossLanguageRejected = true;
+		});
+		if (!ranked.length)
+			return insufficient(crossLanguageRejected ? "CROSS_LANGUAGE_RELEVANCE_REJECTED" : "NO_MATCH");
 		const blocks = contextBlocks(ranked);
 		if (!blocks.length) return insufficient("CONTEXT_BUDGET");
-		const counts = await this.embedding.countPrefixes(blocks, settings.providerTimeoutMs);
+		const countTimeout = remaining(settings.providerTimeoutMs);
+		const counts = await (reusePublicInputs
+			? this.embedding.countPrefixes(blocks, countTimeout, true)
+			: this.embedding.countPrefixes(blocks, countTimeout));
 		const firstOverflow = counts.findIndex((count) => count > settings.contextTokenBudget);
-		const selectedCount = firstOverflow < 0 ? counts.length : firstOverflow;
+		const selectedCount = completeContextPrefix(
+			ranked,
+			firstOverflow < 0 ? counts.length : firstOverflow
+		);
 		if (!selectedCount) return insufficient("CONTEXT_BUDGET");
 		const selectedChunks = ranked.slice(0, selectedCount);
 		const sources = [
 			...new Map(selectedChunks.map((chunk) => [chunk.source.chunkSetId, chunk.source])).values(),
 		];
-		const eligibility = await this.repository.revalidate(selectedChunks, settings);
+		const eligibility = await this.repository.revalidate(selectedChunks, databaseSettings());
 		if (eligibility !== "CURRENT") return insufficient(eligibility);
 
 		const resultMetrics = metrics(selectedCount);
