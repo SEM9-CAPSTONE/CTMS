@@ -10,7 +10,7 @@ import { type RagRepository, evidenceRef } from "../rag/rag.repository";
 import type { RagChunk, RagResult } from "../rag/rag.types";
 import { Classification } from "../survival-documents/survival-documents.types";
 import { UserRole, UserStatus } from "../users/entities/user.entity";
-import { answerSafetyV1, resolveAnswerSafetyArtifact } from "./ai-answer-safety-v1";
+import { answerSafetyV1, answerSafetyV2, resolveAnswerSafetyArtifact } from "./ai-answer-safety-v1";
 import { generationInput, groundedAnswer, parseGeneration } from "./ai-answers.policy";
 import type { AiAnswersRepository } from "./ai-answers.repository";
 import { AiAnswersService } from "./ai-answers.service";
