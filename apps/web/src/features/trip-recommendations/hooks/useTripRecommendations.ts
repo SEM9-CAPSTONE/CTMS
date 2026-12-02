@@ -44,16 +44,43 @@ export function useRegenerateTripRecommendations() {
 	});
 }
 
-/** Only for a Trip opened from the suggestions; re-read each visit so seats and fitness are current. */
+/** Load the current reasons immediately and enrich that response independently when AI is enabled. */
 export function useTripRecommendationExplanation(tripId: string, enabled = true) {
 	const userId = currentUserId();
-	return useQuery({
+	const canLoad = enabled && Boolean(userId);
+	const explanation = useQuery({
 		queryKey: queryKeys.tripRecommendations.explanation(userId, tripId),
-		queryFn: ({ signal }) => tripRecommendationsService.getExplanation(tripId, signal),
-		enabled: enabled && Boolean(userId),
+		queryFn: ({ signal }) => tripRecommendationsService.getExplanation(tripId, signal, false),
+		enabled: canLoad,
 		refetchOnMount: "always",
 		retry: false,
 	});
+	const enhanced = useQuery({
+		queryKey: queryKeys.tripRecommendations.explanationInsight(
+			userId,
+			tripId,
+			explanation.dataUpdatedAt
+		),
+		queryFn: ({ signal }) => tripRecommendationsService.getExplanation(tripId, signal),
+		enabled:
+			canLoad &&
+			explanation.isSuccess &&
+			!explanation.isFetching &&
+			explanation.data.aiInsightAvailable === true,
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: false,
+	});
+	const accessError =
+		enhanced.error instanceof HttpError && [401, 403, 404].includes(enhanced.error.status)
+			? enhanced.error
+			: null;
+	return {
+		data: enhanced.data ?? explanation.data,
+		error: explanation.error ?? accessError,
+		isError: explanation.isError || accessError !== null,
+		isFetching: explanation.isFetching,
+		refetch: explanation.refetch,
+	};
 }
 
 export function useTripPreferences(enabled: boolean) {

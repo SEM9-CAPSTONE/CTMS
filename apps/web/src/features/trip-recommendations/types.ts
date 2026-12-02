@@ -106,6 +106,7 @@ export interface TripRecommendationExplanation {
 	sections: TripRecommendationExplanationSection[];
 	/** Overall "Vì vậy chuyến này phù hợp với bạn…". */
 	summary: string;
+	aiInsightAvailable?: boolean;
 	aiInsight?: TripRecommendationAiInsight | null;
 	healthConsidered: boolean;
 	generatedAt: string;

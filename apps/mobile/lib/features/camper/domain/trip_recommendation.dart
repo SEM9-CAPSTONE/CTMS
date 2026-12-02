@@ -157,6 +157,7 @@ class TripRecommendationExplanation {
     this.healthAssessment,
     required this.sections,
     required this.summary,
+    this.aiInsightAvailable = false,
     this.aiInsight,
     required this.healthConsidered,
   });
@@ -175,6 +176,7 @@ class TripRecommendationExplanation {
             ),
         ],
         summary: json['summary'] as String? ?? '',
+        aiInsightAvailable: json['aiInsightAvailable'] == true,
         aiInsight: json['aiInsight'] is Map<String, Object?>
             ? TripRecommendationAiInsight.fromJson(
                 json['aiInsight'] as Map<String, Object?>,
@@ -188,6 +190,7 @@ class TripRecommendationExplanation {
 
   /// Overall "Vì vậy chuyến này phù hợp với bạn…".
   final String summary;
+  final bool aiInsightAvailable;
   final TripRecommendationAiInsight? aiInsight;
   final bool healthConsidered;
 

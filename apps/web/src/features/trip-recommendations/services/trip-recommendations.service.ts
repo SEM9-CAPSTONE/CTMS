@@ -17,10 +17,10 @@ export const tripRecommendationsService = {
 		httpClient.get<TripPreferences>(API_ENDPOINTS.TRIP_RECOMMENDATIONS.PREFERENCES, undefined, {
 			signal,
 		}),
-	getExplanation: (tripId: string, signal?: AbortSignal) =>
+	getExplanation: (tripId: string, signal?: AbortSignal, includeAi = true) =>
 		httpClient.get<TripRecommendationExplanation>(
 			API_ENDPOINTS.TRIP_RECOMMENDATIONS.EXPLANATION(tripId),
-			undefined,
+			{ includeAi },
 			{ signal }
 		),
 	replacePreferences: (input: TripPreferencesInput) =>

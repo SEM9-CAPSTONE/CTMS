@@ -16,6 +16,7 @@ import {
 } from "./trip-recommendation.policy";
 import {
 	type AiRecommendationRequest,
+	type AiTripExplanationResponse,
 	RecommendationAiError,
 	type TripRecommendationsProvider,
 } from "./trip-recommendations.provider";
@@ -129,6 +130,7 @@ function setup(options: Setup = {}) {
 		modelVersion: jest.fn(() => (options.model === undefined ? "gpt-test" : options.model)),
 		cacheTtlMs: jest.fn(() => 24 * 3_600_000),
 		rank: jest.fn(options.rank ?? (async () => ({ ranking: [] }))),
+		explain: jest.fn<Promise<AiTripExplanationResponse | null>, []>().mockResolvedValue(null),
 	};
 	const trips = {
 		findPublishedSummariesByIds: jest.fn(async (ids: string[]) => ids.map(summary)),
@@ -682,6 +684,40 @@ describe("TripRecommendationsService", () => {
 	});
 
 	describe("getExplanation", () => {
+		it("returns the reasons without calling the AI when only the explanation is requested", async () => {
+			const { service, provider } = setup();
+			await service.getRecommendations(USER);
+			const base = await service.getExplanation(USER, tripId(2), { includeAi: false });
+			expect(base).toMatchObject({ aiInsightAvailable: true, aiInsight: null });
+			expect(base.sections.length).toBeGreaterThan(0);
+			expect(provider.explain).not.toHaveBeenCalled();
+
+			const insight = {
+				insight: "Chi phí nằm trong ngân sách bạn chọn.",
+				preparationTips: [],
+				cautionNote: null,
+			};
+			provider.explain.mockResolvedValueOnce(insight);
+			await expect(service.getExplanation(USER, tripId(2))).resolves.toMatchObject({
+				...base,
+				aiInsight: insight,
+			});
+			expect(provider.explain).toHaveBeenCalledTimes(1);
+		});
+
+		it("blocks the enriched explanation if consent is revoked during the AI request", async () => {
+			const { service, provider, state } = setup();
+			await service.getRecommendations(USER);
+			provider.explain.mockImplementationOnce(async () => {
+				state.health = null;
+				return { insight: "Chi phí phù hợp với bạn.", preparationTips: [], cautionNote: null };
+			});
+			await expect(service.getExplanation(USER, tripId(2))).rejects.toMatchObject({
+				status: 403,
+				response: { code: "HEALTH_CONSENT_REQUIRED" },
+			});
+		});
+
 		it("explains a Trip from the latest suggestions in Vietnamese without ids", async () => {
 			const { service } = setup({
 				model: null,
