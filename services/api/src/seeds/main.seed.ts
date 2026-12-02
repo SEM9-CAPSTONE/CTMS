@@ -5487,7 +5487,8 @@ export async function seedCamperHealthProfile(ds: DataSource = dataSource): Prom
 		const activity = JSON.stringify({
 			comfortableDistanceKm: 8,
 			comfortableWalkingMinutes: 180,
-			activityNotes: null,
+			activityNotes:
+				"Tôi hay hụt hơi khi leo dốc dài, nhất là những buổi sáng trời lạnh. Có lúc tôi phải dừng nghỉ vài phút mới đi tiếp được.",
 			confirmedAt: new Date().toISOString(),
 		});
 		const medicalConditions = JSON.stringify([
@@ -5524,14 +5525,20 @@ export async function seedCamperHealthProfile(ds: DataSource = dataSource): Prom
 		// Supply only missing activity facts and default chronic condition, retaining existing edits.
 		await manager.query(
 			`UPDATE health_profiles SET
-			 activity_profile = COALESCE(activity_profile, $2::jsonb),
+			 activity_profile = CASE
+			   WHEN activity_profile IS NULL THEN $2::jsonb
+			   WHEN NULLIF(btrim(activity_profile->>'activityNotes'), '') IS NULL
+			     THEN jsonb_set(activity_profile, '{activityNotes}', $2::jsonb->'activityNotes')
+			   ELSE activity_profile
+			 END,
 			 medical_conditions = CASE
 			   WHEN medical_conditions IS NULL OR medical_conditions = '[]'::jsonb THEN $3::jsonb
 			   ELSE medical_conditions
 			 END,
 			 version = version + 1, updated_at = now()
 			 WHERE user_id = $1
-			 AND (activity_profile IS NULL OR medical_conditions IS NULL OR medical_conditions = '[]'::jsonb)`,
+			 AND (NULLIF(btrim(activity_profile->>'activityNotes'), '') IS NULL
+			   OR medical_conditions IS NULL OR medical_conditions = '[]'::jsonb)`,
 			[camper.id, activity, medicalConditions]
 		);
 	});
