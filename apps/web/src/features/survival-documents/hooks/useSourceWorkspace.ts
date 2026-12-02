@@ -78,7 +78,7 @@ export function useSourceWorkspace() {
 		setNotice("");
 		try {
 			const decision =
-				action === "publish" || action === "prepare" || action === "restore" || action === "rights"
+				action === "publish" || action === "prepare" || action === "restore"
 					? {
 							...payload,
 							expectedDocumentRevision:
@@ -101,8 +101,6 @@ export function useSourceWorkspace() {
 					setPublicationRequests((requests) => new Set(requests).add(version.id));
 				else
 					toast.success("Đã ghi nhận xác nhận nguồn. Hệ thống sẽ chuẩn bị nội dung cho bản nháp.");
-			} else if (action === "rights") {
-				toast.success("Đã lưu quyền sử dụng tài liệu.");
 			} else if (action === "restore") {
 				openDocument(updated.id, updated.versions[0].id);
 				toast.success("Đã khôi phục nội dung thành bản nháp mới.");

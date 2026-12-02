@@ -19,12 +19,6 @@ export const SOURCE_INPUT =
 	"mt-1 w-full rounded-lg border border-[#dfe8df] px-3 py-2 text-sm bg-white";
 export const SOURCE_BUTTON =
 	"rounded-lg bg-[#164027] px-4 py-2 text-sm font-bold text-white disabled:opacity-50";
-export const RIGHTS_LABELS = {
-	NOT_REVIEWED: "Chưa xác minh",
-	REVIEW_REQUIRED: "Cần xác minh thêm",
-	PERMITTED: "Được phép theo minh chứng",
-	RESTRICTED: "Bị hạn chế",
-};
 export const AUDIT_LABELS: Record<string, string> = {
 	upload: "Tải tệp lên",
 	import_url: "Nhập PDF từ URL",

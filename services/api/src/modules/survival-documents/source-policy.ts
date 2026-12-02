@@ -62,13 +62,10 @@ export function isConfiguredKnowledgeSource(
 }
 
 export function hasRecordedSourceVerification(source: SourceIdentity): boolean {
+	if (source.preparationConfirmedBy && source.preparationConfirmedAt) return true;
 	return (
 		source.rights?.sourceReviewConfirmed === true &&
-		!!(
-			(source.publishedBy && source.publishedAt) ||
-			(source.preparationConfirmedBy && source.preparationConfirmedAt) ||
-			(source.reviewedBy && source.reviewedAt)
-		)
+		!!((source.publishedBy && source.publishedAt) || (source.reviewedBy && source.reviewedAt))
 	);
 }
 
@@ -165,14 +162,14 @@ export type PublishedSourceIssue =
 	| "NO_PUBLICATION"
 	| "INVALID_SOURCE"
 	| "UNVERIFIED_SOURCE"
-	| "RIGHTS_NOT_REVIEWED"
 	| "RIGHTS_RESTRICTED"
-	| "RIGHTS_EVIDENCE_MISSING"
 	| "USAGE_NOT_PERMITTED"
 	| "TRANSLATION_NOT_PERMITTED"
 	| "MEDICAL_CONTENT_REJECTED";
 
-/** Every production consumer checks the current version and its specific usage rights. */
+export const INTERNAL_COMPOSITION_LICENSE = "Quyền biên soạn nội bộ";
+
+/** Verify source provenance and explicit restrictions before using the current publication. */
 export function publishedSourceIssue(
 	version: SourceVersion | undefined,
 	currentId: string | null,
@@ -205,27 +202,32 @@ export function publishedSourceIssue(
 		[Classification.FIRST_AID, Classification.MEDICAL_REFERENCE].includes(metadata.classification)
 	)
 		return "MEDICAL_CONTENT_REJECTED";
-	if (rights?.rightsReviewStatus === RightsStatus.RESTRICTED) return "RIGHTS_RESTRICTED";
 	if (
-		rights?.rightsReviewStatus !== RightsStatus.PERMITTED ||
-		!version.reviewedBy ||
-		!version.reviewedAt
+		rights?.rightsReviewStatus === RightsStatus.RESTRICTED ||
+		rights?.rightsReviewStatus === RightsStatus.REVIEW_REQUIRED
 	)
-		return "RIGHTS_NOT_REVIEWED";
-	try {
-		validatePublicationMetadata(metadata);
-	} catch {
-		return "RIGHTS_EVIDENCE_MISSING";
-	}
-	if (typeof rights.evidence !== "string" || rights.evidence.trim().length < 10)
-		return "RIGHTS_EVIDENCE_MISSING";
-	if ((isTranslation(metadata) || use === "TRANSLATION") && rights.translationAllowed !== true)
+		return "RIGHTS_RESTRICTED";
+	if ((isTranslation(metadata) || use === "TRANSLATION") && rights?.translationAllowed !== true)
 		return "TRANSLATION_NOT_PERMITTED";
-	if (use === "AI" && rights.internalRagUseAllowed !== true) return "USAGE_NOT_PERMITTED";
-	if (use === "OFFLINE" && rights.offlineRedistributionAllowed !== true)
+	if (use === "OFFLINE_TEXT" && metadata.licenseType === INTERNAL_COMPOSITION_LICENSE)
 		return "USAGE_NOT_PERMITTED";
-	if (use === "OFFLINE_TEXT" && rights.offlineTextRedistributionAllowed !== true)
-		return "USAGE_NOT_PERMITTED";
+	if (use === "OFFLINE" || use === "TRANSLATION") {
+		// Original files and adaptations still require the corresponding documented grant.
+		if (
+			rights?.rightsReviewStatus !== RightsStatus.PERMITTED ||
+			!version.reviewedBy ||
+			!version.reviewedAt ||
+			typeof rights.evidence !== "string" ||
+			rights.evidence.trim().length < 10 ||
+			(use === "OFFLINE" && rights.offlineRedistributionAllowed !== true)
+		)
+			return "USAGE_NOT_PERMITTED";
+		try {
+			validatePublicationMetadata(metadata);
+		} catch {
+			return "USAGE_NOT_PERMITTED";
+		}
+	}
 	return null;
 }
 
@@ -256,13 +258,13 @@ export function sourceContentIssue(source: SourceVersion): string | null {
 		metadata.classification
 	);
 	if (
-		!rights ||
-		![RightsStatus.NOT_REVIEWED, RightsStatus.PERMITTED].includes(rights.rightsReviewStatus)
+		rights?.rightsReviewStatus === RightsStatus.RESTRICTED ||
+		rights?.rightsReviewStatus === RightsStatus.REVIEW_REQUIRED
 	)
 		return "Nguồn PDF đang bị hạn chế sử dụng.";
-	if (medical && rights.medicalContentReviewStatus === MedicalStatus.REJECTED)
+	if (medical && rights?.medicalContentReviewStatus === MedicalStatus.REJECTED)
 		return "Nội dung sơ cứu hoặc y tế đã bị từ chối sử dụng.";
-	if (isTranslation(metadata) && rights.translationAllowed !== true)
+	if (isTranslation(metadata) && rights?.translationAllowed !== true)
 		return "Phiên bản dịch chưa có xác nhận quyền dịch hoặc chuyển thể.";
 	try {
 		assertApprovedSource(source);

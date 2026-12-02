@@ -516,7 +516,9 @@ describe("CTMS-050 PostgreSQL integration + real guarded HTTP", () => {
 				status: DocumentStatus.PUBLISHED,
 				rights: { internalRagUseAllowed: false, offlineRedistributionAllowed: false },
 			});
-			await expect(reader.readPublished(published.versions[0].id)).rejects.toThrow();
+			await expect(reader.readPublished(published.versions[0].id)).resolves.toMatchObject({
+				manifest: { versionId: published.versions[0].id },
+			});
 			await expect(reader.readPublished(published.versions[0].id, "OFFLINE")).rejects.toThrow();
 			await expect(reader.readPublished(published.versions[0].id, "TRANSLATION")).rejects.toThrow();
 			const [event] = await db.query(

@@ -157,7 +157,7 @@ export function publishedGuidance(
 		)
 	)
 		return [];
-	const rightsIssue = publishedSourceIssue(source, source.id, "OFFLINE_TEXT");
+	const sourceIssue = publishedSourceIssue(source, source.id, "OFFLINE_TEXT");
 	const { publishedBy, publishedAt } = source;
 	const result: ApprovedGuidanceUnit[] = [];
 	const rules: SectionRule[] = policy.topicRules
@@ -194,9 +194,9 @@ export function publishedGuidance(
 				versionNumber: source.versionNumber,
 				chunkSetId: set.id,
 				pageRefs,
-				sourceEligibilityIssue: rightsIssue ?? undefined,
+				sourceEligibilityIssue: sourceIssue ?? undefined,
 			});
-		if (rightsIssue) {
+		if (sourceIssue) {
 			report(PackageReason.GUIDANCE_SOURCE_INELIGIBLE);
 		}
 		if (
@@ -240,7 +240,7 @@ export function publishedGuidance(
 			report(PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE);
 			continue;
 		}
-		if (rightsIssue || !publishedBy || !publishedAt) continue;
+		if (sourceIssue || !publishedBy || !publishedAt) continue;
 		const content = selected
 			.map((chunk) => [...chunk.metadata.headings, chunk.content].join("\n"))
 			.join("\n\n");

@@ -80,14 +80,6 @@ export interface DocumentListItem extends SurvivalDocument {
 }
 export interface DocumentDetail extends SurvivalDocument {
 	processingBlockedReason?: string | null;
-	knowledgeEligibility?: {
-		sourceIssue: string | null;
-		offlineIssue: string | null;
-		offlineTextIssue?: string | null;
-		chunkIssue: string | null;
-		readyChunks: number;
-		retrievableChunks: number;
-	};
 	versions: SourceVersion[];
 	history: Array<{
 		id: string;
@@ -150,16 +142,12 @@ export interface SourceFilters {
 	locale?: string;
 	status?: DocumentStatus;
 }
-export type SourceAction = "publish" | "archive" | "prepare" | "restore" | "rights";
+export type SourceAction = "publish" | "archive" | "prepare" | "restore";
 export interface SourceDecision {
 	expectedRevision: number;
 	expectedDocumentRevision?: number;
 	reason?: string;
 	confirmSource?: boolean;
-	rights?: SourceRights;
-	licenseType?: string;
-	licenseUrl?: string;
-	attribution?: string;
 }
 export type ChunkSetStatus =
 	| "PENDING"

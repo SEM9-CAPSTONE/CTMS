@@ -102,14 +102,6 @@ export class SurvivalDocumentsRepository {
 							versionId: before.id,
 							status: before.status,
 							revision: before.revision,
-							...(action === "review_rights"
-								? {
-										rights: before.rights,
-										licenseType: before.metadata.licenseType,
-										licenseUrl: before.metadata.licenseUrl,
-										attribution: before.metadata.attribution,
-									}
-								: {}),
 						})
 					: null,
 				JSON.stringify({
@@ -121,14 +113,6 @@ export class SurvivalDocumentsRepository {
 					processingApprovedAt: version.processingApprovedAt,
 					sourceReviewConfirmed: version.rights.sourceReviewConfirmed,
 					rightsReviewStatus: version.rights.rightsReviewStatus,
-					...(action === "review_rights"
-						? {
-								rights: version.rights,
-								licenseType: version.metadata.licenseType,
-								licenseUrl: version.metadata.licenseUrl,
-								attribution: version.metadata.attribution,
-							}
-						: {}),
 				}),
 				reason?.slice(0, 255) ?? null,
 			]

@@ -3,7 +3,7 @@ import {
 	fictionalPackageSafety,
 } from "../../../test/support/offline-package-fixture";
 import type { StoredKnowledgeChunk } from "../knowledge-chunks/knowledge-chunks.types";
-import { DocumentStatus } from "../survival-documents/survival-documents.types";
+import { DocumentStatus, RightsStatus } from "../survival-documents/survival-documents.types";
 import { TripType } from "../trips/entities/trip.entity";
 import { loadOfflineCoveragePolicy } from "./coverage-policy-v1";
 import { type GuidanceCoverageIssue, PackageReason } from "./offline-packages.types";
@@ -69,6 +69,7 @@ describe("published knowledge guidance", () => {
 	it("derives one complete ordered unit and selects it without a guidance approval", () => {
 		const safety = input();
 		const source = safety.guidance[0].source;
+		Reflect.deleteProperty(source, "rights");
 		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
 		safety.guidance = publishedGuidance(
 			source,
@@ -198,10 +199,6 @@ describe("published knowledge guidance", () => {
 		expect(issues).toEqual([
 			expect.objectContaining({
 				topic: "emergency_response",
-				reason: PackageReason.GUIDANCE_SOURCE_INELIGIBLE,
-			}),
-			expect.objectContaining({
-				topic: "emergency_response",
 				reason: PackageReason.GUIDANCE_CONTENT_UNSUPPORTED,
 			}),
 		]);
@@ -226,7 +223,7 @@ describe("published knowledge guidance", () => {
 	it.each([
 		"draft",
 		"withdrawn",
-		"rights",
+		"restricted source",
 		"checksum",
 		"missing",
 		"split",
@@ -239,7 +236,7 @@ describe("published knowledge guidance", () => {
 		const candidate = { ...set };
 		if (fault === "draft") source.status = DocumentStatus.DRAFT;
 		if (fault === "withdrawn") source.status = DocumentStatus.ARCHIVED;
-		if (fault === "rights") source.rights.offlineTextRedistributionAllowed = false;
+		if (fault === "restricted source") source.rights.rightsReviewStatus = RightsStatus.RESTRICTED;
 		if (fault === "different document" && safety.policy?.guidanceRules)
 			safety.policy.guidanceRules[0].documentId = "different-document";
 		if (fault === "checksum") candidate.checksum = "b".repeat(64);

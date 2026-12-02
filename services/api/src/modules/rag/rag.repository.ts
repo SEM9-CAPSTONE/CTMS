@@ -223,12 +223,10 @@ export class RagRepository {
 		currentId: string | null
 	) {
 		const sourceIssue = publishedSourceIssue(version, currentId, "AI");
-		const offlineIssue = publishedSourceIssue(version, currentId, "OFFLINE");
 		const offlineTextIssue = publishedSourceIssue(version, currentId, "OFFLINE_TEXT");
 		if (sourceIssue === "NO_PUBLICATION")
 			return {
 				sourceIssue,
-				offlineIssue,
 				offlineTextIssue,
 				chunkIssue: null,
 				readyChunks: 0,
@@ -275,7 +273,6 @@ export class RagRepository {
 			}
 			return {
 				sourceIssue,
-				offlineIssue,
 				offlineTextIssue,
 				chunkIssue,
 				readyChunks,
@@ -285,7 +282,6 @@ export class RagRepository {
 			if (!(error instanceof ServiceUnavailableException)) throw error;
 			return {
 				sourceIssue,
-				offlineIssue,
 				offlineTextIssue,
 				chunkIssue: "INVALID_RETRIEVAL_CONFIGURATION",
 				readyChunks: 0,
@@ -394,7 +390,7 @@ export class RagRepository {
 		);
 	}
 
-	/** Resolve only exact recorded artifacts that remain published and permitted for internal RAG use. */
+	/** Resolve exact recorded artifacts from the current eligible publication. */
 	async resolveInvestigationEvidence(refs: RagEvidenceRef[]) {
 		if (!refs.length) return [];
 		return this.read(2000, async (manager) => {
