@@ -1,4 +1,8 @@
 import { ConfigService } from "@nestjs/config";
+import {
+	MAP_READING_PASSAGES,
+	MAP_READING_QUESTION,
+} from "../../../test/support/trip-planning-retrieval-fixture";
 import { hasEvidenceBody, selectRagChunks } from "./rag-context";
 import { crossLingualRankingSignal } from "./rag-cross-lingual";
 import { RagConfig } from "./rag.config";
@@ -45,8 +49,19 @@ describe("bounded semantic ranking", () => {
 		"National Park Service",
 		"U.S. Department of the Interior",
 		"Where will you go?\nWhen will you return?",
+		"Nguồn thử nghiệm 0",
 	])("rejects a label or unanswered form: %s", (content) => {
 		expect(hasEvidenceBody(passage(content))).toBe(false);
+	});
+	it("keeps the PostgreSQL integration passages eligible under the real evidence-body gate", () => {
+		const evidence = MAP_READING_PASSAGES.map((content, index) => ({
+			...passage(content, index === 0 ? 1 : 0),
+			source: { ...passage(content).source, locale: "vi" },
+		}));
+		for (const chunk of evidence) expect(hasEvidenceBody(chunk)).toBe(true);
+		expect(
+			selectRagChunks({ question: MAP_READING_QUESTION, locale: "vi" }, evidence, settings)
+		).toEqual([evidence[0]]);
 	});
 	it("does not treat a matching heading as passage corroboration", () => {
 		const signal = crossLingualRankingSignal("Bản đồ và la bàn", "vi");

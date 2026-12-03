@@ -9,6 +9,7 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { DataSource } from "typeorm";
 import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from "undici";
+import { answerSafetyV3 } from "../src/modules/ai-answers/ai-answer-safety-v1";
 import { AiAnswersRepository } from "../src/modules/ai-answers/ai-answers.repository";
 import { AI_PROMPT_VERSION } from "../src/modules/ai-answers/ai-answers.types";
 import { AiGenerationProvider } from "../src/modules/ai-answers/ai-generation.provider";
@@ -50,6 +51,8 @@ import {
 	uniqueFictionalPdf,
 } from "./support/survival-source-fixture";
 import {
+	MAP_READING_PASSAGES,
+	MAP_READING_QUESTION,
 	NATURAL_PREPARATION_QUESTIONS,
 	TRIP_PLANNING_CHECKLIST,
 } from "./support/trip-planning-retrieval-fixture";
@@ -66,6 +69,8 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 	const ragProvider = {
 		embed: jest.fn(),
 		countPrefixes: jest.fn(),
+		conversationIntent: jest.fn().mockResolvedValue(null),
+		conversationRoute: jest.fn().mockResolvedValue("UNCERTAIN"),
 	};
 	const generationProvider = { generate: jest.fn() };
 	let root: string;
@@ -255,8 +260,8 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 			quality: { status: "PASSED", issues: [], page_count: 1, integrity: verifiedIntegrity },
 			chunks: [0, 1].map((index) => ({
 				chunk_index: index,
-				content: `Nguồn thử nghiệm ${index}`,
-				embedding_text: `passage: Tiêu đề\nNguồn thử nghiệm ${index}`,
+				content: MAP_READING_PASSAGES[index],
+				embedding_text: `passage: Tiêu đề\n${MAP_READING_PASSAGES[index]}`,
 				headings: ["Tiêu đề"],
 				token_count: 20,
 				locations: [
@@ -1218,11 +1223,13 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 		}
 	});
 	describe("CTMS-068 RAG service boundary", () => {
-		const question = { question: "Nguồn thử nghiệm", locale: "vi" };
+		const question = { question: MAP_READING_QUESTION, locale: "vi" };
 		const retrieve = (input = question) =>
 			rag.retrieve({ userId: camper, roles: [UserRole.CAMPER], status: UserStatus.ACTIVE }, input);
 
 		beforeEach(() => {
+			ragProvider.conversationIntent.mockReset().mockResolvedValue(null);
+			ragProvider.conversationRoute.mockReset().mockResolvedValue("UNCERTAIN");
 			ragProvider.embed
 				.mockReset()
 				.mockResolvedValue(
@@ -1389,7 +1396,7 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 							...providerInferenceTraceFixture,
 							schemaVersion: 1,
 							retrievalSettings: { minScore: 0.8 },
-							safetyPolicyVersion: "ctms-069-answer-safety-v2",
+							safetyPolicyVersion: answerSafetyV3.version,
 						},
 					},
 					retention_days: 30,

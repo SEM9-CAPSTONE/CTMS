@@ -13,6 +13,15 @@ export const TRIP_PLANNING_CHECKLIST = [
 	"- Create an Emergency Plan",
 ].join("\n");
 
+// Complete synthetic passages for provenance/selection tests; not clinical guidance.
+export const MAP_READING_PASSAGES = [
+	"Đọc phần chú giải để nhận biết các ký hiệu trên bản đồ.",
+	"Đối chiếu các mốc địa hình để kiểm tra vị trí trên bản đồ.",
+] as const;
+
+export const MAP_READING_QUESTION =
+	"Cần đọc phần chú giải trên bản đồ như thế nào trước khi chọn đường đi?";
+
 export const NATURAL_PREPARATION_QUESTIONS = [
 	"tôi sắp đi trekking, tôi cần chuẩn bị cái gì",
 	"Cuối tuần này mình đi trekking lần đầu, cần chuẩn bị những gì?",
