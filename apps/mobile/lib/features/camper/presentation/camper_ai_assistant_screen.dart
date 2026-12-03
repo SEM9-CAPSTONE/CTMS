@@ -6,7 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/link.dart';
 
 import '../../../core/theme/app_colors.dart';
-import '../../../core/theme/app_radius.dart';
+import '../../../core/api/api_client.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/widgets/ctms_scaffold.dart';
@@ -17,6 +17,7 @@ import '../../offline_packages/application/offline_trip_providers.dart';
 import '../../sync/application/connectivity_source.dart';
 import '../application/survival_chat_controller.dart';
 import '../data/emergency_safety_engine.dart';
+import '../data/health_profile_consent.dart';
 import '../data/survival_chat_api.dart';
 import '../data/survival_local_model.dart';
 import 'widgets/ai_answer_feedback_actions.dart';
@@ -28,12 +29,14 @@ class _ChatMessage {
   const _ChatMessage({
     required this.text,
     required this.isUser,
-    required this.timestamp,
+    this.sourceLabel,
+    this.time,
   });
 
   final String text;
   final bool isUser;
-  final String timestamp;
+  final String? sourceLabel;
+  final DateTime? time;
 }
 
 class CamperAiAssistantScreen extends ConsumerStatefulWidget {
@@ -54,6 +57,17 @@ class _CamperAiAssistantScreenState
   String? _inputError;
   String? _modelError;
   int? _downloadBytes;
+  bool _consentSaving = false;
+  bool _healthProfileRevokedLocally = false;
+
+  bool get _useHealthProfile {
+    if (!ref.read(survivalChatV2EnabledProvider)) return false;
+    final account = ref.read(survivalChatAccountProvider);
+    return account != null &&
+        !_healthProfileRevokedLocally &&
+        ref.read(healthProfileConsentProvider(account)).valueOrNull?.granted ==
+            true;
+  }
 
   Future<void> _showCurrentLocation() async {
     final gps = ref.read(gpsLocationSourceProvider);
@@ -164,13 +178,6 @@ class _CamperAiAssistantScreenState
     }
   }
 
-  static const _quickPrompts = [
-    'Cần chuẩn bị gì cho cung Tà Năng 3 ngày?',
-    'Cách xử lý khi bị trật khớp cổ chân?',
-    'Cách dựng lều an toàn khi có mưa dông?',
-    'Làm sao lọc nước uống an toàn trong rừng?',
-  ];
-
   @override
   void dispose() {
     _inputController.dispose();
@@ -178,7 +185,7 @@ class _CamperAiAssistantScreenState
     super.dispose();
   }
 
-  void _sendMessage(String query) {
+  String? _validatedQuestion(String query) {
     final question = query.trim();
     if (question.isEmpty ||
         question.length > survivalQuestionLimit ||
@@ -188,14 +195,212 @@ class _CamperAiAssistantScreenState
             ? 'Hãy nhập câu hỏi.'
             : 'Nhập câu hỏi hợp lệ, tối đa 2.000 ký tự.';
       });
-      return;
+      return null;
     }
+    return question;
+  }
+
+  Future<void> _changeHealthConsent(bool enabled) async {
+    final account = ref.read(survivalChatAccountProvider);
+    if (account == null || _consentSaving) return;
+    final consent = ref.read(healthProfileConsentProvider(account)).valueOrNull;
+    if (enabled && consent == null) return;
+    if (enabled) {
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Cho phép sử dụng hồ sơ sức khỏe?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'DiTrek dùng mức đi bộ, lưu ý bệnh nền, dị ứng và ăn uống '
+                  'khi liên quan để cá nhân hóa hướng dẫn.\n\n'
+                  'Hồ sơ không gửi tới Gemini; tin nhắn vẫn do Gemini xử lý.\n\n'
+                  'Lựa chọn được ghi nhớ. Bạn có thể tắt bất cứ lúc nào.',
+                  style: TextStyle(fontSize: 14, height: 1.4),
+                ),
+                const SizedBox(height: 8),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 8),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  title: const Text(
+                    'Xem chi tiết xử lý dữ liệu',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppColors.brandPrimary,
+                    ),
+                  ),
+                  children: [
+                    Text(
+                      consent!.notice,
+                      style: const TextStyle(fontSize: 13, height: 1.4),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialog).pop(false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialog).pop(true),
+              child: const Text('Đồng ý'),
+            ),
+          ],
+        ),
+      );
+      if (approved != true) return;
+    }
+    if (!mounted || ref.read(survivalChatAccountProvider) != account) return;
+    setState(() {
+      _consentSaving = true;
+      if (!enabled) _healthProfileRevokedLocally = true;
+    });
+    if (!enabled) {
+      ref
+          .read(survivalChatControllerProvider.notifier)
+          .cancelHealthProfileRequest();
+    }
+    try {
+      await ref
+          .read(apiClientProvider)
+          .patch<Map<String, dynamic>>(
+            '/ai/health-profile-consent',
+            expectedUserId: account,
+            data: {'granted': enabled, 'version': consent?.version ?? ''},
+          );
+      if (!mounted || ref.read(survivalChatAccountProvider) != account) return;
+      ref.invalidate(healthProfileConsentProvider(account));
+      await ref.read(healthProfileConsentProvider(account).future);
+      if (!mounted || ref.read(survivalChatAccountProvider) != account) return;
+      setState(() => _healthProfileRevokedLocally = false);
+    } catch (_) {
+      if (mounted && ref.read(survivalChatAccountProvider) == account) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              enabled
+                  ? 'Chưa lưu được sự đồng ý. Vui lòng thử lại.'
+                  : 'Chưa xác nhận thu hồi quyền trên hệ thống. Vui lòng thử lại; thiết bị này đã ngừng sử dụng hồ sơ.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted && ref.read(survivalChatAccountProvider) == account) {
+        setState(() => _consentSaving = false);
+      }
+    }
+  }
+
+  Widget _healthProfileButton(String account) {
+    final consentState = ref.watch(healthProfileConsentProvider(account));
+    final consent = consentState.valueOrNull;
+    final enabled = consent?.granted == true && !_healthProfileRevokedLocally;
+    final needsRetry = _healthProfileRevokedLocally && consent?.granted == true;
+    final loading = consentState.isLoading || _consentSaving;
+    final tooltip = loading
+        ? 'Đang tải quyền sử dụng hồ sơ sức khỏe'
+        : consentState.hasError
+        ? 'Quản lý quyền sử dụng hồ sơ sức khỏe'
+        : needsRetry
+        ? 'Thử lại việc thu hồi quyền sử dụng hồ sơ sức khỏe'
+        : enabled
+        ? 'Hồ sơ sức khỏe đang bật. Nhấn để tắt'
+        : 'Hồ sơ sức khỏe đang tắt. Nhấn để bật';
+    return Semantics(
+      label: 'Sử dụng hồ sơ sức khỏe',
+      toggled: enabled,
+      child: IconButton(
+        key: const ValueKey('health-profile-toggle'),
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        tooltip: tooltip,
+        onPressed: loading
+            ? null
+            : () async {
+                if (consentState.hasError) {
+                  final revoke = await showDialog<bool>(
+                    context: context,
+                    builder: (dialog) => AlertDialog(
+                      title: const Text('Quyền sử dụng hồ sơ sức khỏe'),
+                      content: const Text(
+                        'Chưa tải được lựa chọn của bạn. Bạn có thể thử tải lại hoặc thu hồi quyền.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(dialog).pop(false),
+                          child: const Text('Thử tải lại'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(dialog).pop(true),
+                          child: const Text('Thu hồi quyền'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (!mounted ||
+                      ref.read(survivalChatAccountProvider) != account) {
+                    return;
+                  }
+                  if (revoke == true) {
+                    await _changeHealthConsent(false);
+                  } else if (revoke == false) {
+                    ref.invalidate(healthProfileConsentProvider(account));
+                  }
+                  return;
+                }
+                await _changeHealthConsent(needsRetry ? false : !enabled);
+              },
+        icon: loading
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  color: enabled ? AppColors.brandLight : Colors.transparent,
+                  shape: BoxShape.circle,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.xs),
+                  child: Icon(
+                    enabled
+                        ? Icons.verified_user_rounded
+                        : Icons.health_and_safety_outlined,
+                    size: 20,
+                    color: enabled
+                        ? AppColors.brandPrimary
+                        : AppColors.textMuted,
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+
+  void _sendMessage(String query, {bool clearDraft = true}) {
+    final question = _validatedQuestion(query);
+    if (question == null) return;
     final account = ref.read(survivalChatAccountProvider);
     final trip = widget.trip;
     if (ref
         .read(survivalChatControllerProvider.notifier)
-        .send(question, trip: trip?.accountId == account ? trip : null)) {
-      _inputController.clear();
+        .send(
+          question,
+          trip: trip?.accountId == account ? trip : null,
+          useHealthProfile: _useHealthProfile && !_consentSaving,
+        )) {
+      if (clearDraft) _inputController.clear();
       setState(() => _inputError = null);
     }
   }
@@ -221,6 +426,117 @@ class _CamperAiAssistantScreenState
     setState(() => _inputError = null);
   }
 
+  Widget _safetyReply(
+    SurvivalChatTurn turn,
+    EmergencyAssessment assessment, {
+    required bool showActions,
+  }) {
+    void startNewChat() => _startNewConversation(draft: turn.question);
+
+    final card = SurvivalSafetyCard(
+      assessment: assessment,
+      trip: turn.trip,
+      showActions: showActions,
+      showLocation: _showCurrentLocation,
+      onStartNewConversation: startNewChat,
+    );
+    if (assessment.severity != EmergencySeverity.warning) return card;
+
+    final field = switch (assessment.clarificationId) {
+      'incident_timing' => 'Xác nhận tình huống',
+      'incident_details' => 'Nặng hơn hoặc có dấu hiệu mới',
+      'incident_onset' => 'Thời điểm bắt đầu',
+      'incident_onset_recorded' => 'Đã ghi nhận thời điểm bắt đầu',
+      'incident_new_signs' => 'Dấu hiệu mới hoặc nặng hơn',
+      _ => null,
+    };
+    if (field == null) return card;
+    final hasProtocol =
+        approvedEmergencyProtocol(assessment.protocolId) != null;
+
+    final continuingWarning =
+        assessment.reasonCodes.length == 1 &&
+        assessment.reasonCodes.single == 'UNRESOLVED_INCIDENT';
+    final onsetRecorded =
+        assessment.clarificationId == 'incident_onset_recorded';
+    final clarification = Semantics(
+      liveRegion: showActions,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _ChatBubble(
+              message: _ChatMessage(
+                text: field,
+                isUser: false,
+                time: turn.answeredAt,
+              ),
+            ),
+            if (showActions && onsetRecorded) ...[
+              const SizedBox(height: AppSpacing.xs),
+              if (!hasProtocol)
+                const Text(
+                  'DiTrek chưa có hướng dẫn đã thẩm định cho tình huống này.',
+                ),
+              const Text('Bạn có thể nhắn thêm nếu tình trạng thay đổi.'),
+              const SizedBox(height: AppSpacing.xs),
+            ],
+            if (showActions)
+              Wrap(
+                spacing: AppSpacing.sm,
+                children: [
+                  if (assessment.clarificationId == 'incident_timing') ...[
+                    OutlinedButton(
+                      onPressed: () =>
+                          _sendMessage('Đang xảy ra', clearDraft: false),
+                      child: const Text('Đang xảy ra'),
+                    ),
+                    TextButton(
+                      onPressed: startNewChat,
+                      child: const Text('Chỉ hỏi để chuẩn bị'),
+                    ),
+                  ],
+                  if (assessment.clarificationId == 'incident_details')
+                    for (final choice in ['Có', 'Không'])
+                      OutlinedButton(
+                        onPressed: () =>
+                            _sendMessage(choice, clearDraft: false),
+                        child: Text(choice),
+                      ),
+                  if (onsetRecorded) ...[
+                    FilledButton.icon(
+                      onPressed: () => SurvivalEmergencyContacts.show(context),
+                      icon: const Icon(Icons.phone_outlined),
+                      label: const Text('Gọi trợ giúp'),
+                    ),
+                    TextButton.icon(
+                      onPressed: _showCurrentLocation,
+                      icon: const Icon(Icons.my_location_outlined),
+                      label: const Text('Xem vị trí hiện tại'),
+                    ),
+                    TextButton(
+                      onPressed: _startNewConversation,
+                      child: const Text('Bắt đầu cuộc trò chuyện mới'),
+                    ),
+                  ] else if (continuingWarning)
+                    TextButton(
+                      onPressed: startNewChat,
+                      child: const Text('Soạn lại trong cuộc trò chuyện mới'),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!hasProtocol) return clarification;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [card, clarification],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final turns = ref.watch(survivalChatControllerProvider);
@@ -230,6 +546,22 @@ class _CamperAiAssistantScreenState
         model.supported &&
         (ref.watch(survivalLocalModelReadyProvider).valueOrNull ?? false);
     final pending = turns.any((turn) => turn.pending);
+    final offlineSetup = [
+      if (account != null && model.supported && !modelReady)
+        TextButton(
+          onPressed: pending || _downloadBytes != null
+              ? null
+              : () => _downloadModel(model),
+          child: const Text('Tải trợ lý để dùng khi mất mạng · 491 MB'),
+        ),
+      if (_downloadBytes case final bytes?)
+        LinearProgressIndicator(
+          value: bytes / survivalModelRelease.byteLength,
+          semanticsLabel: 'Đang tải trợ lý',
+        ),
+      if (_modelError case final message?)
+        Text(message, style: AppTypography.caption),
+    ];
     ref.listen(survivalChatControllerProvider, (_, _) => _scrollToBottom());
     ref.listen(survivalChatAccountProvider, (previous, next) {
       if (previous != next) {
@@ -237,12 +569,13 @@ class _CamperAiAssistantScreenState
         setState(() {
           _inputError = null;
           _modelError = null;
+          _consentSaving = false;
+          _healthProfileRevokedLocally = false;
         });
       }
     });
     return CtmsScaffold(
       title: 'Trợ lý AI',
-      subtitle: 'Sơ cứu và sinh tồn khi đi trekking',
       isConnected: null,
       actions: [
         IconButton(
@@ -259,285 +592,234 @@ class _CamperAiAssistantScreenState
       ],
       body: Column(
         children: [
-          // Chat Stream Area
           Expanded(
-            child: ListView(
+            child: _ChatScrollArea(
               controller: _scrollController,
-              padding: const EdgeInsets.all(AppSpacing.xxl),
-              children: [
-                // Welcome Info Card
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.cardPadding),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: AppRadius.cardBorderRadius,
-                    border: Border.all(color: AppColors.border, width: 1.0),
-                    boxShadow: AppColors.cardShadowSm,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: AppColors.brandBg,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: AppColors.border),
-                            ),
-                            child: const Icon(
-                              Icons.smart_toy_rounded,
-                              color: AppColors.brandPrimary,
-                              size: 20,
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.md),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Trợ lý sinh tồn DiTrek AI',
-                                  style: AppTypography.h3.copyWith(
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.textPrimary,
+              enabled: turns.isNotEmpty,
+              onJump: _scrollToBottom,
+              child: turns.isEmpty
+                  ? CustomScrollView(
+                      controller: _scrollController,
+                      slivers: [
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: _ChatWelcome(offlineSetup: offlineSetup),
+                        ),
+                      ],
+                    )
+                  : ListView(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.lg,
+                      ),
+                      children: [
+                        ...offlineSetup,
+                        for (final turn in turns)
+                          Column(
+                            key: PageStorageKey(turn.id),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _ChatBubble(
+                                message: _ChatMessage(
+                                  text: turn.question,
+                                  isUser: true,
+                                  time: turn.sentAt,
+                                ),
+                              ),
+                              if (turn.answer case final answer?)
+                                _ChatBubble(
+                                  feedback: AiAnswerFeedbackActions(turn: turn),
+                                  healthProfileAdvice:
+                                      answer.healthProfileAdvice,
+                                  sources: answer.isLocal
+                                      ? null
+                                      : answer.sources,
+                                  message: _ChatMessage(
+                                    text: answer.text,
+                                    isUser: false,
+                                    time: turn.answeredAt,
+                                    sourceLabel: switch (answer
+                                        .snapshotVersion) {
+                                      final version? =>
+                                        'Gói đã lưu · Bản $version',
+                                      _ =>
+                                        answer.isLocal ? 'Gợi ý từ AI' : null,
+                                    },
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (account != null && model.supported && !modelReady)
-                        TextButton(
-                          onPressed: pending || _downloadBytes != null
-                              ? null
-                              : () => _downloadModel(model),
-                          child: const Text(
-                            'Tải trợ lý để dùng khi mất mạng · 491 MB',
-                          ),
-                        ),
-                      if (_downloadBytes case final bytes?)
-                        LinearProgressIndicator(
-                          value: bytes / survivalModelRelease.byteLength,
-                          semanticsLabel: 'Đang tải trợ lý',
-                        ),
-                      if (_modelError case final message?)
-                        Text(message, style: AppTypography.caption),
-                      const SizedBox(height: AppSpacing.md),
-                      const Text(
-                        'Chọn câu hỏi gợi ý hoặc nhập câu hỏi của bạn.',
-                        style: AppTypography.caption,
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children:
-                            [
-                              if (widget.trip?.accountId == account &&
-                                  widget.trip != null)
-                                'Gói đã lưu có bao nhiêu điểm dừng?',
-                              ..._quickPrompts,
-                            ].map((prompt) {
-                              return GestureDetector(
-                                onTap: pending
-                                    ? null
-                                    : () => _sendMessage(prompt),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 7,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.brandBg,
-                                    borderRadius: AppRadius.pillBorderRadius,
-                                    border: Border.all(color: AppColors.border),
-                                  ),
-                                  child: Text(
-                                    prompt,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.textPrimary,
+                              if (turn.pending)
+                                Semantics(
+                                  liveRegion: true,
+                                  child: const Padding(
+                                    padding: EdgeInsets.only(
+                                      bottom: AppSpacing.md,
+                                    ),
+                                    child: Text(
+                                      'Đang suy nghĩ…',
+                                      style: AppTypography.caption,
                                     ),
                                   ),
                                 ),
-                              );
-                            }).toList(),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: AppSpacing.lg),
-
-                // Message bubbles
-                for (final turn in turns)
-                  Column(
-                    key: PageStorageKey(turn.id),
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _ChatBubble(
-                        message: _ChatMessage(
-                          text: turn.question,
-                          isUser: true,
-                          timestamp: 'Bạn',
-                        ),
-                      ),
-                      if (turn.answer case final answer?)
-                        _ChatBubble(
-                          feedback: AiAnswerFeedbackActions(turn: turn),
-                          sources: answer.isLocal ? null : answer.sources,
-                          message: _ChatMessage(
-                            text: answer.text,
-                            isUser: false,
-                            timestamp: switch (answer.snapshotVersion) {
-                              final version? => 'Gói đã lưu · Bản $version',
-                              _ => answer.isLocal ? 'Gợi ý từ AI' : 'Trợ lý AI',
-                            },
-                          ),
-                        ),
-                      if (turn.pending)
-                        Semantics(
-                          liveRegion: true,
-                          child: const Padding(
-                            padding: EdgeInsets.only(bottom: AppSpacing.md),
-                            child: Text(
-                              'Đang tìm hướng dẫn…',
-                              style: AppTypography.caption,
-                            ),
-                          ),
-                        ),
-                      if (turn.failure?.assessment case final assessment?)
-                        SurvivalSafetyCard(
-                          assessment: assessment,
-                          trip: turn.trip,
-                          showActions: turns.last.id == turn.id,
-                          showLocation: _showCurrentLocation,
-                          onStartNewConversation: () =>
-                              _startNewConversation(draft: turn.question),
-                        )
-                      else if (turn.failure case final failure?)
-                        Semantics(
-                          liveRegion: true,
-                          child: Padding(
-                            padding: const EdgeInsets.only(
-                              bottom: AppSpacing.md,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  failure.message,
-                                  style: AppTypography.body,
-                                ),
-                                if ((failure.showSafetyFallback
-                                        ? emergencySafetyFallback()
-                                        : null)
-                                    case final protocol?)
-                                  for (final line in [
-                                    protocol.title,
-                                    ...protocol.guidance,
-                                    ...protocol.warnings,
-                                  ])
-                                    Text(line, style: AppTypography.body),
-                                if (failure.emergency &&
-                                    GoRouter.maybeOf(context) != null)
-                                  TextButton(
-                                    onPressed: () =>
-                                        context.go('/camper/trips'),
-                                    child: const Text(
-                                      'Mở chuyến đi để gửi SOS',
+                              if (turn.failure?.assessment
+                                  case final assessment?)
+                                _safetyReply(
+                                  turn,
+                                  assessment,
+                                  showActions: turns.last.id == turn.id,
+                                )
+                              else if (turn.failure case final failure?)
+                                Semantics(
+                                  liveRegion: true,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(
+                                      bottom: AppSpacing.md,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          failure.message,
+                                          style: AppTypography.body,
+                                        ),
+                                        if ((failure.showSafetyFallback
+                                                ? emergencySafetyFallback()
+                                                : null)
+                                            case final protocol?)
+                                          for (final line in [
+                                            protocol.title,
+                                            ...protocol.guidance,
+                                            ...protocol.warnings,
+                                          ])
+                                            Text(
+                                              line,
+                                              style: AppTypography.body,
+                                            ),
+                                        if (failure.emergency &&
+                                            GoRouter.maybeOf(context) != null)
+                                          TextButton(
+                                            onPressed: () =>
+                                                context.go('/camper/trips'),
+                                            child: const Text(
+                                              'Mở chuyến đi để gửi SOS',
+                                            ),
+                                          ),
+                                        if (failure.emergency) ...[
+                                          const SurvivalEmergencyContacts(),
+                                          TextButton(
+                                            onPressed: _showCurrentLocation,
+                                            child: const Text(
+                                              'Xem vị trí hiện tại',
+                                            ),
+                                          ),
+                                        ],
+                                        if (failure.retryable)
+                                          TextButton(
+                                            onPressed: pending
+                                                ? null
+                                                : () => ref
+                                                      .read(
+                                                        survivalChatControllerProvider
+                                                            .notifier,
+                                                      )
+                                                      .retry(
+                                                        turn,
+                                                        allowHealthProfile:
+                                                            _useHealthProfile &&
+                                                            !_consentSaving,
+                                                      ),
+                                            child: const Text('Thử lại'),
+                                          ),
+                                      ],
                                     ),
                                   ),
-                                if (failure.emergency) ...[
-                                  const SurvivalEmergencyContacts(),
-                                  TextButton(
-                                    onPressed: _showCurrentLocation,
-                                    child: const Text('Xem vị trí hiện tại'),
-                                  ),
-                                ],
-                                if (failure.retryable)
-                                  TextButton(
-                                    onPressed: pending
-                                        ? null
-                                        : () => ref
-                                              .read(
-                                                survivalChatControllerProvider
-                                                    .notifier,
-                                              )
-                                              .retry(turn),
-                                    child: const Text('Thử lại'),
-                                  ),
-                              ],
-                            ),
+                                ),
+                            ],
                           ),
-                        ),
-                    ],
-                  ),
-              ],
+                      ],
+                    ),
             ),
           ),
 
-          // Bottom Input Bar
           Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.lg,
-              vertical: AppSpacing.md,
+            key: const ValueKey('ai-chat-composer'),
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.sm,
+              AppSpacing.sm,
+              AppSpacing.sm,
+              AppSpacing.xs,
             ),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(
-                top: BorderSide(color: AppColors.border, width: 1.0),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Color(0x06164027),
-                  blurRadius: 10,
-                  offset: Offset(0, -2),
-                ),
-              ],
-            ),
+            color: AppColors.surface,
             child: SafeArea(
-              child: Row(
+              top: false,
+              child: Column(
                 children: [
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.brandBg,
-                        borderRadius: AppRadius.pillBorderRadius,
-                        border: Border.all(color: AppColors.border),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.brandBg,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Material(
+                            color: Colors.transparent,
+                            borderRadius: BorderRadius.circular(24),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                if (account != null &&
+                                    ref.watch(survivalChatV2EnabledProvider))
+                                  _healthProfileButton(account),
+                                Expanded(
+                                  child: SurvivalChatInput(
+                                    controller: _inputController,
+                                    errorText: _inputError,
+                                    onChanged: (_) {
+                                      if (_inputError != null) {
+                                        setState(() => _inputError = null);
+                                      }
+                                    },
+                                    onSubmitted: _sendMessage,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
-                      child: SurvivalChatInput(
-                        controller: _inputController,
-                        errorText: _inputError,
-                        onChanged: (_) {
-                          if (_inputError != null) {
-                            setState(() => _inputError = null);
-                          }
-                        },
-                        onSubmitted: _sendMessage,
+                      const SizedBox(width: AppSpacing.sm),
+                      Container(
+                        decoration: const BoxDecoration(
+                          color: AppColors.brandPrimary,
+                          shape: BoxShape.circle,
+                        ),
+                        child: IconButton(
+                          icon: const Icon(
+                            Icons.near_me_outlined,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                          onPressed: pending
+                              ? null
+                              : () => _sendMessage(_inputController.text),
+                          tooltip: 'Gửi câu hỏi',
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Container(
-                    decoration: const BoxDecoration(
-                      color: AppColors.brandPrimary,
-                      shape: BoxShape.circle,
-                    ),
-                    child: IconButton(
-                      icon: const Icon(
-                        Icons.send_rounded,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                      onPressed: pending
-                          ? null
-                          : () => _sendMessage(_inputController.text),
-                      tooltip: 'Gửi câu hỏi',
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Thông tin AI chỉ mang tính tham khảo.',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: AppTypography.caption.copyWith(
+                      color: AppColors.textSecondary,
+                      fontSize: 11,
                     ),
                   ),
                 ],
@@ -550,19 +832,182 @@ class _CamperAiAssistantScreenState
   }
 }
 
+class _ChatWelcome extends StatelessWidget {
+  const _ChatWelcome({required this.offlineSetup});
+
+  final List<Widget> offlineSetup;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xxl,
+          vertical: AppSpacing.lg,
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 340),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ExcludeSemantics(child: _ChatWelcomeMark()),
+              const SizedBox(height: AppSpacing.lg),
+              Text(
+                'DiTrek AI',
+                style: AppTypography.h2.copyWith(
+                  color: AppColors.brandPrimary,
+                  fontSize: 24,
+                  height: 28 / 24,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              const Text(
+                'An tâm trên mọi hành trình',
+                textAlign: TextAlign.center,
+                style: AppTypography.h3,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                'Trợ lý thông minh đồng hành cùng bạn trên mỗi chuyến đi.',
+                style: AppTypography.body.copyWith(
+                  color: AppColors.textSecondary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.check_circle_outline,
+                    size: 13,
+                    color: AppColors.brandAccent,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Text(
+                    'Sẵn sàng hỗ trợ',
+                    style: AppTypography.caption.copyWith(
+                      color: AppColors.brandPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              ...offlineSetup,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatWelcomeMark extends StatelessWidget {
+  const _ChatWelcomeMark();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox.square(
+      dimension: 132,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          CircleAvatar(radius: 66, backgroundColor: AppColors.brandLight),
+          CircleAvatar(radius: 53, backgroundColor: AppColors.brandLightMuted),
+          CircleAvatar(
+            radius: 40,
+            backgroundColor: AppColors.brandPrimary,
+            child: Icon(Icons.smart_toy_rounded, color: Colors.white, size: 48),
+          ),
+          Positioned(
+            right: 12,
+            top: 19,
+            child: Icon(
+              Icons.auto_awesome,
+              color: AppColors.brandAccent,
+              size: 25,
+            ),
+          ),
+          Positioned(
+            left: 11,
+            bottom: 30,
+            child: Icon(
+              Icons.auto_awesome,
+              color: AppColors.textMuted,
+              size: 15,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ChatScrollArea extends StatelessWidget {
+  const _ChatScrollArea({
+    required this.controller,
+    required this.enabled,
+    required this.onJump,
+    required this.child,
+  });
+
+  final ScrollController controller;
+  final bool enabled;
+  final VoidCallback onJump;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        if (enabled)
+          Positioned(
+            right: AppSpacing.md,
+            bottom: AppSpacing.sm,
+            child: AnimatedBuilder(
+              animation: controller,
+              builder: (context, _) {
+                if (controller.positions.length != 1 ||
+                    !controller.position.hasContentDimensions ||
+                    controller.position.extentAfter <= 96) {
+                  return const SizedBox.shrink();
+                }
+                return IconButton.filled(
+                  onPressed: onJump,
+                  tooltip: 'Đến tin nhắn mới nhất',
+                  icon: const Icon(Icons.arrow_downward_rounded, size: 19),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _ChatBubble extends StatelessWidget {
-  const _ChatBubble({required this.message, this.sources, this.feedback});
+  const _ChatBubble({
+    required this.message,
+    this.sources,
+    this.feedback,
+    this.healthProfileAdvice = const [],
+  });
 
   final _ChatMessage message;
   final List<SurvivalChatSource>? sources;
   final Widget? feedback;
+  final List<String> healthProfileAdvice;
+  static final _timeFormat = DateFormat('HH:mm');
 
   @override
   Widget build(BuildContext context) {
     final isUser = message.isUser;
+    final footerStyle = TextStyle(fontSize: 10, color: AppColors.textSecondary);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
       child: Row(
         mainAxisAlignment: isUser
             ? MainAxisAlignment.end
@@ -574,62 +1019,90 @@ class _ChatBubble extends StatelessWidget {
               padding: const EdgeInsets.all(6),
               margin: const EdgeInsets.only(right: 8, top: 2),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: AppColors.brandPrimary.withValues(alpha: 0.08),
                 shape: BoxShape.circle,
-                border: Border.all(color: AppColors.border),
               ),
               child: const Icon(
                 Icons.smart_toy_rounded,
-                size: 16,
+                size: 14,
                 color: AppColors.brandPrimary,
               ),
             ),
           ],
           Flexible(
-            child: Container(
-              padding: const EdgeInsets.all(AppSpacing.cardPadding),
-              decoration: BoxDecoration(
-                color: isUser ? AppColors.brandPrimary : Colors.white,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(16),
-                  topRight: const Radius.circular(16),
-                  bottomLeft: Radius.circular(isUser ? 16 : 4),
-                  bottomRight: Radius.circular(isUser ? 4 : 16),
-                ),
-                border: isUser
-                    ? null
-                    : Border.all(color: AppColors.border, width: 1.0),
-                boxShadow: AppColors.cardShadowSm,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    message.text,
-                    style: TextStyle(
-                      color: isUser ? Colors.white : AppColors.textPrimary,
-                      fontSize: 14,
-                      height: 1.45,
-                    ),
+            child: Column(
+              crossAxisAlignment: isUser
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
                   ),
-                  if (sources case final sources?)
-                    _AnswerSources(sources: sources),
-                  ?feedback,
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.bottomRight,
-                    child: Text(
-                      message.timestamp,
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: isUser
-                            ? Colors.white.withValues(alpha: 0.7)
-                            : AppColors.textSecondary,
+                  decoration: BoxDecoration(
+                    color: isUser ? AppColors.brandPrimary : Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: isUser ? null : Border.all(color: AppColors.border),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        message.text,
+                        style: TextStyle(
+                          color: isUser ? Colors.white : AppColors.textPrimary,
+                          fontSize: 14,
+                          height: 1.45,
+                        ),
                       ),
-                    ),
+                      if (healthProfileAdvice.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.brandLight,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Lưu ý từ hồ sơ sức khỏe',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              for (final hint in healthProfileAdvice)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(hint),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (sources case final sources? when sources.isNotEmpty)
+                        _AnswerSources(sources: sources),
+                    ],
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  alignment: isUser ? WrapAlignment.end : WrapAlignment.start,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  children: [
+                    ?feedback,
+                    if (message.sourceLabel case final label?)
+                      Text(label, style: footerStyle),
+                    if (message.time case final time?)
+                      Text(
+                        _timeFormat.format(time.toLocal()),
+                        style: footerStyle,
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
         ],
@@ -648,13 +1121,6 @@ class _AnswerSources extends StatelessWidget {
     final detailStyle = AppTypography.caption.copyWith(
       color: AppColors.textSecondary,
     );
-    if (sources.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.only(top: AppSpacing.sm),
-        child: Text('Không có thông tin nguồn', style: detailStyle),
-      );
-    }
-
     final groups = <(String, String), List<SurvivalChatSource>>{};
     for (final source in sources) {
       groups

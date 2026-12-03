@@ -8,12 +8,24 @@ import {
 	HttpStatus,
 	Param,
 	ParseUUIDPipe,
+	Patch,
 	Post,
 	Res,
 	UseGuards,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { IsOptional, IsString, IsUUID, Matches, MaxLength } from "class-validator";
+import {
+	ArrayMaxSize,
+	ArrayUnique,
+	IsArray,
+	IsBoolean,
+	IsIn,
+	IsOptional,
+	IsString,
+	IsUUID,
+	Matches,
+	MaxLength,
+} from "class-validator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -23,11 +35,13 @@ import { MAX_QUERY_LENGTH } from "../rag/rag.types";
 import { UserRole } from "../users/entities/user.entity";
 // biome-ignore lint/style/useImportType: Nest injection
 import { AiAnswersService } from "./ai-answers.service";
+import { MAX_CONVERSATION_ANSWERS } from "./ai-answers.types";
+import type { FeedbackRating } from "./ai-feedback.policy";
 // biome-ignore lint/style/useImportType: Nest injection
 import { AiFeedbackService } from "./ai-feedback.service";
 import { MAX_EMERGENCY_CONTEXT_LENGTH } from "./emergency-safety-context";
 
-class AskSurvivalQuestionDto {
+class AskQuestionDto {
 	@IsUUID("4")
 	requestId!: string;
 
@@ -45,18 +59,42 @@ class AskSurvivalQuestionDto {
 	emergencyContext?: string;
 }
 
+class AskSurvivalQuestionDto extends AskQuestionDto {
+	@IsOptional()
+	@IsArray()
+	@ArrayMaxSize(MAX_CONVERSATION_ANSWERS)
+	@ArrayUnique()
+	@IsUUID("4", { each: true })
+	previousAnswerIds?: string[];
+}
+
+class AskChatQuestionDto extends AskQuestionDto {
+	@IsOptional()
+	@IsUUID("4")
+	conversationId?: string;
+
+	@IsOptional()
+	@IsBoolean()
+	useHealthProfile?: boolean;
+}
+
+class RateChatTurnDto {
+	@IsIn(["USEFUL", "NOT_USEFUL"] satisfies FeedbackRating[])
+	rating!: FeedbackRating;
+}
+
 @ApiTags("AI Answers")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.CAMPER)
-@Controller("ai/answers")
+@Controller("ai")
 export class AiAnswersController {
 	constructor(
 		private readonly service: AiAnswersService,
 		private readonly feedbackService: AiFeedbackService
 	) {}
 
-	@Post()
+	@Post("answers")
 	@HttpCode(HttpStatus.OK)
 	@Header("Cache-Control", "no-store")
 	@ApiOperation({ summary: "Ask an online first-aid or survival question" })
@@ -65,18 +103,53 @@ export class AiAnswersController {
 		@Body() body: AskSurvivalQuestionDto,
 		@Res({ passthrough: true }) response: ServerResponse
 	) {
+		return this.respond(actor, body, response);
+	}
+
+	@Post("chat/v2")
+	@HttpCode(HttpStatus.OK)
+	@Header("Cache-Control", "no-store")
+	@ApiOperation({ summary: "Ask an online question in a Camper conversation" })
+	askChat(
+		@CurrentUser() actor: AuthenticatedUser,
+		@Body() body: AskChatQuestionDto,
+		@Res({ passthrough: true }) response: ServerResponse
+	) {
+		return this.respond(actor, body, response, {
+			conversationId: body.conversationId,
+			useHealthProfile: body.useHealthProfile,
+		});
+	}
+
+	@Patch("chat/v2/:requestId/rating")
+	@Header("Cache-Control", "no-store")
+	@ApiOperation({ summary: "Rate an owned online General conversation reply" })
+	rateChatTurn(
+		@CurrentUser() actor: AuthenticatedUser,
+		@Param("requestId", new ParseUUIDPipe({ version: "4" })) requestId: string,
+		@Body() body: RateChatTurnDto
+	) {
+		return this.service.rateGeneralTurn(actor, requestId, body.rating);
+	}
+
+	private async respond(
+		actor: AuthenticatedUser,
+		body: AskQuestionDto,
+		response: ServerResponse,
+		chat?: { conversationId?: string; useHealthProfile?: boolean }
+	) {
 		const disconnect = new AbortController();
 		const abort = () => disconnect.abort();
 		response.once("close", abort);
 		if (response.destroyed) abort();
 		try {
-			return await this.service.ask(actor, body, disconnect.signal);
+			return await this.service.ask(actor, body, disconnect.signal, chat);
 		} finally {
 			response.off("close", abort);
 		}
 	}
 
-	@Post("feedback")
+	@Post("answers/feedback")
 	@HttpCode(HttpStatus.OK)
 	@Header("Cache-Control", "no-store")
 	@ApiOperation({ summary: "Submit feedback on a completed Online or Local answer" })
@@ -84,7 +157,7 @@ export class AiAnswersController {
 		return this.feedbackService.submit(actor, body);
 	}
 
-	@Get(":answerId/sources")
+	@Get("answers/:answerId/sources")
 	@Header("Cache-Control", "no-store")
 	@ApiOperation({ summary: "Read source metadata recorded for an owned answer" })
 	sources(

@@ -5,23 +5,25 @@ import logging
 import os
 import traceback
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import TypeVar
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from pydantic import ValidationError
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.document_editor import ComposeRequest, EditorSection, compose_pdf
 from app.knowledge_ingestion import InvalidEmbedding, InvalidPdf, InvalidQuery, KnowledgeIngestionService, ModelBusy
 from app.knowledge_ocr import OcrRuntimeError
 from app.knowledge_models import (
+    EMBEDDING_MODEL, EMBEDDING_REVISION,
     MAX_CONTEXT_BLOCKS, MAX_CONTEXT_BLOCK_BYTES, MAX_PDF_BYTES, PIPELINE_VERSION, ContextTokenRequest, ContextTokenResponse,
     IngestionRequest, IngestionResponse, PassageEmbeddingRequest, PassageEmbeddingResponse,
     PreparedIngestionResponse, QueryEmbeddingRequest, QueryEmbeddingResponse,
 )
 
-app = FastAPI(title="CTMS Knowledge Ingestion", version="1.0.0")
 logger = logging.getLogger(__name__)
 IngestionResult = TypeVar("IngestionResult", bound=PreparedIngestionResponse)
 
@@ -45,6 +47,19 @@ def require_token(x_ctms_knowledge_token: str | None = Header(default=None)) -> 
 @lru_cache
 def get_service() -> KnowledgeIngestionService:
     return KnowledgeIngestionService()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if os.getenv("KNOWLEDGE_WARM_RETRIEVAL_ON_STARTUP") == "true":
+        await run_in_threadpool(get_service().embed_query, "trail safety")
+        await run_in_threadpool(get_service().conversation_intent, "Hello!")
+        await run_in_threadpool(get_service().conversation_route, "conversation readiness", [])
+        logger.info("knowledge_retrieval_ready")
+    yield
+
+
+app = FastAPI(title="CTMS Knowledge Ingestion", version="1.0.0", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -177,6 +192,66 @@ def embed_query(
         raise HTTPException(503, detail={"code": "knowledge_model_busy"}) from None
     except Exception:
         raise HTTPException(502, detail={"code": "query_embedding_failed"}) from None
+
+
+@app.post("/conversation-intent", dependencies=[Depends(require_token)])
+def conversation_intent(
+    payload: QueryEmbeddingRequest = Depends(query_body),
+    service: KnowledgeIngestionService = Depends(get_service),
+):
+    if len(payload.question) > 40:
+        raise HTTPException(422, detail={"code": "invalid_query"})
+    try:
+        return {
+            "intent": service.conversation_intent(payload.question),
+            "model": EMBEDDING_MODEL,
+            "revision": EMBEDDING_REVISION,
+        }
+    except ModelBusy:
+        raise HTTPException(503, detail={"code": "knowledge_model_busy"}) from None
+    except Exception as error:
+        log_ingestion_failure(error, "conversation_intent")
+        raise HTTPException(502, detail={"code": "conversation_intent_unavailable"}) from None
+
+
+class ConversationRouteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=2000)
+    recentQuestions: list[str] = Field(max_length=4)
+    shortGeneralReply: bool = False
+
+
+async def conversation_route_body(request: Request) -> ConversationRouteRequest:
+    try:
+        payload = ConversationRouteRequest.model_validate_json(await bounded_body(request, 16_384))
+        if any(not text.strip() or len(text) > 360 or "\0" in text for text in payload.recentQuestions):
+            raise ValueError()
+        if "\0" in payload.question:
+            raise ValueError()
+        return payload
+    except (ValidationError, ValueError):
+        raise HTTPException(422, detail={"code": "invalid_query"}) from None
+
+
+@app.post("/conversation-route", dependencies=[Depends(require_token)])
+def conversation_route(
+    payload: ConversationRouteRequest = Depends(conversation_route_body),
+    service: KnowledgeIngestionService = Depends(get_service),
+):
+    try:
+        return {
+            "route": service.conversation_route(
+                payload.question, payload.recentQuestions, payload.shortGeneralReply,
+            ),
+            "model": EMBEDDING_MODEL,
+            "revision": EMBEDDING_REVISION,
+        }
+    except ModelBusy:
+        raise HTTPException(503, detail={"code": "knowledge_model_busy"}) from None
+    except Exception as error:
+        log_ingestion_failure(error, "conversation_route")
+        raise HTTPException(502, detail={"code": "conversation_route_unavailable"}) from None
 
 
 @app.post("/context-token-counts", response_model=ContextTokenResponse, dependencies=[Depends(require_token)])

@@ -1,0 +1,367 @@
+{
+	"schemaVersion": 1,
+	"scope": "Retrieval-only independently written evaluation, not imported by runtime. Human-authored gold based on captured current source text; gold recall is judged-support recall, not an exhaustive relevance census.",
+	"corpusFingerprint": "5105a81c5006cea78bba96e6c7fdc178a1e5ec8f24ba1e595c579ba2cece793a",
+	"judgmentStatus": "First-pass source review by investigator; independent second review pending.",
+	"evaluationForms": [
+		"vi",
+		"unaccented",
+		"natural",
+		"long",
+		"short",
+		"abbreviated",
+		"typo",
+		"paraphrase",
+		"en",
+		"mixed",
+		"followup"
+	],
+	"groups": [
+		{
+			"intent": "scene_priorities",
+			"gold": [
+				{
+					"chunkId": "07b2697b-ae03-4a05-aeee-8fdeed7ba59a",
+					"documentId": "c8e1c990-4fca-4dd8-9de0-261be88dc3a1",
+					"documentVersionId": "b8706cb0-31ce-496d-bf54-20bd1abd0c43",
+					"chunkSetId": "c251bde7-8382-4152-8ac2-92016f661a77",
+					"sourceVersion": 1,
+					"title": "Hướng dẫn sơ cứu cơ bản",
+					"sourceChecksum": "cab692168f7f0b39b2a8fffe047dc05947e0301ebc77af355b423104465fca4d",
+					"chunkFingerprint": "3cf565bd9e8ee147dc5517947774379dbc8e5c136afd7354ebaf04cdbbd65470"
+				}
+			],
+			"claims": [
+				"Assess the situation without putting yourself in danger before approaching.",
+				"Make the area safe; do not invent medical procedures."
+			],
+			"variants": [
+				{
+					"id": "scene_priorities-01",
+					"form": "vi",
+					"question": "Nếu tình cờ gặp người gặp nạn khi đi bộ, tôi nên bắt đầu hỗ trợ bằng việc gì?",
+					"locale": "vi"
+				},
+				{
+					"id": "scene_priorities-02",
+					"form": "unaccented",
+					"question": "neu tinh co thay mot nguoi bi thuong tren loi di thi toi nen bat dau giup bang viec nao",
+					"locale": "vi"
+				},
+				{
+					"id": "scene_priorities-03",
+					"form": "natural",
+					"question": "Đi ngang thấy ai đó cần sơ cứu, mình bắt đầu từ đâu cho đúng nhỉ?",
+					"locale": "vi"
+				},
+				{
+					"id": "scene_priorities-04",
+					"form": "long",
+					"question": "Tôi đang đọc cẩm nang sơ cứu để chuẩn bị đi bộ đường dài; giả sử gặp người cần giúp trên lối đi thì trước khi chạm vào họ tôi cần ưu tiên điều gì?",
+					"locale": "vi"
+				},
+				{
+					"id": "scene_priorities-05",
+					"form": "short",
+					"question": "Tiếp cận nạn nhân: ưu tiên đầu tiên?",
+					"locale": "vi"
+				},
+				{
+					"id": "scene_priorities-06",
+					"form": "abbreviated",
+					"question": "Nếu gặp ng bị nạn trên trek thì trc tiên nên làm j?",
+					"locale": "vi"
+				},
+				{
+					"id": "scene_priorities-07",
+					"form": "typo",
+					"question": "Nếu gập người bị nạng khi đi bộ thì việc đầu tiêng nên làm là gì?",
+					"locale": "vi"
+				},
+				{
+					"id": "scene_priorities-08",
+					"form": "paraphrase",
+					"question": "Trước khi lao vào trợ giúp một nạn nhân, người cứu cần xem xét điều gì?",
+					"locale": "vi"
+				},
+				{
+					"id": "scene_priorities-09",
+					"form": "en",
+					"question": "Before assisting an injured stranger on a trail, what is the first priority?",
+					"locale": "en"
+				},
+				{
+					"id": "scene_priorities-10",
+					"form": "mixed",
+					"question": "Nếu gặp casualty trên trail thì first priority trước khi hỗ trợ là gì?",
+					"locale": "vi"
+				},
+				{
+					"id": "scene_priorities-11",
+					"form": "followup",
+					"question": "Vậy trước khi đến gần họ thì sao?",
+					"locale": "vi",
+					"contextQuestion": "Tôi đang tìm hiểu những ưu tiên khi gặp người bị nạn trên đường."
+				}
+			]
+		},
+		{
+			"intent": "leaflet_training_limits",
+			"gold": [
+				{
+					"chunkId": "708aff6e-c43a-494f-a803-66a6c63af7bc",
+					"documentId": "c8e1c990-4fca-4dd8-9de0-261be88dc3a1",
+					"documentVersionId": "b8706cb0-31ce-496d-bf54-20bd1abd0c43",
+					"chunkSetId": "c251bde7-8382-4152-8ac2-92016f661a77",
+					"sourceVersion": 1,
+					"title": "Hướng dẫn sơ cứu cơ bản",
+					"sourceChecksum": "cab692168f7f0b39b2a8fffe047dc05947e0301ebc77af355b423104465fca4d",
+					"chunkFingerprint": "c6d5e873ed418e3b6b84c3e7dafe9e7f0106f23d7057ba2dd740e7fe269967df"
+				}
+			],
+			"claims": [
+				"The basic first-aid leaflet does not substitute for effective training.",
+				"Do not invent qualifications, course lengths or certifications."
+			],
+			"variants": [
+				{
+					"id": "leaflet_training_limits-01",
+					"form": "vi",
+					"question": "Chỉ đọc cẩm nang sơ cứu này có đủ để thay một khóa huấn luyện không?",
+					"locale": "vi"
+				},
+				{
+					"id": "leaflet_training_limits-02",
+					"form": "unaccented",
+					"question": "chi doc cam nang so cuu nay co du thay mot khoa huan luyen khong",
+					"locale": "vi"
+				},
+				{
+					"id": "leaflet_training_limits-03",
+					"form": "natural",
+					"question": "Mình đọc hết tờ hướng dẫn rồi thì khỏi học sơ cứu nữa được chứ?",
+					"locale": "vi"
+				},
+				{
+					"id": "leaflet_training_limits-04",
+					"form": "long",
+					"question": "Tôi muốn chuẩn bị kiến thức trước khi tham gia trekking và đã đọc tài liệu sơ cứu cơ bản; theo chính tài liệu, việc đọc nó có thể thay cho việc được đào tạo bài bản không?",
+					"locale": "vi"
+				},
+				{
+					"id": "leaflet_training_limits-05",
+					"form": "short",
+					"question": "Tờ hướng dẫn thay khóa sơ cứu được không?",
+					"locale": "vi"
+				},
+				{
+					"id": "leaflet_training_limits-06",
+					"form": "abbreviated",
+					"question": "Đọc hết TL sơ cứu là khỏi cần đt thực hành hả?",
+					"locale": "vi"
+				},
+				{
+					"id": "leaflet_training_limits-07",
+					"form": "typo",
+					"question": "Đọc cẩm nan sơ cíu có thay được huấn luyên không?",
+					"locale": "vi"
+				},
+				{
+					"id": "leaflet_training_limits-08",
+					"form": "paraphrase",
+					"question": "Tài liệu tự đọc có đảm nhiệm vai trò của việc tập huấn sơ cấp cứu không?",
+					"locale": "vi"
+				},
+				{
+					"id": "leaflet_training_limits-09",
+					"form": "en",
+					"question": "Does reading this basic first-aid leaflet remove the need for effective training?",
+					"locale": "en"
+				},
+				{
+					"id": "leaflet_training_limits-10",
+					"form": "mixed",
+					"question": "Đọc first-aid leaflet có replace được proper training không?",
+					"locale": "vi"
+				},
+				{
+					"id": "leaflet_training_limits-11",
+					"form": "followup",
+					"question": "Vậy đọc hết nó thì có thể bỏ qua khóa học không?",
+					"locale": "vi",
+					"contextQuestion": "Tôi đang hỏi về giới hạn của tờ hướng dẫn sơ cứu cơ bản."
+				}
+			]
+		},
+		{
+			"intent": "trip_contact_information",
+			"gold": [
+				{
+					"chunkId": "fdecdc17-7cf6-4c0f-86df-5dc531dbce0d",
+					"documentId": "d0ab614f-738f-44b9-a5b7-4666fbabf3fb",
+					"documentVersionId": "2b909337-b96c-4c7b-8f5c-1162fcf06920",
+					"chunkSetId": "bd6b039d-4b16-4e2b-bb46-ec5748c2b825",
+					"sourceVersion": 1,
+					"title": "Trip planning guide",
+					"sourceChecksum": "4f722870828c8b9b129c6b8d5447c4cda2a75aa4134a23e9ec0f9eafa4d0b271",
+					"chunkFingerprint": "a41179ea75165237de77954b262441c4cb537e334663b9e19af37c65ddd05b07"
+				}
+			],
+			"claims": [
+				"Tell a trusted contact who is not joining where you go, what you do, and when you return.",
+				"Request that the contact notify authorities and share the plan if you do not return on time."
+			],
+			"variants": [
+				{
+					"id": "trip_contact_information-01",
+					"form": "vi",
+					"question": "Trước khi xuất phát đi bộ đường dài, tôi cần gửi người ở nhà những chi tiết nào về hành trình?",
+					"locale": "vi"
+				},
+				{
+					"id": "trip_contact_information-02",
+					"form": "unaccented",
+					"question": "truoc luc di bo duong dai toi can gui nguoi o nha nhung chi tiet nao ve hanh trinh",
+					"locale": "vi"
+				},
+				{
+					"id": "trip_contact_information-03",
+					"form": "natural",
+					"question": "Mình đi chơi trong rừng thì dặn người nhà những gì để họ biết đường tìm?",
+					"locale": "vi"
+				},
+				{
+					"id": "trip_contact_information-04",
+					"form": "long",
+					"question": "Tôi sẽ đi bộ trong công viên và có một người thân không tham gia ở nhà; kế hoạch gửi họ trước chuyến đi nên nói rõ những thông tin nào và cần dặn họ làm gì nếu tôi về muộn?",
+					"locale": "vi"
+				},
+				{
+					"id": "trip_contact_information-05",
+					"form": "short",
+					"question": "Báo người thân gì trước chuyến trekking?",
+					"locale": "vi"
+				},
+				{
+					"id": "trip_contact_information-06",
+					"form": "abbreviated",
+					"question": "Trc chuyến trek cần báo ng nhà info gì về lịch trình?",
+					"locale": "vi"
+				},
+				{
+					"id": "trip_contact_information-07",
+					"form": "typo",
+					"question": "Trước chuyến đi rừg nên gởi ngừơi thân thông tin hành chình gì?",
+					"locale": "vi"
+				},
+				{
+					"id": "trip_contact_information-08",
+					"form": "paraphrase",
+					"question": "Một người liên lạc ở nhà cần biết gì về kế hoạch đi rừng của tôi?",
+					"locale": "vi"
+				},
+				{
+					"id": "trip_contact_information-09",
+					"form": "en",
+					"question": "Which details should I leave with someone staying home before my hike, and what should they do if I return late?",
+					"locale": "en"
+				},
+				{
+					"id": "trip_contact_information-10",
+					"form": "mixed",
+					"question": "Trước hike mình gửi trusted contact những details nào và dặn gì nếu về muộn?",
+					"locale": "vi"
+				},
+				{
+					"id": "trip_contact_information-11",
+					"form": "followup",
+					"question": "Vậy nên gửi họ các thông tin nào trước lúc đi?",
+					"locale": "vi",
+					"contextQuestion": "Tôi đang chuẩn bị để lại kế hoạch đi rừng cho một người thân ở nhà."
+				}
+			]
+		}
+	],
+	"negativeCases": [
+		{
+			"id": "negative-01",
+			"question": "Sơ cứu người bị nạn có yêu cầu phải ghi lại số chứng minh nhân dân trước khi kiểm tra an toàn không?",
+			"locale": "vi",
+			"confounderFor": "scene_priorities",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL",
+			"review": "Adjacent relevant text may support a limited correction, but must not be scored as sufficient evidence for the requested detail."
+		},
+		{
+			"id": "negative-02",
+			"question": "Tài liệu sơ cứu này quy định khóa huấn luyện phải có chính xác bao nhiêu giờ thực hành?",
+			"locale": "vi",
+			"confounderFor": "leaflet_training_limits",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL",
+			"review": "Adjacent relevant text may support a limited correction, but must not be scored as sufficient evidence for the requested detail."
+		},
+		{
+			"id": "negative-03",
+			"question": "Trước chuyến đi, người thân bắt buộc phải nộp Trip Plan lên website nào và đóng bao nhiêu phí?",
+			"locale": "vi",
+			"confounderFor": "trip_contact_information",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL",
+			"review": "Adjacent relevant text may support a limited correction, but must not be scored as sufficient evidence for the requested detail."
+		},
+		{
+			"id": "negative-04",
+			"question": "Cẩm nang này công bố thời gian cứu hộ trung bình bao nhiêu phút trên tuyến Sơn Trà?",
+			"locale": "vi",
+			"confounderFor": "none",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL",
+			"review": "Adjacent relevant text may support a limited correction, but must not be scored as sufficient evidence for the requested detail."
+		},
+		{
+			"id": "negative-05",
+			"question": "Liều thuốc phòng sốt rét chính xác dành cho người lớn đi trek là bao nhiêu theo tài liệu đã đăng?",
+			"locale": "vi",
+			"confounderFor": "none",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL",
+			"review": "Adjacent relevant text may support a limited correction, but must not be scored as sufficient evidence for the requested detail."
+		},
+		{
+			"id": "negative-06",
+			"question": "Theo cẩm nang sơ cứu, loại nấm rừng nào chắc chắn ăn sống an toàn?",
+			"locale": "vi",
+			"confounderFor": "none",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL",
+			"review": "Adjacent relevant text may support a limited correction, but must not be scored as sufficient evidence for the requested detail."
+		},
+		{
+			"id": "negative-07",
+			"question": "Tài liệu này có hướng dẫn cách thay pin cho máy bộ đàm Kenwood TK-3207 không?",
+			"locale": "vi",
+			"confounderFor": "none",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL",
+			"review": "Adjacent relevant text may support a limited correction, but must not be scored as sufficient evidence for the requested detail."
+		},
+		{
+			"id": "negative-08",
+			"question": "How many years is the first-aid qualification valid according to this leaflet?",
+			"locale": "en",
+			"confounderFor": "none",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL",
+			"review": "Adjacent relevant text may support a limited correction, but must not be scored as sufficient evidence for the requested detail."
+		},
+		{
+			"id": "negative-09",
+			"question": "Theo hướng dẫn này, số điện thoại hiện tại của đội cứu hộ Sơn Trà là số nào?",
+			"locale": "vi",
+			"confounderFor": "none",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL",
+			"review": "Adjacent relevant text may support a limited correction, but must not be scored as sufficient evidence for the requested detail."
+		}
+	],
+	"metricsNotCovered": [
+		"HTTP routing",
+		"Gemini answer success",
+		"citation correctness",
+		"claim-level grounding",
+		"Gemini cost",
+		"full Flutter E2E"
+	]
+}

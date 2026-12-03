@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	BadRequestException,
 	ConflictException,
@@ -18,7 +18,7 @@ import { RagRetrievalService } from "../rag/rag-retrieval.service";
 // biome-ignore lint/style/useImportType: Nest injection
 import { RagRepository, evidenceRef } from "../rag/rag.repository";
 import { MAX_QUERY_LENGTH } from "../rag/rag.types";
-import { answerSafetyV2 } from "./ai-answer-safety-v1";
+import { answerSafetyV3, stripLegacyGroundedNotice } from "./ai-answer-safety-v1";
 import {
 	aiUnavailable,
 	ensureCamper,
@@ -27,17 +27,30 @@ import {
 	invalidQuery,
 } from "./ai-answers.policy";
 // biome-ignore lint/style/useImportType: Nest injection
-import { AiAnswersRepository } from "./ai-answers.repository";
+import { AiAnswersRepository, type ChatTurn } from "./ai-answers.repository";
 import {
 	MAX_ANSWER_REQUEST_MS,
+	MAX_CONVERSATION_ANSWERS,
 	type StoredAnswer,
+	type StoredGeneration,
 	answered,
 	citedEvidence,
 	unavailableAnswer,
 } from "./ai-answers.types";
+import type { FeedbackRating } from "./ai-feedback.policy";
 // biome-ignore lint/style/useImportType: Nest injection
 import { AiGenerationProvider } from "./ai-generation.provider";
 import { TRACE_SCHEMA_VERSION } from "./ai-inference-trace";
+import {
+	allowsGeneralReply,
+	generalConversationMessages,
+	guardedRoute,
+	hasGroundedFollowUp,
+	isShortGeneralReply,
+	isStandaloneAttention,
+	minimizeConversationText,
+	recentConversationQuestions,
+} from "./conversation-routing";
 import {
 	approvedBaselineProtocol,
 	baselineDisposition,
@@ -58,6 +71,9 @@ import {
 	emergencySafetyFallback,
 	fullEmergencyPolicyAvailable,
 } from "./emergency-safety-engine";
+import { isStepFormattingRequest, numberedAnswer } from "./grounded-answer-format";
+// biome-ignore lint/style/useImportType: Nest injection
+import { HealthProfileAdvice, preparationTopic } from "./health-profile-advice";
 // biome-ignore lint/style/useImportType: Nest injection
 import { VerifiedAnswerCache, cacheableQuestion } from "./verified-answer-cache";
 
@@ -75,7 +91,28 @@ type AnswerInput = {
 	question: string;
 	locale: string;
 	emergencyContext?: string;
+	previousAnswerIds?: string[];
 };
+
+const followUpOpening =
+	/^(?:(?:còn|vậy|thế|cái đó|việc đó|nếu (?:vậy|thế))(?=[\s,.?!]|$)|(?:and|but)\s|what about\b|in that case\b)/iu;
+
+function conversationContext(questions: string[], current: string): string[] {
+	const context: string[] = [];
+	let remaining = Math.min(360, MAX_QUERY_LENGTH - current.length - 64);
+	for (const question of questions) {
+		if (
+			question.length > remaining ||
+			baselineDisposition(question) ||
+			(fullEmergencyPolicyAvailable && assessEmergency(question).severity !== "NORMAL")
+		)
+			break;
+		context.unshift(question);
+		remaining -= question.length + 2;
+		if (!followUpOpening.test(question)) break;
+	}
+	return context;
+}
 
 @Injectable()
 export class AiAnswersService {
@@ -90,10 +127,24 @@ export class AiAnswersService {
 		@Inject(EMERGENCY_HEALTH_SOURCE)
 		private readonly emergencyHealthSource?: EmergencyHealthSource,
 		@Optional() private readonly config?: ConfigService,
-		@Optional() private readonly verifiedCache?: VerifiedAnswerCache
+		@Optional() private readonly verifiedCache?: VerifiedAnswerCache,
+		@Optional() private readonly profileAdvice?: HealthProfileAdvice
 	) {}
 
-	async ask(actor: AuthenticatedUser, input: AnswerInput, clientSignal?: AbortSignal) {
+	async rateGeneralTurn(actor: AuthenticatedUser, requestId: string, rating: FeedbackRating) {
+		ensureCamper(actor);
+		if (!(await this.repository.rateGeneralTurn(actor.userId, requestId, rating))) {
+			throw new NotFoundException({ code: "AI_CONVERSATION_NOT_FOUND" });
+		}
+		return { rating };
+	}
+
+	async ask(
+		actor: AuthenticatedUser,
+		input: AnswerInput,
+		clientSignal?: AbortSignal,
+		chat?: { conversationId?: string; useHealthProfile?: boolean }
+	) {
 		ensureCamper(actor);
 		const { requestId, locale } = input;
 		const question = input.question.trim();
@@ -105,13 +156,20 @@ export class AiAnswersService {
 			this.config?.get("AI_SURVIVAL_REQUEST_TIMEOUT_MS") ?? MAX_ANSWER_REQUEST_MS
 		);
 		const budget =
-			Number.isInteger(configured) && configured >= 1000 && configured <= 13000
+			Number.isInteger(configured) && configured >= 1000 && configured <= 25000
 				? configured
 				: MAX_ANSWER_REQUEST_MS;
 		const deadline = startedAt + budget;
 		const timeout = AbortSignal.timeout(budget);
 		const signal = clientSignal ? AbortSignal.any([timeout, clientSignal]) : timeout;
 		const safetyEnabled = emergencySafetyEnabled();
+		const contextualChat = !!chat && this.config?.get("AI_CHAT_CONTEXT_ENABLED") === "true";
+		const generalChat = !!chat && this.config?.get("AI_CHAT_GENERAL_ENABLED") === "true";
+		const persistChat = contextualChat || generalChat;
+		const previousAnswerIds =
+			!chat && followUpOpening.test(question)
+				? input.previousAnswerIds?.slice(0, MAX_CONVERSATION_ANSWERS)
+				: undefined;
 		if (!safetyEnabled) {
 			const disposition = baselineDisposition(question);
 			if (disposition || input.emergencyContext !== undefined) {
@@ -131,7 +189,11 @@ export class AiAnswersService {
 			}
 		}
 		const publicQuestion =
-			!input.emergencyContext && this.verifiedCache && fullEmergencyPolicyAvailable
+			!input.emergencyContext &&
+			!chat?.conversationId &&
+			!previousAnswerIds?.length &&
+			this.verifiedCache &&
+			fullEmergencyPolicyAvailable
 				? cacheableQuestion(question, locale)
 				: undefined;
 		const publicAssessment = publicQuestion ? assessEmergency(question) : undefined;
@@ -168,8 +230,44 @@ export class AiAnswersService {
 				};
 			}
 		}
+		const requestedProfileTopic =
+			chat && chat.useHealthProfile !== false && /^(vi|en)(-|$)/u.test(locale)
+				? preparationTopic(question)
+				: undefined;
+		const profileRevision =
+			requestedProfileTopic && this.profileAdvice
+				? await withinDeadline(
+						this.profileAdvice.authorizedRevision(actor.userId),
+						AbortSignal.any([signal, AbortSignal.timeout(200)])
+					).catch(() => undefined)
+				: undefined;
+		const profileTopic = profileRevision !== undefined ? requestedProfileTopic : undefined;
+		const withHealthProfileAdvice = async <T extends { status: string }>(result: T) => {
+			if (
+				!profileTopic ||
+				profileRevision === undefined ||
+				!this.profileAdvice ||
+				result.status !== "ANSWERED" ||
+				signal.aborted
+			)
+				return result;
+			const profileSignal = AbortSignal.any([signal, AbortSignal.timeout(200)]);
+			const advice = await withinDeadline(
+				this.profileAdvice.forPreparation(actor.userId, profileTopic, locale, profileRevision),
+				profileSignal
+			).catch(() => []);
+			return advice.length ? { ...result, healthProfileAdvice: advice } : result;
+		};
 		const requestHash = createHash("sha256")
-			.update(JSON.stringify({ question, locale }))
+			.update(
+				JSON.stringify({
+					question,
+					locale,
+					...(previousAnswerIds?.length ? { previousAnswerIds } : {}),
+					...(chat ? { chatV2: true, conversationId: chat.conversationId ?? null } : {}),
+					...(chat?.useHealthProfile === true ? { useHealthProfile: true } : {}),
+				})
+			)
 			.digest("hex");
 		const timings: Record<string, number> = {};
 		const telemetry: Record<string, string> = { requestId, outcome: "AI_UNAVAILABLE" };
@@ -184,21 +282,41 @@ export class AiAnswersService {
 
 		let leaseId: string | null = null;
 		try {
-			const stored = await withinDeadline(
-				this.repository.findByRequest(actor.userId, requestId),
-				signal
-			);
-			if (stored) {
-				const result = await this.replay(
-					stored,
-					requestHash,
-					signal,
-					deadline,
-					locale,
-					safetyEnabled
+			const replayRequest = async () => {
+				const stored = await withinDeadline(
+					this.repository.findByRequest(actor.userId, requestId),
+					signal
 				);
-				telemetry.outcome = result.status;
-				return result;
+				const turn = chat
+					? await withinDeadline(this.repository.findChatTurn(actor.userId, requestId), signal)
+					: undefined;
+				if (turn && turn.request_hash !== requestHash)
+					throw new ConflictException({ code: "AI_REQUEST_ID_CONFLICT" });
+				const metadata = contextualChat && turn ? { conversationId: turn.conversation_id } : {};
+				if (stored)
+					return {
+						...(await this.replay(stored, requestHash, signal, deadline, locale, safetyEnabled)),
+						...metadata,
+					};
+				if (turn?.general_answer) {
+					if (
+						!generalChat ||
+						!allowsGeneralReply(turn.general_answer) ||
+						blocksEmergencyConflictingOutput(turn.general_answer)
+					)
+						return this.fallback("AI_SAFETY_REFUSAL", locale, safetyEnabled);
+					return {
+						status: "CONVERSATION" as const,
+						answer: turn.general_answer,
+						sources: [],
+						...metadata,
+					};
+				}
+			};
+			const stored = await replayRequest();
+			if (stored) {
+				telemetry.outcome = stored.status;
+				return await withHealthProfileAdvice(stored);
 			}
 			const acquired = await withinDeadline(
 				this.repository.acquire(actor.userId).then((id) => {
@@ -211,32 +329,200 @@ export class AiAnswersService {
 				throw new HttpException({ code: "AI_RATE_LIMITED" }, HttpStatus.TOO_MANY_REQUESTS);
 			}
 			leaseId = acquired;
-			const completed = await withinDeadline(
-				this.repository.findByRequest(actor.userId, requestId),
-				signal
-			);
+			const completed = await replayRequest();
 			if (completed) {
-				const result = await this.replay(
-					completed,
-					requestHash,
-					signal,
-					deadline,
-					locale,
-					safetyEnabled
-				);
-				telemetry.outcome = result.status;
-				return result;
+				telemetry.outcome = completed.status;
+				return await withHealthProfileAdvice(completed);
 			}
 
-			const generationQuestion =
+			const conversationId =
+				contextualChat && chat?.conversationId ? chat.conversationId : randomUUID();
+			const history =
+				contextualChat && chat?.conversationId
+					? await withinDeadline(this.repository.chatHistory(actor.userId, conversationId), signal)
+					: [];
+			if (contextualChat && chat?.conversationId && !history.length)
+				throw new NotFoundException({ code: "AI_CONVERSATION_NOT_FOUND" });
+
+			const conversationMetadata = contextualChat ? { conversationId } : {};
+			const turn = (generalAnswer: string | null): ChatTurn => ({
+				request_hash: requestHash,
+				conversation_id: conversationId,
+				question: minimizeConversationText(question),
+				general_answer: generalAnswer,
+			});
+			const groundedFollowUp =
+				history[0]?.general_answer === null &&
+				(followUpOpening.test(question) || hasGroundedFollowUp(question));
+			const previousGroundedAnswer =
+				groundedFollowUp && history[0]?.answer_id
+					? await withinDeadline(
+							this.repository.findForOwner(actor.userId, history[0].answer_id),
+							signal
+						)
+					: undefined;
+			if (isStepFormattingRequest(question) && previousGroundedAnswer) {
+				telemetry.route = "SURVIVAL";
+				const formatted = await measure("answerFormattingMs", () =>
+					withinDeadline(
+						this.formatPreviousAnswer(
+							previousGroundedAnswer,
+							actor.userId,
+							acquired,
+							requestId,
+							requestHash,
+							question,
+							locale,
+							turn(null),
+							signal,
+							deadline,
+							safetyEnabled
+						),
+						signal
+					)
+				);
+				if (formatted) {
+					telemetry.outcome = formatted.status;
+					telemetry.answerPath = "LOSSLESS_NUMBERED_STEPS_V1";
+					return { ...formatted, ...conversationMetadata };
+				}
+			}
+			if (
+				generalChat &&
+				!profileTopic &&
+				!input.emergencyContext &&
+				/^(vi|en)(-|$)/u.test(locale)
+			) {
+				const semantic = groundedFollowUp
+					? "SURVIVAL"
+					: isStandaloneAttention(question, history)
+						? "GENERAL"
+						: await measure("conversationRouteMs", () =>
+								withinDeadline(
+									this.rag.conversationRoute(
+										question,
+										recentConversationQuestions(history),
+										deadline,
+										isShortGeneralReply(question, history)
+									),
+									signal
+								)
+							);
+				const route = groundedFollowUp ? "SURVIVAL" : guardedRoute(question, semantic);
+				telemetry.route = route;
+				if (route === "GENERAL") {
+					const answer = await measure("providerMs", () =>
+						withinDeadline(
+							this.provider.generateGeneral(
+								minimizeConversationText(question),
+								locale.startsWith("en") ? "en" : "vi",
+								generalConversationMessages(history),
+								signal,
+								this.remaining(deadline)
+							),
+							signal
+						)
+					);
+					if (answer && allowsGeneralReply(answer) && !blocksEmergencyConflictingOutput(answer)) {
+						const outcome = await measure("conversationOutputPolicyMs", () =>
+							withinDeadline(this.rag.conversationRoute(answer, [], deadline), signal)
+						);
+						if (!allowsGeneralReply(answer, outcome)) {
+							telemetry.outcome = "REFUSED";
+							return this.fallback("AI_SAFETY_REFUSAL", locale, safetyEnabled);
+						}
+						await withinDeadline(
+							this.repository.saveGeneralTurn(
+								actor.userId,
+								acquired,
+								requestId,
+								turn(minimizeConversationText(answer)),
+								signal
+							),
+							signal
+						);
+						telemetry.outcome = "CONVERSATION";
+						return {
+							status: "CONVERSATION" as const,
+							answer: minimizeConversationText(answer),
+							sources: [],
+							...conversationMetadata,
+						};
+					}
+					telemetry.route = "SURVIVAL";
+				}
+			}
+
+			if (
+				!chat &&
+				!input.emergencyContext &&
+				!previousAnswerIds?.length &&
+				question.length <= 40 &&
+				question.split(/\s+/u).length <= 4 &&
+				!/[,.!?;…]\s*[\p{L}\p{N}]/u.test(question)
+			) {
+				const intent = /^\p{L}[\p{M}\s.!?…]*$/u.test(question)
+					? "ATTENTION"
+					: await measure("conversationIntentMs", () =>
+							withinDeadline(this.rag.conversationIntent(question, deadline), signal)
+						);
+				if (intent) {
+					const answer = await measure("providerMs", () =>
+						withinDeadline(
+							this.provider.generateConversation(
+								intent,
+								locale.startsWith("en") ? "en" : "vi",
+								signal,
+								this.remaining(deadline)
+							),
+							signal
+						)
+					);
+					if (!answer || blocksEmergencyConflictingOutput(answer)) {
+						telemetry.outcome = "REFUSED";
+						return this.fallback("AI_SAFETY_REFUSAL", locale, safetyEnabled);
+					}
+					telemetry.outcome = "CONVERSATION";
+					return { status: "CONVERSATION" as const, answer, sources: [] };
+				}
+			}
+
+			const baseQuestion =
 				publicAssessment?.severity === "NORMAL" ? (publicQuestion ?? question) : question;
+			const contextualQuestion =
+				contextualChat &&
+				history[0] &&
+				groundedFollowUp &&
+				history[0].question.length + question.length + 64 <= MAX_QUERY_LENGTH
+					? [history[0].question]
+					: [];
+			const context = previousAnswerIds?.length
+				? conversationContext(
+						await withinDeadline(
+							this.repository.conversationQuestions(actor.userId, previousAnswerIds),
+							signal
+						),
+						question
+					)
+				: contextualQuestion;
+			const searchQuestion = context.length ? [...context, question].join("\n") : baseQuestion;
+			const generationQuestion = context.length
+				? `Previous questions:\n${context.join("\n")}\n${
+						previousGroundedAnswer &&
+						previousGroundedAnswer.locale === locale &&
+						previousGroundedAnswer.answer.length <= 3000
+							? `Previous answer (conversation context only, not evidence):\n${JSON.stringify(previousGroundedAnswer.answer)}\n`
+							: ""
+					}Current question:\n${question}`
+				: baseQuestion;
 			const rag = await measure("retrievalMs", () =>
 				withinDeadline(
 					this.rag.retrieve(
 						actor,
-						{ question: generationQuestion, locale },
+						{ question: searchQuestion, locale },
 						deadline,
-						publicAssessment?.severity === "NORMAL"
+						publicAssessment?.severity === "NORMAL",
+						signal
 					),
 					signal
 				).catch((error: unknown) => {
@@ -322,9 +608,9 @@ export class AiAnswersService {
 				const saved = await this.evidence.withCurrentEvidence(
 					retrieved,
 					Math.min(this.remaining(deadline), 1500),
-					(manager) => {
+					async (manager) => {
 						if (signal.aborted) throw aiUnavailable("AI_TIMEOUT");
-						return this.repository.save(
+						const storedAnswer = await this.repository.save(
 							manager,
 							actor.userId,
 							acquired,
@@ -345,20 +631,31 @@ export class AiAnswersService {
 									...generation.trace,
 									schemaVersion: TRACE_SCHEMA_VERSION,
 									retrievalSettings: rag.retrievalSettings,
-									safetyPolicyVersion: answerSafetyV2.version,
+									safetyPolicyVersion: answerSafetyV3.version,
 									responseLocale: locale,
 									sourceLocales: [...new Set(retrieved.map(({ source }) => source.locale))],
 								},
 							},
 							rag.retrievalConfigVersion
 						);
+						if (persistChat)
+							await this.repository.saveChatTurn(
+								manager,
+								actor.userId,
+								acquired,
+								requestId,
+								turn(null),
+								storedAnswer.id,
+								signal
+							);
+						return storedAnswer;
 					},
 					cited
 				);
 				if (signal.aborted) throw aiUnavailable("AI_TIMEOUT");
 				if (!saved) telemetry.reason = "SOURCE_CHANGED";
 				return saved
-					? answered(saved)
+					? { ...answered(saved), ...conversationMetadata }
 					: this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
 			};
 			const result = await measure("validationAndPersistenceMs", () =>
@@ -371,7 +668,7 @@ export class AiAnswersService {
 					void this.verifiedCache?.remember(cacheKey, generation);
 			}
 			telemetry.outcome = result.status;
-			return result;
+			return await withHealthProfileAdvice(result);
 		} catch (error) {
 			const failure = signal.aborted
 				? aiUnavailable("AI_TIMEOUT")
@@ -410,6 +707,86 @@ export class AiAnswersService {
 				durationMs: Math.round(performance.now() - startedAt),
 			});
 		}
+	}
+
+	private async formatPreviousAnswer(
+		previous: StoredAnswer,
+		userId: string,
+		leaseId: string,
+		requestId: string,
+		requestHash: string,
+		question: string,
+		locale: string,
+		turn: ChatTurn,
+		signal: AbortSignal,
+		deadline: number,
+		safetyEnabled: boolean
+	) {
+		const generation = previous.generation;
+		const retrievalVersion = previous.retrieval_config_version;
+		// A saved verified answer is required; never promote an unverified chat transcript.
+		if (
+			previous.locale !== locale ||
+			!generation?.trace ||
+			!generation.provider ||
+			!generation.model ||
+			!generation.promptVersion ||
+			!retrievalVersion ||
+			generation.trace.schemaVersion !== TRACE_SCHEMA_VERSION ||
+			generation.trace.safetyPolicyVersion !== answerSafetyV3.version
+		)
+			return;
+		const cited = citedEvidence(previous);
+		if (!cited.length || cited.length !== previous.cited_chunk_ids.length)
+			return this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
+		const answer = numberedAnswer(previous.answer, locale);
+		if (!answer) return;
+		if (
+			answerSafetyV3.apply(answer, [], locale) === null ||
+			(safetyEnabled && blocksEmergencyConflictingOutput(answer))
+		)
+			return this.fallback("AI_SAFETY_REFUSAL", locale, safetyEnabled);
+		const saved = await this.evidence.withCurrentEvidence(
+			previous.retrieved_evidence,
+			Math.min(this.remaining(deadline), 1500),
+			async (manager) => {
+				if (signal.aborted) throw aiUnavailable("AI_TIMEOUT");
+				const derived = await this.repository.save(
+					manager,
+					userId,
+					leaseId,
+					requestId,
+					{
+						request_hash: requestHash,
+						question,
+						locale,
+						answer,
+						retrieved_evidence: previous.retrieved_evidence,
+						cited_chunk_ids: previous.cited_chunk_ids,
+					},
+					{
+						...generation,
+						derivation: { kind: "LOSSLESS_NUMBERED_STEPS_V1", sourceAnswerId: previous.id },
+					} as StoredGeneration,
+					retrievalVersion
+				);
+				await this.repository.saveChatTurn(
+					manager,
+					userId,
+					leaseId,
+					requestId,
+					turn,
+					derived.id,
+					signal
+				);
+				return derived;
+			},
+			cited
+		);
+		if (signal.aborted) throw aiUnavailable("AI_TIMEOUT");
+		return saved
+			? answered(saved)
+			: this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
 	}
 
 	async sources(actor: AuthenticatedUser, answerId: string) {
@@ -466,7 +843,10 @@ export class AiAnswersService {
 				this.evidence.withCurrentEvidence(
 					row.retrieved_evidence,
 					Math.min(this.remaining(deadline), 1500),
-					async () => answered(row),
+					async () => ({
+						...answered(row),
+						answer: stripLegacyGroundedNotice(row.answer, row.locale),
+					}),
 					cited
 				),
 				signal

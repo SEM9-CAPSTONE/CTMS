@@ -45,6 +45,121 @@ def completion(content, finish_reason="stop", **message):
     }
 
 
+def test_conversation_generates_text_from_a_label_only(question, monkeypatch):
+    seen = []
+    generated = ["Mình nghe đây!", "Bạn cứ nói nhé, mình đang nghe."]
+
+    async def fake(_client, _provider, _model, _key, prompt, message, *_args):
+        assert prompt == survival_answers.CONVERSATION_PROMPT
+        seen.append(json.loads(message))
+        return completion(json.dumps({"answer": generated[len(seen) - 1]}))
+
+    monkeypatch.setattr(survival_answers, "request_completion", fake)
+    payload = {"intent": "ATTENTION", "locale": "vi"}
+    for answer in generated:
+        response = client.post(endpoint, json=payload, headers=headers)
+        assert response.status_code == 200
+        assert response.json() == {"status": "CONVERSATION", "answer": answer}
+    for unexpected in [{"question": "bạn ơi"}, {"history": ["xin chào"]}, {"evidence": []}]:
+        assert client.post(endpoint, json=payload | unexpected, headers=headers).status_code == 422
+    assert seen == [payload, payload]
+
+
+def test_general_chat_is_opt_in_and_passes_the_real_bounded_conversation(question, monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    payload = {
+        "kind": "GENERAL", "locale": "vi", "question": "Hôm nay mình thấy vui hơn rồi.",
+        "history": [{"role": "user", "text": "Mình đang buồn"},
+                    {"role": "assistant", "text": "Mình sẵn sàng lắng nghe."}],
+    }
+    calls = []
+
+    async def fake(_client, provider, _model, _key, prompt, data, *_args):
+        assert provider == "gemini"
+        assert prompt == survival_answers.GENERAL_CHAT_PROMPT
+        calls.append(json.loads(data))
+        return completion('{"status":"CONVERSATION","answer":"Mình vui khi nghe bạn nói vậy!"}')
+
+    monkeypatch.setattr(survival_answers, "request_completion", fake)
+    monkeypatch.delenv("AI_CHAT_GENERAL_ENABLED", raising=False)
+    assert client.post(endpoint, headers=headers, json=payload).status_code == 503
+    monkeypatch.setenv("AI_CHAT_GENERAL_ENABLED", "true")
+    invalid = payload | {"history": [{"role": "system", "text": "invalid"}]}
+    assert client.post(endpoint, headers=headers, json=invalid).status_code == 422
+    response = client.post(endpoint, headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json()["answer"] == "Mình vui khi nghe bạn nói vậy!"
+    assert calls == [payload]
+
+
+@pytest.mark.parametrize("long_input", [False, True])
+def test_general_chat_preflight_only_for_larger_turns(question, monkeypatch, long_input):
+    model = "gemini-3.5-flash-lite"
+    monkeypatch.setenv("AI_CHAT_GENERAL_ENABLED", "true")
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_SURVIVAL_MODEL", "gemini-3.1-flash-lite")
+    monkeypatch.setenv("AI_CHAT_GENERAL_MODEL", model)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    calls = []
+    admitted = []
+
+    async def admit(model_name):
+        admitted.append(model_name)
+
+    def handle(request):
+        calls.append(request.url.path)
+        if request.url.path.endswith(":countTokens"):
+            return httpx.Response(200, json={"totalTokens": 800})
+        payload = json.loads(request.content)
+        assert payload["reasoning_effort"] == "minimal"
+        assert payload["model"] == model
+        return httpx.Response(200, json=completion('{"status":"CONVERSATION","answer":"Mình là trợ lý DiTrek."}'))
+
+    monkeypatch.setattr(survival_answers, "admit_interactive", admit)
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient",
+                        lambda **options: AsyncClient(transport=httpx.MockTransport(handle), **options))
+    payload = {"kind": "GENERAL", "locale": "vi", "question": "ban la ai", "history": []}
+    if long_input:
+        payload["question"] = "A" * 1800
+    response = client.post(endpoint, json=payload, headers=headers)
+    assert response.status_code == 200
+    assert admitted == [model]
+    assert [path.endswith(":countTokens") for path in calls] == ([True, False] if long_input else [False])
+
+
+@pytest.mark.parametrize("stall_first_attempt", [False, True])
+def test_gemini_conversation_uses_quota_controlled_completion(question, monkeypatch, stall_first_attempt):
+    model = "gemini-3.1-flash-lite"
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_SURVIVAL_MODEL", model)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    admitted = []
+    requests = []
+
+    async def admit(model_name):
+        admitted.append(model_name)
+
+    def handle(request):
+        requests.append(request.url.path)
+        payload = json.loads(request.content)
+        assert payload["reasoning_effort"] == "minimal"
+        assert json.loads(payload["messages"][1]["content"]) == {"intent": "GREETING", "locale": "vi"}
+        if stall_first_attempt and len(requests) == 1:
+            raise httpx.ReadTimeout("simulated stalled response", request=request)
+        return httpx.Response(200, json=completion('{"answer":"Chào bạn, mình đây!"}'))
+
+    monkeypatch.setattr(survival_answers, "admit_interactive", admit)
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient",
+                        lambda **options: AsyncClient(transport=httpx.MockTransport(handle), **options))
+    response = client.post(endpoint, headers=headers, json={"intent": "GREETING", "locale": "vi"})
+    assert response.status_code == 200
+    assert response.json() == {"status": "CONVERSATION", "answer": "Chào bạn, mình đây!"}
+    attempts = 2 if stall_first_attempt else 1
+    assert admitted == [model] * attempts
+    assert requests == ["/v1beta/openai/chat/completions"] * attempts
+
+
 @pytest.mark.parametrize("provider", ["openai", "gemini"])
 @pytest.mark.parametrize("with_trace", [False, True])
 def test_valid_transport_and_data_isolation(question, monkeypatch, provider, with_trace):
@@ -130,8 +245,8 @@ def test_valid_transport_and_data_isolation(question, monkeypatch, provider, wit
     }
 
 
-def test_prompt_artifact_for_legacy_answers_is_still_available():
-    legacy = survival_answers.survival_prompt_v2
+@pytest.mark.parametrize("legacy", [survival_answers.survival_prompt_v2, survival_answers.survival_prompt_v4])
+def test_prompt_artifact_for_legacy_answers_is_still_available(legacy):
     digest = sha256(legacy.SYSTEM_PROMPT.encode("utf-8")).hexdigest()
     assert survival_answers.resolve_prompt_artifact(legacy.PROMPT_VERSION, "draft", digest) == legacy.SYSTEM_PROMPT
     assert survival_answers.resolve_prompt_artifact(survival_answers.PROMPT_VERSION, "draft", digest) is None
@@ -216,7 +331,7 @@ def test_invalid_model_output_is_rejected(question, monkeypatch, problem):
 
 
 @pytest.mark.parametrize("error", [TimeoutError, httpx.ConnectError])
-def test_provider_unavailable(question, monkeypatch, error):
+def test_provider_unavailable(question, monkeypatch, error, caplog):
     async def fake(*args):
         raise error("Private provider response")
 
@@ -224,6 +339,10 @@ def test_provider_unavailable(question, monkeypatch, error):
     result = client.post(endpoint, headers=headers, json=question)
     assert result.status_code == (504 if error is TimeoutError else 502)
     assert "Private" not in result.text
+    assert "survival_generation_timing" in caplog.text
+    assert "stage=draft" in caplog.text
+    assert "stage_budget_ms=" in caplog.text
+    assert "Private" not in caplog.text
 
 
 def test_withholds_unsupported_or_unqualified_synthesis(question, monkeypatch):
@@ -342,6 +461,33 @@ def test_gemini_preserves_the_propagated_deadline_and_cancellation(question, mon
     result = client.post(endpoint, headers=headers | {"X-CTMS-Inference-Budget-Ms": "150"}, json=question)
     assert result.status_code == 504 and result.json()["detail"]["code"] == "AI_TIMEOUT"
     assert len(calls) == 1
+
+
+def test_grounded_turn_accepts_twenty_second_budget_and_preserves_verification(question, monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("AI_SURVIVAL_LLM_TIMEOUT_MS", "20000")
+    stages = []
+    chunk = question["evidence"][0]["chunkId"]
+
+    async def fake(_client, _provider, _model, _key, _prompt, _evidence, _tokens, retry, stage):
+        stages.append(stage)
+        if stage == "draft":
+            remaining = retry.draft_deadline - asyncio.get_running_loop().time()
+            assert 15.5 < remaining <= 16
+            assert retry.deadline - retry.draft_deadline == 4
+            return completion(json.dumps({"status": "ANSWERED", "answerText": "Read the map legend.",
+                                          "usedEvidenceIds": [chunk]}))
+        return completion('{"supported":true}')
+
+    monkeypatch.setattr(survival_answers, "request_completion", fake)
+    result = client.post(endpoint, headers=headers | {
+        "X-CTMS-Inference-Budget-Ms": "21450", "X-CTMS-Inference-Trace": "1",
+    }, json=question)
+    assert result.status_code == 200
+    assert result.json()["status"] == "ANSWERED"
+    assert result.json()["trace"]["configuration"]["providerTimeoutMs"] == 20000
+    assert stages == ["draft", "verification"]
 
 
 @pytest.mark.parametrize(("hint", "quota_id", "budget", "attempts"), [

@@ -1,9 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import type { INestApplication } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import request from "supertest";
 import { DataSource } from "typeorm";
+import { AiGenerationProvider } from "../src/modules/ai-answers/ai-generation.provider";
+import {
+	HealthProfileAdvice,
+	preparationTopic,
+} from "../src/modules/ai-answers/health-profile-advice";
+import { RagRetrievalService } from "../src/modules/rag/rag-retrieval.service";
 import {
 	localInferenceTraceFixture,
 	providerInferenceTraceFixture,
@@ -78,6 +85,103 @@ describe("CTMS-069 public HTTP contract", () => {
 			.expect(403);
 	});
 
+	it("isolates v2 sessions, persists General replay and preserves the original v1 route", async () => {
+		const v2 = "/api/ai/chat/v2";
+		const config = app.get(ConfigService);
+		const db = app.get(DataSource);
+		config.set("AI_CHAT_CONTEXT_ENABLED", "true");
+		config.set("AI_CHAT_GENERAL_ENABLED", "true");
+		const route = jest
+			.spyOn(app.get(RagRetrievalService), "conversationRoute")
+			.mockResolvedValue("GENERAL");
+		const generate = jest
+			.spyOn(app.get(AiGenerationProvider), "generateGeneral")
+			.mockResolvedValue("Mình ở đây để lắng nghe.");
+		const clearCooldown = () =>
+			db.query("DELETE FROM ai_answer_request_limits WHERE user_id=$1", [camperId]);
+		const ask = (payload: object) =>
+			request(app.getHttpServer()).post(v2).auth(camperToken, { type: "bearer" }).send(payload);
+		const initial = { requestId: randomUUID(), question: "Hôm nay mình hơi buồn.", locale: "vi" };
+		const foreignConversation = randomUUID();
+		const foreignRequest = randomUUID();
+		const rate = (requestId: string, rating: string) =>
+			request(app.getHttpServer())
+				.patch(`${v2}/${requestId}/rating`)
+				.auth(camperToken, { type: "bearer" })
+				.send({ rating });
+		try {
+			await clearCooldown();
+			await request(app.getHttpServer()).post(v2).send(initial).expect(401);
+			await request(app.getHttpServer())
+				.post(v2)
+				.auth(hostToken, { type: "bearer" })
+				.send(initial)
+				.expect(403);
+			await ask({ ...initial, history: [] }).expect(422);
+			const first = await ask(initial).expect(200);
+			expect(first.headers["cache-control"]).toBe("no-store");
+			expect(first.body).toMatchObject({
+				status: "CONVERSATION",
+				conversationId: expect.any(String),
+				sources: [],
+			});
+			expect((await ask(initial).expect(200)).body).toEqual(first.body);
+			await request(app.getHttpServer())
+				.patch(`${v2}/${initial.requestId}/rating`)
+				.send({ rating: "USEFUL" })
+				.expect(401);
+			await rate(initial.requestId, "UNKNOWN").expect(422);
+			await rate(initial.requestId, "USEFUL").expect(200, { rating: "USEFUL" });
+			await rate(initial.requestId, "NOT_USEFUL").expect(200, { rating: "NOT_USEFUL" });
+			expect(
+				await db.query(
+					"SELECT general_rating FROM ai_chat_turns WHERE user_id=$1 AND request_id=$2",
+					[camperId, initial.requestId]
+				)
+			).toEqual([{ general_rating: "NOT_USEFUL" }]);
+			expect(generate).toHaveBeenCalledTimes(1);
+			await clearCooldown();
+			const followUp = {
+				...initial,
+				requestId: randomUUID(),
+				question: "Bạn có thể nghe mình kể?",
+				conversationId: first.body.conversationId,
+			};
+			await ask(followUp).expect(200);
+			expect(generate.mock.calls[1]?.[2]).toEqual([
+				{ role: "user", text: initial.question },
+				{ role: "assistant", text: first.body.answer },
+			]);
+			await ask({ ...followUp, conversationId: randomUUID() }).expect(409);
+			await clearCooldown();
+			await db.query(
+				`INSERT INTO ai_chat_turns(user_id,request_id,request_hash,conversation_id,question,general_answer)
+				 SELECT id,$2,$3,$4,'Một câu hỏi riêng','Một câu trả lời riêng' FROM users WHERE email=$1`,
+				[sourceTestEmail("host"), foreignRequest, "separate", foreignConversation]
+			);
+			await rate(foreignRequest, "USEFUL").expect(404);
+			await ask({
+				...followUp,
+				requestId: randomUUID(),
+				conversationId: foreignConversation,
+			}).expect(404);
+			await db.query(
+				"UPDATE ai_chat_turns SET expires_at=clock_timestamp() WHERE user_id=$1 AND request_id=$2",
+				[camperId, initial.requestId]
+			);
+			await rate(initial.requestId, "USEFUL").expect(404);
+			expect(generate).toHaveBeenCalledTimes(2);
+		} finally {
+			route.mockRestore();
+			generate.mockRestore();
+			config.set("AI_CHAT_CONTEXT_ENABLED", "false");
+			config.set("AI_CHAT_GENERAL_ENABLED", "false");
+			await db.query("DELETE FROM ai_chat_turns WHERE user_id=$1", [camperId]);
+			await db.query("DELETE FROM ai_chat_turns WHERE conversation_id=$1", [foreignConversation]);
+			await clearCooldown();
+		}
+	});
+
 	it("CTMS-075 independently interrupts a direct question and follows its context", async () => {
 		const ask = (question: string, emergencyContext?: string) =>
 			request(app.getHttpServer())
@@ -142,6 +246,108 @@ describe("CTMS-069 public HTTP contract", () => {
 			answer: null,
 			sources: [],
 		});
+	});
+
+	it("projects only the Camper's own profile and never reads it on an emergency or absent evidence", async () => {
+		const db = app.get(DataSource);
+		const owner = await db.query("SELECT id FROM users WHERE email=$1", [sourceTestEmail("host")]);
+		await db.query(
+			`INSERT INTO health_profiles (user_id, activity_profile, allergies, dietary_restrictions)
+			 VALUES ($1,$2,$3,'Lưu ý riêng'),($4,$5,'[]',NULL)`,
+			[
+				camperId,
+				{ comfortableDistanceKm: 4, comfortableWalkingMinutes: 75, activityNotes: "Ghi chú riêng" },
+				JSON.stringify([{ id: randomUUID(), name: "Tên dị ứng riêng" }]),
+				owner[0].id,
+				{ comfortableDistanceKm: 17 },
+			]
+		);
+		const advice = app.get(HealthProfileAdvice);
+		try {
+			const topic = preparationTopic("Chuẩn bị chuyến đi");
+			if (!topic) throw new Error("Expected a trip preparation topic");
+			const consentPath = "/api/ai/health-profile-consent";
+			await request(app.getHttpServer()).get(consentPath).expect(401);
+			await request(app.getHttpServer())
+				.get(consentPath)
+				.auth(hostToken, { type: "bearer" })
+				.expect(403);
+			const initial = await request(app.getHttpServer())
+				.get(consentPath)
+				.auth(camperToken, { type: "bearer" })
+				.expect(200);
+			expect(initial.body.granted).toBe(false);
+			expect(initial.headers["cache-control"]).toBe("no-store");
+			expect(await advice.forPreparation(camperId, topic, "vi", 0)).toEqual([]);
+			await request(app.getHttpServer())
+				.patch(consentPath)
+				.auth(camperToken, { type: "bearer" })
+				.send({ granted: true, version: "old" })
+				.expect(409);
+			const accepted = await request(app.getHttpServer())
+				.patch(consentPath)
+				.auth(camperToken, { type: "bearer" })
+				.send({ granted: true, version: initial.body.version })
+				.expect(200);
+			expect(accepted.body).toMatchObject({
+				granted: true,
+				externalHealthContextEnabled: false,
+				grantedAt: expect.any(String),
+			});
+			expect(
+				(
+					await request(app.getHttpServer())
+						.get(consentPath)
+						.auth(camperToken, { type: "bearer" })
+						.expect(200)
+				).body.granted
+			).toBe(true);
+			const hints = (
+				await advice.forPreparation(camperId, topic, "vi", accepted.body.revision)
+			).join(" ");
+			expect(hints).toContain("4 km và 75 phút");
+			expect(hints).toContain("dị ứng");
+			expect(hints).not.toMatch(/17 km|riêng/u);
+			const profileRead = jest.spyOn(advice, "forPreparation");
+			try {
+				const ask = (question: string) =>
+					request(app.getHttpServer())
+						.post("/api/ai/chat/v2")
+						.auth(camperToken, { type: "bearer" })
+						.send({ question, locale, requestId: randomUUID(), useHealthProfile: true });
+				const emergency = await ask("Tôi không thở được khi trekking").expect(200);
+				expect(emergency.body.status).toBe("SAFETY_ASSESSMENT");
+				await db.query("DELETE FROM ai_answer_request_limits WHERE user_id=$1", [camperId]);
+				const insufficient = await ask("Chuẩn bị gì trước chuyến trekking?").expect(200);
+				expect(insufficient.body.status).toBe("INSUFFICIENT_CONTEXT");
+				expect(insufficient.body).not.toHaveProperty("healthProfileAdvice");
+				expect(profileRead).not.toHaveBeenCalled();
+			} finally {
+				profileRead.mockRestore();
+			}
+			const revoked = await request(app.getHttpServer())
+				.patch(consentPath)
+				.auth(camperToken, { type: "bearer" })
+				.send({ granted: false, version: "old" })
+				.expect(200);
+			expect(revoked.body).toMatchObject({ granted: false, revokedAt: expect.any(String) });
+			expect(await advice.forPreparation(camperId, topic, "vi", accepted.body.revision)).toEqual(
+				[]
+			);
+			const events = await db.query(
+				"SELECT granted FROM ai_health_consent_events WHERE user_id=$1 ORDER BY revision",
+				[camperId]
+			);
+			expect(events).toEqual([{ granted: true }, { granted: false }]);
+		} finally {
+			await db.query("DELETE FROM ai_health_consent_events WHERE user_id=$1", [camperId]);
+			await db.query("DELETE FROM ai_health_consents WHERE user_id=$1", [camperId]);
+			await db.query("DELETE FROM health_profiles WHERE user_id IN ($1,$2)", [
+				camperId,
+				owner[0].id,
+			]);
+			await db.query("DELETE FROM ai_answer_request_limits WHERE user_id=$1", [camperId]);
+		}
 	});
 
 	it("returns the original English citation for a stored Vietnamese answer", async () => {

@@ -5,6 +5,8 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from app import knowledge_api
+from app.conversation_routing import choose_route
 from app.knowledge_api import app, get_service
 from app.knowledge_ingestion import KnowledgeIngestionService
 from app.knowledge_models import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL, EMBEDDING_REVISION
@@ -12,6 +14,16 @@ from app.knowledge_models import EMBEDDING_DIMENSIONS, EMBEDDING_MODEL, EMBEDDIN
 client = TestClient(app)
 HEADERS = {"X-CTMS-Knowledge-Token": "rag-test-token"}
 VECTOR = [1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1)
+
+
+def test_startup_warms_query_encoder_before_serving_requests(monkeypatch):
+    service = MagicMock(spec=KnowledgeIngestionService)
+    monkeypatch.setenv("KNOWLEDGE_WARM_RETRIEVAL_ON_STARTUP", "true")
+    monkeypatch.setattr(knowledge_api, "get_service", lambda: service)
+    with TestClient(app) as started:
+        service.embed_query.assert_called_once()
+        service.conversation_intent.assert_called_once()
+        assert started.get("/health").status_code == 200
 
 
 @pytest.fixture
@@ -29,6 +41,8 @@ def model(monkeypatch):
 
 @pytest.mark.parametrize("path,payload", [
     ("/query-embedding", {"question": "private"}),
+    ("/conversation-intent", {"question": "private"}),
+    ("/conversation-route", {"question": "private", "recentQuestions": []}),
     ("/context-token-counts", {"blocks": ['{"content":"private"}']}),
 ])
 def test_requires_internal_token(model, path, payload, monkeypatch):
@@ -51,6 +65,48 @@ def test_uses_pinned_query_format_and_normalization(model):
     model[1].encode.assert_called_once_with(
         ["query: Nội dung thử nghiệm?"], normalize_embeddings=True, show_progress_bar=False
     )
+
+
+def test_conversation_intent_returns_only_model_identity_and_label(model, monkeypatch):
+    classify = MagicMock(return_value="ATTENTION")
+    monkeypatch.setattr(model[0], "conversation_intent", classify)
+    response = client.post("/conversation-intent", json={"question": "bạn ơi"}, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json() == {
+        "intent": "ATTENTION", "model": EMBEDDING_MODEL, "revision": EMBEDDING_REVISION,
+    }
+    assert client.post("/conversation-intent", json={"question": "x" * 41}, headers=HEADERS).status_code == 422
+    classify.assert_called_once_with("bạn ơi")
+
+
+def test_conversation_routing_accepts_bounded_context_and_returns_a_route(model, monkeypatch):
+    classify = MagicMock(return_value="MIXED")
+    monkeypatch.setattr(model[0], "conversation_route", classify)
+    payload = {"question": "Còn lúc trời mưa?", "recentQuestions": ["Tôi đi bộ đường dài."]}
+    assert client.post("/conversation-route", json=payload, headers=HEADERS).json() == {
+        "route": "MIXED", "model": EMBEDDING_MODEL, "revision": EMBEDDING_REVISION,
+    }
+    oversized = payload | {"recentQuestions": ["x" * 361]}
+    assert client.post("/conversation-route", json=oversized, headers=HEADERS).status_code == 422
+    classify.assert_called_once_with(payload["question"], payload["recentQuestions"], False)
+
+
+@pytest.mark.parametrize("survival,physical,context,expected", [
+    (0.849, 0.888, None, "GENERAL"),
+    (0.849, 0.918, None, "UNCERTAIN"),
+    (0.883, 0.950, None, "SURVIVAL"),
+    (0.849, 0.888, [1.0], "UNCERTAIN"),
+])
+def test_mood_evidence_resolves_only_an_uncertain_standalone_route(
+    survival, physical, context, expected,
+):
+    references = {
+        "GENERAL": [[0.848]],
+        "SURVIVAL": [[survival]],
+        "MOOD": [[0.920]],
+        "PHYSICAL_SYMPTOMS": [[physical]],
+    }
+    assert choose_route([1.0], context, references) == expected
 
 
 def test_accepts_query_at_the_exact_embedding_token_limit(model):

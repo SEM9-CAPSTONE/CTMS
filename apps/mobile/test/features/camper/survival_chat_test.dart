@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -14,6 +13,7 @@ import 'package:mobile/core/api/api_exception.dart';
 import 'package:mobile/core/storage/token_storage.dart';
 import 'package:mobile/features/camper/application/ai_feedback_queue.dart';
 import 'package:mobile/features/camper/application/survival_chat_controller.dart';
+import 'package:mobile/features/camper/data/survival_chat_api.dart';
 import 'package:mobile/features/camper/data/survival_local_model.dart';
 import 'package:mobile/features/camper/data/survival_local_runtime_v1.dart';
 import 'package:mobile/features/camper/presentation/camper_ai_assistant_screen.dart';
@@ -115,13 +115,18 @@ final _account = StateProvider<String?>((ref) => 'camper-a');
 class _Tokens extends TokenStorage {
   _Tokens() : super(const FlutterSecureStorage());
 
+  static final _payload = base64Url.encode(utf8.encode('{"sub":"camper-a"}'));
+  static final accessToken = 'header.$_payload.signature';
+
   @override
-  Future<String?> readAccessToken() async => 'camper-access-token';
+  Future<String?> readAccessToken() async => accessToken;
 }
 
 class _Transport implements HttpClientAdapter {
   final requests = <RequestOptions>[];
   final replies = <Completer<ResponseBody>>[];
+  bool healthConsent = false;
+  final consentRequests = <RequestOptions>[];
 
   @override
   Future<ResponseBody> fetch(
@@ -129,6 +134,26 @@ class _Transport implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) {
+    if (options.path == '/ai/health-profile-consent') {
+      consentRequests.add(options);
+      if (options.method == 'PATCH') {
+        healthConsent = (options.data as Map)['granted'] == true;
+      }
+      return Future.value(
+        ResponseBody.fromString(
+          jsonEncode({
+            'granted': healthConsent,
+            'version': 'health-preparation-local-v1',
+            'notice':
+                'DiTrek xử lý hồ sơ trong hệ thống; Gemini chỉ nhận tin nhắn và nguồn tham khảo.',
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        ),
+      );
+    }
     requests.add(options);
     final reply = Completer<ResponseBody>();
     replies.add(reply);
@@ -186,6 +211,7 @@ void main() {
     GpsLocationSource? gps,
     SosApi? sos,
     SosStore? sosStore,
+    bool conversationV2 = false,
   }) async {
     FlutterSecureStorage.setMockInitialValues({});
     transport = _Transport();
@@ -194,6 +220,7 @@ void main() {
     container = ProviderContainer(
       overrides: [
         apiClientProvider.overrideWithValue(client),
+        survivalChatV2EnabledProvider.overrideWithValue(conversationV2),
         survivalChatAccountProvider.overrideWith((ref) => ref.watch(_account)),
         connectivitySourceProvider.overrideWithValue(network),
         if (model != null) survivalLocalModelProvider.overrideWithValue(model),
@@ -223,6 +250,228 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('uses the owned online conversation until starting a new chat', (
+    tester,
+  ) async {
+    await open(tester, conversationV2: true);
+    final controller = container.read(survivalChatControllerProvider.notifier);
+    const id = '7146e340-0d08-4cf2-b58a-426aa5a82a09';
+    const general = {
+      'status': 'CONVERSATION',
+      'answer': 'Mình sẵn sàng lắng nghe.',
+      'sources': [],
+      'conversationId': id,
+    };
+    expect(controller.send('Mình hơi buồn'), isTrue);
+    await tester.pumpAndSettle();
+    expect(transport.requests.single.path, '/ai/chat/v2');
+    expect(transport.requests.single.data, isNot(contains('conversationId')));
+    transport.reply(0, general);
+    await tester.pumpAndSettle();
+    expect(find.text('Mình sẵn sàng lắng nghe.'), findsOneWidget);
+    expect(controller.send('Bạn hiểu ý mình không?'), isTrue);
+    await tester.pumpAndSettle();
+    expect(transport.requests[1].data, containsPair('conversationId', id));
+    transport.reply(1, general);
+    await tester.pumpAndSettle();
+    controller.startNewConversation();
+    expect(controller.send('Hello'), isTrue);
+    await tester.pumpAndSettle();
+    expect(transport.requests[2].data, isNot(contains('conversationId')));
+    transport.reply(2, general);
+    await tester.pumpAndSettle();
+    expect(controller.send('Vẫn ở đó chứ?'), isTrue);
+    await tester.pumpAndSettle();
+    final cancellation = transport.requests[3].cancelToken;
+    expect(cancellation?.isCancelled, isFalse);
+    controller.startNewConversation();
+    expect(cancellation?.isCancelled, isTrue);
+    transport.reply(3, general);
+    await tester.pumpAndSettle();
+    expect(find.text('Mình sẵn sàng lắng nghe.'), findsNothing);
+  });
+
+  testWidgets('shows and updates ratings on an online conversation reply', (
+    tester,
+  ) async {
+    await open(tester, conversationV2: true);
+    final controller = container.read(survivalChatControllerProvider.notifier);
+    expect(controller.send('Ê'), isTrue);
+    await tester.pumpAndSettle();
+    final requestId = (transport.requests.single.data as Map)['requestId'];
+    transport.reply(0, {
+      'status': 'CONVERSATION',
+      'answer': 'Mình nghe đây!',
+      'sources': [],
+      'conversationId': '7146e340-0d08-4cf2-b58a-426aa5a82a09',
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Sao chép câu trả lời'), findsOneWidget);
+    expect(find.byTooltip('Hữu ích'), findsOneWidget);
+    expect(find.byTooltip('Không hữu ích'), findsOneWidget);
+    await tester.tap(find.byTooltip('Hữu ích'));
+    await tester.pumpAndSettle();
+    expect(transport.requests[1].method, 'PATCH');
+    expect(transport.requests[1].path, '/ai/chat/v2/$requestId/rating');
+    expect(transport.requests[1].data, {'rating': 'USEFUL'});
+    expect(transport.requests[1].extra['expectedUserId'], 'camper-a');
+    transport.reply(1, {'rating': 'USEFUL'});
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.thumb_up), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Không hữu ích'));
+    await tester.pumpAndSettle();
+    expect(transport.requests[2].data, {'rating': 'NOT_USEFUL'});
+    transport.reply(2, {'rating': 'NOT_USEFUL'});
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.thumb_up), findsNothing);
+    expect(find.byIcon(Icons.thumb_down), findsOneWidget);
+  });
+
+  testWidgets(
+    'persists account consent across messages and conversations and permits revocation',
+    (tester) async {
+      await open(tester, conversationV2: true);
+      await tester.enterText(
+        find.byType(TextField),
+        'Cần chuẩn bị gì khi đi bộ?',
+      );
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.health_and_safety_outlined), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('health-profile-toggle')));
+      await tester.pumpAndSettle();
+      expect(transport.requests, isEmpty);
+      await tester.tap(find.text('Hủy'));
+      await tester.pumpAndSettle();
+      expect(transport.requests, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('health-profile-toggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Đồng ý'));
+      await tester.pumpAndSettle();
+      expect(transport.requests, isEmpty);
+      expect(transport.healthConsent, isTrue);
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(
+        transport.requests.single.data,
+        containsPair('useHealthProfile', true),
+      );
+      expect(transport.requests.single.extra['expectedUserId'], 'camper-a');
+      transport.reply(0, {
+        'status': 'ANSWERED',
+        'answerId': '7146e340-0d08-4cf2-b58a-426aa5a82a09',
+        'answer': 'Xem trước độ dài cung đường.',
+        'sources': [],
+        'healthProfileAdvice': ['Bạn đã khai mức đi bộ quen thuộc là 5 km.'],
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Lưu ý từ hồ sơ sức khỏe'), findsOneWidget);
+      expect(
+        find.text('Bạn đã khai mức đi bộ quen thuộc là 5 km.'),
+        findsOneWidget,
+      );
+
+      await send(tester);
+      expect(
+        transport.requests[1].data,
+        containsPair('useHealthProfile', true),
+      );
+      transport.reply(1, answered);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Bắt đầu cuộc trò chuyện mới'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.verified_user_rounded), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('health-profile-toggle')));
+      await tester.pumpAndSettle();
+      expect(transport.healthConsent, isFalse);
+      await send(tester);
+      expect(
+        transport.requests.last.data,
+        containsPair('useHealthProfile', false),
+      );
+    },
+  );
+
+  testWidgets(
+    'revocation discards a late health reply and retry explicitly opts out',
+    (tester) async {
+      await open(tester, conversationV2: true);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('health-profile-toggle')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Đồng ý'));
+      await tester.pumpAndSettle();
+      await send(tester);
+      expect(
+        transport.requests.single.data,
+        containsPair('useHealthProfile', true),
+      );
+      final originalId = (transport.requests.single.data as Map)['requestId'];
+      await tester.tap(find.byKey(const ValueKey('health-profile-toggle')));
+      await tester.pumpAndSettle();
+      expect(transport.healthConsent, isFalse);
+      await tester.tap(find.text('Thử lại'));
+      await tester.pumpAndSettle();
+      expect(
+        transport.requests.last.data,
+        containsPair('useHealthProfile', false),
+      );
+      expect(
+        (transport.requests.last.data as Map)['requestId'],
+        isNot(originalId),
+      );
+      transport.reply(0, {
+        ...answered,
+        'healthProfileAdvice': ['Thông tin sức khỏe từ lượt đã hủy.'],
+      });
+      transport.reply(1, answered);
+      await tester.pumpAndSettle();
+      expect(find.text('Thông tin sức khỏe từ lượt đã hủy.'), findsNothing);
+      expect(find.text('Lưu ý từ hồ sơ sức khỏe'), findsNothing);
+      expect(
+        container.read(survivalChatControllerProvider).last.answer?.text,
+        answerText,
+      );
+    },
+  );
+
+  testWidgets(
+    'compact composer embeds the health control and caps input at five lines',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 642);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await open(tester, conversationV2: true);
+      await tester.pumpAndSettle();
+      final composer = find.byKey(const ValueKey('ai-chat-composer'));
+      final health = find.byKey(const ValueKey('health-profile-toggle'));
+      expect(tester.getSize(composer).height, lessThan(100));
+      expect(tester.getSize(health).shortestSide, greaterThanOrEqualTo(48));
+      expect(tester.widget<TextField>(find.byType(TextField)).maxLines, 5);
+      expect(find.byType(Switch), findsNothing);
+      expect(
+        find.byTooltip('Hồ sơ sức khỏe đang tắt. Nhấn để bật'),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byType(TextField),
+        'Dòng 1\nDòng 2\nDòng 3\nDòng 4\nDòng 5\nDòng 6',
+      );
+      await tester.pumpAndSettle();
+      final cappedHeight = tester.getSize(find.byType(TextField)).height;
+      await tester.enterText(
+        find.byType(TextField),
+        List.filled(12, 'Nội dung').join('\n'),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(TextField)).height, cappedHeight);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   Future<void> scrollToSource(
     WidgetTester tester,
@@ -278,17 +527,17 @@ void main() {
       expect(transport.requests.single.path, '/ai/answers');
       expect(
         transport.requests.single.headers['Authorization'],
-        'Bearer camper-access-token',
+        'Bearer ${_Tokens.accessToken}',
       );
       expect(
         transport.requests.single.data,
         containsPair('question', question),
       );
-      expect(find.text('Đang tìm hướng dẫn…'), findsOneWidget);
+      expect(find.text('Đang suy nghĩ…'), findsOneWidget);
       expect(
         tester
             .widget<IconButton>(
-              find.widgetWithIcon(IconButton, Icons.send_rounded),
+              find.widgetWithIcon(IconButton, Icons.near_me_outlined),
             )
             .onPressed,
         isNull,
@@ -297,9 +546,14 @@ void main() {
       transport.reply(0, answered);
       await tester.pumpAndSettle();
       expect(find.text(answerText), findsOneWidget);
-      expect(find.text('Đang tìm hướng dẫn…'), findsNothing);
+      expect(
+        find.text('Thông tin AI chỉ mang tính tham khảo.'),
+        findsOneWidget,
+      );
+      expect(find.text('Đang suy nghĩ…'), findsNothing);
       final turn = container.read(survivalChatControllerProvider).single;
       expect(turn.answer?.id, 'answer-identifier');
+      expect(turn.answer?.text, answerText);
       expect(turn.answer?.sources.single.locations.single.page, 1);
       final button = find.text('Nguồn tham khảo (1)');
       expect(find.text('Kỹ năng đọc bản đồ'), findsNothing);
@@ -311,6 +565,178 @@ void main() {
       expect(transport.requests, hasLength(1));
     },
   );
+
+  testWidgets('centers the DiTrek welcome on a compact mobile viewport', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(370, 652));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await open(tester);
+    final welcome = find.text('DiTrek AI');
+    expect(welcome, findsOneWidget);
+    expect(tester.getCenter(welcome).dx, closeTo(185, 1));
+    expect(find.text('An tâm trên mọi hành trình'), findsOneWidget);
+    expect(find.text('Thông tin AI chỉ mang tính tham khảo.'), findsOneWidget);
+    expect(find.byTooltip('Gọi trợ giúp khẩn cấp'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.byType(TextField)).dy,
+      greaterThan(tester.getBottomRight(welcome).dy),
+    );
+    await send(tester);
+    expect(welcome, findsNothing);
+    expect(find.text('Đang suy nghĩ…'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sizes bubbles to content and shows send and reply times', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 650));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await open(tester);
+    final controller = container.read(survivalChatControllerProvider.notifier);
+    const shortQuestion = 'hi';
+    expect(controller.send(shortQuestion), isTrue);
+    await tester.pumpAndSettle();
+    final sentAt = container.read(survivalChatControllerProvider).single.sentAt;
+    expect(sentAt, isNotNull);
+
+    Finder bubbleOf(String text) => find
+        .ancestor(of: find.text(text), matching: find.byType(Container))
+        .first;
+    final userWidth = tester.getSize(bubbleOf(shortQuestion)).width;
+    expect(userWidth, lessThan(90));
+    expect(tester.getSize(bubbleOf(shortQuestion)).height, lessThan(56));
+    final time = find.textContaining(RegExp(r'^[0-9]{2}:[0-9]{2}$'));
+    expect(time, findsOneWidget);
+    expect(
+      tester.getTopLeft(time).dy,
+      greaterThan(tester.getBottomLeft(bubbleOf(shortQuestion)).dy),
+    );
+
+    const longReply =
+        'Mình là trợ lý đồng hành của DiTrek. Bạn có thể trò chuyện '
+        'với mình về chuyến đi hoặc tìm hướng dẫn khi cần.';
+    transport.reply(0, {
+      'status': 'CONVERSATION',
+      'answer': longReply,
+      'sources': [],
+    });
+    await tester.pumpAndSettle();
+    final completed = container.read(survivalChatControllerProvider).single;
+    expect(completed.sentAt, sentAt);
+    expect(completed.answeredAt, isNotNull);
+    expect(time, findsNWidgets(2));
+    expect(tester.getSize(bubbleOf(longReply)).width, greaterThan(userWidth));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('asks about changes when a colloquial symptom is current', (
+    tester,
+  ) async {
+    await open(tester, conversationV2: true);
+    final controller = container.read(survivalChatControllerProvider.notifier);
+    expect(
+      controller.send('gio tinh di ngu ma hoi dau dau, co nen uong thuoc gi k'),
+      isTrue,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.smart_toy_rounded), findsOneWidget);
+    expect(find.text('Cần làm rõ tình huống'), findsNothing);
+    expect(
+      find.text('Trợ lý cần thêm thông tin về tình trạng hiện tại.'),
+      findsNothing,
+    );
+    expect(
+      find.text(
+        'Tình trạng có nặng lên hoặc xuất hiện dấu hiệu nào khác không?',
+      ),
+      findsNothing,
+    );
+    expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsOneWidget);
+    expect(find.text('Thời điểm xảy ra tình trạng'), findsNothing);
+    expect(transport.requests, isEmpty);
+  });
+
+  testWidgets('confirms uncertain symptom timing with a chat action', (
+    tester,
+  ) async {
+    await open(tester, conversationV2: true);
+    final controller = container.read(survivalChatControllerProvider.notifier);
+    expect(controller.send('hơi choáng b okiw'), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Thời điểm xảy ra tình trạng'), findsNothing);
+    final firstPrompt = find.text('Xác nhận tình huống');
+    expect(firstPrompt, findsOneWidget);
+    expect(find.byIcon(Icons.smart_toy_rounded), findsOneWidget);
+    expect(find.text('Chỉ hỏi để chuẩn bị'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Đang xảy ra'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(OutlinedButton, 'Đang xảy ra'), findsNothing);
+    expect(firstPrompt, findsOneWidget);
+    expect(find.text('Chỉ hỏi để chuẩn bị'), findsNothing);
+    final timingReply = find.text('Đang xảy ra');
+    expect(timingReply, findsOneWidget);
+    expect(
+      tester.getTopLeft(firstPrompt).dy,
+      lessThan(tester.getTopLeft(timingReply).dy),
+    );
+    expect(
+      tester.getTopLeft(firstPrompt).dx,
+      lessThan(tester.getTopLeft(timingReply).dx),
+    );
+    expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Không'));
+    await tester.pumpAndSettle();
+    expect(find.text('Thời điểm bắt đầu'), findsOneWidget);
+    expect(controller.send('5p trước'), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Đã ghi nhận thời điểm bắt đầu'), findsOneWidget);
+    expect(find.text('Thời điểm bắt đầu'), findsOneWidget);
+    expect(
+      find.text('DiTrek chưa có hướng dẫn đã thẩm định cho tình huống này.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Bạn có thể nhắn thêm nếu tình trạng thay đổi.'),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(OutlinedButton, 'Không'), findsNothing);
+    expect(find.text('Xem vị trí hiện tại'), findsOneWidget);
+    await tester.tap(find.text('Gọi trợ giúp'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gọi cấp cứu y tế 115'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Gọi cấp cứu y tế 115'))).pop();
+    await tester.pumpAndSettle();
+    await scrollToSource(tester, firstPrompt, delta: -160);
+    expect(firstPrompt.hitTestable(), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Đang xảy ra'), findsNothing);
+    expect(transport.requests, isEmpty);
+  });
+
+  testWidgets('clarifies ongoing trekking fatigue after a general chat turn', (
+    tester,
+  ) async {
+    await open(tester, conversationV2: true);
+    final controller = container.read(survivalChatControllerProvider.notifier);
+    expect(controller.send('ê tôi thấy tôi hơi mệt'), isTrue);
+    await tester.pumpAndSettle();
+    expect(transport.requests, hasLength(1));
+    transport.reply(0, {
+      'status': 'CONVERSATION',
+      'answer': 'Bạn thấy mệt thế nào?',
+      'sources': [],
+      'conversationId': '7146e340-0d08-4cf2-b58a-426aa5a82a09',
+    });
+    await tester.pumpAndSettle();
+
+    expect(controller.send('đang đi trekk mà hơi mệt giờ sao'), isTrue);
+    await tester.pumpAndSettle();
+    expect(transport.requests, hasLength(1));
+    expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsOneWidget);
+    expect(find.text('Cần làm rõ tình huống'), findsNothing);
+    expect(find.text('Có dấu hiệu khẩn cấp'), findsNothing);
+  });
 
   testWidgets('groups cited pages by document and exact version', (
     tester,
@@ -378,7 +804,7 @@ void main() {
       transport.reply(0, {...answered, 'sources': entries});
       await tester.pumpAndSettle();
       expect(find.text(answerText), findsOneWidget);
-      expect(find.text('Không có thông tin nguồn'), findsOneWidget);
+      expect(find.text('Không có thông tin nguồn'), findsNothing);
       expect(find.textContaining('Nguồn tham khảo'), findsNothing);
       expect(transport.requests, hasLength(1));
     });
@@ -410,7 +836,10 @@ void main() {
     await tester.tap(find.text('Không hữu ích'));
     await tester.pumpAndSettle();
     expect(
-      find.descendant(of: control, matching: find.byIcon(Icons.thumb_down)),
+      find.descendant(
+        of: find.byTooltip('Không hữu ích'),
+        matching: find.byIcon(Icons.thumb_down),
+      ),
       findsOneWidget,
     );
     expect(find.byType(SnackBar), findsNothing);
@@ -423,14 +852,58 @@ void main() {
 
     await tester.tap(control);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Hữu ích'));
-    await tester.pumpAndSettle();
     expect(
       find.descendant(of: control, matching: find.byIcon(Icons.thumb_up)),
       findsOneWidget,
     );
     expect(queue.forTurn(turn)?.revision, 2);
   });
+
+  testWidgets(
+    'copies an AI conversation reply and can jump to the latest chat',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 650));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await open(tester);
+      const line = 'Mình có thể trò chuyện với bạn thêm nếu bạn muốn.';
+      final answer = List.filled(28, line).join('\n');
+      String? copied;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      await send(tester);
+      transport.reply(0, {
+        'status': 'CONVERSATION',
+        'answer': answer,
+        'sources': [],
+      });
+      await tester.pumpAndSettle();
+      final copy = find.byTooltip('Sao chép câu trả lời');
+      await tester.ensureVisible(copy);
+      await tester.tap(copy);
+      await tester.pumpAndSettle();
+      expect(copied, answer);
+      expect(find.byTooltip('Hữu ích'), findsNothing);
+      final list = tester.widget<ListView>(find.byType(ListView));
+      list.controller!.jumpTo(0);
+      await tester.pumpAndSettle();
+      final jump = find.byTooltip('Đến tin nhắn mới nhất');
+      expect(jump, findsOneWidget);
+      await tester.tap(jump);
+      await tester.pumpAndSettle();
+      expect(list.controller!.position.extentAfter, closeTo(0, 1));
+      expect(jump, findsNothing);
+    },
+  );
 
   testWidgets('reports Unsafe independently with an empty reason', (
     tester,
@@ -523,27 +996,28 @@ void main() {
     expect(transport.requests, isEmpty);
   });
 
-  testWidgets(
-    'uses the same path for quick prompts and renders insufficient knowledge',
-    (tester) async {
-      await open(tester);
-      const prompt = 'Cần chuẩn bị gì cho cung Tà Năng 3 ngày?';
-      await tester.tap(find.text(prompt));
-      await tester.pumpAndSettle();
-      expect(transport.requests.single.data, containsPair('question', prompt));
-      transport.reply(0, {
-        'status': 'INSUFFICIENT_CONTEXT',
-        'answer': null,
-        'sources': [],
-      });
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Chưa tìm thấy hướng dẫn'), findsOneWidget);
-      expect(
-        container.read(survivalChatControllerProvider).single.answer,
-        isNull,
-      );
-    },
-  );
+  testWidgets('accepts typed questions and renders insufficient knowledge', (
+    tester,
+  ) async {
+    await open(tester);
+    expect(
+      find.text('Tôi cần chuẩn bị gì trước khi đi bộ đường dài?'),
+      findsNothing,
+    );
+    await send(tester);
+    expect(transport.requests.single.data, containsPair('question', question));
+    transport.reply(0, {
+      'status': 'INSUFFICIENT_CONTEXT',
+      'answer': null,
+      'sources': [],
+    });
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Chưa tìm thấy hướng dẫn'), findsOneWidget);
+    expect(
+      container.read(survivalChatControllerProvider).single.answer,
+      isNull,
+    );
+  });
 
   testWidgets(
     'retries after network failure with the same request id and one question bubble',
@@ -715,6 +1189,83 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'uses online answers from the same chat for follow-up questions',
+    (tester) async {
+      await open(tester);
+      final controller = container.read(
+        survivalChatControllerProvider.notifier,
+      );
+      const previousId = '00000000-0000-4000-8000-000000000101';
+      expect(
+        controller.send('Tôi cần chuẩn bị gì trước khi đi bộ đường dài?'),
+        isTrue,
+      );
+      await tester.pumpAndSettle();
+      transport.reply(0, {...answered, 'answerId': previousId});
+      await tester.pumpAndSettle();
+
+      const followUp = 'Còn nếu trời mưa thì sao?';
+      expect(controller.send(followUp), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        transport.requests.last.data,
+        containsPair('previousAnswerIds', [previousId]),
+      );
+      expect(transport.requests.last.data, containsPair('question', followUp));
+      transport.reply(1, answered);
+      await tester.pumpAndSettle();
+
+      controller.startNewConversation();
+      expect(controller.send(followUp), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        transport.requests.last.data,
+        isNot(contains('previousAnswerIds')),
+      );
+    },
+  );
+
+  testWidgets(
+    'sends a one-letter message online and renders the generated reply',
+    (tester) async {
+      final model = _LocalModel();
+      await open(tester, model: model);
+      network.online = false;
+      final controller = container.read(
+        survivalChatControllerProvider.notifier,
+      );
+      expect(controller.send('ê'), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Thiết bị này cần kết nối mạng để dùng trợ lý.'),
+        findsOneWidget,
+      );
+      expect(transport.requests, isEmpty);
+      expect(model.requests, 0);
+
+      network.online = true;
+      expect(controller.send('ê'), isTrue);
+      await tester.pumpAndSettle();
+      expect(transport.requests.single.data, containsPair('question', 'ê'));
+      const generated = 'Mình nghe đây! Bạn muốn hỏi gì?';
+      transport.reply(0, {
+        'status': 'CONVERSATION',
+        'answer': generated,
+        'sources': [],
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(generated), findsOneWidget);
+      expect(find.text('Không có thông tin nguồn'), findsNothing);
+      expect(find.textContaining('Nguồn tham khảo'), findsNothing);
+      const question = 'Hi, nên mang theo bản đồ nào?';
+      expect(controller.send(question), isTrue);
+      await tester.pumpAndSettle();
+      expect(transport.requests, hasLength(2));
+      expect(transport.requests.last.data, containsPair('question', question));
+    },
+  );
+
   testWidgets('keeps turns across modes and does not send local history', (
     tester,
   ) async {
@@ -852,6 +1403,7 @@ void main() {
     expect(model.requests, 0);
     expect(find.text('Gọi cấp cứu y tế 115'), findsOneWidget);
     expect(find.text('Gọi trợ giúp khẩn cấp 112'), findsOneWidget);
+    expect(find.text('Có dấu hiệu khẩn cấp'), findsOneWidget);
     expect(find.text('Cần làm rõ tình huống'), findsNothing);
     expect(find.text('Xem vị trí hiện tại'), findsOneWidget);
   });
@@ -895,13 +1447,8 @@ void main() {
       isTrue,
     );
     await tester.pumpAndSettle();
-    expect(find.text('Cần làm rõ tình huống'), findsOneWidget);
-    expect(
-      find.text(
-        'Tình trạng này bắt đầu khi nào? Có nặng lên hoặc xuất hiện dấu hiệu nào khác không?',
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('Cần làm rõ tình huống'), findsNothing);
+    expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsOneWidget);
     expect(
       find.text('Chưa có hướng dẫn đã được thẩm định cho tình huống này.'),
       findsNothing,
@@ -922,6 +1469,35 @@ void main() {
     expect(turns(), isEmpty);
     expect(find.text('Có dấu hiệu khẩn cấp'), findsNothing);
   });
+
+  testWidgets(
+    'uses the No choice to request the onset without a canned reply',
+    (tester) async {
+      await open(tester);
+      final controller = container.read(
+        survivalChatControllerProvider.notifier,
+      );
+      expect(controller.send('tôi bị choáng, tôi cần làm gì'), isTrue);
+      await tester.pumpAndSettle();
+      final noChoice = find.widgetWithText(OutlinedButton, 'Không');
+      expect(noChoice, findsOneWidget);
+      const draft = 'Mới đi được 10 phút';
+      await tester.enterText(find.byType(TextField), draft);
+      await tester.tap(noChoice);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(survivalChatControllerProvider).last.question,
+        'Không',
+      );
+      expect(find.text('Thời điểm bắt đầu'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller?.text,
+        draft,
+      );
+      expect(find.text('Soạn lại trong cuộc trò chuyện mới'), findsNothing);
+      expect(transport.requests, isEmpty);
+    },
+  );
 
   for (final followUp in [
     'tôi tìm thấy một con suối nhưng chưa biết đường ra. Tôi có nên đi theo không?',

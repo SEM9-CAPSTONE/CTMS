@@ -7,7 +7,7 @@ import type { AuthenticatedUser } from "../auth/jwt.strategy";
 import { contextBlocks } from "../rag/rag-context";
 import { MAX_CONTEXT_BLOCKS, RAG_LOCALE_PATTERN, type RagResult } from "../rag/rag.types";
 import { UserRole, UserStatus } from "../users/entities/user.entity";
-import { answerSafetyV2, medicalSafetyPattern } from "./ai-answer-safety-v1";
+import { answerSafetyV3, medicalSafetyPattern } from "./ai-answer-safety-v1";
 import {
 	AI_PROMPT_VERSION,
 	GENERATION_REFUSAL_REASONS,
@@ -15,6 +15,7 @@ import {
 	LEGACY_AI_PROMPT_VERSION,
 	MAX_AI_PAYLOAD_BYTES,
 	MAX_GENERATED_ANSWER_CHARS,
+	PREVIOUS_AI_PROMPT_VERSION,
 } from "./ai-answers.types";
 import { MODEL_IDENTIFIER, parseProviderInferenceTrace } from "./ai-inference-trace";
 import { publisherEvidenceText } from "./ai-publisher-evidence";
@@ -104,7 +105,9 @@ export function parseGeneration(value: unknown): GenerationResult {
 		(provider !== "openai" && provider !== "gemini") ||
 		typeof model !== "string" ||
 		!MODEL_IDENTIFIER.test(model) ||
-		(promptVersion !== AI_PROMPT_VERSION && promptVersion !== LEGACY_AI_PROMPT_VERSION)
+		(promptVersion !== AI_PROMPT_VERSION &&
+			promptVersion !== PREVIOUS_AI_PROMPT_VERSION &&
+			promptVersion !== LEGACY_AI_PROMPT_VERSION)
 	)
 		throw aiUnavailable();
 	const trace = parseProviderInferenceTrace(result.trace, provider);
@@ -133,19 +136,19 @@ export function groundedAnswer(
 		publisherEvidenceText(content, publisherUrl)
 	);
 	const normalize = (text: string) =>
-		text.normalize(answerSafetyV2.normalization).replace(answerSafetyV2.whitespace, " ");
+		text.normalize(answerSafetyV3.normalization).replace(answerSafetyV3.whitespace, " ");
 	const sourceHasLink = [
 		...excerpts,
 		...cited.flatMap(({ headings, publisherUrl }) =>
 			headings.map((heading) => publisherEvidenceText(heading, publisherUrl))
 		),
-	].some((text) => answerSafetyV2.hasExternalLink(text));
-	const answer = answerSafetyV2.apply(generation.answerText, excerpts, locale);
+	].some((text) => answerSafetyV3.hasExternalLink(text));
+	const answer = answerSafetyV3.apply(generation.answerText, excerpts, locale);
 	if (answer !== null && !sourceHasLink) return { answer, cited };
 	onRejected?.(
 		[generation.answerText, ...excerpts].some((text) => medicalSafetyPattern.test(normalize(text)))
 			? "MEDICAL_SAFETY_REJECTED"
-			: sourceHasLink || excerpts.some((text) => answerSafetyV2.unsafeExcerpt.test(normalize(text)))
+			: sourceHasLink || excerpts.some((text) => answerSafetyV3.unsafeExcerpt.test(normalize(text)))
 				? "CITATION_REJECTED"
 				: "ANSWER_SAFETY_REJECTED"
 	);

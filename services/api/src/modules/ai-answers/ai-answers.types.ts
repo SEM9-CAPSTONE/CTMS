@@ -2,10 +2,11 @@ import { isEnum, isUUID } from "class-validator";
 import type { RagSettings } from "../rag/rag.config";
 import { RAG_LOCALE_PATTERN, type RagEvidenceRef } from "../rag/rag.types";
 import { Classification } from "../survival-documents/survival-documents.types";
-import { answerSafetyV1 } from "./ai-answer-safety-v1";
+import { answerSafetyV3 } from "./ai-answer-safety-v1";
 import { type ProviderInferenceTrace, TRACE_SCHEMA_VERSION } from "./ai-inference-trace";
 
-export const AI_PROMPT_VERSION = "ctms-069-grounded-v4";
+export const AI_PROMPT_VERSION = "ctms-069-grounded-v5";
+export const PREVIOUS_AI_PROMPT_VERSION = "ctms-069-grounded-v4";
 export const LEGACY_AI_PROMPT_VERSION = "ctms-069-grounded-v3";
 
 export const GENERATION_REFUSAL_REASONS = [
@@ -17,11 +18,12 @@ export const GENERATION_REFUSAL_REASONS = [
 ] as const;
 export type GenerationRefusalReason = (typeof GENERATION_REFUSAL_REASONS)[number];
 export const MAX_GENERATED_ANSWER_CHARS = 2600;
-export const MAX_ANSWER_CHARS = answerSafetyV1.maxAnswerChars;
+export const MAX_ANSWER_CHARS = answerSafetyV3.maxAnswerChars;
 export const MAX_AI_PAYLOAD_BYTES = 16384;
-export const MAX_ANSWER_REQUEST_MS = 12000;
+export const MAX_ANSWER_REQUEST_MS = 24000;
+export const MAX_CONVERSATION_ANSWERS = 3;
 export const AI_REQUEST_LIMIT_MS = 3000;
-export const AI_REQUEST_LEASE_MS = 15000;
+export const AI_REQUEST_LEASE_MS = 30000;
 
 export type GenerationResult =
 	| {
@@ -30,7 +32,10 @@ export type GenerationResult =
 			usedEvidenceIds: string[];
 			provider: "openai" | "gemini";
 			model: string;
-			promptVersion: typeof AI_PROMPT_VERSION | typeof LEGACY_AI_PROMPT_VERSION;
+			promptVersion:
+				| typeof AI_PROMPT_VERSION
+				| typeof PREVIOUS_AI_PROMPT_VERSION
+				| typeof LEGACY_AI_PROMPT_VERSION;
 			trace: ProviderInferenceTrace;
 	  }
 	| { status: "REFUSED"; reason?: GenerationRefusalReason }
@@ -41,6 +46,7 @@ export type StoredGeneration = Pick<
 	"provider" | "model"
 > & {
 	promptVersion: string;
+	derivation?: { kind: "LOSSLESS_NUMBERED_STEPS_V1"; sourceAnswerId: string };
 	trace: ProviderInferenceTrace & {
 		schemaVersion: typeof TRACE_SCHEMA_VERSION;
 		retrievalSettings: Omit<RagSettings, "version">;

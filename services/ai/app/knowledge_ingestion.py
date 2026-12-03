@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from app.knowledge_chunking import compare_pdf_text, low_extraction_confidence, split_document, visual_content_issues
 from app.knowledge_artifacts import LAYOUT_REVISION
 from app.knowledge_ocr import check_ocr_runtime, tessdata_path, tesseract_command, validate_ocr_pages
+from app.conversation_routing import ROUTE_REFERENCES, choose_route, reference_texts
 from app.knowledge_models import (
     EMBEDDING_DIMENSIONS, EMBEDDING_MODEL, EMBEDDING_REVISION, MAX_EMBEDDING_TOKENS,
     MAX_PAGES, MAX_PDF_BYTES, PIPELINE_VERSION, EmbeddedChunk,
@@ -36,6 +37,18 @@ class InvalidQuery(ValueError):
     pass
 
 
+CONVERSATION_EXAMPLES = {
+    "GREETING": ("Xin chào!", "Chào bạn, rất vui được gặp bạn.", "Hello!", "Hi!", "Hey there!"),
+    "ATTENTION": ("Bạn ơi!", "Bạn có đó không?", "Alo, nghe mình không?", "Hey, are you there?"),
+    "THANKS": ("Cảm ơn bạn nhé.", "Rất cảm ơn bạn đã giúp mình.", "Thank you for your help."),
+    "QUESTION": (
+        "Cần trợ giúp", "Tôi bị lạc", "Sơ cứu", "SOS", "CPR",
+        "Khát nước", "Đau", "Mệt", "Làm gì?", "Đi đâu?", "Không", "Có",
+        "Chào, tôi khát", "Bạn ơi tôi đau", "Chào, cần giúp", "Alo tôi bị lạc", "Hi, I need help",
+    ),
+}
+
+
 class ModelBusy(RuntimeError):
     pass
 
@@ -49,15 +62,17 @@ class KnowledgeIngestionService:
         self._model = None
         self._converter = None
         self._converters = {}
+        self._conversation_examples = None
+        self._route_references = None
 
     @property
     def busy(self):
         return self._conversion_lock.locked() or self._lock.locked()
 
     @contextmanager
-    def _available_lock(self, lock=None):
+    def _available_lock(self, lock=None, *, timeout=0):
         lock = lock if lock is not None else self._lock
-        if not lock.acquire(blocking=False):
+        if not lock.acquire(timeout=timeout):
             raise ModelBusy()
         try:
             yield
@@ -116,6 +131,50 @@ class KnowledgeIngestionService:
             return vectors[0]
         finally:
             self._lock.release()
+
+    def conversation_intent(self, message: str) -> str:
+        with self._available_lock(timeout=0.25):
+            self._load_model()
+            if self._conversation_examples is None:
+                examples = [(label, text) for label, texts in CONVERSATION_EXAMPLES.items() for text in texts]
+                vectors = self._model.encode(
+                    [f"query: {text}" for _, text in examples],
+                    normalize_embeddings=True, show_progress_bar=False,
+                ).tolist()
+                self._conversation_examples = list(zip(
+                    (label for label, _ in examples), vectors, strict=True,
+                ))
+            vector = self._model.encode(
+                [f"query: {message}"], normalize_embeddings=True, show_progress_bar=False,
+            ).tolist()[0]
+        scores = {label: -1.0 for label in CONVERSATION_EXAMPLES}
+        for label, candidate in self._conversation_examples:
+            score = math.fsum(left * right for left, right in zip(vector, candidate, strict=True))
+            scores[label] = max(scores[label], score)
+        best, runner_up = sorted(scores, key=scores.__getitem__, reverse=True)[:2]
+        if scores[best] < 0.89 or scores[best] - scores[runner_up] < 0.012:
+            return "QUESTION"
+        return best
+
+    def conversation_route(self, question: str, recent_questions: list[str], short_general_reply: bool = False) -> str:
+        with self._available_lock(timeout=0.25):
+            self._load_model()
+            if self._route_references is None:
+                self._route_references = {
+                    label: self._model.encode(
+                        [f"query: {text}" for text in reference_texts(references)],
+                        normalize_embeddings=True, show_progress_bar=False,
+                    ).tolist()
+                    for label, references in ROUTE_REFERENCES.items()
+                }
+            inputs = [f"query: {question}"]
+            if recent_questions:
+                inputs.append(f"query: {' '.join(recent_questions)} {question}")
+            if any(len(self._model.tokenizer.encode(text, truncation=False)) > MAX_EMBEDDING_TOKENS for text in inputs):
+                return "UNCERTAIN"
+            vectors = self._model.encode(inputs, normalize_embeddings=True, show_progress_bar=False).tolist()
+            return choose_route(vectors[0], vectors[1] if len(vectors) > 1 else None,
+                                self._route_references, short_general_reply)
 
     def count_context_prefixes(self, blocks: list[str]) -> list[int]:
         if not self._lock.acquire(blocking=False):

@@ -6,7 +6,7 @@ export const MAX_CONTEXT_BLOCKS = 10;
 export const MAX_BLOCK_BYTES = 16384;
 export const CONTEXT_TOKENIZER = "e5-sentencepiece";
 export const RAG_LOCALE_PATTERN = /^[a-z]{2,3}(?:-[A-Z]{2})?$/;
-export const CROSS_LINGUAL_RELEVANCE_VERSION = "vi-en-concepts-v5";
+export const CROSS_LINGUAL_RELEVANCE_VERSION = "vi-en-soft-ranking-v7";
 
 export interface RagQuery {
 	question: string;
@@ -50,6 +50,7 @@ export type RagEvidenceRef = Pick<RagChunk, "chunkId" | "chunkIndex" | "source" 
 export type InsufficientReason =
 	| "NO_ELIGIBLE_CORPUS"
 	| "NO_MATCH"
+	| "SEMANTIC_RELEVANCE_REJECTED"
 	| "CROSS_LANGUAGE_RELEVANCE_REJECTED"
 	| "CONTEXT_BUDGET"
 	| "SOURCE_CHANGED"

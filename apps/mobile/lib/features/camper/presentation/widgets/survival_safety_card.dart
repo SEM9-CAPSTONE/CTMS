@@ -92,7 +92,6 @@ class SurvivalSafetyCard extends ConsumerWidget {
         assessment.reasonCodes.length == 1 &&
         assessment.reasonCodes.single == 'UNRESOLVED_INCIDENT';
     final protocol = approvedEmergencyProtocol(assessment.protocolId);
-    final clarification = emergencyClarification(assessment.clarificationId);
     final connection = urgent && showActions
         ? ref.watch(_connectivity).valueOrNull
         : null;
@@ -152,9 +151,10 @@ class SurvivalSafetyCard extends ConsumerWidget {
                 Text(line, style: AppTypography.body),
             ] else if (!urgent &&
                 assessment.completeness != AssessmentCompleteness.sufficient)
-              const Text('Trợ lý cần thêm thông tin về tình trạng hiện tại.'),
-            if (!urgent && clarification != null) Text(clarification),
-            if (continuingWarning && showActions) ...[
+              const Text('Chưa đủ thông tin để đánh giá tình trạng.'),
+            if (continuingWarning &&
+                assessment.clarificationId == null &&
+                showActions) ...[
               const Text(
                 'Trợ lý vẫn đang hỏi về tình huống trước. Nếu đây là câu hỏi khác, bạn có thể chuyển câu vừa nhập sang cuộc trò chuyện mới.',
               ),

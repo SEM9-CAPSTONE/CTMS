@@ -1,0 +1,64 @@
+import { ConfigService } from "@nestjs/config";
+import { hasEvidenceBody, selectRagChunks } from "./rag-context";
+import { crossLingualRankingSignal } from "./rag-cross-lingual";
+import { RagConfig } from "./rag.config";
+import type { RagChunk } from "./rag.types";
+
+const settings = new RagConfig(new ConfigService({ RAG_MIN_SCORE: "0.8" })).settings();
+const passage = (content: string, score = 0.85) =>
+	({
+		chunkId: "passage",
+		content,
+		score,
+		headings: [],
+		locations: [],
+		source: { documentId: "document", chunkSetId: "set", locale: "en" },
+	}) as unknown as RagChunk;
+
+describe("bounded semantic ranking", () => {
+	it("retains an unknown paraphrase without finite alias corroboration", () => {
+		const evidence = passage("Stay with your group and discuss your route before departure.");
+		expect(
+			selectRagChunks(
+				{ question: "Mọi người thống nhất hành trình ra sao?", locale: "vi" },
+				[evidence],
+				settings
+			)
+		).toEqual([evidence]);
+	});
+	it("keeps similarity floors and configured locales as hard gates", () => {
+		const evidence = passage(
+			"Carry a map and compass before leaving camp.",
+			settings.crossLingualMinScore - 0.001
+		);
+		const disallowed = { ...evidence, score: 1, source: { ...evidence.source, locale: "fr" } };
+		expect(
+			selectRagChunks(
+				{ question: "Đọc bản đồ ra sao?", locale: "vi" },
+				[evidence, disallowed],
+				settings
+			)
+		).toEqual([]);
+	});
+	it.each([
+		"Consider the following:",
+		"National Park Service",
+		"U.S. Department of the Interior",
+		"Where will you go?\nWhen will you return?",
+	])("rejects a label or unanswered form: %s", (content) => {
+		expect(hasEvidenceBody(passage(content))).toBe(false);
+	});
+	it("does not treat a matching heading as passage corroboration", () => {
+		const signal = crossLingualRankingSignal("Bản đồ và la bàn", "vi");
+		expect(signal("Check the weather before leaving.", "en")).toBe(0);
+		expect(signal("Read the map and compass before leaving.", "en")).toBeGreaterThan(
+			signal("Carry a map on every hike.", "en")
+		);
+	});
+	it("normalizes accents on both sides without adding aliases", () => {
+		const content = "Read the map and compass before leaving.";
+		expect(crossLingualRankingSignal("ban do va la ban", "vi")(content, "en")).toBe(
+			crossLingualRankingSignal("bản đồ và la bàn", "vi")(content, "en")
+		);
+	});
+});

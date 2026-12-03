@@ -56,6 +56,10 @@ export class RagConfig {
 			maxQueryLength: number("RAG_MAX_QUERY_LENGTH", 1, MAX_QUERY_LENGTH, MAX_QUERY_LENGTH),
 			providerTimeoutMs: number("RAG_PROVIDER_TIMEOUT_MS", 100, 30000, 2500),
 			databaseTimeoutMs: number("RAG_DATABASE_TIMEOUT_MS", 100, 10000, 2000),
+			...(this.env.get("RAG_SEMANTIC_SELECTION_ENABLED") === "true" &&
+			this.env.get("NODE_ENV") !== "production"
+				? { semanticSelection: "ctms-semantic-evidence-v1" }
+				: {}),
 		};
 		const hash = createHash("sha256").update(JSON.stringify(settings)).digest("hex");
 		return { ...settings, version: `ctms-068-v2:${hash}` };

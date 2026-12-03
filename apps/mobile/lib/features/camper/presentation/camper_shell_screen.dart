@@ -43,6 +43,9 @@ class CamperShellScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isWide = MediaQuery.sizeOf(context).width >= 900;
+    final hideChatNavigation =
+        navigationShell.currentIndex == 3 &&
+        MediaQuery.viewInsetsOf(context).bottom > 0;
 
     if (isWide) {
       return TermsReconsentGate(
@@ -74,32 +77,34 @@ class CamperShellScreen extends StatelessWidget {
           isDrawer: true,
         ),
         body: navigationShell,
-        bottomNavigationBar: Container(
-          decoration: const BoxDecoration(
-            color: AppColors.brandPrimary,
-            border: Border(
-              top: BorderSide(color: Color(0xFF0F2E1C), width: 1),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Color(0x33164027),
-                blurRadius: 10,
-                offset: Offset(0, -2),
+        bottomNavigationBar: hideChatNavigation
+            ? null
+            : Container(
+                decoration: const BoxDecoration(
+                  color: AppColors.brandPrimary,
+                  border: Border(
+                    top: BorderSide(color: Color(0xFF0F2E1C), width: 1),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Color(0x33164027),
+                      blurRadius: 10,
+                      offset: Offset(0, -2),
+                    ),
+                  ],
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: NavigationBar(
+                    selectedIndex: navigationShell.currentIndex,
+                    onDestinationSelected: (index) => navigationShell.goBranch(
+                      index,
+                      initialLocation: index == navigationShell.currentIndex,
+                    ),
+                    destinations: _destinations,
+                  ),
+                ),
               ),
-            ],
-          ),
-          child: SafeArea(
-            top: false,
-            child: NavigationBar(
-              selectedIndex: navigationShell.currentIndex,
-              onDestinationSelected: (index) => navigationShell.goBranch(
-                index,
-                initialLocation: index == navigationShell.currentIndex,
-              ),
-              destinations: _destinations,
-            ),
-          ),
-        ),
       ),
     );
   }

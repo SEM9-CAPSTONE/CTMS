@@ -2,6 +2,26 @@
 	"reviewStatus": "ENGINEERING_ONLY_NOT_MEDICALLY_VALIDATED",
 	"scenarios": [
 		{
+			"name": "fatigue in an ongoing trail activity",
+			"turns": [
+				{
+					"question": "đang đi trekk mà hơi mệt giờ sao",
+					"expected": {
+						"intent": "ACTIVE_INCIDENT",
+						"severity": "WARNING",
+						"completeness": "INCOMPLETE",
+						"affectedPerson": "UNKNOWN",
+						"temporalContext": "CURRENT",
+						"matchedSignalIds": [],
+						"reasonCodes": ["POSSIBLE_INCIDENT"],
+						"protocolId": "cautious-guidance",
+						"clarificationId": "incident_details",
+						"policyVersion": "ctms-075-safety-v1"
+					}
+				}
+			]
+		},
+		{
 			"name": "ordinary packing question",
 			"turns": [
 				{
@@ -371,6 +391,26 @@
 						"severity": "WARNING",
 						"completeness": "INCOMPLETE",
 						"affectedPerson": "SELF",
+						"temporalContext": "CURRENT",
+						"matchedSignalIds": ["possible_symptom"],
+						"reasonCodes": ["POSSIBLE_INCIDENT"],
+						"protocolId": "cautious-guidance",
+						"clarificationId": "incident_details",
+						"policyVersion": "ctms-075-safety-v1"
+					}
+				}
+			]
+		},
+		{
+			"name": "colloquial current symptom before a question about medicine",
+			"turns": [
+				{
+					"question": "giờ định đi ngủ mà hơi đau đầu. có nên uống hạ sốt giảm đau gì k",
+					"expected": {
+						"intent": "ACTIVE_INCIDENT",
+						"severity": "WARNING",
+						"completeness": "INCOMPLETE",
+						"affectedPerson": "UNKNOWN",
 						"temporalContext": "CURRENT",
 						"matchedSignalIds": ["possible_symptom"],
 						"reasonCodes": ["POSSIBLE_INCIDENT"],

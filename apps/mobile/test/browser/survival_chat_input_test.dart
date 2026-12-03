@@ -28,7 +28,7 @@ void main() {
     controller.dispose();
   });
 
-  Future<web.HTMLInputElement> open(
+  Future<web.HTMLTextAreaElement> open(
     WidgetTester tester, {
     String? error,
     TextEditingController? replacement,
@@ -55,10 +55,10 @@ void main() {
       find.byType(PlatformViewSurface),
     );
     return ui_web.platformViewRegistry.getViewById(surface.controller.viewId)
-        as web.HTMLInputElement;
+        as web.HTMLTextAreaElement;
   }
 
-  void type(web.HTMLInputElement input, String text) {
+  void type(web.HTMLTextAreaElement input, String text) {
     input.value = text;
     input.setSelectionRange(text.length, text.length);
     input.dispatchEvent(web.Event('input'));
@@ -68,7 +68,8 @@ void main() {
     'mobile web uses an enabled browser input with a text keyboard',
     (tester) async {
       final input = await open(tester);
-      expect(input.type, 'text');
+      expect(input.tagName, 'TEXTAREA');
+      expect(input.rows, 1);
       expect(input.disabled, isFalse);
       expect(input.readOnly, isFalse);
       expect(input.getAttribute('inputmode'), 'text');
@@ -159,6 +160,27 @@ void main() {
       type(input, 'Không gửi sau khi rời màn hình');
       expect(next.text, isEmpty);
       expect(changes, ['Câu hỏi chưa gửi']);
+    },
+    variant: mobileWeb,
+  );
+
+  testWidgets(
+    'mobile web grows to five lines, preserves Shift Enter and shrinks after clearing',
+    (tester) async {
+      final input = await open(tester);
+      type(input, List.filled(8, 'Nội dung câu hỏi').join('\n'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(HtmlElementView)).height, 136);
+      input.dispatchEvent(
+        web.KeyboardEvent(
+          'keydown',
+          web.KeyboardEventInit(key: 'Enter', shiftKey: true),
+        ),
+      );
+      expect(submissions, isEmpty);
+      controller.clear();
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(HtmlElementView)).height, 48);
     },
     variant: mobileWeb,
   );

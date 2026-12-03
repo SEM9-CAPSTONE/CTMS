@@ -175,13 +175,15 @@ class ApiClient {
     Map<String, Object?>? headers,
     String? expectedUserId,
     CancelToken? cancelToken,
+    Duration? receiveTimeout,
   }) =>
       _guard(
         () => dio.post<T>(
           path,
           data: data,
           cancelToken: cancelToken,
-          options: Options(headers: headers, extra: {'expectedUserId': expectedUserId}),
+          options: Options(headers: headers, receiveTimeout: receiveTimeout,
+            extra: {'expectedUserId': expectedUserId}),
         ),
       );
 

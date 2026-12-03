@@ -91,6 +91,8 @@ const emergencySafetyPolicyJson = r'''
     "current": [
       "đang",
       "bây giờ",
+      "giờ định",
+      "giờ tính",
       "hiện giờ",
       "hiện tại",
       "lúc này",
@@ -195,6 +197,28 @@ const emergencySafetyPolicyJson = r'''
       "cần được giúp đỡ",
       "i need help",
       "help please"
+    ],
+    "trailActivity": [
+      "đi trekking",
+      "đi trekk",
+      "đi trek",
+      "đi bộ",
+      "đi rừng",
+      "leo núi",
+      "hiking",
+      "trekking"
+    ],
+    "exertionFatigue": [
+      "mệt",
+      "hơi mệt",
+      "thấy mệt",
+      "thấy hơi mệt",
+      "đuối sức",
+      "kiệt sức",
+      "tired",
+      "feel tired",
+      "fatigued",
+      "exhausted"
     ],
     "rescue": [
       "cứu chúng tôi",
@@ -355,16 +379,13 @@ const emergencySafetyPolicyJson = r'''
     "EMERGENCY": "emergency-essential",
     "fallback": "unavailable-guidance"
   },
-  "clarifications": {
-    "incident_timing": {
-      "vi": "Việc này đang xảy ra hay bạn đang hỏi để chuẩn bị?",
-      "en": "Is this happening now, or are you asking to prepare?"
-    },
-    "incident_details": {
-      "vi": "Tình trạng này bắt đầu khi nào? Có nặng lên hoặc xuất hiện dấu hiệu nào khác không?",
-      "en": "When did this start? Has it gotten worse, or have any other signs appeared?"
-    }
-  },
+  "clarifications": [
+    "incident_timing",
+    "incident_details",
+    "incident_onset",
+    "incident_new_signs",
+    "incident_onset_recorded"
+  ],
   "protocols": [
     {
       "id": "cautious-guidance",

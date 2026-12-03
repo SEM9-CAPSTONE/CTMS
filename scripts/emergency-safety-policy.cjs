@@ -81,6 +81,8 @@ const patternKeys = [
 	"postNegation",
 	"resolution",
 	"possibleIncident",
+	"trailActivity",
+	"exertionFatigue",
 	"rescue",
 	"unsupportedOutput",
 ];
@@ -164,9 +166,15 @@ assert(
 	),
 	"A signal has no applicable protocol"
 );
-for (const key of ["incident_timing", "incident_details"]) {
+for (const key of [
+	"incident_timing",
+	"incident_details",
+	"incident_onset",
+	"incident_new_signs",
+	"incident_onset_recorded",
+]) {
 	assert(
-		policy.languages.every((lang) => nonempty(policy.clarifications[key][lang])),
+		Array.isArray(policy.clarifications) && policy.clarifications.includes(key),
 		"Missing clarification"
 	);
 }
