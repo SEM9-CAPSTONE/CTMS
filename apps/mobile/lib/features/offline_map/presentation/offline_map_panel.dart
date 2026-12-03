@@ -217,7 +217,7 @@ class _OfflineMapPanelState extends ConsumerState<OfflineMapPanel>
             CtmsButton(
               label: 'Cấp quyền',
               variant: CtmsButtonVariant.soft,
-              onPressed: () => controller.refreshLocation(force: true),
+              onPressed: () => controller.requestLocationPermission(),
             ),
           ],
         );
