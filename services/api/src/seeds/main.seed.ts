@@ -10140,8 +10140,61 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 					routes[0].id,
 				]
 			);
+			const tripId = trips[0]?.id ?? porterLifecycleFixtureId(key);
+			const existingWaypoints: Array<{ type: string }> = await manager.query(
+				"SELECT type::text AS type FROM trip_waypoints WHERE trip_id=$1",
+				[tripId]
+			);
+			const routeCheckpoints: Array<{ id: string; name: string }> = await manager.query(
+				"SELECT id, name FROM checkpoints WHERE route_id=$1 ORDER BY route_position ASC, id ASC",
+				[routes[0].id]
+			);
+			const firstCheckpoint = routeCheckpoints[0] ?? null;
+			const lastCheckpoint =
+				routeCheckpoints.length > 0 ? routeCheckpoints[routeCheckpoints.length - 1] : null;
+			if (!existingWaypoints.some((wp) => wp.type === WaypointType.START)) {
+				await manager.query(
+					`INSERT INTO trip_waypoints(
+						id,trip_id,checkpoint_id,type,name,location,day_number,sequence_order,planned_at
+					)
+					SELECT $1::uuid,t.id,$2::uuid,'start'::waypoint_type,$3,
+						COALESCE(c.location,ST_StartPoint(r.route_geom::geometry)::geography),
+						1,1,t.starts_at
+					FROM trips t
+					JOIN trekking_routes r ON r.id=t.route_id
+					LEFT JOIN checkpoints c ON c.id=$2::uuid
+					WHERE t.id=$4
+					ON CONFLICT(id) DO NOTHING`,
+					[
+						porterLifecycleFixtureId(`${key}:waypoint:start`),
+						firstCheckpoint?.id ?? null,
+						firstCheckpoint?.name ?? "Điểm xuất phát tuyến Sơn Trà",
+						tripId,
+					]
+				);
+			}
+			if (!existingWaypoints.some((wp) => wp.type === WaypointType.FINISH)) {
+				await manager.query(
+					`INSERT INTO trip_waypoints(
+						id,trip_id,checkpoint_id,type,name,location,day_number,sequence_order,planned_at
+					)
+					SELECT $1::uuid,t.id,$2::uuid,'finish'::waypoint_type,$3,
+						COALESCE(c.location,ST_EndPoint(r.route_geom::geometry)::geography),
+						1,2,t.ends_at
+					FROM trips t
+					JOIN trekking_routes r ON r.id=t.route_id
+					LEFT JOIN checkpoints c ON c.id=$2::uuid
+					WHERE t.id=$4
+					ON CONFLICT(id) DO NOTHING`,
+					[
+						porterLifecycleFixtureId(`${key}:waypoint:finish`),
+						lastCheckpoint?.id ?? null,
+						lastCheckpoint?.name ?? "Điểm kết thúc tuyến Sơn Trà",
+						tripId,
+					]
+				);
+			}
 			if (!trips[0]) continue;
-			const tripId = trips[0].id;
 			await manager.query(
 				"INSERT INTO trip_porters(trip_id,porter_id,status) VALUES($1,$2,'assigned')",
 				[tripId, porter.id]
@@ -10153,13 +10206,15 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 				 FROM trips WHERE id=$3`,
 				[porterLifecycleFixtureId(`${key}:booking`), camper.id, tripId]
 			);
+			const initialMemberStatus = scenario.status === TripStatus.ONGOING ? "joined" : "registered";
 			await manager.query(
 				`INSERT INTO booking_members(id,booking_id,user_id,is_primary,member_status,checked_in_at)
-				 VALUES($1::uuid,$2::uuid,$3,true,'joined',now())`,
+				 VALUES($1::uuid,$2::uuid,$3,true,$4::booking_member_status,CASE WHEN $4::booking_member_status='joined' THEN now() ELSE NULL END)`,
 				[
 					porterLifecycleFixtureId(`${key}:member`),
 					porterLifecycleFixtureId(`${key}:booking`),
 					camper.id,
+					initialMemberStatus,
 				]
 			);
 		}
@@ -12416,14 +12471,78 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 
 	for (const trip of targetTrips) {
 		await ds.transaction(async (manager) => {
+			const existingTripWaypoints: Array<{ type: string }> = await manager.query(
+				"SELECT type::text AS type FROM trip_waypoints WHERE trip_id = $1",
+				[trip.id]
+			);
+			if (
+				!existingTripWaypoints.some((wp) => wp.type === WaypointType.START) ||
+				!existingTripWaypoints.some((wp) => wp.type === WaypointType.FINISH)
+			) {
+				const routeCheckpoints: Array<{ id: string; name: string }> = await manager.query(
+					"SELECT id, name FROM checkpoints WHERE route_id = $1 ORDER BY route_position ASC, id ASC",
+					[trip.route_id]
+				);
+				const firstCp = routeCheckpoints[0] ?? null;
+				const lastCp =
+					routeCheckpoints.length > 0 ? routeCheckpoints[routeCheckpoints.length - 1] : null;
+				if (!existingTripWaypoints.some((wp) => wp.type === WaypointType.START)) {
+					await manager.query(
+						`INSERT INTO trip_waypoints(
+							id, trip_id, checkpoint_id, type, name, location, day_number, sequence_order, planned_at
+						)
+						SELECT $1::uuid, t.id, $2::uuid, 'start'::waypoint_type, $3,
+							COALESCE(c.location, ST_StartPoint(r.route_geom::geometry)::geography),
+							1, 1, t.starts_at
+						FROM trips t
+						JOIN trekking_routes r ON r.id = t.route_id
+						LEFT JOIN checkpoints c ON c.id = $2::uuid
+						WHERE t.id = $4
+						ON CONFLICT (id) DO NOTHING`,
+						[
+							porterLifecycleFixtureId(`operational-waypoint:start:${trip.id}`),
+							firstCp?.id ?? null,
+							firstCp?.name ?? "Điểm xuất phát",
+							trip.id,
+						]
+					);
+				}
+				if (!existingTripWaypoints.some((wp) => wp.type === WaypointType.FINISH)) {
+					await manager.query(
+						`INSERT INTO trip_waypoints(
+							id, trip_id, checkpoint_id, type, name, location, day_number, sequence_order, planned_at
+						)
+						SELECT $1::uuid, t.id, $2::uuid, 'finish'::waypoint_type, $3,
+							COALESCE(c.location, ST_EndPoint(r.route_geom::geometry)::geography),
+							1, 2, t.ends_at
+						FROM trips t
+						JOIN trekking_routes r ON r.id = t.route_id
+						LEFT JOIN checkpoints c ON c.id = $2::uuid
+						WHERE t.id = $4
+						ON CONFLICT (id) DO NOTHING`,
+						[
+							porterLifecycleFixtureId(`operational-waypoint:finish:${trip.id}`),
+							lastCp?.id ?? null,
+							lastCp?.name ?? "Điểm kết thúc",
+							trip.id,
+						]
+					);
+				}
+			}
+
+			const core = await coreReader.read(manager, trip.id);
+			const coreDigest = digest(canonical(core));
+
 			const [latest]: Array<{
 				id: string;
 				package_version: number;
 				artifact_key: string;
 				sha256: string;
 				size_bytes: string | number;
+				manifest: { snapshots?: { core?: string } } | null;
+				provenance: { source?: string; guidance?: unknown } | null;
 			}> = await manager.query(
-				`SELECT id, package_version, artifact_key, sha256, size_bytes
+				`SELECT id, package_version, artifact_key, sha256, size_bytes, manifest, provenance
 				 FROM offline_packages
 				 WHERE trip_id = $1
 				 ORDER BY package_version DESC
@@ -12441,7 +12560,19 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 				}
 			}
 
-			if (latest && existingArtifactReady) {
+			const [lockedDeparture]: Array<{ trip_id: string }> = await manager.query(
+				"SELECT trip_id FROM offline_package_departures WHERE trip_id = $1 AND locked_at IS NOT NULL",
+				[trip.id]
+			);
+			const latestBaselineNeedsRefresh =
+				Boolean(latest) &&
+				trip.status === "published" &&
+				!lockedDeparture &&
+				latest?.provenance?.source === "route_safety_baseline" &&
+				(latest.manifest?.snapshots?.core !== coreDigest ||
+					!Array.isArray(latest.provenance?.guidance));
+
+			if (latest && existingArtifactReady && !latestBaselineNeedsRefresh) {
 				if (trip.status === "ongoing") {
 					await manager.query(
 						`INSERT INTO offline_package_requirements(trip_id, package_id, last_checked_at, last_reason_code)
@@ -12464,7 +12595,6 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 				return;
 			}
 
-			const core = await coreReader.read(manager, trip.id);
 			const routeFingerprint = digest(canonical(core.geometry));
 			const dangerRows: Array<{
 				id: string;
@@ -12572,7 +12702,12 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 					nextVersion,
 					artifact.sha256,
 					canonical(artifact.manifest),
-					canonical({ source: "route_safety_baseline", tripId: trip.id, version: nextVersion }),
+					canonical({
+						source: "route_safety_baseline",
+						tripId: trip.id,
+						version: nextVersion,
+						guidance: [],
+					}),
 					artifact.bytes.length,
 					metadata.artifact_key,
 					artifact.manifest.generatedAt,
