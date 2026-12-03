@@ -344,6 +344,53 @@ class OfflineMapController extends ChangeNotifier {
   DateTime _lastRefreshLocationAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _isRefreshingLocation = false;
 
+  /// Xin quyền truy cập vị trí từ hệ điều hành rồi lấy mẫu GPS hiện tại.
+  Future<void> requestLocationPermission() async {
+    if (_disposed) return;
+    if (gps != null && gps!.isTracking) {
+      await gps!.sampleNow();
+      return;
+    }
+    if (locationSource == null) return;
+    final permission = await locationSource!.requestPermission();
+    if (_disposed) return;
+    switch (permission) {
+      case GpsPermissionState.denied:
+        _emit(
+          _state.copyWith(
+            location: const OfflineMapLocationState(
+              status: OfflineMapGpsStatus.permissionDenied,
+              errorMessage: 'Chưa cấp quyền truy cập vị trí.',
+            ),
+          ),
+        );
+        return;
+      case GpsPermissionState.deniedForever:
+        _emit(
+          _state.copyWith(
+            location: const OfflineMapLocationState(
+              status: OfflineMapGpsStatus.permissionDeniedForever,
+              errorMessage: 'Quyền vị trí đã bị từ chối vĩnh viễn.',
+            ),
+          ),
+        );
+        return;
+      case GpsPermissionState.serviceDisabled:
+        _emit(
+          _state.copyWith(
+            location: const OfflineMapLocationState(
+              status: OfflineMapGpsStatus.serviceDisabled,
+              errorMessage: 'Dịch vụ GPS trên thiết bị đang tắt.',
+            ),
+          ),
+        );
+        return;
+      case GpsPermissionState.granted:
+        await refreshLocation(force: true);
+        return;
+    }
+  }
+
   /// Lấy mẫu vị trí đơn lẻ qua [locationSource] khi không có [GpsTrackingController] đang chạy.
   /// Debounce 2 giây và cờ [_isRefreshingLocation] để tránh đo GPS trùng lặp
   /// khi nhiều widget (Panel + Screen) cùng nhận sự kiện resume.

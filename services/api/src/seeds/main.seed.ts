@@ -1481,8 +1481,6 @@ const HOTSPOT_ROUTES: HotspotRouteFixture[] = [
 		spots: [
 			{
 				key: "a1180000-0000-4000-8118-0000000001",
-				lng: 108.2899,
-				lat: 16.1154,
 				routeFraction: 0.74,
 				reviewStatus: "CONFIRMED",
 				reviewNote:
@@ -1490,8 +1488,6 @@ const HOTSPOT_ROUTES: HotspotRouteFixture[] = [
 			},
 			{
 				key: "a1180000-0000-4000-8118-0000000002",
-				lng: 108.2803,
-				lat: 16.1207,
 				routeFraction: 0.5,
 				reviewStatus: "UNDER_REVIEW",
 				reviewNote:
@@ -1499,8 +1495,6 @@ const HOTSPOT_ROUTES: HotspotRouteFixture[] = [
 			},
 			{
 				key: "a1180000-0000-4000-8118-0000000003",
-				lng: 108.2678,
-				lat: 16.1147,
 				routeFraction: 0.2,
 				reviewStatus: "UNDER_REVIEW",
 				reviewNote:
@@ -1508,8 +1502,6 @@ const HOTSPOT_ROUTES: HotspotRouteFixture[] = [
 			},
 			{
 				key: "a1180000-0000-4000-8118-0000000004",
-				lng: 108.2758,
-				lat: 16.1187,
 				routeFraction: 0.4,
 				reviewStatus: "UNDER_REVIEW",
 				reviewNote:
@@ -1517,8 +1509,6 @@ const HOTSPOT_ROUTES: HotspotRouteFixture[] = [
 			},
 			{
 				key: "a1180000-0000-4000-8118-0000000005",
-				lng: 108.2942,
-				lat: 16.1137,
 				routeFraction: 0.85,
 				reviewStatus: "UNDER_REVIEW",
 			},
@@ -2991,10 +2981,10 @@ export async function seedDevTrips(): Promise<void> {
 				legacyNames: ["Bán Đảo Sơn Trà Discovery"],
 				description:
 					"Cung đường ven biển và rừng nguyên sinh Sơn Trà, khám phá Đỉnh Bàn Cờ và Mũi Nghê, thích hợp cho người mới bắt đầu.",
-				lengthMeters: 5200,
+				lengthMeters: 2900,
 				difficulty: "easy",
 				durationMinutes: 240,
-				geom: "SRID=4326;LINESTRING(108.260 16.110, 108.280 16.120, 108.300 16.110)",
+				geom: "SRID=4326;LINESTRING(108.276055 16.098747, 108.276438 16.098329, 108.276918 16.098278, 108.277465 16.098592, 108.278035 16.098672, 108.27872 16.098634, 108.279226 16.098572, 108.279687 16.09844, 108.280141 16.098428, 108.280769 16.098872, 108.281112 16.099226, 108.281116 16.100163, 108.281013 16.100789, 108.280936 16.101249, 108.280879 16.101798, 108.281103 16.102325, 108.281736 16.103169, 108.282146 16.103425, 108.282718 16.103617, 108.283347 16.103838, 108.283799 16.103931, 108.284341 16.10383, 108.284821 16.103809, 108.285587 16.104101, 108.286467 16.104464, 108.286981 16.104666, 108.287614 16.104852, 108.288579 16.105093, 108.289238 16.105312, 108.28972 16.10552, 108.290198 16.105877, 108.290569 16.106123, 108.291124 16.106312, 108.291756 16.106467, 108.292334 16.10651, 108.29275 16.106357, 108.293255 16.10608, 108.293684 16.105957, 108.294082 16.106101, 108.294507 16.106369, 108.295025 16.106627, 108.295545 16.106504, 108.295916 16.106198, 108.29654 16.106069, 108.297137 16.106419, 108.297408 16.106588)",
 			},
 			{
 				name: "Hải Vân Pass - Nam Hải Vân Trail",
@@ -3231,7 +3221,7 @@ export async function seedDevTrips(): Promise<void> {
 				durationNights: 0,
 				startsAt: inDays(8, 7),
 				endsAt: inDays(8, 16),
-				meetingPointGeom: "SRID=4326;POINT(108.260 16.110)",
+				meetingPointGeom: "SRID=4326;POINT(108.276055 16.098747)",
 				meetingAt: inDays(8, 6),
 				bookingDeadline: inDays(7, 18),
 				capacityMin: 5,
@@ -3252,7 +3242,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 1,
 						duration: 30,
-						geom: "SRID=4326;POINT(108.260 16.110)",
+						geom: "SRID=4326;POINT(108.276055 16.098747)",
 					},
 					{
 						name: "Trạm quan sát Đỉnh Bàn Cờ",
@@ -3260,7 +3250,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 2,
 						duration: 60,
-						geom: "SRID=4326;POINT(108.280 16.120)",
+						geom: "SRID=4326;POINT(108.285033 16.10389)",
 					},
 					{
 						name: "Bãi Rạng - Nghỉ chân & Ăn trưa",
@@ -3268,7 +3258,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 3,
 						duration: 90,
-						geom: "SRID=4326;POINT(108.290 16.115)",
+						geom: "SRID=4326;POINT(108.291255 16.106344)",
 					},
 					{
 						name: "Về lại chân núi Sơn Trà",
@@ -3276,7 +3266,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 4,
 						duration: 30,
-						geom: "SRID=4326;POINT(108.260 16.110)",
+						geom: "SRID=4326;POINT(108.297408 16.106588)",
 					},
 				],
 			},
@@ -3520,7 +3510,7 @@ export async function seedDevTrips(): Promise<void> {
 				durationNights: 0,
 				startsAt: inDays(2, 14),
 				endsAt: inDays(2, 18),
-				meetingPointGeom: "SRID=4326;POINT(108.260 16.110)",
+				meetingPointGeom: "SRID=4326;POINT(108.276055 16.098747)",
 				meetingAt: inDays(2, 13),
 				bookingDeadline: inHours(-2),
 				capacityMin: 4,
@@ -3541,7 +3531,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 1,
 						duration: 30,
-						geom: "SRID=4326;POINT(108.260 16.110)",
+						geom: "SRID=4326;POINT(108.276055 16.098747)",
 					},
 					{
 						name: "Mũi Nghê ngắm hoàng hôn vịnh biển",
@@ -3549,7 +3539,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 2,
 						duration: 90,
-						geom: "SRID=4326;POINT(108.280 16.120)",
+						geom: "SRID=4326;POINT(108.285033 16.10389)",
 					},
 					{
 						name: "Kết thúc hành trình tại Bãi Trẹm",
@@ -3557,7 +3547,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 3,
 						duration: 30,
-						geom: "SRID=4326;POINT(108.260 16.110)",
+						geom: "SRID=4326;POINT(108.297408 16.106588)",
 					},
 				],
 			},
@@ -3648,7 +3638,7 @@ export async function seedDevTrips(): Promise<void> {
 				durationNights: 0,
 				startsAt: "2026-12-12T07:00:00.000Z",
 				endsAt: "2026-12-12T16:00:00.000Z",
-				meetingPointGeom: "SRID=4326;POINT(108.260 16.110)",
+				meetingPointGeom: "SRID=4326;POINT(108.276055 16.098747)",
 				meetingAt: "2026-12-12T06:30:00.000Z",
 				bookingDeadline: "2026-12-11T18:00:00.000Z",
 				capacityMin: 2,
@@ -3674,7 +3664,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 1,
 						duration: 30,
-						geom: "SRID=4326;POINT(108.260 16.110)",
+						geom: "SRID=4326;POINT(108.276055 16.098747)",
 					},
 					{
 						name: "Đỉnh Bàn Cờ - Ngắm toàn cảnh",
@@ -3682,7 +3672,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 2,
 						duration: 60,
-						geom: "SRID=4326;POINT(108.280 16.120)",
+						geom: "SRID=4326;POINT(108.285033 16.10389)",
 					},
 					{
 						name: "Khu vực Bãi Rạng - Nghỉ trưa",
@@ -3690,7 +3680,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 3,
 						duration: 90,
-						geom: "SRID=4326;POINT(108.290 16.115)",
+						geom: "SRID=4326;POINT(108.291255 16.106344)",
 					},
 					{
 						name: "Về lại điểm xuất phát",
@@ -3698,7 +3688,7 @@ export async function seedDevTrips(): Promise<void> {
 						day: 1,
 						seq: 4,
 						duration: 30,
-						geom: "SRID=4326;POINT(108.260 16.110)",
+						geom: "SRID=4326;POINT(108.297408 16.106588)",
 					},
 				],
 			},
@@ -4587,7 +4577,7 @@ async function seedRouteCheckpointsAndDangerZones(routeIds: Record<string, strin
 		const sonTraCheckpoints = [
 			{
 				name: "Điểm xuất phát Chùa Linh Ứng",
-				geom: "SRID=4326;POINT(108.260 16.110)",
+				geom: "SRID=4326;POINT(108.276055 16.098747)",
 				radiusMeters: 50,
 				type: "start",
 				offset: 0,
@@ -4597,7 +4587,7 @@ async function seedRouteCheckpointsAndDangerZones(routeIds: Record<string, strin
 			},
 			{
 				name: "Trạm quan sát Cây Đa Ngàn Năm",
-				geom: "SRID=4326;POINT(108.272 16.116)",
+				geom: "SRID=4326;POINT(108.281099 16.100265)",
 				radiusMeters: 40,
 				type: "rest",
 				offset: 60,
@@ -4607,7 +4597,7 @@ async function seedRouteCheckpointsAndDangerZones(routeIds: Record<string, strin
 			},
 			{
 				name: "Trạm tiếp nước & Trú ẩn Suối Đá",
-				geom: "SRID=4326;POINT(108.280 16.120)",
+				geom: "SRID=4326;POINT(108.285033 16.10389)",
 				radiusMeters: 50,
 				type: "water",
 				offset: 120,
@@ -4617,7 +4607,7 @@ async function seedRouteCheckpointsAndDangerZones(routeIds: Record<string, strin
 			},
 			{
 				name: "Dốc Vọng Cảnh - Vách đá trơn trượt",
-				geom: "SRID=4326;POINT(108.290 16.115)",
+				geom: "SRID=4326;POINT(108.291255 16.106344)",
 				radiusMeters: 30,
 				type: "dangerous",
 				offset: 180,
@@ -4627,7 +4617,7 @@ async function seedRouteCheckpointsAndDangerZones(routeIds: Record<string, strin
 			},
 			{
 				name: "Đích đến - Trạm Hải Đăng Sơn Trà",
-				geom: "SRID=4326;POINT(108.300 16.110)",
+				geom: "SRID=4326;POINT(108.297408 16.106588)",
 				radiusMeters: 60,
 				type: "finish",
 				offset: 240,
@@ -4659,19 +4649,36 @@ async function seedRouteCheckpointsAndDangerZones(routeIds: Record<string, strin
 			);
 		}
 
-		await dataSource.query(
-			`INSERT INTO "route_danger_zones" (route_id, geom, radius_m, description, severity)
-			 SELECT $1, fixture.geom, fixture.radius_m, fixture.description, fixture.severity::route_danger_zone_severity
-			 FROM (VALUES
-			  (ST_GeogFromText('SRID=4326;POINT(108.292 16.114)'), 80, 'Vách đá trơn trượt Mũi Nghê - Nguy cơ trượt ngã khi trời mưa ẩm', 'high'),
-			  (ST_GeogFromText('SRID=4326;POINT(108.275 16.118)'), 50, 'Đoạn dốc sạt lở đất đá mùa mưa bão', 'medium')
-			 ) AS fixture(geom, radius_m, description, severity)
-			 WHERE NOT EXISTS (
-			  SELECT 1 FROM route_danger_zones z WHERE z.route_id = $1
-			  AND (z.description = fixture.description OR z.geom = fixture.geom)
-			 )`,
-			[sonTraId]
-		);
+		const sonTraDangerZones = [
+			{
+				geom: "SRID=4326;POINT(108.292575 16.106421)",
+				radiusMeters: 80,
+				description: "Vách đá trơn trượt Mũi Nghê - Nguy cơ trượt ngã khi trời mưa ẩm",
+				severity: "high",
+			},
+			{
+				geom: "SRID=4326;POINT(108.281399 16.10272)",
+				radiusMeters: 50,
+				description: "Đoạn dốc sạt lở đất đá mùa mưa bão",
+				severity: "medium",
+			},
+		];
+		for (const dz of sonTraDangerZones) {
+			const updated = (await dataSource.query(
+				`UPDATE "route_danger_zones"
+				 SET geom = ST_GeogFromText($2), radius_m = $3, severity = $4::route_danger_zone_severity
+				 WHERE route_id = $1 AND description = $5
+				 RETURNING id`,
+				[sonTraId, dz.geom, dz.radiusMeters, dz.severity, dz.description]
+			)) as Array<{ id: string }>;
+			if (updated.length === 0) {
+				await dataSource.query(
+					`INSERT INTO "route_danger_zones" (route_id, geom, radius_m, description, severity)
+					 VALUES ($1, ST_GeogFromText($2), $3, $4, $5::route_danger_zone_severity)`,
+					[sonTraId, dz.geom, dz.radiusMeters, dz.description, dz.severity]
+				);
+			}
+		}
 	}
 
 	const haiVanId = routeIds["Hải Vân Pass - Nam Hải Vân Trail"];
@@ -10194,7 +10201,19 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 					]
 				);
 			}
-			if (!trips[0]) continue;
+			if (!trips[0]) {
+				// Keep the ready-to-depart fixture checked-in because starts_at is in the past
+				// (check-in window closes at starts_at while departure opens at starts_at).
+				if (scenario.key === "departure") {
+					await manager.query(
+						`UPDATE booking_members
+						 SET member_status = 'joined'::booking_member_status, checked_in_at = COALESCE(checked_in_at, now())
+						 WHERE id = $1::uuid AND member_status = 'registered'::booking_member_status`,
+						[porterLifecycleFixtureId(`${key}:member`)]
+					);
+				}
+				continue;
+			}
 			await manager.query(
 				"INSERT INTO trip_porters(trip_id,porter_id,status) VALUES($1,$2,'assigned')",
 				[tripId, porter.id]
@@ -10206,7 +10225,9 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 				 FROM trips WHERE id=$3`,
 				[porterLifecycleFixtureId(`${key}:booking`), camper.id, tripId]
 			);
-			const initialMemberStatus = scenario.status === TripStatus.ONGOING ? "joined" : "registered";
+			// The upcoming (+24h) trip stays 'registered' so Porter can demo check-in while its
+			// check-in window is open; the departure (-15m) & ongoing trips are already 'joined'.
+			const initialMemberStatus = scenario.key === "upcoming" ? "registered" : "joined";
 			await manager.query(
 				`INSERT INTO booking_members(id,booking_id,user_id,is_primary,member_status,checked_in_at)
 				 VALUES($1::uuid,$2::uuid,$3,true,$4::booking_member_status,CASE WHEN $4::booking_member_status='joined' THEN now() ELSE NULL END)`,
@@ -12572,7 +12593,31 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 				(latest.manifest?.snapshots?.core !== coreDigest ||
 					!Array.isArray(latest.provenance?.guidance));
 
+			const routeFingerprint = digest(canonical(core.geometry));
+			const checkpointContextPayload = core.checkpoints.map((cp, index) => ({
+				id: cp.id,
+				name: cp.name,
+				latitude: cp.location.coordinates[1],
+				longitude: cp.location.coordinates[0],
+				order: index + 1,
+				...(cp.instructions ? { description: cp.instructions } : {}),
+			}));
+
 			if (latest && existingArtifactReady && !latestBaselineNeedsRefresh) {
+				await manager.query(
+					`INSERT INTO checkpoint_arrival_contexts (
+						trip_id, route_id, route_version, package_id, package_version, checkpoints, context_source
+					) VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'authoritative')
+					ON CONFLICT (trip_id) DO NOTHING`,
+					[
+						trip.id,
+						trip.route_id,
+						routeFingerprint,
+						latest.id,
+						String(latest.package_version),
+						JSON.stringify(checkpointContextPayload),
+					]
+				);
 				if (trip.status === "ongoing") {
 					await manager.query(
 						`INSERT INTO offline_package_requirements(trip_id, package_id, last_checked_at, last_reason_code)
@@ -12594,8 +12639,6 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 				}
 				return;
 			}
-
-			const routeFingerprint = digest(canonical(core.geometry));
 			const dangerRows: Array<{
 				id: string;
 				description: string;
@@ -12711,6 +12754,27 @@ async function seedOperationalOfflinePackages(ds: DataSource): Promise<void> {
 					artifact.bytes.length,
 					metadata.artifact_key,
 					artifact.manifest.generatedAt,
+				]
+			);
+
+			await manager.query(
+				`INSERT INTO checkpoint_arrival_contexts (
+					trip_id, route_id, route_version, package_id, package_version, checkpoints, context_source
+				) VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'authoritative')
+				ON CONFLICT (trip_id) DO UPDATE SET
+					route_id = EXCLUDED.route_id,
+					route_version = EXCLUDED.route_version,
+					package_id = EXCLUDED.package_id,
+					package_version = EXCLUDED.package_version,
+					checkpoints = EXCLUDED.checkpoints,
+					context_source = 'authoritative'`,
+				[
+					trip.id,
+					trip.route_id,
+					artifact.manifest.route.fingerprint,
+					packageId,
+					String(nextVersion),
+					JSON.stringify(checkpointContextPayload),
 				]
 			);
 

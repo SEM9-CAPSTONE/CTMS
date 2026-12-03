@@ -279,7 +279,7 @@ class _OfflineMapScreenState extends ConsumerState<OfflineMapScreen> {
             CtmsButton(
               label: 'Cấp quyền',
               variant: CtmsButtonVariant.soft,
-              onPressed: () => controller.refreshLocation(),
+              onPressed: () => controller.requestLocationPermission(),
             ),
           ],
         );

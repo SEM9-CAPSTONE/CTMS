@@ -12,11 +12,15 @@ import '../../../core/widgets/ctms_button.dart';
 import '../../../core/widgets/ctms_scaffold.dart';
 import '../../../core/widgets/ctms_status_badge.dart';
 import '../../camper_bookings/presentation/booking_order_panel.dart';
+import '../../checkpoint_arrivals/application/checkpoint_arrival_controller.dart';
 import '../../emergency_broadcasts/presentation/emergency_broadcasts_panel.dart';
 import '../../gps_tracking/presentation/gps_tracking_panel.dart';
 import '../../missed_alerts/missed_alerts_panel.dart';
+import '../../offline_map/application/offline_map_controller.dart';
 import '../../offline_map/presentation/offline_map_panel.dart';
+import '../../offline_packages/application/package_download_controller.dart';
 import '../../offline_packages/presentation/offline_package_screen.dart';
+import '../../route_deviation/application/route_deviation_controller.dart';
 import '../../route_deviation/presentation/route_deviation_panel.dart';
 import '../../sync/application/device_sync_controller.dart';
 import '../../sync/domain/device_sync_models.dart';
@@ -121,6 +125,20 @@ class _CamperTripDetailScreenState
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      packageDownloadControllerProvider(effectiveTripId).select(
+        (value) => (value.active?.key, value.basemapReady, value.basemapPackageId),
+      ),
+      (previous, next) {
+        if (previous == next || next.$1 == null) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ref.read(offlineMapControllerProvider(effectiveTripId)).reloadPackage(force: true);
+          ref.read(checkpointArrivalControllerProvider(effectiveTripId)).refreshContext();
+          ref.read(routeDeviationControllerProvider(effectiveTripId)).refreshContext();
+        });
+      },
+    );
     final syncController = ref.watch(
       deviceSyncControllerProvider(effectiveTripId),
     );
