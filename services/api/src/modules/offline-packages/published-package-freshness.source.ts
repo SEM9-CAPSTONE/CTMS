@@ -3,10 +3,12 @@ import type { EntityManager } from "typeorm";
 import { TripStatus } from "../trips/entities/trip.entity";
 // biome-ignore lint/style/useImportType: Nest injection
 import {
+	type ApprovedGuidanceUnit,
 	OfflineSafetySources,
 	PackageFailure,
 	type PackageManifest,
 } from "./offline-packages.types";
+import { hasAdditionalGuidance } from "./package-content";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { PackageCoreReader } from "./package-core.reader";
 import { PackageFreshnessSource, type PackageSourceFreshness } from "./package-freshness.source";
@@ -38,10 +40,11 @@ export class PublishedPackageFreshnessSource extends PackageFreshnessSource {
 		tripId: string,
 		packageId: string
 	): Promise<PackageSourceFreshness> {
-		const [pkg]: { manifest: PackageManifest }[] = await manager.query(
-			"SELECT manifest FROM offline_packages WHERE trip_id=$1 AND id=$2",
-			[tripId, packageId]
-		);
+		const [pkg]: { manifest: PackageManifest; packagedGuidance?: ApprovedGuidanceUnit[] }[] =
+			await manager.query(
+				`SELECT manifest,provenance->'guidance' AS "packagedGuidance" FROM offline_packages WHERE trip_id=$1 AND id=$2`,
+				[tripId, packageId]
+			);
 		if (!pkg) return { state: "unknown", expiresAt: null, reasonCodes: ["PACKAGE_NOT_FOUND"] };
 		const trip = await this.coreReader.read(manager, tripId);
 		// Departure is a separate lock. Starting the Trip alone does not change
@@ -53,28 +56,35 @@ export class PublishedPackageFreshnessSource extends PackageFreshnessSource {
 		const context = this.contextResolver.resolve(core, safety);
 		const hazards = this.hazardResolver.resolve(safety, context, now);
 		const guidance = this.selector.select(safety, context, now, hazards);
+		let warningCodes: string[];
 		try {
-			this.validator.validate(core, safety, context, hazards, guidance, now);
+			warningCodes = this.validator.validateAvailable(
+				core,
+				safety,
+				context,
+				hazards,
+				guidance,
+				now
+			);
 		} catch (error) {
 			if (!(error instanceof PackageFailure)) throw error;
 			return { state: "unknown", expiresAt: null, reasonCodes: error.reasons };
 		}
 		if (
 			digest(canonical(core)) !== pkg.manifest.snapshots.core ||
-			selectedSourceFingerprint(safety, guidance, hazards) !== pkg.manifest.snapshots.sources
+			(Array.isArray(pkg.packagedGuidance)
+				? hasAdditionalGuidance(safety.guidance, pkg.packagedGuidance)
+				: selectedSourceFingerprint(safety, guidance, hazards) !== pkg.manifest.snapshots.sources)
 		)
 			return { state: "expired", expiresAt: null, reasonCodes: ["SOURCE_CHANGED"] };
-		const expiries = [
-			...safety.feeds
-				.filter((feed) => safety.policy?.requiredGovernmentSources.includes(feed.sourceId))
-				.map((feed) => feed.validUntil),
-			...hazards.map((hazard) => hazard.validUntil),
-		].filter((value): value is string => !!value);
+		// Only packaged authoritative alerts have an expiry. An unavailable feed must
+		// not impose an expiry on the route or unchanged published documents.
+		const expiries = hazards.map((hazard) => hazard.validUntil);
 		if (!expiries.length)
-			return { state: "unknown", expiresAt: null, reasonCodes: ["SOURCE_FRESHNESS_UNAVAILABLE"] };
+			return { state: "current", expiresAt: null, reasonCodes: [], warningCodes };
 		const expiresAt = expiries.sort((a, b) => Date.parse(a) - Date.parse(b))[0];
 		return Date.parse(expiresAt) > Date.now()
-			? { state: "current", expiresAt, reasonCodes: [] }
+			? { state: "current", expiresAt, reasonCodes: [], warningCodes }
 			: { state: "expired", expiresAt, reasonCodes: ["SOURCE_EXPIRED"] };
 	}
 }

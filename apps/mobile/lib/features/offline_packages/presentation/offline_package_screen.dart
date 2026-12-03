@@ -8,6 +8,7 @@ import '../application/package_download_controller.dart';
 import '../domain/offline_package.dart';
 import 'offline_trip_screen.dart';
 import 'package_policy_details.dart';
+import 'package_policy_copy.dart';
 import 'departure_status_panel.dart';
 import 'camper_package_preparation.dart';
 import '../../auth/application/auth_controller.dart';
@@ -74,7 +75,11 @@ class OfflinePackagePanel extends ConsumerWidget {
 
     final (message, label, action, transferProgress) = switch (verification) {
       _ when controller.awaitingActivation && !controller.downloading => (
-        'Đã tải, chờ đồng bộ',
+        controller.policy != null &&
+                !controller.policyOffline &&
+                controller.policy!.sourceState != 'current'
+            ? 'Đã tải, chưa thể kích hoạt'
+            : 'Đã tải, chờ đồng bộ',
         'Kiểm tra lại',
         controller.load,
         null,
@@ -162,7 +167,13 @@ class OfflinePackagePanel extends ConsumerWidget {
       ),
       PackageVerificationStatus.verified => (
         package.activationAllowed == false
-            ? 'Gói đã tải nhưng chưa được kích hoạt. Chuyến đi đã bắt đầu nên không thể kích hoạt gói mới. Vui lòng liên hệ ban tổ chức.'
+            ? [
+                    'ongoing',
+                    'completed',
+                    'cancelled',
+                  ].contains(controller.policy?.tripStatus)
+                  ? 'Gói đã tải nhưng chưa được kích hoạt. Chuyến đi không còn cho phép kích hoạt gói mới. Vui lòng liên hệ ban tổ chức.'
+                  : 'Gói đã tải nhưng chưa được kích hoạt. ${packageSourceLabel(controller.policy)}'
             : 'Gói đã tải nhưng chưa được kích hoạt. Vui lòng kiểm tra lại.',
         'Kiểm tra lại',
         controller.load,
@@ -196,11 +207,15 @@ class OfflinePackagePanel extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (!summaryOnly &&
-              ref.watch(authControllerProvider).asData?.value?.role == UserRole.camper)
+              ref.watch(authControllerProvider).asData?.value?.role ==
+                  UserRole.camper)
             CamperPackagePreparationPanel(
               key: ValueKey((accountId, tripId)),
               tripId: tripId,
-              onDownload: package != null && !controller.loading && !controller.downloading
+              onDownload:
+                  package != null &&
+                      !controller.loading &&
+                      !controller.downloading
                   ? startDownload
                   : null,
               showDownloadButton: false,

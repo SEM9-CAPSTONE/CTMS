@@ -1,5 +1,13 @@
 # Offline Package operational readiness
 
+## Available-content amendment, 2026-12-03
+
+This amendment supersedes the mandatory coverage/provider gates described in the historical review below. Packages contain available route data and relevant complete sections from current Admin-published READY documents. Publication is the administrative decision; there is no additional per-trip document approval. Section classification and Trip conditions select relevant content; unrelated documents/sections are excluded. Reference material preserves wording, warnings, order and page provenance without requiring a numbered procedure. Existing publication, source-use restrictions, READY/integrity and current-version checks remain enforced.
+
+The runtime uses `validateAvailable`: a universal topic checklist, unknown trip conditions, or unavailable/partial government feeds no longer block generation or activation of unchanged content. A package may contain no guidance when there is no eligible published document. It must not claim to contain all safety knowledge, list absent topics as missing, or treat unavailable warning coverage as no danger. Provider status and UNKNOWN outcomes remain in the manifest and mobile display. Route validity, artifact hashes, size limits, privacy checks, withdrawn/changed publications, required package versions and in-progress version locks remain enforced. Changed routes or withdrawn source content invalidate old evidence; they do not automatically generate a replacement under the document-only update rule.
+
+Generator identity is `ctms052-v3-available-content`. The proposed bulk-rebuild migration has been removed. An existing package is reused before ZIP construction/upload. A higher version requires both a document-publication/READY impact and additional relevant source text not already packaged. Re-chunking identical content, worker retries, deployments, unrelated publications and provider/weather refreshes do not create a higher version. Catalog provenance records source content considered at generation so a later context-only change is not mistaken for a new document. The final publication transaction repeats the content check to prevent concurrent duplicate versions. There is no new migration for this amendment. Live dev deployment and runtime behavior still need verification in that environment.
+
 ## Final implementation, 2026-12-02
 
 ### Route Safety and package generation

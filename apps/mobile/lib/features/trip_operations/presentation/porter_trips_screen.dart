@@ -7,8 +7,10 @@ import '../../../core/widgets/ctms_empty_state.dart';
 import '../../../core/widgets/ctms_scaffold.dart';
 import '../../offline_packages/presentation/package_policy_copy.dart';
 import '../application/trip_operations_providers.dart';
+import '../data/porter_requests_api.dart';
 import '../domain/operational_trip.dart';
 import 'porter_trip_workspace.dart';
+import 'porter_requests_panel.dart';
 import 'trip_operations_copy.dart';
 
 class PorterTripsScreen extends ConsumerStatefulWidget {
@@ -21,6 +23,7 @@ class PorterTripsScreen extends ConsumerStatefulWidget {
 class _PorterTripsScreenState extends ConsumerState<PorterTripsScreen>
     with WidgetsBindingObserver {
   String? _selectedTripId;
+  bool _showInvitations = false;
   @override
   void initState() {
     super.initState();
@@ -43,6 +46,7 @@ class _PorterTripsScreenState extends ConsumerState<PorterTripsScreen>
   }
 
   Future<void> _refresh(String accountId) async {
+    ref.invalidate(porterTripRequestsProvider(accountId));
     final trips = ref
         .read(assignedOperationalTripsProvider(accountId))
         .valueOrNull;
@@ -102,7 +106,51 @@ class _PorterTripsScreenState extends ConsumerState<PorterTripsScreen>
       ],
       body: account == null
           ? const CtmsEmptyState(title: 'Vui lòng đăng nhập lại')
-          : _body(account),
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.lg,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(
+                          value: false,
+                          label: Text('Đã nhận'),
+                          icon: Icon(Icons.event_note_outlined),
+                        ),
+                        ButtonSegment(
+                          value: true,
+                          label: Text('Lời mời'),
+                          icon: Icon(Icons.mail_outline),
+                        ),
+                      ],
+                      selected: {_showInvitations},
+                      onSelectionChanged: (value) =>
+                          setState(() => _showInvitations = value.single),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: _showInvitations
+                      ? PorterRequestsPanel(
+                          key: ValueKey('porter-requests-$account'),
+                          accountId: account,
+                          onViewTrip: (id) {
+                            setState(() {
+                              _selectedTripId = id;
+                              _showInvitations = false;
+                            });
+                            _refresh(account);
+                          },
+                        )
+                      : _body(account),
+                ),
+              ],
+            ),
     );
   }
 
@@ -125,7 +173,14 @@ class _PorterTripsScreenState extends ConsumerState<PorterTripsScreen>
       );
     }
     if (trips.isEmpty) {
-      return const CtmsEmptyState(title: 'Chưa có chuyến đi được phân công');
+      return CtmsEmptyState(
+        title: 'Chưa có chuyến đi được phân công',
+        action: OutlinedButton.icon(
+          onPressed: () => setState(() => _showInvitations = true),
+          icon: const Icon(Icons.mail_outline),
+          label: const Text('Xem lời mời tham gia'),
+        ),
+      );
     }
     final selected = _select(trips);
     _selectedTripId = selected.id;

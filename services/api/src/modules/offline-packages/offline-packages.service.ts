@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection
-import { DataSource } from "typeorm";
+import { DataSource, type EntityManager } from "typeorm";
 // biome-ignore lint/style/useImportType: Nest injection
 import { OfflinePackagesRepository } from "./offline-packages.repository";
 // biome-ignore lint/style/useImportType: Nest injection
@@ -24,6 +24,7 @@ import { PackageActivationService } from "./package-activation.service";
 import { PackageArtifactBuilder } from "./package-artifact.builder";
 // biome-ignore lint/style/useImportType: Nest injection
 import { PackageArtifactStorage } from "./package-artifact.storage";
+import { hasAdditionalGuidance, hasAdditionalPackageGuidance } from "./package-content";
 // biome-ignore lint/style/useImportType: Nest injection
 import { PackageCoreReader } from "./package-core.reader";
 import { packageCoverageMatrix } from "./package-coverage";
@@ -39,6 +40,11 @@ import {
 	selectedSourceFingerprint,
 } from "./package-policy";
 import { readVerifiedPackageRoute } from "./package-route.reader";
+
+type ContentPackage = PackageMetadata & {
+	packagedGuidance: ApprovedGuidanceUnit[] | null;
+	catalogGuidance?: ApprovedGuidanceUnit[] | null;
+};
 
 @Injectable()
 export class OfflinePackagesService {
@@ -130,8 +136,54 @@ export class OfflinePackagesService {
 		const context = this.contextResolver.resolve(snapshot.core, snapshot.safety);
 		const hazards = this.hazardResolver.resolve(snapshot.safety, context, now);
 		const guidance = this.guidanceSelector.select(snapshot.safety, context, now, hazards);
-		this.validator.validate(snapshot.core, snapshot.safety, context, hazards, guidance, now);
+		this.validator.validateAvailable(
+			snapshot.core,
+			snapshot.safety,
+			context,
+			hazards,
+			guidance,
+			now
+		);
 		return { context, hazards, guidance };
+	}
+	private async newDocumentContent(
+		manager: EntityManager,
+		job: PackageJob,
+		latest: ContentPackage,
+		guidance: ApprovedGuidanceUnit[]
+	): Promise<boolean> {
+		if (!hasAdditionalPackageGuidance(latest, guidance)) return false;
+		if (
+			Array.isArray(latest.catalogGuidance) &&
+			!hasAdditionalGuidance(latest.catalogGuidance, guidance)
+		)
+			return false;
+		const impacts: unknown[] = await manager.query(
+			`SELECT 1 FROM offline_package_impacts WHERE job_id=$1 AND change_context->>'sourceTable'
+			 IN ('knowledge_chunk_publications','survival_documents','survival_document_versions') LIMIT 1`,
+			[job.id]
+		);
+		return impacts.length > 0;
+	}
+	private async reusePackage(job: PackageJob, guidance: ApprovedGuidanceUnit[]): Promise<boolean> {
+		return this.db.transaction(async (manager) => {
+			const core = await this.coreReader.read(manager, job.trip_id, true);
+			if (core.status !== "published") throw new PackageFailure([PackageReason.TRIP_NOT_PUBLISHED]);
+			await this.jobs.assertLease(manager, job);
+			const [latest]: ContentPackage[] = await manager.query(
+				`SELECT p.*,p.provenance->'guidance' AS "packagedGuidance",p.provenance->'catalogGuidance' AS "catalogGuidance" FROM offline_packages p
+				 WHERE trip_id=$1 ORDER BY package_version DESC LIMIT 1`,
+				[job.trip_id]
+			);
+			if (!latest || (await this.newDocumentContent(manager, job, latest, guidance))) return false;
+			// Reuse the exact immutable artifact. Do not build/upload a ZIP or increment its version.
+			this.builder.verify(
+				await this.storage.read(latest.artifact_key, latest.sha256, latest.size_bytes),
+				latest.manifest
+			);
+			await this.jobs.complete(manager, job, latest);
+			return true;
+		});
 	}
 	async generate(job: PackageJob): Promise<void> {
 		await this.sources.prepare(job.trip_id);
@@ -160,6 +212,7 @@ export class OfflinePackagesService {
 				throw new PackageFailure(error.reasons, true, error.diagnostics);
 			throw error;
 		}
+		if (await this.reusePackage(job, selected.guidance)) return;
 		const snapshot: PackageSnapshot = {
 			...inputs,
 			sourceFingerprint: selectedSourceFingerprint(
@@ -211,10 +264,20 @@ export class OfflinePackagesService {
 			const isImpact =
 				job.request_key.startsWith("impact:") && (await this.jobs.hasImpact(manager, job.id));
 			const automaticPolicy = !!safety.policy?.configurationSha256;
-			const [latest]: PackageMetadata[] = await manager.query(
-				"SELECT * FROM offline_packages WHERE trip_id=$1 ORDER BY package_version DESC LIMIT 1",
+			const [latest]: ContentPackage[] = await manager.query(
+				`SELECT p.*,p.provenance->'guidance' AS "packagedGuidance",p.provenance->'catalogGuidance' AS "catalogGuidance" FROM offline_packages p
+				 WHERE trip_id=$1 ORDER BY package_version DESC LIMIT 1`,
 				[job.trip_id]
 			);
+			// A concurrent job may have published the same relevant content after the early check.
+			if (latest && !(await this.newDocumentContent(manager, job, latest, selected.guidance))) {
+				this.builder.verify(
+					await this.storage.read(latest.artifact_key, latest.sha256, latest.size_bytes),
+					latest.manifest
+				);
+				await this.jobs.complete(manager, job, latest);
+				return;
+			}
 			const sameSnapshot =
 				latest?.manifest.snapshots?.core === snapshot.coreFingerprint &&
 				latest.manifest.snapshots.sources === snapshot.sourceFingerprint &&
@@ -263,6 +326,7 @@ export class OfflinePackagesService {
 					canonical(artifact.manifest),
 					canonical({
 						...snapshot.safety,
+						catalogGuidance: snapshot.safety.guidance,
 						guidance: selected.guidance,
 						coverage:
 							snapshot.safety.policy &&

@@ -131,7 +131,8 @@ export function publishedGuidance(
 	},
 	chunks: StoredKnowledgeChunk[],
 	policy: PackageCoveragePolicy,
-	issues: GuidanceCoverageIssue[] = []
+	issues: GuidanceCoverageIssue[] = [],
+	availableContent = false
 ): ApprovedGuidanceUnit[] {
 	if (
 		set.checksum !== source.checksum ||
@@ -207,7 +208,7 @@ export function publishedGuidance(
 			report(PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE);
 			continue;
 		}
-		if (rule.matchedHeading) {
+		if (rule.matchedHeading && !availableContent) {
 			const preceding = chunks[selected[0].chunk_index - 1];
 			const following = chunks[selected[selected.length - 1].chunk_index + 1];
 			const adjacentUnscopedWarning = [preceding, following].some(
@@ -264,6 +265,7 @@ export function publishedGuidance(
 			complete: true,
 			containsPersonalData: false,
 			publication: {
+				kind: availableContent ? "PUBLISHED_REFERENCE" : undefined,
 				documentVersionId: source.id,
 				publishedBy,
 				publishedAt,

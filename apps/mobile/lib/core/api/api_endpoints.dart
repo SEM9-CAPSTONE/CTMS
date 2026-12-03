@@ -121,6 +121,9 @@ class TripEndpoints {
       '/trips/$tripId/offline-packages/$version/download';
 
   String get assigned => '/trips/assigned';
+  String get porterRequests => '/trips/porter-requests/mine';
+  String respondPorterRequest(String id, {required bool accept}) =>
+      '/trips/porter-requests/${Uri.encodeComponent(id)}/${accept ? 'accept' : 'decline'}';
   String lifecycle(String tripId) => '/trips/$tripId/lifecycle';
   String start(String tripId) => '${lifecycle(tripId)}/start';
   String end(String tripId) => '${lifecycle(tripId)}/end';

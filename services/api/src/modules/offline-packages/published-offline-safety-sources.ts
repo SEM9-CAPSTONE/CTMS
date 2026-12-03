@@ -115,7 +115,7 @@ export class PublishedOfflineSafetySources extends OfflineSafetySources {
 					[set.id]
 				);
 				const issues: GuidanceCoverageIssue[] = [];
-				const units = publishedGuidance(source, set, chunks, policy, issues);
+				const units = publishedGuidance(source, set, chunks, policy, issues, true);
 				this.catalog.delete(source.documentId);
 				this.catalog.set(source.documentId, { key, guidance: units, issues });
 				if (this.catalog.size > 256) {

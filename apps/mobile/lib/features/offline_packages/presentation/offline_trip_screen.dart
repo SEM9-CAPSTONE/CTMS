@@ -306,7 +306,15 @@ class _GuideTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ExpansionTile(
-    title: Text(guide.topic),
+    title: Text(switch (guide.topic) {
+      'NATURAL_HAZARDS' => 'Thiên tai',
+      'TREKKING_SAFETY' => 'An toàn đi bộ đường dài',
+      'WEATHER_SAFETY' => 'An toàn thời tiết',
+      'WATER_SAFETY' => 'An toàn nguồn nước',
+      'MEDICAL_REFERENCE' => 'Tài liệu tham khảo y tế',
+      'FIRST_AID' => 'Sơ cứu',
+      _ => guide.topic,
+    }),
     subtitle: Text(guide.sourceTitle),
     expandedCrossAxisAlignment: CrossAxisAlignment.start,
     childrenPadding: const EdgeInsets.all(AppSpacing.lg),
