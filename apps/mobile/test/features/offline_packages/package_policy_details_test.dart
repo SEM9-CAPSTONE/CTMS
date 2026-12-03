@@ -29,7 +29,7 @@ void main() {
     );
     expect(find.text('Gói v1: Đang chờ kiểm tra'), findsOneWidget);
     expect(
-      find.text('Chưa xác nhận dữ liệu là bản cập nhật mới nhất'),
+      find.text('Chưa kiểm tra được tình trạng dữ liệu với máy chủ.'),
       findsOneWidget,
     );
     state.dispose();
@@ -107,7 +107,7 @@ void main() {
     final state = controller();
     await mount(tester, state);
     expect(
-      find.text('Chưa xác nhận dữ liệu là bản cập nhật mới nhất'),
+      find.text('Máy chủ chưa xác minh được dữ liệu của gói còn hiệu lực.'),
       findsOneWidget,
     );
     expect(find.textContaining('Đã cập nhật'), findsNothing);
@@ -115,6 +115,37 @@ void main() {
     expect(find.text('Xác nhận thiết bị sẵn sàng'), findsNothing);
     state.dispose();
   });
+  testWidgets(
+    'verified bytes blocked by server sources do not promise synchronization will activate them',
+    (tester) async {
+      final package = zipMetadata(packageZip());
+      final state = controller()
+        ..active = null
+        ..package = package
+        ..verification = PackageVerificationStatus.verified
+        ..awaitingActivation = true
+        ..local = LocalPackageDownload(
+          package,
+          PackageDownloadStatus.downloaded,
+          package.sizeBytes,
+        );
+      state.policy!.json['sourceFreshness'] = {
+        'state': 'unknown',
+        'reasonCodes': ['HAZARD_FEED_UNAVAILABLE'],
+      };
+      await mount(tester, state);
+      expect(find.textContaining('cảnh báo nguy hiểm'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Gói đã được lưu trên thiết bị nhưng chưa thể kích hoạt',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Đồng bộ xong mới dùng được gói.'), findsNothing);
+      expect(find.textContaining('đã bắt đầu'), findsNothing);
+      state.dispose();
+    },
+  );
   testWidgets(
     'ongoing plus newer version is informational without activation',
     (tester) async {
@@ -218,7 +249,7 @@ void main() {
       final state = controller(required: true)..policyOffline = true;
       await mount(tester, state, porter: true);
       expect(
-        find.text('Chưa xác nhận dữ liệu là bản cập nhật mới nhất'),
+        find.text('Máy chủ chưa xác minh được dữ liệu của gói còn hiệu lực.'),
         findsOneWidget,
       );
       expect(find.textContaining('Máy chủ kiểm tra:'), findsOneWidget);

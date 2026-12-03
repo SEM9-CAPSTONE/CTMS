@@ -373,6 +373,39 @@ export class ApprovedGuidanceSelector {
 
 @Injectable()
 export class PackageEligibilityValidator {
+	/** Available content is usable without satisfying a universal topic/provider checklist. */
+	validateAvailable(
+		core: PackageCore,
+		input: PackageSafetyInputs,
+		context: TripSafetyContext,
+		hazards: NormalizedPackageHazard[],
+		guidance: ApprovedGuidanceUnit[],
+		now: number
+	): PackageReason[] {
+		try {
+			this.validate(core, input, context, hazards, guidance, now);
+			return [];
+		} catch (error) {
+			if (!(error instanceof PackageFailure)) throw error;
+			const nonBlocking = new Set<PackageReason>([
+				PackageReason.CONTEXT_UNKNOWN,
+				PackageReason.HAZARD_FEED_UNAVAILABLE,
+				PackageReason.HAZARD_FEED_STALE,
+				PackageReason.HAZARD_FEED_INVALID,
+				PackageReason.VERIFIED_ZONE_VALIDITY_MISSING,
+				PackageReason.GUIDANCE_COVERAGE_INCOMPLETE,
+				PackageReason.GUIDANCE_TOPIC_MISSING,
+				PackageReason.GUIDANCE_CONTENT_UNSUPPORTED,
+				PackageReason.GUIDANCE_PROCEDURE_INCOMPLETE,
+				PackageReason.GUIDANCE_SOURCE_INELIGIBLE,
+				PackageReason.GUIDANCE_APPROVAL_UNAVAILABLE,
+			]);
+			const blockers = error.reasons.filter((reason) => !nonBlocking.has(reason));
+			if (blockers.length) throw new PackageFailure(blockers, error.retryable);
+			// A topic checklist cannot prove that an available-content package is missing data.
+			return error.reasons.filter((reason) => !reason.startsWith("GUIDANCE_"));
+		}
+	}
 	validate(
 		core: PackageCore,
 		input: PackageSafetyInputs,

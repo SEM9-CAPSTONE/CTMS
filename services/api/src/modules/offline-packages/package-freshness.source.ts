@@ -5,6 +5,8 @@ export interface PackageSourceFreshness {
 	state: "unknown" | "current" | "expired";
 	expiresAt: string | null;
 	reasonCodes: string[];
+	/** Collection limitations do not invalidate unchanged published content. */
+	warningCodes?: string[];
 }
 
 /** CTMS-119 owns impact evaluation and expiry. Do not infer it from checkedAt changes. */

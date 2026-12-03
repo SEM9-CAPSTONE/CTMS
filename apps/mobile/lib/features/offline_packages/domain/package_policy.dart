@@ -7,6 +7,16 @@ class PackagePolicy {
   String get tripStatus => json['tripStatus'] as String;
   String get checkedAt => json['checkedAt'] as String;
   String get sourceState => section('sourceFreshness')['state'] as String;
+  List<String> get sourceReasonCodes {
+    final reasons = section('sourceFreshness')['reasonCodes'];
+    return reasons is List ? reasons.whereType<String>().toList() : const [];
+  }
+
+  List<String> get sourceWarningCodes {
+    final reasons = section('sourceFreshness')['warningCodes'];
+    return reasons is List ? reasons.whereType<String>().toList() : const [];
+  }
+
   bool get replaceAllowed => json['replaceAllowed'] == true;
   bool get newerAvailable => section('publication')['newerAvailable'] == true;
   bool get updateRequired => section('publication')['updateRequired'] == true;

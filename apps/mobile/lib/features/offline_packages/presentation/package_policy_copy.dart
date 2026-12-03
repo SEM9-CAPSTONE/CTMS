@@ -1,6 +1,38 @@
 import 'package:intl/intl.dart';
 import 'package:timezone/data/latest.dart' as data;
 import 'package:timezone/timezone.dart' as tz;
+import '../domain/package_policy.dart';
+
+/// Source validation is a server decision, distinct from file integrity or network sync.
+String packageSourceLabel(PackagePolicy? policy) {
+  if (policy == null) {
+    return 'Chưa kiểm tra được tình trạng dữ liệu với máy chủ.';
+  }
+  if (policy.sourceState == 'current') {
+    if (policy.sourceWarningCodes.any(
+      (code) =>
+          code.startsWith('HAZARD_FEED_') ||
+          code == 'VERIFIED_ZONE_VALIDITY_MISSING',
+    )) {
+      return 'Gói có thể sử dụng. Dữ liệu cảnh báo nguy hiểm chưa được cập nhật đầy đủ.';
+    }
+    return 'Gói khớp với dữ liệu hiện có trên máy chủ.';
+  }
+  if (policy.sourceState == 'expired') {
+    return 'Dữ liệu đã hết hiệu lực hoặc có thay đổi. Cần cập nhật gói.';
+  }
+  final reasons = policy.sourceReasonCodes.toSet();
+  final messages = [
+    if (reasons.any(
+      (code) =>
+          code.startsWith('HAZARD_FEED_') ||
+          code == 'VERIFIED_ZONE_VALIDITY_MISSING',
+    ))
+      'Máy chủ chưa xác minh được dữ liệu cảnh báo nguy hiểm cho chuyến đi.',
+  ];
+  if (messages.isNotEmpty) return messages.join(' ');
+  return 'Máy chủ chưa xác minh được dữ liệu của gói còn hiệu lực.';
+}
 
 final _vietnam = (() {
   data.initializeTimeZones();

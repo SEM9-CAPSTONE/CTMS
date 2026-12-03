@@ -63,8 +63,47 @@ describe("published knowledge guidance", () => {
 	beforeEach(() => {
 		process.env.SURVIVAL_KNOWLEDGE_APPROVED_SHA256 = set.checksum;
 	});
+	it("packages complete relevant READY reference sections without requiring a numbered procedure", () => {
+		const safety = input();
+		if (!safety.policy) throw new Error("Missing fixture policy");
+		const source = safety.guidance[0].source;
+		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+		const text = chunks();
+		text[0].content = "Preparation includes supplies, route information and weather observations.";
+		text[1].content =
+			"See page 1 for the original context. WARNING: keep the original source wording.";
+		const units = publishedGuidance(source, set, text, safety.policy, [], true);
+		expect(units).toHaveLength(1);
+		expect(units[0].publication?.kind).toBe("PUBLISHED_REFERENCE");
+		expect(units[0].approval).toBeUndefined();
+		expect(units[0].chunkIds).toEqual(["chunk-0", "chunk-1"]);
+		expect(units[0].content).toContain(text[1].content);
+		safety.guidance = units;
+		const context = new TripSafetyContextResolver().resolve(fictionalPackageCore(), safety);
+		expect(new ApprovedGuidanceSelector().select(safety, context, Date.now())).toHaveLength(1);
+		source.status = DocumentStatus.ARCHIVED;
+		expect(publishedGuidance(source, set, text, safety.policy, [], true)).toEqual([]);
+	});
 	afterEach(() => {
 		process.env.SURVIVAL_KNOWLEDGE_APPROVED_SHA256 = "";
+	});
+	it("available reference mode excludes sections unrelated to this Trip", () => {
+		const safety = input();
+		const policy = loadOfflineCoveragePolicy();
+		if (!policy) throw new Error("Missing policy");
+		safety.policy = policy;
+		const source = safety.guidance[0].source;
+		source.metadata = { ...source.metadata, locale: "en", originalLocale: "en" };
+		const text = chunks();
+		text[0].metadata.headings = ["basic first aid"];
+		text[0].content = "General first aid reference text for the trip.";
+		text[1].metadata.headings = ["cold exposure"];
+		text[1].content = "Cold exposure reference for confirmed cold conditions.";
+		safety.guidance = publishedGuidance(source, set, text, policy, [], true);
+		const context = new TripSafetyContextResolver().resolve(fictionalPackageCore(), safety);
+		const selected = new ApprovedGuidanceSelector().select(safety, context, Date.now());
+		expect(selected.map((unit) => unit.topic)).toEqual(["basic_first_aid"]);
+		expect(selected[0].content).not.toContain(text[1].content);
 	});
 	it("derives one complete ordered unit and selects it without a guidance approval", () => {
 		const safety = input();

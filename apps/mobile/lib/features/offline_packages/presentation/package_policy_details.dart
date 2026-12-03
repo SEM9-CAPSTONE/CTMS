@@ -19,6 +19,10 @@ class PackagePolicyDetails extends StatelessWidget {
     final selected = controller.active ?? controller.package;
     if (selected == null) return const SizedBox.shrink();
     final locked = controller.replacementLocked;
+    final sourceBlocked =
+        policy != null &&
+        !controller.policyOffline &&
+        policy.sourceState != 'current';
     final replacement =
         controller.active != null &&
         controller.package != null &&
@@ -124,14 +128,7 @@ class PackagePolicyDetails extends StatelessWidget {
             _ => '$candidateLabel: Đang chờ kiểm tra',
           },
         ),
-        _EvidenceRow(
-          icon: Icons.update,
-          text: switch (policy?.sourceState) {
-            'current' => 'Độ mới dữ liệu: Còn hiệu lực',
-            'expired' => 'Độ mới dữ liệu: Đã hết hạn',
-            _ => 'Chưa xác nhận dữ liệu là bản cập nhật mới nhất',
-          },
-        ),
+        _EvidenceRow(icon: Icons.update, text: packageSourceLabel(policy)),
         if (!locked &&
             !controller.awaitingActivation &&
             (requiredMissing ||
@@ -172,6 +169,8 @@ class PackagePolicyDetails extends StatelessWidget {
           Text(
             controller.active != null
                 ? 'Gói cũ vẫn dùng được.'
+                : sourceBlocked
+                ? 'Gói đã được lưu trên thiết bị nhưng chưa thể kích hoạt. Chủ chuyến cần kiểm tra dữ liệu với hệ thống.'
                 : 'Đồng bộ xong mới dùng được gói.',
           ),
         if (isPorter && policy?.hasRequirement == true && !locked) ...[
