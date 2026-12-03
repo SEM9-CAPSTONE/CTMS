@@ -1,11 +1,13 @@
 import { HttpException, Injectable, Logger } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection
 import { ConfigService } from "@nestjs/config";
+import type { ConversationIntent } from "../rag/rag-embedding.provider";
 import { aiUnavailable, parseGeneration } from "./ai-answers.policy";
 import { AI_PROMPT_VERSION } from "./ai-answers.types";
+import type { generalConversationMessages } from "./conversation-routing";
 
 const MAX_INTERNAL_RESPONSE_BYTES = 8192;
-const DEFAULT_PROVIDER_TIMEOUT_MS = 6500;
+const DEFAULT_PROVIDER_TIMEOUT_MS = 21500;
 
 @Injectable()
 export class AiGenerationProvider {
@@ -13,11 +15,61 @@ export class AiGenerationProvider {
 	constructor(private readonly config: ConfigService) {}
 
 	async generate(body: string, signal: AbortSignal, remainingMs?: number) {
+		return this.request(body, signal, remainingMs, parseGeneration);
+	}
+
+	async generateConversation(
+		intent: ConversationIntent,
+		locale: "en" | "vi",
+		signal: AbortSignal,
+		remainingMs: number
+	) {
+		return this.request(JSON.stringify({ intent, locale }), signal, remainingMs, (value) =>
+			this.parseConversation(value, 240)
+		);
+	}
+
+	async generateGeneral(
+		question: string,
+		locale: "en" | "vi",
+		history: ReturnType<typeof generalConversationMessages>,
+		signal: AbortSignal,
+		remainingMs: number
+	) {
+		return this.request(
+			JSON.stringify({ kind: "GENERAL", question, locale, history }),
+			signal,
+			remainingMs,
+			(value) => this.parseConversation(value, 800)
+		);
+	}
+
+	private parseConversation(value: unknown, maxLength: number) {
+		const reply = value as { status?: unknown; answer?: unknown } | null;
+		if (reply?.status === "REFUSED" || reply?.status === "REQUIRES_GROUNDING") return null;
+		if (
+			reply?.status !== "CONVERSATION" ||
+			typeof reply.answer !== "string" ||
+			!reply.answer.trim() ||
+			reply.answer.length > maxLength ||
+			/[\p{Cc}<>]|https?:\/\/|www\./iu.test(reply.answer)
+		) {
+			throw aiUnavailable();
+		}
+		return reply.answer.trim();
+	}
+
+	private async request<T>(
+		body: string,
+		signal: AbortSignal,
+		remainingMs: number | undefined,
+		parse: (value: unknown) => T
+	): Promise<T> {
 		const token = this.config.get<string>("AI_SURVIVAL_SERVICE_TOKEN")?.trim();
 		const timeout = Number(
 			this.config.get<string>("AI_SURVIVAL_INTERNAL_TIMEOUT_MS") ?? DEFAULT_PROVIDER_TIMEOUT_MS
 		);
-		if (!token || !Number.isInteger(timeout) || timeout < 100 || timeout > 12500) {
+		if (!token || !Number.isInteger(timeout) || timeout < 100 || timeout > 22500) {
 			this.logger.warn("AI generation unavailable reason=configuration");
 			throw aiUnavailable();
 		}
@@ -62,7 +114,7 @@ export class AiGenerationProvider {
 				buffers.push(value);
 			}
 			try {
-				return parseGeneration(JSON.parse(Buffer.concat(buffers).toString("utf8")) as unknown);
+				return parse(JSON.parse(Buffer.concat(buffers).toString("utf8")) as unknown);
 			} catch (error) {
 				this.logger.warn("AI generation unavailable reason=invalid_response");
 				throw error;

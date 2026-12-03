@@ -8,6 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/features/camper/presentation/widgets/survival_chat_input.dart';
 import 'package:web/web.dart' as web;
 
+const mobileWeb = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.iOS,
+});
+
 void main() {
   late TextEditingController controller;
   late List<String> changes;
@@ -23,7 +28,7 @@ void main() {
     controller.dispose();
   });
 
-  Future<web.HTMLInputElement> open(
+  Future<web.HTMLTextAreaElement> open(
     WidgetTester tester, {
     String? error,
     TextEditingController? replacement,
@@ -50,20 +55,21 @@ void main() {
       find.byType(PlatformViewSurface),
     );
     return ui_web.platformViewRegistry.getViewById(surface.controller.viewId)
-        as web.HTMLInputElement;
+        as web.HTMLTextAreaElement;
   }
 
-  void type(web.HTMLInputElement input, String text) {
+  void type(web.HTMLTextAreaElement input, String text) {
     input.value = text;
     input.setSelectionRange(text.length, text.length);
     input.dispatchEvent(web.Event('input'));
   }
 
   testWidgets(
-    'iOS web uses an enabled browser input with a text keyboard',
+    'mobile web uses an enabled browser input with a text keyboard',
     (tester) async {
       final input = await open(tester);
-      expect(input.type, 'text');
+      expect(input.tagName, 'TEXTAREA');
+      expect(input.rows, 1);
       expect(input.disabled, isFalse);
       expect(input.readOnly, isFalse);
       expect(input.getAttribute('inputmode'), 'text');
@@ -80,13 +86,14 @@ void main() {
       expect(tester.getSize(find.byType(HtmlElementView)).height, 48);
 
       // The DOM field remains the same across focus changes and validation.
-      input.dispatchEvent(web.Event('focus'));
+      input.focus();
+      expect(input.matches(':focus'), isTrue);
       await tester.pumpAndSettle();
       expect(await open(tester, error: 'Hãy nhập câu hỏi.'), same(input));
       expect(input.getAttribute('aria-invalid'), 'true');
       expect(find.text('Hãy nhập câu hỏi.'), findsOneWidget);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: mobileWeb,
   );
 
   testWidgets(
@@ -106,7 +113,7 @@ void main() {
       expect(input.value, isEmpty);
       expect(changes, [question]);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: mobileWeb,
   );
 
   testWidgets(
@@ -132,7 +139,7 @@ void main() {
       );
       expect(submissions, ['đường']);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: mobileWeb,
   );
 
   testWidgets(
@@ -154,7 +161,28 @@ void main() {
       expect(next.text, isEmpty);
       expect(changes, ['Câu hỏi chưa gửi']);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    variant: mobileWeb,
+  );
+
+  testWidgets(
+    'mobile web grows to five lines, preserves Shift Enter and shrinks after clearing',
+    (tester) async {
+      final input = await open(tester);
+      type(input, List.filled(8, 'Nội dung câu hỏi').join('\n'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(HtmlElementView)).height, 136);
+      input.dispatchEvent(
+        web.KeyboardEvent(
+          'keydown',
+          web.KeyboardEventInit(key: 'Enter', shiftKey: true),
+        ),
+      );
+      expect(submissions, isEmpty);
+      controller.clear();
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(HtmlElementView)).height, 48);
+    },
+    variant: mobileWeb,
   );
 
   testWidgets(
@@ -174,6 +202,6 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
       expect(find.byType(HtmlElementView), findsNothing);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 }

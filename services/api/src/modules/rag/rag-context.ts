@@ -1,8 +1,4 @@
-import {
-	baseLanguage,
-	crossLingualCorroboration,
-	firstAidCorroboration,
-} from "./rag-cross-lingual";
+import { baseLanguage, crossLingualRankingSignal } from "./rag-cross-lingual";
 import type { RagSettings } from "./rag.config";
 import { MAX_BLOCK_BYTES, type RagChunk, type RagQuery } from "./rag.types";
 
@@ -12,13 +8,38 @@ const STOP_WORDS = new Set(
 	)
 );
 
+function folded(text: string): string {
+	return text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "").replace(/đ/gu, "d");
+}
+
+const FOLDED_STOP_WORDS = new Set([...STOP_WORDS].map(folded));
+
 function terms(text: string): Set<string> {
-	const words =
-		text
-			.normalize("NFKC")
-			.toLowerCase()
-			.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-	return new Set(words.filter((word) => word.length > 1 && !STOP_WORDS.has(word)));
+	const words = folded(text).match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+	return new Set(words.filter((word) => word.length > 1 && !FOLDED_STOP_WORDS.has(word)));
+}
+
+/** Reject labels and unanswered form prompts, without an intent-specific vocabulary. */
+export function hasEvidenceBody(chunk: Pick<RagChunk, "content" | "headings">): boolean {
+	const content = chunk.content.trim();
+	const lines = content
+		.split(/\r?\n/u)
+		.map((line) => line.trim())
+		.filter(Boolean);
+	if (
+		!content ||
+		/^[^\n:]{1,80}:\s*$/u.test(content) ||
+		lines.every((line) => /[?？]$/u.test(line))
+	)
+		return false;
+	const words = content.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+	if (words.length < 3) return false;
+	if (
+		words.length <= 12 &&
+		chunk.headings.some((heading) => folded(heading.trim()) === folded(content))
+	)
+		return false;
+	return words.length >= 12 || /[.!;。]$|\n\s*[-■•]/u.test(content);
 }
 
 const itemKeys = (chunk: RagChunk) =>
@@ -37,28 +58,54 @@ export function completeContextPrefix(chunks: RagChunk[], count: number) {
 	}
 }
 
-/** Candidates arrive in deterministic descending cosine order. Corroborate before deduplication. */
+/** Similarity floors and source rules remain hard gates; lexical/topic matches only affect rank. */
 export function selectRagChunks(
 	{ question, locale }: RagQuery,
 	candidates: RagChunk[],
 	settings: RagSettings,
-	onCrossLanguageRejection?: () => void
+	_onCrossLanguageRejection?: () => void
 ) {
 	const queryTerms = [...terms(question)];
 	if (!queryTerms.length) return [];
-	const minOverlap = Math.min(2, queryTerms.length);
 	const questionLanguage = baseLanguage(locale);
-	const corroborates = crossLingualCorroboration(question, questionLanguage);
-	const firstAid = firstAidCorroboration(question, questionLanguage);
+	const topicSignal = crossLingualRankingSignal(question, questionLanguage);
+	const ranked = candidates
+		.filter(
+			(chunk) =>
+				settings.sourceLocales.includes(chunk.source.locale) &&
+				Number.isFinite(chunk.score) &&
+				chunk.score >=
+					(baseLanguage(chunk.source.locale) === questionLanguage
+						? settings.minScore
+						: settings.crossLingualMinScore) &&
+				hasEvidenceBody(chunk)
+		)
+		.map((chunk, position) => {
+			const bodyTerms = terms(chunk.content);
+			const overlap = queryTerms.filter((term) => bodyTerms.has(term)).length;
+			return {
+				chunk,
+				position,
+				rankScore:
+					chunk.score +
+					topicSignal(chunk.content, baseLanguage(chunk.source.locale)) +
+					(0.02 * overlap) / queryTerms.length,
+			};
+		})
+		.sort(
+			(left, right) =>
+				right.rankScore - left.rankScore ||
+				right.chunk.score - left.chunk.score ||
+				left.position - right.position
+		);
 	const selected: RagChunk[] = [];
 	const texts: string[] = [];
 	const candidatesPerItem = new Map<string, number>();
-	for (const chunk of candidates)
+	for (const { chunk } of ranked)
 		for (const item of new Set(itemKeys(chunk)))
 			candidatesPerItem.set(item, (candidatesPerItem.get(item) ?? 0) + 1);
 	const sourceIds = new Set<string>();
-	for (const chunk of candidates) {
-		if (!settings.sourceLocales.includes(chunk.source.locale)) continue;
+	for (const { chunk } of ranked) {
 		const content = chunk.content.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 		if (
 			!itemKeys(chunk).some((item) => (candidatesPerItem.get(item) ?? 0) > 1) &&
@@ -67,22 +114,6 @@ export function selectRagChunks(
 			)
 		)
 			continue;
-		const sourceLanguage = baseLanguage(chunk.source.locale);
-		if (sourceLanguage === questionLanguage) {
-			if (chunk.score < settings.minScore) continue;
-			if (firstAid) {
-				if (!corroborates(chunk.content, sourceLanguage)) continue;
-			} else {
-				const evidence = terms(`${chunk.headings.join(" ")} ${chunk.content}`);
-				if (queryTerms.filter((term) => evidence.has(term)).length < minOverlap) continue;
-			}
-		} else {
-			if (chunk.score < settings.crossLingualMinScore) continue;
-			if (!corroborates(chunk.content, sourceLanguage)) {
-				onCrossLanguageRejection?.();
-				continue;
-			}
-		}
 		if (sourceIds.size >= settings.maxSources && !sourceIds.has(chunk.source.documentId)) continue;
 		texts.push(content);
 		sourceIds.add(chunk.source.documentId);

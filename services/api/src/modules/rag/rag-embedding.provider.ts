@@ -11,6 +11,8 @@ import { CONTEXT_TOKENIZER } from "./rag.types";
 
 const MAX_RESPONSE_BYTES = 16384;
 const NORM_TOLERANCE = 0.001;
+export type ConversationIntent = "GREETING" | "ATTENTION" | "THANKS";
+export type ConversationRoute = "GENERAL" | "SURVIVAL" | "MIXED" | "UNCERTAIN";
 
 function unavailable() {
 	return new ServiceUnavailableException({ code: "RAG_EMBEDDING_UNAVAILABLE" });
@@ -21,6 +23,30 @@ export class RagEmbeddingProvider {
 	private readonly publicResults = new Map<string, { expires: number; values: number[] }>();
 
 	constructor(private readonly config: ConfigService) {}
+
+	async conversationRoute(
+		question: string,
+		recentQuestions: string[],
+		timeoutMs: number,
+		shortGeneralReply = false
+	): Promise<ConversationRoute> {
+		const { route } = await this.request(
+			"conversation-route",
+			{ question, recentQuestions, ...(shortGeneralReply ? { shortGeneralReply } : {}) },
+			timeoutMs
+		);
+		if (route === "GENERAL" || route === "SURVIVAL" || route === "MIXED" || route === "UNCERTAIN")
+			return route;
+		throw unavailable();
+	}
+
+	async conversationIntent(
+		question: string,
+		timeoutMs: number
+	): Promise<ConversationIntent | null> {
+		const { intent } = await this.request("conversation-intent", { question }, timeoutMs);
+		return intent === "GREETING" || intent === "ATTENTION" || intent === "THANKS" ? intent : null;
+	}
 
 	async embed(question: string, timeoutMs: number, reuse = false): Promise<number[]> {
 		const key = reuse ? this.publicKey(EMBEDDING_REVISION, question) : undefined;
@@ -83,7 +109,7 @@ export class RagEmbeddingProvider {
 	}
 
 	private async request(
-		path: "query-embedding" | "context-token-counts",
+		path: "query-embedding" | "context-token-counts" | "conversation-intent" | "conversation-route",
 		payload: object,
 		timeoutMs: number
 	): Promise<Record<string, unknown>> {

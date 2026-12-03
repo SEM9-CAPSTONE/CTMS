@@ -85,6 +85,8 @@
 		"current": [
 			"đang",
 			"bây giờ",
+			"giờ định",
+			"giờ tính",
 			"hiện giờ",
 			"hiện tại",
 			"lúc này",
@@ -182,6 +184,28 @@
 			"cần được giúp đỡ",
 			"i need help",
 			"help please"
+		],
+		"trailActivity": [
+			"đi trekking",
+			"đi trekk",
+			"đi trek",
+			"đi bộ",
+			"đi rừng",
+			"leo núi",
+			"hiking",
+			"trekking"
+		],
+		"exertionFatigue": [
+			"mệt",
+			"hơi mệt",
+			"thấy mệt",
+			"thấy hơi mệt",
+			"đuối sức",
+			"kiệt sức",
+			"tired",
+			"feel tired",
+			"fatigued",
+			"exhausted"
 		],
 		"rescue": [
 			"cứu chúng tôi",
@@ -342,16 +366,13 @@
 		"EMERGENCY": "emergency-essential",
 		"fallback": "unavailable-guidance"
 	},
-	"clarifications": {
-		"incident_timing": {
-			"vi": "Việc này đang xảy ra hay bạn đang hỏi để chuẩn bị?",
-			"en": "Is this happening now, or are you asking to prepare?"
-		},
-		"incident_details": {
-			"vi": "Bạn có thể nói ngắn gọn chuyện gì đang xảy ra không?",
-			"en": "Can you briefly describe what is happening?"
-		}
-	},
+	"clarifications": [
+		"incident_timing",
+		"incident_details",
+		"incident_onset",
+		"incident_new_signs",
+		"incident_onset_recorded"
+	],
 	"protocols": [
 		{
 			"id": "cautious-guidance",

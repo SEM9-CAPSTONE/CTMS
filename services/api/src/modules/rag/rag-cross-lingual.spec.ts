@@ -39,6 +39,24 @@ describe("Cross-language planning and safety corroboration", () => {
 		expect(corroborates(TRIP_PLANNING_CHECKLIST, "en")).toBe(false);
 		expect(corroborates("Seek shelter during lightning.", "en")).toBe(true);
 	});
+	it("matches lost-route guidance for a question that describes being unable to find the way out", () => {
+		const corroborates = crossLingualCorroboration(
+			"Tôi tìm thấy một con suối nhưng chưa biết đường ra. Tôi có nên đi theo không?",
+			"vi"
+		);
+		expect(
+			corroborates("Use your knowledge to retrace your steps if it is safe to do so.", "en")
+		).toBe(true);
+		expect(corroborates("Are there currents or underwater hazards?", "en")).toBe(false);
+	});
+	it("requires weather evidence for a rainy-weather follow-up to trip planning", () => {
+		const corroborates = crossLingualCorroboration(
+			"Tôi cần chuẩn bị gì trước khi đi bộ đường dài?\nCòn nếu trời mưa thì sao?",
+			"vi"
+		);
+		expect(corroborates("Check the weather forecast before heading out.", "en")).toBe(true);
+		expect(corroborates("Wear hiking boots and pack a map and compass.", "en")).toBe(false);
+	});
 	it.each([
 		"Trước khi đi mình nên báo cho người nhà những thông tin nào?",
 		"Làm sao biết cung đường đó có quá sức với mình?",
@@ -66,6 +84,34 @@ describe("Cross-language planning and safety corroboration", () => {
 		).toBe(true);
 	});
 	it.each([
+		[
+			"vi",
+			"Gặp người bị thương trên đường trek thì việc đầu tiên mình nên làm là gì",
+			"en",
+			"Before helping a casualty, assess the situation and make the area safe.",
+			"Before the hike, check the weather, the route and your equipment.",
+		],
+		[
+			"vi",
+			"Neu phat hien mot nguoi bi chan thuong thi minh lam gi truoc?",
+			"en",
+			"Before helping a casualty, make the area safe.",
+			"The visitor center stocks first aid supplies.",
+		],
+		[
+			"vi",
+			"Nếu gặp người gặp nạn trên đường thì sao?",
+			"en",
+			"Before helping a casualty, assess the situation and make the area safe.",
+			"On your way to the campsite, tell someone about your plans.",
+		],
+		[
+			"vi",
+			"Trước khi sơ cứu, cần kiểm tra những gì ở hiện trường?",
+			"en",
+			"Assess the situation before approaching the casualty.",
+			"First aid instruction is available at the visitor center.",
+		],
 		[
 			"vi",
 			"Làm gì trước khi tiếp cận nạn nhân để sơ cứu?",

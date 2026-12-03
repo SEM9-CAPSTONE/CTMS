@@ -116,6 +116,12 @@ Chạy Mobile:
 pnpm dev:mobile
 ```
 
+Khi kiểm tra Trợ lý AI trên Chrome, chạy `flutter run -d chrome` trong thư mục
+`apps/mobile`. Bản debug trên Chrome mặc định dùng chat v2. Trong cấu hình local
+dùng Gemini, đặt `AI_CHAT_CONTEXT_ENABLED=true` và `AI_CHAT_GENERAL_ENABLED=true`
+một lần trong `.env` ở thư mục gốc. `pnpm dev:quick` sẽ đọc cấu hình này ở mỗi
+lần khởi động. Dùng `--dart-define=AI_CHAT_V2_ENABLED=false` khi cần thử chat v1.
+
 Khi cần hot reload cho AI, dừng container AI rồi chạy service trực tiếp trên máy.
 
 ```bash

@@ -17,6 +17,7 @@ import '../../../trip_reviews/domain/review_models.dart';
 import '../../application/survival_chat_controller.dart';
 import '../../data/emergency_safety_engine.dart';
 import '../../data/emergency_sos_status.dart';
+import 'survival_emergency_contacts.dart';
 
 final _connectivity = StreamProvider.autoDispose<bool>((ref) async* {
   final source = ref.watch(connectivitySourceProvider);
@@ -74,18 +75,23 @@ class SurvivalSafetyCard extends ConsumerWidget {
     required this.trip,
     required this.showActions,
     required this.showLocation,
+    required this.onStartNewConversation,
   });
 
   final EmergencyAssessment assessment;
   final OfflineTripSelection? trip;
   final bool showActions;
   final VoidCallback showLocation;
+  final VoidCallback onStartNewConversation;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final urgent = assessment.severity == EmergencySeverity.emergency;
+    final continuingWarning =
+        !urgent &&
+        assessment.reasonCodes.length == 1 &&
+        assessment.reasonCodes.single == 'UNRESOLVED_INCIDENT';
     final protocol = approvedEmergencyProtocol(assessment.protocolId);
-    final clarification = emergencyClarification(assessment.clarificationId);
     final connection = urgent && showActions
         ? ref.watch(_connectivity).valueOrNull
         : null;
@@ -135,19 +141,28 @@ class SurvivalSafetyCard extends ConsumerWidget {
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
+            if (urgent && showActions) ...[
+              const SurvivalEmergencyContacts(),
+              const SizedBox(height: AppSpacing.sm),
+            ],
             if (protocol != null) ...[
               Text(protocol.title, style: AppTypography.bodyStrong),
               for (final line in [...protocol.guidance, ...protocol.warnings])
                 Text(line, style: AppTypography.body),
-            ] else
-              const Text(
-                'Chưa có hướng dẫn đã được thẩm định cho tình huống này.',
-                style: AppTypography.body,
-              ),
-            if (!urgent &&
+            ] else if (!urgent &&
                 assessment.completeness != AssessmentCompleteness.sufficient)
-              const Text('Chưa đủ thông tin để đánh giá mức độ nguy hiểm.'),
-            if (clarification != null) Text(clarification),
+              const Text('Chưa đủ thông tin để đánh giá tình trạng.'),
+            if (continuingWarning &&
+                assessment.clarificationId == null &&
+                showActions) ...[
+              const Text(
+                'Trợ lý vẫn đang hỏi về tình huống trước. Nếu đây là câu hỏi khác, bạn có thể chuyển câu vừa nhập sang cuộc trò chuyện mới.',
+              ),
+              TextButton(
+                onPressed: onStartNewConversation,
+                child: const Text('Soạn lại trong cuộc trò chuyện mới'),
+              ),
+            ],
             if (urgent && showActions) ...[
               if (connection == false)
                 const Text(

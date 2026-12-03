@@ -4,7 +4,7 @@ import { Injectable, type OnModuleDestroy } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Redis from "ioredis";
 import type { RagEvidenceRef } from "../rag/rag.types";
-import { answerSafetyV2 } from "./ai-answer-safety-v1";
+import { answerSafetyV3 } from "./ai-answer-safety-v1";
 import { parseGeneration } from "./ai-answers.policy";
 import { AI_PROMPT_VERSION, type GenerationResult } from "./ai-answers.types";
 
@@ -77,7 +77,7 @@ export class VerifiedAnswerCache implements OnModuleDestroy {
 					evidence,
 					retrievalVersion,
 					AI_PROMPT_VERSION,
-					answerSafetyV2.version,
+					answerSafetyV3.version,
 					emergencyVersion,
 					this.model,
 				])

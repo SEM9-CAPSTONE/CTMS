@@ -28,6 +28,8 @@ const patternKeys = [
 	"postNegation",
 	"resolution",
 	"possibleIncident",
+	"trailActivity",
+	"exertionFatigue",
 	"rescue",
 	"unsupportedOutput",
 ] as const;
@@ -87,7 +89,14 @@ export function readFullSafetyPolicy(value: unknown): FullSafetyPolicy | null {
 		![policy.routes.WARNING, policy.routes.EMERGENCY, policy.routes.fallback].every(
 			(id) => text(id) && policy.protocols.some((item) => item.id === id)
 		) ||
-		!policy.clarifications ||
+		!strings(policy.clarifications) ||
+		![
+			"incident_timing",
+			"incident_details",
+			"incident_onset",
+			"incident_new_signs",
+			"incident_onset_recorded",
+		].every((id) => policy.clarifications.includes(id)) ||
 		!policy.review ||
 		!policy.outputReview
 	)

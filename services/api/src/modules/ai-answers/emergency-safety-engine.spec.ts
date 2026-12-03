@@ -36,6 +36,70 @@ describe("CTMS-075 engineering-only safety fixtures", () => {
 		}
 	});
 
+	it.each(["dang di trek, hoi met", "I'm hiking right now and feel tired"])(
+		"clarifies fatigue during an ongoing activity: %s",
+		(question) =>
+			expect(assessEmergency(question)).toMatchObject({
+				severity: "WARNING",
+				clarificationId: "incident_details",
+			})
+	);
+
+	it("confirms the timing of an unclear symptom without overriding emergencies", () => {
+		const warning = assessEmergency("hơi choáng b okiw");
+		expect(warning.clarificationId).toBe("incident_timing");
+		expect(assessEmergency("Đang xảy ra", warning)).toMatchObject({
+			severity: "WARNING",
+			temporalContext: "CURRENT",
+			clarificationId: "incident_details",
+		});
+		const emergency = assessEmergency("Tôi không thở được.", warning);
+		expect(assessEmergency("Đang xảy ra", emergency).severity).toBe("EMERGENCY");
+	});
+
+	it.each(["5p trước", "mới 5 phút thôi", "about 5 minutes ago"])(
+		"records %s without repeating the previous question",
+		(reply) => {
+			const warning = assessEmergency("hơi choáng b okiw");
+			const current = assessEmergency("Đang xảy ra", warning);
+			const onset = assessEmergency("Không", current);
+			expect(assessEmergency("không nhớ", onset).clarificationId).toBe("incident_onset");
+
+			const recorded = assessEmergency(reply, onset);
+			expect(recorded).toMatchObject({
+				severity: "WARNING",
+				clarificationId: "incident_onset_recorded",
+			});
+			expect(assessEmergency("ừ", recorded).clarificationId).toBe("incident_onset_recorded");
+			expect(assessEmergency("Tôi không thở được", recorded).severity).toBe("EMERGENCY");
+		}
+	);
+
+	it.each([
+		"ê tôi thấy tôi hơi mệt",
+		"đang đi trekk nhưng không thấy hơi mệt",
+		"Nếu đang đi trekking mà mệt thì nên chuẩn bị gì?",
+		"Hôm qua mình đi trekking và hơi mệt",
+	])("does not turn unrelated or negated fatigue into a warning: %s", (question) =>
+		expect(assessEmergency(question).severity).toBe("NORMAL")
+	);
+
+	it.each([
+		["không", "incident_onset"],
+		["khong", "incident_onset"],
+		["có", "incident_new_signs"],
+	])("uses %s as an answer to the current warning clarification", (reply, clarificationId) => {
+		const warning = assessEmergency("tôi bị choáng, tôi cần làm gì");
+		expect(warning.clarificationId).toBe("incident_details");
+		const followUp = assessEmergency(reply, warning);
+		expect(followUp).toMatchObject({ severity: "WARNING", clarificationId });
+		expect(followUp.reasonCodes).toContain("CLARIFICATION_ANSWER_RECEIVED");
+		expect(assessEmergency("Tôi không thở được.", followUp)).toMatchObject({
+			severity: "EMERGENCY",
+			clarificationId: null,
+		});
+	});
+
 	it.each([
 		"Cứu hộ đang đến.",
 		"Your coordinates are 12, 30.",

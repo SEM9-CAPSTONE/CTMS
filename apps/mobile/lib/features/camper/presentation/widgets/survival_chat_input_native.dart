@@ -21,11 +21,16 @@ class SurvivalChatInput extends StatelessWidget {
   @override
   Widget build(BuildContext context) => TextField(
     controller: controller,
+    minLines: 1,
+    maxLines: 5,
+    keyboardType: TextInputType.multiline,
+    textAlignVertical: TextAlignVertical.center,
     textInputAction: TextInputAction.send,
     onChanged: onChanged,
     onSubmitted: onSubmitted,
     style: AppTypography.body.copyWith(color: AppColors.textPrimary),
     decoration: InputDecoration(
+      constraints: const BoxConstraints(minHeight: 48),
       hintText: 'Hỏi trợ lý sinh tồn...',
       errorText: errorText,
       hintStyle: AppTypography.body.copyWith(color: AppColors.textSecondary),
@@ -34,7 +39,7 @@ class SurvivalChatInput extends StatelessWidget {
       focusedBorder: InputBorder.none,
       filled: false,
       contentPadding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.lg,
+        horizontal: AppSpacing.sm,
         vertical: AppSpacing.sm,
       ),
     ),

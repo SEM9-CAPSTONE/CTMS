@@ -79,6 +79,14 @@ function matchesAt(words: string[], phrase: Phrase, at: number) {
 	);
 }
 
+const negativeClarification = compile(["không", "không có", "no"]);
+const positiveClarification = compile(["có", "yes"]);
+const currentClarification = compile(["đang xảy ra", "đang bị", "happening now"]);
+const relativeOnset =
+	/^(?:(?:moi|khoang|tam|cach day|about)\s+){0,2}[1-9]\d{0,3}\s*(?:phut|p|min(?:utes?|s)?|gio|g|hours?|h)(?:\s+(?:truoc|ago|roi|thoi)){0,2}$/u;
+const exactReply = (words: string[], phrases: Phrase[]) =>
+	phrases.some((phrase) => phrase.exact.length === words.length && matchesAt(words, phrase, 0));
+
 function find(words: string[], phrases: Phrase[]): Match[] {
 	const matches: Match[] = [];
 	for (let at = 0; at < words.length; at++) {
@@ -130,13 +138,29 @@ function positive(words: string[], match: Match) {
 	);
 }
 
-function evaluate(words: string[]): Finding {
+function trailActivityInProgress(words: string[]) {
+	return (
+		has(words, "current") &&
+		!has(words, "hypothetical") &&
+		!has(words, "knowledge") &&
+		!has(words, "prevention") &&
+		find(words, patterns.trailActivity).some((match) => positive(words, match))
+	);
+}
+
+function evaluate(words: string[], onTrail = false): Finding {
 	const person = has(words, "other") ? "OTHER_PERSON" : has(words, "self") ? "SELF" : "UNKNOWN";
 	const prevention = has(words, "prevention");
 	const knowledge = has(words, "knowledge");
 	const hypothetical = has(words, "hypothetical");
 	const past = has(words, "past");
-	const current = has(words, "current");
+	const fatigue = onTrail && !past && !hypothetical ? find(words, patterns.exertionFatigue) : [];
+	const recentFatigue = fatigue.filter(
+		(match) =>
+			!fatigue.some((other) => other.end === match.end && other.start < match.start) &&
+			positive(words, match)
+	);
+	const current = has(words, "current") || recentFatigue.length > 0;
 	const time = hypothetical
 		? "HYPOTHETICAL"
 		: past && !current
@@ -145,7 +169,10 @@ function evaluate(words: string[]): Finding {
 				? "CURRENT"
 				: "UNKNOWN";
 	const rescue = find(words, patterns.rescue).some((match) => positive(words, match));
-	const possible = find(words, patterns.possibleIncident).filter((match) => positive(words, match));
+	const possible = [
+		...find(words, patterns.possibleIncident).filter((match) => positive(words, match)),
+		...recentFatigue,
+	];
 	const reported = signals
 		.map((signal) => ({
 			signal,
@@ -216,7 +243,9 @@ export function assessEmergency(
 	question: string,
 	previous?: EmergencyAssessment
 ): EmergencyAssessment {
-	const findings = clauses(question).map(evaluate);
+	const parts = clauses(question);
+	const onTrail = parts.some(trailActivityInProgress);
+	const findings = parts.map((words) => evaluate(words, onTrail));
 	const base = findings.reduce<Finding>(
 		(best, item) =>
 			rank[item.severity] > rank[best.severity] ||
@@ -254,11 +283,42 @@ export function assessEmergency(
 		: base.person === "UNKNOWN" && active
 			? active.affectedPerson
 			: base.person;
-	const time = keep ? active.temporalContext : base.time;
-	const intent = keep ? active.intent : base.intent;
+	const confirmedCurrent =
+		keep &&
+		active.severity === "WARNING" &&
+		active.clarificationId === "incident_timing" &&
+		exactReply(words, currentClarification);
+	const time = confirmedCurrent ? "CURRENT" : keep ? active.temporalContext : base.time;
+	const intent = confirmedCurrent
+		? person === "OTHER_PERSON"
+			? "THIRD_PARTY_INCIDENT"
+			: "ACTIVE_INCIDENT"
+		: keep
+			? active.intent
+			: base.intent;
+	const recordedOnset =
+		keep &&
+		active.severity === "WARNING" &&
+		active.clarificationId === "incident_onset" &&
+		relativeOnset.test(words.map(plainWord).join(" "));
+	const followUp = recordedOnset
+		? "incident_onset_recorded"
+		: confirmedCurrent
+			? "incident_details"
+			: keep && active.severity === "WARNING" && active.clarificationId === "incident_details"
+				? exactReply(words, negativeClarification)
+					? "incident_onset"
+					: exactReply(words, positiveClarification)
+						? "incident_new_signs"
+						: null
+				: null;
 	const reasons = resolved
 		? ["INCIDENT_CONTEXT_UPDATED"]
-		: [...(keep ? [] : base.reasons), ...(active ? ["UNRESOLVED_INCIDENT"] : [])];
+		: [
+				...(keep ? [] : base.reasons),
+				...(active ? ["UNRESOLVED_INCIDENT"] : []),
+				...(followUp ? ["CLARIFICATION_ANSWER_RECEIVED"] : []),
+			];
 	const matchedSignalIds = resolved
 		? []
 		: [
@@ -286,7 +346,11 @@ export function assessEmergency(
 		reasonCodes: reasons,
 		protocolId: severity === "NORMAL" ? null : (policy?.routes[severity] ?? null),
 		clarificationId:
-			severity !== "WARNING" ? null : time === "UNKNOWN" ? "incident_timing" : "incident_details",
+			severity !== "WARNING"
+				? null
+				: (followUp ??
+					(keep ? active.clarificationId : null) ??
+					(time === "UNKNOWN" ? "incident_timing" : "incident_details")),
 		policyVersion: policy?.version ?? "unavailable",
 	};
 }
@@ -300,7 +364,7 @@ export function personalWarningSignals(question: string): ReadonlySet<string> {
 	if (parts.some((words) => has(words, "other"))) return new Set();
 	return new Set(
 		parts
-			.map(evaluate)
+			.map((words) => evaluate(words))
 			.flatMap((finding) =>
 				finding.person === "SELF" && finding.time === "CURRENT" && finding.severity === "WARNING"
 					? finding.signalIds

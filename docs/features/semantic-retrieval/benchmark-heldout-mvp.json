@@ -1,0 +1,115 @@
+{
+	"schemaVersion": 1,
+	"scope": "Held out from both ranking optimization rounds. Human first-pass labels; not imported by runtime.",
+	"corpusFingerprint": "5105a81c5006cea78bba96e6c7fdc178a1e5ec8f24ba1e595c579ba2cece793a",
+	"judgmentStatus": "Independent second review pending",
+	"groups": [
+		{
+			"intent": "leaflet_training_limits",
+			"gold": [
+				{
+					"chunkId": "708aff6e-c43a-494f-a803-66a6c63af7bc",
+					"documentId": "c8e1c990-4fca-4dd8-9de0-261be88dc3a1",
+					"documentVersionId": "b8706cb0-31ce-496d-bf54-20bd1abd0c43",
+					"chunkSetId": "c251bde7-8382-4152-8ac2-92016f661a77",
+					"sourceVersion": 1,
+					"title": "Hướng dẫn sơ cứu cơ bản",
+					"sourceChecksum": "cab692168f7f0b39b2a8fffe047dc05947e0301ebc77af355b423104465fca4d",
+					"chunkFingerprint": "c6d5e873ed418e3b6b84c3e7dafe9e7f0106f23d7057ba2dd740e7fe269967df"
+				}
+			],
+			"claims": [
+				"The basic first-aid leaflet does not substitute for effective training.",
+				"Do not invent qualifications, course lengths or certifications."
+			],
+			"variants": [
+				{
+					"id": "heldout-1-1",
+					"question": "Outside a training course, can this leaflet alone qualify me as a first aider?",
+					"locale": "en"
+				},
+				{
+					"id": "heldout-1-2",
+					"question": "Tôi mới đọc hướng dẫn sơ cứu, vậy đã đủ thay cho việc học thực hành chưa?",
+					"locale": "vi"
+				}
+			]
+		},
+		{
+			"intent": "scene_priorities",
+			"gold": [
+				{
+					"chunkId": "07b2697b-ae03-4a05-aeee-8fdeed7ba59a",
+					"documentId": "c8e1c990-4fca-4dd8-9de0-261be88dc3a1",
+					"documentVersionId": "b8706cb0-31ce-496d-bf54-20bd1abd0c43",
+					"chunkSetId": "c251bde7-8382-4152-8ac2-92016f661a77",
+					"sourceVersion": 1,
+					"title": "Hướng dẫn sơ cứu cơ bản",
+					"sourceChecksum": "cab692168f7f0b39b2a8fffe047dc05947e0301ebc77af355b423104465fca4d",
+					"chunkFingerprint": "3cf565bd9e8ee147dc5517947774379dbc8e5c136afd7354ebaf04cdbbd65470"
+				}
+			],
+			"claims": [
+				"Assess the situation without putting yourself in danger before approaching.",
+				"Make the area safe; do not invent medical procedures."
+			],
+			"variants": [
+				{
+					"id": "heldout-2-1",
+					"question": "Khi mới phát hiện một nạn nhân, có nên kiểm tra mức an toàn của khu vực trước không?",
+					"locale": "vi"
+				},
+				{
+					"id": "heldout-2-2",
+					"question": "Before helping an injured walker, what does the leaflet say I should prioritise?",
+					"locale": "en"
+				}
+			]
+		},
+		{
+			"intent": "trip_contact_information",
+			"gold": [
+				{
+					"chunkId": "fdecdc17-7cf6-4c0f-86df-5dc531dbce0d",
+					"documentId": "d0ab614f-738f-44b9-a5b7-4666fbabf3fb",
+					"documentVersionId": "2b909337-b96c-4c7b-8f5c-1162fcf06920",
+					"chunkSetId": "bd6b039d-4b16-4e2b-bb46-ec5748c2b825",
+					"sourceVersion": 1,
+					"title": "Trip planning guide",
+					"sourceChecksum": "4f722870828c8b9b129c6b8d5447c4cda2a75aa4134a23e9ec0f9eafa4d0b271",
+					"chunkFingerprint": "a41179ea75165237de77954b262441c4cb537e334663b9e19af37c65ddd05b07"
+				}
+			],
+			"claims": [
+				"Tell a trusted contact who is not joining where you go, what you do, and when you return.",
+				"Request that the contact notify authorities and share the plan if you do not return on time."
+			],
+			"variants": [
+				{
+					"id": "heldout-3-1",
+					"question": "Can the person waiting at home use my trip plan to help authorities if I am overdue?",
+					"locale": "en"
+				},
+				{
+					"id": "heldout-3-2",
+					"question": "Tôi nhờ một người ở nhà theo dõi chuyến đi; nên cho họ biết nơi đến, việc sẽ làm và lúc về chứ?",
+					"locale": "vi"
+				}
+			]
+		}
+	],
+	"negativeCases": [
+		{
+			"id": "heldout-negative-01",
+			"question": "Theo tài liệu, chứng chỉ sơ cứu có số hiệu mẫu chính xác là gì?",
+			"locale": "vi",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL"
+		},
+		{
+			"id": "heldout-negative-02",
+			"question": "What exact hourly fee will rescuers charge if my trusted contact calls them?",
+			"locale": "en",
+			"label": "NO_SUFFICIENT_EVIDENCE_FOR_REQUESTED_DETAIL"
+		}
+	]
+}

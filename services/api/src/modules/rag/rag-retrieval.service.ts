@@ -1,9 +1,17 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger } from "@nestjs/common";
+import {
+	BadRequestException,
+	ForbiddenException,
+	Injectable,
+	Logger,
+	Optional,
+} from "@nestjs/common";
 import type { AuthenticatedUser } from "../auth/jwt.strategy";
 import { UserRole, UserStatus } from "../users/entities/user.entity";
 import { completeContextPrefix, contextBlocks, selectRagChunks } from "./rag-context";
 // biome-ignore lint/style/useImportType: Nest injection
 import { RagEmbeddingProvider } from "./rag-embedding.provider";
+// biome-ignore lint/style/useImportType: Nest injection
+import { RagSemanticSelectionProvider } from "./rag-semantic-selection.provider";
 // biome-ignore lint/style/useImportType: Nest injection
 import { RagConfig } from "./rag.config";
 // biome-ignore lint/style/useImportType: Nest injection
@@ -17,15 +25,36 @@ export class RagRetrievalService {
 	constructor(
 		private readonly config: RagConfig,
 		private readonly embedding: RagEmbeddingProvider,
-		private readonly repository: RagRepository
+		private readonly repository: RagRepository,
+		@Optional() private readonly semanticSelection?: RagSemanticSelectionProvider
 	) {}
+
+	async conversationIntent(question: string, deadline: number) {
+		const timeoutMs = Math.min(750, Math.floor(deadline - performance.now()));
+		if (timeoutMs < 100) return null;
+		return this.embedding.conversationIntent(question, timeoutMs).catch(() => null);
+	}
+
+	async conversationRoute(
+		question: string,
+		recentQuestions: string[],
+		deadline: number,
+		shortGeneralReply = false
+	) {
+		const timeoutMs = Math.min(1100, Math.floor(deadline - performance.now()));
+		if (timeoutMs < 100) return "UNCERTAIN" as const;
+		return this.embedding
+			.conversationRoute(question, recentQuestions, timeoutMs, shortGeneralReply)
+			.catch(() => "UNCERTAIN" as const);
+	}
 
 	/** The consumer supplies the backend-authenticated actor independently from the query. */
 	async retrieve(
 		actor: AuthenticatedUser,
 		query: RagQuery,
 		deadline?: number,
-		reusePublicInputs = false
+		reusePublicInputs = false,
+		signal?: AbortSignal
 	): Promise<RagResult> {
 		if (
 			!actor?.userId ||
@@ -58,10 +87,15 @@ export class RagRetrievalService {
 			databaseTimeoutMs: remaining(settings.databaseTimeoutMs),
 		});
 		let candidateCount = 0;
+		let semanticSelectionStatus = "DISABLED";
+		let semanticSelectionMs = 0;
 		const metrics = (selectedCount: number) => ({
 			candidateCount,
 			selectedCount,
 			durationMs: Math.round(performance.now() - start),
+			...(this.semanticSelection?.enabled()
+				? { semanticSelectionStatus, semanticSelectionMs }
+				: {}),
 		});
 		const insufficient = (reason: InsufficientReason): RagResult => {
 			const resultMetrics = metrics(0);
@@ -88,11 +122,46 @@ export class RagRetrievalService {
 		const search = await this.repository.search(vector, databaseSettings());
 		candidateCount = search.candidateCount;
 		let crossLanguageRejected = false;
-		const ranked = selectRagChunks({ question, locale }, search.candidates, settings, () => {
+		let ranked = selectRagChunks({ question, locale }, search.candidates, settings, () => {
 			crossLanguageRejected = true;
 		});
+		if (this.semanticSelection?.enabled()) {
+			// Experimental: at most 20% of remaining request time, never a longer overall deadline.
+			// The captured baseline needed <=4.31s generation; this reserves >=80% for existing stages.
+			const available =
+				deadline === undefined
+					? settings.providerTimeoutMs
+					: Math.floor(deadline - performance.now());
+			const selectionBudget = Math.min(settings.providerTimeoutMs, Math.floor(available / 5));
+			semanticSelectionStatus = "SKIPPED_BUDGET";
+			if (selectionBudget >= 200 && !signal?.aborted) {
+				const selectionStart = performance.now();
+				try {
+					const result = await this.semanticSelection.select(
+						{ question, locale },
+						search.candidates,
+						settings,
+						selectionBudget,
+						signal
+					);
+					ranked = result.chunks;
+					semanticSelectionStatus = ranked.length ? "SELECTED" : "EMPTY";
+				} catch {
+					semanticSelectionStatus = "UNAVAILABLE_BASELINE_FALLBACK";
+				} finally {
+					semanticSelectionMs = Math.round(performance.now() - selectionStart);
+				}
+			}
+			if (signal?.aborted) throw signal.reason;
+		}
 		if (!ranked.length)
-			return insufficient(crossLanguageRejected ? "CROSS_LANGUAGE_RELEVANCE_REJECTED" : "NO_MATCH");
+			return insufficient(
+				semanticSelectionStatus === "EMPTY"
+					? "SEMANTIC_RELEVANCE_REJECTED"
+					: crossLanguageRejected
+						? "CROSS_LANGUAGE_RELEVANCE_REJECTED"
+						: "NO_MATCH"
+			);
 		const blocks = contextBlocks(ranked);
 		if (!blocks.length) return insufficient("CONTEXT_BUDGET");
 		const countTimeout = remaining(settings.providerTimeoutMs);

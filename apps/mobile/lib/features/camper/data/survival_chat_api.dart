@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart' show CancelToken;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_client.dart';
@@ -13,6 +15,12 @@ sealed class SurvivalChatResult {
     if (json == null) throw const FormatException('Missing answer');
     final sources = json['sources'];
     switch (json['status']) {
+      case 'CONVERSATION':
+        final text = json['answer'];
+        if (text is! String || text.trim().isEmpty) {
+          throw const FormatException('Invalid conversation response');
+        }
+        return SurvivalChatAnswer.conversation(text);
       case 'SAFETY_ASSESSMENT':
         final severity = EmergencySeverity.values
             .where((value) => value.code == json['severity'])
@@ -56,6 +64,14 @@ sealed class SurvivalChatResult {
         return SurvivalChatAnswer(
           id: id,
           text: text,
+          healthProfileAdvice: json['healthProfileAdvice'] is List
+              ? List.unmodifiable(
+                  (json['healthProfileAdvice'] as List)
+                      .whereType<String>()
+                      .where((hint) => hint.trim().isNotEmpty)
+                      .take(3),
+                )
+              : const [],
           sources: sources is List
               ? List.unmodifiable(
                   sources.map(SurvivalChatSource.tryParse).nonNulls,
@@ -84,11 +100,24 @@ class SurvivalChatAnswer extends SurvivalChatResult {
     required this.id,
     required this.text,
     required this.sources,
+    this.healthProfileAdvice = const [],
   }) : snapshotVersion = null,
        packageId = null,
        modelId = null,
        modelVersion = null,
-       localTrace = null;
+       localTrace = null,
+       isConversation = false;
+
+  const SurvivalChatAnswer.conversation(this.text)
+    : id = null,
+      sources = const [],
+      healthProfileAdvice = const [],
+      snapshotVersion = null,
+      packageId = null,
+      modelId = null,
+      modelVersion = null,
+      localTrace = null,
+      isConversation = true;
 
   const SurvivalChatAnswer.local(
     this.text, {
@@ -98,18 +127,22 @@ class SurvivalChatAnswer extends SurvivalChatResult {
     this.modelVersion,
     this.localTrace,
   }) : id = null,
-       sources = const [];
+       sources = const [],
+       healthProfileAdvice = const [],
+       isConversation = false;
 
   final String? id;
   final String text;
   final List<SurvivalChatSource> sources;
+  final List<String> healthProfileAdvice;
   final int? snapshotVersion;
   final String? packageId;
   final String? modelId;
   final String? modelVersion;
   final SurvivalLocalTrace? localTrace;
+  final bool isConversation;
 
-  bool get isLocal => id == null;
+  bool get isLocal => id == null && !isConversation;
 }
 
 class SurvivalLocalTrace {
@@ -240,14 +273,72 @@ class SurvivalChatApi {
 
   final ApiClient _client;
 
-  Future<SurvivalChatResult> ask(String question, String requestId) async {
+  Future<void> rateConversation(
+    String requestId,
+    String rating, {
+    required String account,
+  }) async {
+    await _client.patch<Map<String, dynamic>>(
+      '/ai/chat/v2/$requestId/rating',
+      data: {'rating': rating},
+      expectedUserId: account,
+    );
+  }
+
+  Future<SurvivalChatResult> ask(
+    String question,
+    String requestId, {
+    List<String> previousAnswerIds = const [],
+  }) async {
     final response = await _client.post<Map<String, dynamic>>(
       '/ai/answers',
-      data: {'question': question, 'locale': 'vi', 'requestId': requestId},
+      receiveTimeout: const Duration(seconds: 30),
+      data: {
+        'question': question,
+        'locale': 'vi',
+        'requestId': requestId,
+        if (previousAnswerIds.isNotEmpty)
+          'previousAnswerIds': previousAnswerIds,
+      },
     );
     return SurvivalChatResult.fromJson(response.data);
   }
+
+  Future<({SurvivalChatResult result, String? conversationId})> askChat(
+    String question,
+    String requestId, {
+    String? conversationId,
+    String? healthProfileAccount,
+    CancelToken? cancelToken,
+  }) async {
+    final response = await _client.post<Map<String, dynamic>>(
+      '/ai/chat/v2',
+      receiveTimeout: const Duration(seconds: 30),
+      cancelToken: cancelToken,
+      expectedUserId: healthProfileAccount,
+      data: {
+        'question': question,
+        'locale': 'vi',
+        'requestId': requestId,
+        if (conversationId != null) 'conversationId': conversationId,
+        'useHealthProfile': healthProfileAccount != null,
+      },
+    );
+    final data = response.data;
+    final id = data?['conversationId'];
+    return (
+      result: SurvivalChatResult.fromJson(data),
+      conversationId: id is String ? id : null,
+    );
+  }
 }
+
+final survivalChatV2EnabledProvider = Provider<bool>(
+  (ref) => const bool.fromEnvironment(
+    'AI_CHAT_V2_ENABLED',
+    defaultValue: kDebugMode && kIsWeb,
+  ),
+);
 
 final survivalChatApiProvider = Provider(
   (ref) => SurvivalChatApi(ref.watch(apiClientProvider)),

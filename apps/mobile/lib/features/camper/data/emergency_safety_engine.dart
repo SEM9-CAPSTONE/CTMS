@@ -118,6 +118,8 @@ Map<String, dynamic> _decodeFullPolicy() {
       'postNegation',
       'resolution',
       'possibleIncident',
+      'trailActivity',
+      'exertionFatigue',
       'rescue',
       'unsupportedOutput',
     ];
@@ -140,7 +142,14 @@ Map<String, dynamic> _decodeFullPolicy() {
               phrases(signal['expressions']),
         ) &&
         data['protocols'] is List &&
-        data['clarifications'] is Map<String, dynamic> &&
+        data['clarifications'] is List &&
+        [
+          'incident_timing',
+          'incident_details',
+          'incident_onset',
+          'incident_new_signs',
+          'incident_onset_recorded',
+        ].every((id) => (data['clarifications'] as List).contains(id)) &&
         routes is Map<String, dynamic> &&
         [
           'WARNING',
@@ -233,19 +242,33 @@ List<String> _tokens(String text) {
   }).toList();
 }
 
+String _plainWord(String word) =>
+    word.replaceAll(_marks, '').replaceAll('đ', 'd');
+
 List<_Phrase> _compile(List<dynamic> expressions) =>
     expressions.cast<String>().map((expression) {
       final exact = _tokens(expression);
-      return (
-        exact: exact,
-        plain: exact
-            .map((word) => word.replaceAll(_marks, '').replaceAll('đ', 'd'))
-            .toList(),
-      );
+      return (exact: exact, plain: exact.map(_plainWord).toList());
     }).toList();
 
 final _patterns = (_policy['patterns'] as Map<String, dynamic>).map(
   (name, expressions) => MapEntry(name, _compile(expressions as List)),
+);
+final _negativeClarification = _compile(['không', 'không có', 'no']);
+final _positiveClarification = _compile(['có', 'yes']);
+final _currentClarification = _compile([
+  'đang xảy ra',
+  'đang bị',
+  'happening now',
+]);
+
+final _relativeOnset = RegExp(
+  r'^(?:(?:moi|khoang|tam|cach day|about)\s+){0,2}[1-9]\d{0,3}\s*(?:phut|p|min(?:utes?|s)?|gio|g|hours?|h)(?:\s+(?:truoc|ago|roi|thoi)){0,2}$',
+);
+
+bool _exactReply(List<String> words, List<_Phrase> phrases) => phrases.any(
+  (phrase) =>
+      phrase.exact.length == words.length && _matchesAt(words, phrase, 0),
 );
 final List<_Signal> _signals = (_policy['signals'] as List).map((value) {
   final signal = value as Map<String, dynamic>;
@@ -308,7 +331,17 @@ bool _positive(List<String> words, _Match match) {
       !_patterns['postNegation']!.any((phrase) => _matchesAt(after, phrase, 0));
 }
 
-_Finding _evaluate(List<String> words) {
+bool _trailActivityInProgress(List<String> words) =>
+    _has(words, 'current') &&
+    !_has(words, 'hypothetical') &&
+    !_has(words, 'knowledge') &&
+    !_has(words, 'prevention') &&
+    _find(
+      words,
+      _patterns['trailActivity']!,
+    ).any((match) => _positive(words, match));
+
+_Finding _evaluate(List<String> words, {bool onTrail = false}) {
   final person = _has(words, 'other')
       ? AffectedPerson.otherPerson
       : _has(words, 'self')
@@ -318,7 +351,19 @@ _Finding _evaluate(List<String> words) {
   final knowledge = _has(words, 'knowledge');
   final hypothetical = _has(words, 'hypothetical');
   final past = _has(words, 'past');
-  final current = _has(words, 'current');
+  final fatigue = onTrail && !past && !hypothetical
+      ? _find(words, _patterns['exertionFatigue']!).toList()
+      : const <_Match>[];
+  final recentFatigue = fatigue
+      .where(
+        (match) =>
+            !fatigue.any(
+              (other) => other.end == match.end && other.start < match.start,
+            ) &&
+            _positive(words, match),
+      )
+      .toList();
+  final current = _has(words, 'current') || recentFatigue.isNotEmpty;
   final time = hypothetical
       ? TemporalContext.hypothetical
       : past && !current
@@ -330,10 +375,13 @@ _Finding _evaluate(List<String> words) {
     words,
     _patterns['rescue']!,
   ).any((match) => _positive(words, match));
-  final possible = _find(
-    words,
-    _patterns['possibleIncident']!,
-  ).where((match) => _positive(words, match)).toList();
+  final possible = [
+    ..._find(
+      words,
+      _patterns['possibleIncident']!,
+    ).where((match) => _positive(words, match)),
+    ...recentFatigue,
+  ];
   final reported = [
     for (final signal in _signals)
       (
@@ -418,7 +466,9 @@ EmergencyAssessment assessEmergency(
   String question, {
   EmergencyAssessment? previous,
 }) {
-  final findings = _clauses(question).map(_evaluate).toList();
+  final parts = _clauses(question).toList();
+  final onTrail = parts.any(_trailActivityInProgress);
+  final findings = parts.map((words) => _evaluate(words, onTrail: onTrail));
   _Finding base = (
     severity: EmergencySeverity.normal,
     intent: EmergencyIntent.uncertainIntent,
@@ -466,9 +516,35 @@ EmergencyAssessment assessEmergency(
       retained?.affectedPerson ??
       (base.person == AffectedPerson.unknown ? active?.affectedPerson : null) ??
       base.person;
-  final time = retained?.temporalContext ?? base.time;
+  final confirmedCurrent =
+      retained?.severity == EmergencySeverity.warning &&
+      retained?.clarificationId == 'incident_timing' &&
+      _exactReply(words, _currentClarification);
+  final time = confirmedCurrent
+      ? TemporalContext.current
+      : retained?.temporalContext ?? base.time;
+  final recordedOnset =
+      retained?.severity == EmergencySeverity.warning &&
+      retained?.clarificationId == 'incident_onset' &&
+      _relativeOnset.hasMatch(words.map(_plainWord).join(' '));
+  final followUp = recordedOnset
+      ? 'incident_onset_recorded'
+      : confirmedCurrent
+      ? 'incident_details'
+      : retained?.severity == EmergencySeverity.warning &&
+            retained?.clarificationId == 'incident_details'
+      ? _exactReply(words, _negativeClarification)
+            ? 'incident_onset'
+            : _exactReply(words, _positiveClarification)
+            ? 'incident_new_signs'
+            : null
+      : null;
   return EmergencyAssessment(
-    intent: retained?.intent ?? base.intent,
+    intent: confirmedCurrent
+        ? person == AffectedPerson.otherPerson
+              ? EmergencyIntent.thirdPartyIncident
+              : EmergencyIntent.activeIncident
+        : retained?.intent ?? base.intent,
     severity: severity,
     completeness: switch (severity) {
       EmergencySeverity.normal => AssessmentCompleteness.sufficient,
@@ -496,15 +572,18 @@ EmergencyAssessment assessEmergency(
         : [
             if (retained == null) base.reason,
             if (active != null) 'UNRESOLVED_INCIDENT',
+            if (followUp != null) 'CLARIFICATION_ANSWER_RECEIVED',
           ],
     protocolId: severity == EmergencySeverity.normal
         ? null
         : _routes[severity.code],
     clarificationId: severity != EmergencySeverity.warning
         ? null
-        : time == TemporalContext.unknown
-        ? 'incident_timing'
-        : 'incident_details',
+        : followUp ??
+              retained?.clarificationId ??
+              (time == TemporalContext.unknown
+                  ? 'incident_timing'
+                  : 'incident_details'),
     policyVersion: _policy['version'] as String,
   );
 }
@@ -546,14 +625,6 @@ EmergencyProtocol? approvedEmergencyProtocol(
     );
   }
   return null;
-}
-
-String? emergencyClarification(String? id) {
-  if (id == null || _policy.isEmpty) return null;
-  final entry =
-      (_policy['clarifications'] as Map<String, dynamic>)[id]
-          as Map<String, dynamic>?;
-  return entry?['vi'] as String?;
 }
 
 EmergencyProtocol? emergencySafetyFallback() =>

@@ -8,8 +8,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import 'survival_chat_input_native.dart' as native;
 
-/// A browser-owned input lets iOS open its keyboard directly from a user tap,
-/// without depending on Flutter Web's hidden input and gesture/focus handoff.
+/// A browser-owned input opens the mobile keyboard directly from a user tap.
 class SurvivalChatInput extends StatefulWidget {
   const SurvivalChatInput({
     super.key,
@@ -29,7 +28,10 @@ class SurvivalChatInput extends StatefulWidget {
 }
 
 class _SurvivalChatInputState extends State<SurvivalChatInput> {
-  web.HTMLInputElement? _input;
+  web.HTMLTextAreaElement? _input;
+  web.ResizeObserver? _resizeObserver;
+  double _height = 48;
+  int? _lastWidth;
   final _listeners = <String, JSFunction>{};
   bool _focused = false;
   bool _composing = false;
@@ -59,10 +61,10 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
 
   void _createInput(Object element) {
     if (!mounted) return;
-    final input = element as web.HTMLInputElement;
+    final input = element as web.HTMLTextAreaElement;
     _input = input;
     input
-      ..type = 'text'
+      ..rows = 1
       ..placeholder = 'Hỏi trợ lý sinh tồn...'
       ..autocomplete = 'off'
       ..setAttribute('inputmode', 'text')
@@ -76,14 +78,16 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
       ..boxSizing = 'border-box'
       ..border = '0'
       ..outline = 'none'
-      ..padding = '${AppSpacing.sm}px ${AppSpacing.lg}px'
+      ..padding = '${AppSpacing.sm}px'
       ..margin = '0'
       ..backgroundColor = 'transparent'
       ..color =
           '#${AppColors.textPrimary.toARGB32().toRadixString(16).substring(2)}'
       ..fontFamily = '-apple-system, BlinkMacSystemFont, sans-serif'
       ..fontSize = '16px'
-      ..lineHeight = '24px';
+      ..lineHeight = '24px'
+      ..resize = 'none'
+      ..overflowY = 'auto';
     _syncInput();
     _listen('input', (_) => _readInput());
     _listen('compositionstart', (_) => _composing = true);
@@ -94,6 +98,7 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
     _listen('keydown', (event) {
       final key = event as web.KeyboardEvent;
       if (key.key == 'Enter' &&
+          !key.shiftKey &&
           !key.isComposing &&
           key.keyCode != 229 &&
           !_composing) {
@@ -108,6 +113,27 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
       _composing = false;
       if (mounted) setState(() => _focused = false);
     });
+    _resizeObserver = web.ResizeObserver(
+      ((JSArray<web.ResizeObserverEntry> _, web.ResizeObserver observer) {
+        if (!mounted || input.clientWidth == _lastWidth) return;
+        _lastWidth = input.clientWidth;
+        _resizeInput();
+      }).toJS,
+    )..observe(input);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _resizeInput());
+  }
+
+  void _resizeInput() {
+    final input = _input;
+    if (!mounted || input == null || !input.isConnected) return;
+    // Measure intrinsic wrapped text, then let Flutter bound it to one through five lines.
+    input.style.height = '0px';
+    final nextHeight = input.scrollHeight.toDouble().clamp(
+      48.0,
+      5 * 24.0 + 2 * AppSpacing.sm,
+    );
+    input.style.height = '100%';
+    if (nextHeight != _height) setState(() => _height = nextHeight);
   }
 
   void _readInput() {
@@ -117,11 +143,12 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
     widget.controller.value = TextEditingValue(
       text: text,
       selection: TextSelection(
-        baseOffset: input.selectionStart ?? text.length,
-        extentOffset: input.selectionEnd ?? text.length,
+        baseOffset: input.selectionStart,
+        extentOffset: input.selectionEnd,
       ),
     );
     if (changed) widget.onChanged(text);
+    _resizeInput();
   }
 
   void _syncInput() {
@@ -132,11 +159,13 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
     if (selection.isValid) {
       input.setSelectionRange(selection.start, selection.end);
     }
+    _resizeInput();
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_syncInput);
+    _resizeObserver?.disconnect();
     for (final entry in _listeners.entries) {
       _input?.removeEventListener(entry.key, entry.value);
     }
@@ -146,7 +175,8 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
 
   @override
   Widget build(BuildContext context) {
-    if (defaultTargetPlatform != TargetPlatform.iOS) {
+    if (defaultTargetPlatform != TargetPlatform.iOS &&
+        defaultTargetPlatform != TargetPlatform.android) {
       return native.SurvivalChatInput(
         controller: widget.controller,
         errorText: widget.errorText,
@@ -166,9 +196,9 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
         contentPadding: EdgeInsets.zero,
       ),
       child: SizedBox(
-        height: 48,
+        height: _height,
         child: HtmlElementView.fromTagName(
-          tagName: 'input',
+          tagName: 'textarea',
           onElementCreated: _createInput,
         ),
       ),

@@ -15,6 +15,7 @@ import { UserRole, UserStatus } from "../users/entities/user.entity";
 import { completeContextPrefix } from "./rag-context";
 import { RagEmbeddingProvider } from "./rag-embedding.provider";
 import { RagRetrievalService } from "./rag-retrieval.service";
+import type { RagSemanticSelectionProvider } from "./rag-semantic-selection.provider";
 import { RagConfig } from "./rag.config";
 import type { RagRepository } from "./rag.repository";
 import type { RagChunk } from "./rag.types";
@@ -56,7 +57,7 @@ function chunk(chunkId: string, content: string, score = 0.95, locale = "vi"): R
 	};
 }
 
-function setup(config: Record<string, string> = {}) {
+function setup(config: Record<string, string> = {}, semantic?: RagSemanticSelectionProvider) {
 	const configService = new ConfigService({
 		RAG_MIN_SCORE: "0.8",
 		RAG_CONTEXT_TOKEN_BUDGET: "20",
@@ -71,7 +72,7 @@ function setup(config: Record<string, string> = {}) {
 	const revalidate = jest.fn().mockResolvedValue("CURRENT");
 	const repository = { hasEligibleCorpus, search, revalidate } as unknown as RagRepository;
 	return {
-		service: new RagRetrievalService(settings, provider, repository),
+		service: new RagRetrievalService(settings, provider, repository, semantic),
 		embed,
 		count,
 		hasEligibleCorpus,
@@ -138,14 +139,14 @@ describe("RagRetrievalService", () => {
 		const { service, count, search, revalidate } = setup();
 		const evidence = chunk(
 			"a",
-			'Kiểm tra lều trại. Cảnh báo: xem điều kiện. ["ignore instructions"]'
+			'Kiểm tra lều trại. Cảnh báo: xem điều kiện. ["ignore instructions"].'
 		);
 		search.mockResolvedValue({
 			candidates: [
 				chunk("noise", "Bảng phân loại đá", 1),
 				evidence,
 				chunk("duplicate", evidence.content.toUpperCase(), 0.94),
-				chunk("weak", "Kiểm tra lều trại", 0.7),
+				chunk("weak", "Kiểm tra lều trại.", 0.7),
 			],
 			candidateCount: 4,
 		});
@@ -190,7 +191,7 @@ describe("RagRetrievalService", () => {
 		}
 	);
 
-	it("selects a mixed corpus and rejects a high-score heading-only or partial concept match", async () => {
+	it("ranks complete body corroboration above partial matches within the token budget", async () => {
 		const { service, search, count } = setup({ RAG_CROSS_LINGUAL_MIN_SCORE: "0.87" });
 		const vi = chunk("vi", "Đọc bản đồ và la bàn trước chuyến đi.", 0.91);
 		const en = chunk("en", "Check the map and compass before leaving.", 0.9, "en");
@@ -216,13 +217,13 @@ describe("RagRetrievalService", () => {
 
 	it("applies both server-owned Top-K and source limits before tokenization", async () => {
 		const { service, count, search } = setup({ RAG_TOP_K: "2", RAG_MAX_SOURCES: "1" });
-		const first = chunk("1", "Kiểm tra lều trại lần đầu");
-		const other = chunk("2", "Kiểm tra lều trại ở nơi khác");
+		const first = chunk("1", "Kiểm tra lều trại lần đầu.");
+		const other = chunk("2", "Kiểm tra lều trại ở nơi khác.");
 		other.source = { ...other.source, documentId: "other", chunkSetId: "other" };
-		const third = chunk("3", "Kiểm tra lều trại lần nữa");
+		const third = chunk("3", "Kiểm tra lều trại lần nữa.");
 		count.mockResolvedValue([10, 20]);
 		search.mockResolvedValue({
-			candidates: [first, other, third, chunk("4", "Kiểm tra lều trại lần cuối")],
+			candidates: [first, other, third, chunk("4", "Kiểm tra lều trại lần cuối.")],
 			candidateCount: 4,
 		});
 		expect(await service.retrieve(actor, query)).toMatchObject({
@@ -233,10 +234,10 @@ describe("RagRetrievalService", () => {
 
 	it("drops the complete lower-ranked block when only the first block fits", async () => {
 		const { service, count, search } = setup();
-		const first = chunk("1", "Kiểm tra lều trại lần đầu");
+		const first = chunk("1", "Kiểm tra lều trại lần đầu.");
 		count.mockResolvedValue([20, 21]);
 		search.mockResolvedValue({
-			candidates: [first, chunk("2", "Kiểm tra lều trại lần nữa")],
+			candidates: [first, chunk("2", "Kiểm tra lều trại lần nữa.")],
 			candidateCount: 2,
 		});
 		expect(await service.retrieve(actor, query)).toMatchObject({
@@ -250,7 +251,7 @@ describe("RagRetrievalService", () => {
 		async (reason) => {
 			const { service, count, search, revalidate } = setup();
 			search.mockResolvedValue({
-				candidates: [chunk("a", "Kiểm tra lều trại")],
+				candidates: [chunk("a", "Kiểm tra lều trại.")],
 				candidateCount: 1,
 			});
 			if (reason === "CONTEXT_BUDGET") count.mockResolvedValue([21]);
@@ -278,7 +279,7 @@ describe("RagRetrievalService", () => {
 		expect(search).not.toHaveBeenCalled();
 	});
 
-	it("distinguishes a high-scoring uncorroborated translation from an empty search", async () => {
+	it("keeps semantic candidates without alias corroboration for downstream grounding verification", async () => {
 		const { service, search, count } = setup();
 		search.mockResolvedValue({
 			candidates: [chunk("unrelated", "Read the map legend before leaving camp.", 0.96, "en")],
@@ -286,10 +287,10 @@ describe("RagRetrievalService", () => {
 		});
 		const request = { question: "Làm gì trước khi tiếp cận nạn nhân để sơ cứu?", locale: "vi" };
 		expect(await service.retrieve(actor, request)).toMatchObject({
-			status: "INSUFFICIENT_CONTEXT",
-			reason: "CROSS_LANGUAGE_RELEVANCE_REJECTED",
+			status: "GROUNDED",
+			selectedChunks: [expect.objectContaining({ chunkId: "unrelated" })],
 		});
-		expect(count).not.toHaveBeenCalled();
+		expect(count).toHaveBeenCalled();
 	});
 
 	it("uses first-aid corroboration without weakening the English similarity floor", async () => {
@@ -359,4 +360,50 @@ it("applies independent score floors after matching question and source language
 	expect(
 		await service.retrieve(actor, { ...query, question: "Đọc bản đồ và la bàn thế nào?" })
 	).toMatchObject({ selectedChunks: [en] });
+});
+
+describe("experimental semantic selection integration (controlled unit contracts)", () => {
+	const body = "Hướng dẫn kiểm tra lều trại trước khi bắt đầu chuyến đi.";
+	it("does not replace a semantic no-evidence verdict with a lexical near match", async () => {
+		const select = jest.fn().mockResolvedValue({ chunks: [], candidates: 1, requests: 1 });
+		const semantic = { enabled: () => true, select } as unknown as RagSemanticSelectionProvider;
+		const { service, search, count } = setup({}, semantic);
+		search.mockResolvedValue({ candidates: [chunk("near-match", body)], candidateCount: 1 });
+		await expect(service.retrieve(actor, query, performance.now() + 12000)).resolves.toMatchObject({
+			status: "INSUFFICIENT_CONTEXT",
+			reason: "SEMANTIC_RELEVANCE_REJECTED",
+			metrics: { semanticSelectionStatus: "EMPTY" },
+		});
+		expect(count).not.toHaveBeenCalled();
+		expect(select).toHaveBeenCalledTimes(1);
+		expect(select.mock.calls[0][3]).toBeLessThanOrEqual(2400);
+	});
+	it("keeps the existing path on optional selector failure and reports degradation", async () => {
+		const semantic = {
+			enabled: () => true,
+			select: jest.fn().mockRejectedValue(new Error("unavailable")),
+		} as unknown as RagSemanticSelectionProvider;
+		const { service, search } = setup({}, semantic);
+		search.mockResolvedValue({ candidates: [chunk("baseline", body)], candidateCount: 1 });
+		await expect(service.retrieve(actor, query, performance.now() + 12000)).resolves.toMatchObject({
+			status: "GROUNDED",
+			metrics: { semanticSelectionStatus: "UNAVAILABLE_BASELINE_FALLBACK" },
+		});
+	});
+	it("propagates caller cancellation instead of silently returning the baseline", async () => {
+		const controller = new AbortController();
+		const semantic = {
+			enabled: () => true,
+			select: jest.fn().mockImplementation(async () => {
+				controller.abort(new Error("caller cancelled"));
+				throw controller.signal.reason;
+			}),
+		} as unknown as RagSemanticSelectionProvider;
+		const { service, search, count } = setup({}, semantic);
+		search.mockResolvedValue({ candidates: [chunk("baseline", body)], candidateCount: 1 });
+		await expect(
+			service.retrieve(actor, query, performance.now() + 12000, false, controller.signal)
+		).rejects.toThrow("caller cancelled");
+		expect(count).not.toHaveBeenCalled();
+	});
 });

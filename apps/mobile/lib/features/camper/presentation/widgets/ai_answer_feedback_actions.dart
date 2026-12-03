@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -14,6 +15,21 @@ class AiAnswerFeedbackActions extends ConsumerWidget {
   const AiAnswerFeedbackActions({super.key, required this.turn});
 
   final SurvivalChatTurn turn;
+
+  Future<void> _copy(BuildContext context) async {
+    final text = turn.answer?.text;
+    if (text == null) return;
+    var message = 'Đã sao chép câu trả lời.';
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (_) {
+      message = 'Chưa sao chép được. Vui lòng thử lại.';
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.maybeOf(
+      context,
+    )?.showSnackBar(SnackBar(content: Text(message)));
+  }
 
   bool _isCurrent(WidgetRef ref, AiFeedbackQueue queue) =>
       identical(ref.read(aiFeedbackQueueProvider), queue) &&
@@ -138,48 +154,96 @@ class AiAnswerFeedbackActions extends ConsumerWidget {
     }
   }
 
+  Future<void> _rateConversation(
+    BuildContext context,
+    WidgetRef ref,
+    AiAnswerRating rating,
+  ) async {
+    try {
+      await ref
+          .read(survivalChatControllerProvider.notifier)
+          .rateConversation(turn, rating);
+    } catch (_) {
+      if (!context.mounted ||
+          !ref.read(survivalChatControllerProvider).contains(turn)) {
+        return;
+      }
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text('Chưa lưu được phản hồi. Vui lòng thử lại.'),
+        ),
+      );
+    }
+  }
+
+  List<Widget> _ratingActions(
+    AiAnswerRating? rating,
+    ValueChanged<AiAnswerRating> onRate, {
+    VoidCallback? onChoose,
+  }) => [
+    _AnswerAction(
+      key: const ValueKey('ai-answer-rating'),
+      label: 'Hữu ích',
+      icon: rating == AiAnswerRating.useful
+          ? Icons.thumb_up
+          : Icons.thumb_up_outlined,
+      selected: rating == AiAnswerRating.useful,
+      onTap: () => onRate(AiAnswerRating.useful),
+      onLongPress: onChoose,
+    ),
+    _AnswerAction(
+      label: 'Không hữu ích',
+      icon: rating == AiAnswerRating.notUseful
+          ? Icons.thumb_down
+          : Icons.thumb_down_outlined,
+      selected: rating == AiAnswerRating.notUseful,
+      onTap: () => onRate(AiAnswerRating.notUseful),
+    ),
+  ];
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    const copyLabel = 'Sao chép câu trả lời';
+    final copy = _AnswerAction(
+      label: copyLabel,
+      icon: Icons.content_copy_outlined,
+      onTap: () => _copy(context),
+    );
+    if (turn.answer?.isConversation == true) {
+      if (!turn.canRateConversation) return copy;
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          copy,
+          ..._ratingActions(
+            turn.conversationRating,
+            (rating) => _rateConversation(context, ref, rating),
+          ),
+        ],
+      );
+    }
     final queue = ref.watch(aiFeedbackQueueProvider);
-    if (queue == null) return const SizedBox.shrink();
+    if (queue == null) return copy;
     final entry = queue.forTurn(turn);
     final rating = entry?.rating;
     final reportSent = entry?.reportedUnsafe == true && entry?.rejected != true;
     void choose() => _chooseRating(context, ref, queue);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    void rate(AiAnswerRating value) {
+      if (turn.answer?.isLocal == true) {
+        choose();
+      } else {
+        _commit(context, ref, queue, rating: value);
+      }
+    }
+
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Semantics(
-          button: true,
-          label: switch (rating) {
-            AiAnswerRating.useful => 'Đánh giá câu trả lời, hữu ích',
-            AiAnswerRating.notUseful => 'Đánh giá câu trả lời, không hữu ích',
-            null => 'Đánh giá câu trả lời',
-          },
-          child: InkResponse(
-            key: const ValueKey('ai-answer-rating'),
-            onTap: choose,
-            onLongPress: choose,
-            radius: 24,
-            child: SizedBox.square(
-              dimension: 48,
-              child: Icon(
-                switch (rating) {
-                  AiAnswerRating.useful => Icons.thumb_up,
-                  AiAnswerRating.notUseful => Icons.thumb_down,
-                  null => Icons.thumb_up_outlined,
-                },
-                size: 20,
-                color: rating == null
-                    ? AppColors.textSecondary
-                    : AppColors.brandPrimary,
-              ),
-            ),
-          ),
-        ),
+        copy,
+        ..._ratingActions(rating, rate, onChoose: choose),
         PopupMenuButton<String>(
           tooltip: 'Tùy chọn câu trả lời',
-          icon: const Icon(Icons.more_horiz, size: 20),
+          icon: const Icon(Icons.more_horiz, size: 17),
           onSelected: (_) => _report(context, ref, queue),
           itemBuilder: (_) => [
             PopupMenuItem(
@@ -190,6 +254,49 @@ class AiAnswerFeedbackActions extends ConsumerWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _AnswerAction extends StatelessWidget {
+  const _AnswerAction({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.onLongPress,
+    this.selected = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: InkResponse(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          radius: 22,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Icon(
+              icon,
+              size: 17,
+              color: selected
+                  ? AppColors.brandPrimary
+                  : AppColors.textSecondary,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

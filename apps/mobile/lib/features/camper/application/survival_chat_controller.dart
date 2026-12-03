@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_exception.dart';
@@ -7,6 +8,7 @@ import '../../auth/domain/user_role.dart';
 import '../../offline_packages/application/offline_trip_providers.dart';
 import '../../offline_packages/domain/offline_trip.dart';
 import '../../sync/application/connectivity_source.dart';
+import '../data/ai_feedback_store.dart';
 import '../data/emergency_personal_context.dart';
 import '../data/emergency_baseline.dart';
 import '../data/emergency_safety_engine.dart';
@@ -21,6 +23,11 @@ class SurvivalChatTurn {
     this.answer,
     this.failure,
     this.trip,
+    this.sentAt,
+    this.answeredAt,
+    this.canRateConversation = false,
+    this.conversationRating,
+    this.useHealthProfile = false,
   });
 
   final String id;
@@ -28,8 +35,32 @@ class SurvivalChatTurn {
   final SurvivalChatAnswer? answer;
   final SurvivalChatFailure? failure;
   final OfflineTripSelection? trip;
+  final DateTime? sentAt;
+  final DateTime? answeredAt;
+  final bool canRateConversation;
+  final AiAnswerRating? conversationRating;
+  final bool useHealthProfile;
 
   bool get pending => answer == null && failure == null;
+
+  SurvivalChatTurn withResult({
+    SurvivalChatAnswer? answer,
+    SurvivalChatFailure? failure,
+    DateTime? answeredAt,
+    bool canRateConversation = false,
+    AiAnswerRating? conversationRating,
+  }) => SurvivalChatTurn(
+    id,
+    question,
+    answer: answer,
+    failure: failure,
+    trip: trip,
+    sentAt: sentAt,
+    answeredAt: answeredAt,
+    canRateConversation: canRateConversation,
+    conversationRating: conversationRating,
+    useHealthProfile: useHealthProfile,
+  );
 }
 
 class SurvivalChatFailure {
@@ -44,6 +75,11 @@ class SurvivalChatFailure {
 
   factory SurvivalChatFailure.fromError(ApiException error) {
     final data = error.errorData;
+    if (data is Map && data['code'] == 'AI_CONVERSATION_NOT_FOUND') {
+      return const SurvivalChatFailure(
+        'Cuộc trò chuyện đã hết hạn. Hãy mở cuộc trò chuyện mới.',
+      );
+    }
     if (data is Map && data['code'] == 'AI_PROVIDER_RATE_LIMITED') {
       return SurvivalChatFailure(
         'Trợ lý đang tạm hết lượt xử lý. Vui lòng đợi một lát rồi thử lại.',
@@ -141,7 +177,20 @@ final survivalChatSnapshotProvider = Provider.autoDispose
     );
 
 class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
+  static final _onlineAnswerId = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
+  static final _followUpOpening = RegExp(
+    r'^(?:còn|vậy|thế|cái đó|việc đó|nếu (?:vậy|thế))(?=[\s,.?!]|$)',
+    caseSensitive: false,
+  );
+  static final _singleLetter = RegExp(r'^\p{L}[\p{M}\s.!?…]*$', unicode: true);
   Object? _session;
+  String? _conversationId;
+  final _turnConversationIds = <String, String?>{};
+  final _ratingInProgress = <String>{};
+  CancelToken? _onlineCancellation;
   bool _offlineAccessDenied = false;
   EmergencyAssessment? _incident;
 
@@ -150,42 +199,144 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     ref.watch(survivalChatAccountProvider);
     _offlineAccessDenied = false;
     _incident = null;
+    _conversationId = null;
+    _turnConversationIds.clear();
+    _onlineCancellation?.cancel();
     _session = Object();
-    ref.onDispose(() => _session = null);
+    ref.onDispose(() {
+      _session = null;
+      _onlineCancellation?.cancel();
+    });
     return const [];
   }
 
   void startNewConversation() {
     _session = Object();
     _incident = null;
+    _conversationId = null;
+    _turnConversationIds.clear();
+    _onlineCancellation?.cancel();
     state = const [];
   }
 
-  bool send(String question, {OfflineTripSelection? trip}) {
+  bool send(
+    String question, {
+    OfflineTripSelection? trip,
+    bool useHealthProfile = false,
+  }) {
     final account = ref.read(survivalChatAccountProvider);
     if (account == null ||
         (trip != null && trip.accountId != account) ||
+        (useHealthProfile && !ref.read(survivalChatV2EnabledProvider)) ||
         question.trim().isEmpty ||
         question.length > survivalQuestionLimit ||
         question.contains('\u0000') ||
         state.any((turn) => turn.pending)) {
       return false;
     }
-    final turn = SurvivalChatTurn(newClientUuid(), question, trip: trip);
+    final turn = SurvivalChatTurn(
+      newClientUuid(),
+      question,
+      trip: trip,
+      sentAt: DateTime.now(),
+      useHealthProfile: useHealthProfile,
+    );
     state = [...state, turn];
     _request(turn);
     return true;
   }
 
-  void retry(SurvivalChatTurn turn) {
+  void cancelHealthProfileRequest() {
+    if (!state.any((turn) => turn.pending && turn.useHealthProfile)) return;
+    _session = Object();
+    _onlineCancellation?.cancel();
+    state = [
+      for (final turn in state)
+        if (turn.pending && turn.useHealthProfile)
+          turn.withResult(
+            failure: const SurvivalChatFailure(
+              'Đã dừng câu trả lời dùng hồ sơ sức khỏe. Bạn có thể thử lại mà không dùng hồ sơ.',
+              retryable: true,
+              onlineAttemptUncertain: true,
+            ),
+          )
+        else
+          turn,
+    ];
+  }
+
+  void retry(SurvivalChatTurn turn, {bool allowHealthProfile = true}) {
     if (!state.contains(turn) ||
         turn.failure?.retryable != true ||
         state.any((item) => item.pending)) {
       return;
     }
-    final pending = SurvivalChatTurn(turn.id, turn.question, trip: turn.trip);
-    _replace(pending);
+    final pending = turn.useHealthProfile && !allowHealthProfile
+        ? SurvivalChatTurn(
+            newClientUuid(),
+            turn.question,
+            trip: turn.trip,
+            sentAt: turn.sentAt,
+          )
+        : turn.withResult();
+    if (pending.id != turn.id) {
+      _turnConversationIds.remove(turn.id);
+      state = [
+        for (final item in state)
+          if (item.id == turn.id) pending else item,
+      ];
+    } else {
+      _replace(pending);
+    }
     _request(pending, allowLocal: turn.failure?.onlineAttemptUncertain != true);
+  }
+
+  Future<void> rateConversation(
+    SurvivalChatTurn turn,
+    AiAnswerRating rating,
+  ) async {
+    final account = ref.read(survivalChatAccountProvider);
+    final session = _session;
+    if (account == null ||
+        !turn.canRateConversation ||
+        turn.conversationRating == rating ||
+        !state.contains(turn) ||
+        !_ratingInProgress.add(turn.id)) {
+      return;
+    }
+    try {
+      await ref
+          .read(survivalChatApiProvider)
+          .rateConversation(turn.id, rating.wireValue, account: account);
+      if (!identical(_session, session) || !state.contains(turn)) return;
+      _replace(
+        turn.withResult(
+          answer: turn.answer,
+          answeredAt: turn.answeredAt,
+          canRateConversation: true,
+          conversationRating: rating,
+        ),
+      );
+    } finally {
+      _ratingInProgress.remove(turn.id);
+    }
+  }
+
+  List<String> _previousAnswerIds(SurvivalChatTurn pending) {
+    if (!_followUpOpening.hasMatch(pending.question)) return const [];
+    final previous = state.takeWhile((turn) => turn.id != pending.id).toList();
+    final ids = <String>[];
+    for (final turn in previous.reversed) {
+      if (turn.answer?.isConversation == true) continue;
+      if (turn.failure?.assessment != null || turn.answer?.isLocal == true) {
+        break;
+      }
+      final id = turn.answer?.id;
+      if (id == null || !_onlineAnswerId.hasMatch(id)) continue;
+      ids.add(id);
+      if (ids.length == 3) break;
+    }
+    return ids;
   }
 
   Future<void> _request(
@@ -240,10 +391,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               disposition == BaselineDisposition.emergency &&
               _legacyEmergency.hasMatch(pending.question);
           _replace(
-            SurvivalChatTurn(
-              pending.id,
-              pending.question,
-              trip: pending.trip,
+            pending.withResult(
               failure: SurvivalChatFailure(
                 legacyEmergency
                     ? 'Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.'
@@ -266,6 +414,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           await connectivity.isConnected();
       if (!current()) return;
       SurvivalChatResult reply;
+      var canRateConversation = false;
       final hasSnapshotQuestion =
           pending.trip != null &&
           savedCheckpointQuestionV1.hasMatch(pending.question);
@@ -289,11 +438,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         if (!allowLocal) {
           throw ApiException('', kind: ApiExceptionKind.timeout);
         }
-        if (!model.supported && !hasSnapshotQuestion) {
+        if ((!model.supported && !hasSnapshotQuestion) ||
+            _singleLetter.hasMatch(pending.question.trim())) {
           _replace(
-            SurvivalChatTurn(
-              pending.id,
-              pending.question,
+            pending.withResult(
               failure: SurvivalChatFailure(
                 'Thiết bị này cần kết nối mạng để dùng trợ lý.',
                 retryable: true,
@@ -306,7 +454,45 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         reply = await _localReply(model, pending.question, trip: pending.trip);
       } else {
         try {
-          reply = await api.ask(pending.question, pending.id);
+          if (ref.read(survivalChatV2EnabledProvider)) {
+            final cancellation = CancelToken();
+            _onlineCancellation = cancellation;
+            final conversation = await api
+                .askChat(
+                  pending.question,
+                  pending.id,
+                  conversationId: _turnConversationIds.putIfAbsent(
+                    pending.id,
+                    () => _conversationId,
+                  ),
+                  cancelToken: cancellation,
+                  healthProfileAccount: pending.useHealthProfile
+                      ? account
+                      : null,
+                )
+                .whenComplete(() {
+                  if (identical(_onlineCancellation, cancellation)) {
+                    _onlineCancellation = null;
+                  }
+                });
+            if (current()) {
+              _turnConversationIds.remove(pending.id);
+              final id = conversation.conversationId;
+              if (id != null && _onlineAnswerId.hasMatch(id)) {
+                _conversationId ??= id;
+                final result = conversation.result;
+                canRateConversation =
+                    result is SurvivalChatAnswer && result.isConversation;
+              }
+            }
+            reply = conversation.result;
+          } else {
+            reply = await api.ask(
+              pending.question,
+              pending.id,
+              previousAnswerIds: _previousAnswerIds(pending),
+            );
+          }
           if (current()) _offlineAccessDenied = false;
         } on ApiException catch (error) {
           if (current() &&
@@ -341,35 +527,26 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           pending,
           assessment,
         ),
-        SurvivalChatAnswer() => SurvivalChatTurn(
-          pending.id,
-          pending.question,
+        SurvivalChatAnswer() => pending.withResult(
           answer: reply,
-          trip: pending.trip,
+          answeredAt: DateTime.now(),
+          canRateConversation: canRateConversation,
         ),
-        SurvivalChatUnavailable() => SurvivalChatTurn(
-          pending.id,
-          pending.question,
+        SurvivalChatUnavailable() => pending.withResult(
           failure: SurvivalChatFailure(
             reply.refused
                 ? 'Chưa thể đưa ra hướng dẫn an toàn cho câu hỏi này. Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.'
                 : 'Chưa tìm thấy hướng dẫn phù hợp trong tài liệu hiện có. Bạn có thể hỏi cụ thể hơn.',
             showSafetyFallback: emergencySafetyEnabled,
           ),
-          trip: pending.trip,
         ),
       };
     } on ApiException catch (error) {
-      result = SurvivalChatTurn(
-        pending.id,
-        pending.question,
+      result = pending.withResult(
         failure: SurvivalChatFailure.fromError(error),
-        trip: pending.trip,
       );
     } on LocalModelFailure catch (error) {
-      result = SurvivalChatTurn(
-        pending.id,
-        pending.question,
+      result = pending.withResult(
         failure: SurvivalChatFailure(
           error == LocalModelFailure.unavailable
               ? 'Hãy kết nối mạng hoặc tải trợ lý để hỏi khi mất mạng.'
@@ -377,15 +554,9 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           retryable: true,
           showSafetyFallback: emergencySafetyEnabled,
         ),
-        trip: pending.trip,
       );
     } catch (_) {
-      result = SurvivalChatTurn(
-        pending.id,
-        pending.question,
-        failure: SurvivalChatFailure.uncertain,
-        trip: pending.trip,
-      );
+      result = pending.withResult(failure: SurvivalChatFailure.uncertain);
     }
     if (current() && state.contains(pending)) {
       _replace(result);
@@ -395,10 +566,8 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
   SurvivalChatTurn _safetyTurn(
     SurvivalChatTurn turn,
     EmergencyAssessment assessment,
-  ) => SurvivalChatTurn(
-    turn.id,
-    turn.question,
-    trip: turn.trip,
+  ) => turn.withResult(
+    answeredAt: DateTime.now(),
     failure: SurvivalChatFailure(
       '',
       assessment: assessment,

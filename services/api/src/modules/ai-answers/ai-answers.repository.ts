@@ -8,10 +8,106 @@ import {
 	type StoredAnswer,
 	type StoredGeneration,
 } from "./ai-answers.types";
+import type { FeedbackRating } from "./ai-feedback.policy";
+
+export type ChatTurn = {
+	answer_id?: string | null;
+	request_hash: string;
+	conversation_id: string;
+	question: string;
+	general_answer: string | null;
+};
 
 @Injectable()
 export class AiAnswersRepository {
 	constructor(private readonly db: DataSource) {}
+
+	async rateGeneralTurn(
+		userId: string,
+		requestId: string,
+		rating: FeedbackRating
+	): Promise<boolean> {
+		const rows: Array<{ request_id: string }> = await this.db.query(
+			`WITH rated AS (
+				UPDATE ai_chat_turns SET general_rating=$3
+				WHERE user_id=$1 AND request_id=$2 AND general_answer IS NOT NULL
+					AND expires_at>clock_timestamp()
+				RETURNING request_id
+			) SELECT request_id FROM rated`,
+			[userId, requestId, rating]
+		);
+		return rows.length === 1;
+	}
+
+	async findChatTurn(userId: string, requestId: string): Promise<ChatTurn | undefined> {
+		const [row]: ChatTurn[] = await this.db.query(
+			"SELECT * FROM ai_chat_turns WHERE user_id=$1 AND request_id=$2 AND expires_at>clock_timestamp()",
+			[userId, requestId]
+		);
+		return row;
+	}
+
+	async chatHistory(userId: string, conversationId: string): Promise<ChatTurn[]> {
+		return this.db.query(
+			`SELECT request_hash,conversation_id,question,general_answer,answer_id FROM ai_chat_turns
+			 WHERE user_id=$1 AND conversation_id=$2 AND expires_at>clock_timestamp()
+			 ORDER BY created_at DESC,request_id DESC LIMIT 4`,
+			[userId, conversationId]
+		);
+	}
+
+	async saveChatTurn(
+		manager: EntityManager,
+		userId: string,
+		leaseId: string,
+		requestId: string,
+		row: ChatTurn,
+		answerId: string | null,
+		signal: AbortSignal
+	): Promise<void> {
+		await this.assertLease(manager, userId, leaseId);
+		await manager.query(
+			`DELETE FROM ai_chat_turns WHERE (user_id,request_id) IN (
+				SELECT user_id,request_id FROM ai_chat_turns WHERE expires_at<=clock_timestamp()
+				ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
+			)`
+		);
+		if (signal.aborted) throw signal.reason;
+		const written: Array<{ request_id: string }> = await manager.query(
+			`INSERT INTO ai_chat_turns(user_id,request_id,request_hash,conversation_id,question,general_answer,answer_id)
+			 VALUES($1,$2,$3,$4,$5,$6,$7)
+			 ON CONFLICT(user_id,request_id) DO UPDATE SET request_hash=excluded.request_hash,
+			   conversation_id=excluded.conversation_id, question=excluded.question,
+			   general_answer=excluded.general_answer, answer_id=excluded.answer_id,
+			   created_at=excluded.created_at, expires_at=excluded.expires_at, general_rating=NULL
+			 WHERE ai_chat_turns.expires_at<=clock_timestamp()
+			 RETURNING request_id`,
+			[
+				userId,
+				requestId,
+				row.request_hash,
+				row.conversation_id,
+				row.question,
+				row.general_answer,
+				answerId,
+			]
+		);
+		if (written.length !== 1) throw new Error("AI chat request is already recorded");
+		if (signal.aborted) throw signal.reason;
+	}
+
+	async saveGeneralTurn(
+		userId: string,
+		leaseId: string,
+		requestId: string,
+		row: ChatTurn,
+		signal: AbortSignal
+	) {
+		await this.db.transaction(async (manager) => {
+			await manager.query("SET LOCAL statement_timeout='1500ms'");
+			await this.saveChatTurn(manager, userId, leaseId, requestId, row, null, signal);
+		});
+	}
 
 	async findByRequest(userId: string, requestId: string): Promise<StoredAnswer | undefined> {
 		const [row]: StoredAnswer[] = await this.db.query(
@@ -27,6 +123,17 @@ export class AiAnswersRepository {
 			[userId, answerId]
 		);
 		return row;
+	}
+
+	async conversationQuestions(userId: string, answerIds: string[]): Promise<string[]> {
+		const rows: Array<{ question: string }> = await this.db.query(
+			`SELECT a.question FROM unnest($2::uuid[]) WITH ORDINALITY AS turn(id, position)
+			 JOIN ai_answers a ON a.id=turn.id
+			 WHERE a.user_id=$1 AND a.expires_at>clock_timestamp()
+			 ORDER BY turn.position`,
+			[userId, answerIds]
+		);
+		return rows.map(({ question }) => question);
 	}
 
 	async acquire(userId: string): Promise<string | null> {
@@ -73,12 +180,7 @@ export class AiAnswersRepository {
 		generation: StoredGeneration,
 		retrievalConfigVersion: string
 	): Promise<StoredAnswer> {
-		const [lease]: Array<{ lease_id: string }> = await manager.query(
-			`SELECT lease_id FROM ai_answer_request_limits
-			 WHERE user_id=$1 AND lease_id=$2 AND lease_until>clock_timestamp() FOR UPDATE`,
-			[userId, leaseId]
-		);
-		if (!lease) throw new Error("AI answer request lease expired");
+		await this.assertLease(manager, userId, leaseId);
 		await this.purgeExpired(manager);
 		await manager.query(
 			"DELETE FROM ai_answers WHERE user_id=$1 AND request_id=$2 AND expires_at<=clock_timestamp()",
@@ -102,5 +204,14 @@ export class AiAnswersRepository {
 			]
 		);
 		return saved;
+	}
+
+	private async assertLease(manager: EntityManager, userId: string, leaseId: string) {
+		const [lease]: Array<{ lease_id: string }> = await manager.query(
+			`SELECT lease_id FROM ai_answer_request_limits
+			 WHERE user_id=$1 AND lease_id=$2 AND lease_until>clock_timestamp() FOR UPDATE`,
+			[userId, leaseId]
+		);
+		if (!lease) throw new Error("AI answer request lease expired");
 	}
 }

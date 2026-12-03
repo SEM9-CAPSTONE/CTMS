@@ -3,8 +3,8 @@ type SupportedLanguage = "vi" | "en";
 // Concepts are corroborating signals. Only the original excerpt can support the answer.
 const CONCEPTS: ReadonlyArray<Record<SupportedLanguage, readonly string[]>> = [
 	{
-		vi: ["thời tiết", "dự báo thời tiết"],
-		en: ["weather", "weather forecast", "forecast"],
+		vi: ["thời tiết", "dự báo thời tiết", "trời mưa"],
+		en: ["weather", "weather forecast", "forecast", "rain", "raining", "rainy"],
 	},
 	{
 		vi: ["quá sức", "thể lực", "giới hạn bản thân", "khả năng của mình"],
@@ -56,7 +56,13 @@ const CONCEPTS: ReadonlyArray<Record<SupportedLanguage, readonly string[]>> = [
 	},
 	{ vi: ["la bàn"], en: ["compass", "compasses"] },
 	{
-		vi: ["lạc đường", "bị lạc", "mất phương hướng"],
+		vi: [
+			"lạc đường",
+			"bị lạc",
+			"mất phương hướng",
+			"chưa biết đường ra",
+			"không tìm được đường ra",
+		],
 		en: [
 			"get lost",
 			"getting lost",
@@ -66,6 +72,7 @@ const CONCEPTS: ReadonlyArray<Record<SupportedLanguage, readonly string[]>> = [
 			"lost hiker",
 			"lost hikers",
 			"went off trail",
+			"retrace your steps if it is safe",
 		],
 	},
 	{ vi: ["còi", "thổi còi"], en: ["whistle", "whistles"] },
@@ -151,18 +158,20 @@ const OUTDOOR: Record<SupportedLanguage, readonly string[]> = {
 };
 
 const FIRST_AID_CONTEXT = {
-	vi: ["sơ cứu", "sơ cấp cứu", "người bị nạn", "nạn nhân"],
+	vi: ["sơ cứu", "sơ cấp cứu", "người bị nạn", "người gặp nạn", "người bị thương", "nạn nhân"],
 	en: ["first aid", "first aider", "first aiders", "casualty", "casualties", "injured person"],
 };
 
 const FIRST_AID_TOPICS = [
 	{
+		includeEncounter: true,
 		query: {
 			vi: [
 				"tiếp cận người bị nạn",
+				"tiếp cận người gặp nạn",
 				"tiếp cận nạn nhân",
 				"đánh giá tình huống",
-				"an toàn hiện trường",
+				"hiện trường",
 				"an toàn khu vực",
 			],
 			en: [
@@ -211,7 +220,18 @@ const FIRST_AID_TOPICS = [
 			],
 		},
 	},
-] satisfies Array<Record<"query" | "evidence", Record<SupportedLanguage, string[]>>>;
+] satisfies Array<
+	Record<"query" | "evidence", Record<SupportedLanguage, string[]>> & { includeEncounter?: boolean }
+>;
+
+function asksHowToRespondToCasualty(normalized: string) {
+	const plain = normalized.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gu, "d");
+	const encounter =
+		/ (?:gap|thay|phat hien) (?:(?:mot|co) )?(?:nguoi (?:bi nan|gap nan|bi thuong|bi chan thuong)|nan nhan|ai do bi thuong) /u;
+	const initialAction =
+		/ (?:dau tien|truoc tien|lam gi|lam sao|lam s|lam the nao|thi sao|xu ly the nao|xu ly sao) /u;
+	return encounter.test(plain) && initialAction.test(plain);
+}
 
 export function baseLanguage(locale: string): string {
 	return locale.split("-")[0];
@@ -223,22 +243,28 @@ function supported(language: string): language is SupportedLanguage {
 
 function phraseText(text: string): string {
 	return ` ${text
-		.normalize("NFKC")
+		.normalize("NFKD")
 		.toLowerCase()
+		.replace(/\p{M}/gu, "")
+		.replace(/đ/gu, "d")
 		.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
 		.trim()} `;
 }
 
 function containsAlias(text: string, aliases: readonly string[]): boolean {
-	return aliases.some((alias) => text.includes(` ${alias} `));
+	return aliases.some((alias) => text.includes(phraseText(alias)));
 }
 
-/** Explicit first-aid intents require corroboration even within the same language. */
+/** Positive first-aid corroboration, including within the same language. */
 export function firstAidCorroboration(question: string, language: string) {
 	if (!supported(language)) return;
 	const normalized = phraseText(question);
-	if (!containsAlias(normalized, FIRST_AID_CONTEXT[language])) return;
-	const topics = FIRST_AID_TOPICS.filter(({ query }) => containsAlias(normalized, query[language]));
+	const encounter = language === "vi" && asksHowToRespondToCasualty(normalized);
+	if (!encounter && !containsAlias(normalized, FIRST_AID_CONTEXT[language])) return;
+	const topics = FIRST_AID_TOPICS.filter(
+		({ query, includeEncounter }) =>
+			(includeEncounter && encounter) || containsAlias(normalized, query[language])
+	);
 	if (!topics.length) return;
 	return (content: string, sourceLanguage: string) => {
 		if (!supported(sourceLanguage) || /^[^\n:]{1,80}:\s*$/.test(content.trim())) return false;
@@ -250,7 +276,7 @@ export function firstAidCorroboration(question: string, language: string) {
 	};
 }
 
-/** Require corroboration for each recognized topic in the original passage body, not just a heading. */
+/** Positive corroboration in the passage body. A false result is not a semantic rejection. */
 export function crossLingualCorroboration(question: string, questionLanguage: string) {
 	const normalized = phraseText(question);
 	const concepts = supported(questionLanguage)
@@ -280,5 +306,37 @@ export function crossLingualCorroboration(question: string, questionLanguage: st
 			containsAlias(passage, PREPARATION[sourceLanguage]) &&
 			(!outdoor || containsAlias(passage, OUTDOOR[sourceLanguage]))
 		);
+	};
+}
+
+/** Existing aliases supply bounded ranking hints; unknown phrasing remains eligible by similarity. */
+export function crossLingualRankingSignal(question: string, questionLanguage: string) {
+	const normalized = phraseText(question);
+	const mentions = (aliases: Record<SupportedLanguage, readonly string[]>) =>
+		containsAlias(normalized, aliases.vi) || containsAlias(normalized, aliases.en);
+	const concepts = supported(questionLanguage) ? CONCEPTS.filter(mentions) : [];
+	const firstAid = supported(questionLanguage)
+		? firstAidCorroboration(question, questionLanguage)
+		: undefined;
+	const firstAidContext = supported(questionLanguage) && mentions(FIRST_AID_CONTEXT);
+	const preparation = supported(questionLanguage) && mentions(PREPARATION);
+	return (content: string, sourceLanguage: string): number => {
+		if (!supported(sourceLanguage)) return 0;
+		const passage = phraseText(content);
+		if (firstAid?.(content, sourceLanguage)) return 0.2;
+		if (concepts.length) {
+			return (
+				(0.2 *
+					concepts.filter((concept) => containsAlias(passage, concept[sourceLanguage])).length) /
+				concepts.length
+			);
+		}
+		if (firstAidContext)
+			return containsAlias(passage, FIRST_AID_CONTEXT[sourceLanguage]) ? 0.02 : 0;
+		return preparation &&
+			containsAlias(passage, PREPARATION[sourceLanguage]) &&
+			containsAlias(passage, OUTDOOR[sourceLanguage])
+			? 0.08
+			: 0;
 	};
 }

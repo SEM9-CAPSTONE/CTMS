@@ -92,6 +92,10 @@ CTMS-050 documentation distinguishes publication permissions and processing elig
 **Engineering status:** code and traceability implemented for the preview. Full engineering sign-off remains open until Flutter widget flow and database-backed HTTP verification can run. **Production readiness:** blocked on qualified content approval, validated labels and mandatory release and offline-device verification. No commit or push was made.
 ## Health Profile amendment
 
+The historical amendment below describes the emergency-only authorization contract.
+The 3 December 2026 account-consent amendment at the end of this document supersedes
+its statement that there is no consent endpoint/schema for online preparation advice.
+
 The original CTMS-075 work already included the shared deterministic classifier, online and offline routing, controlled protocols and fallback, and the existing SOS confirmation handoff. This amendment adds optional health-context evaluation to the same engine. It adds no schema, profile copy, background sync, separate consent endpoint or SOS behavior.
 
 | CTMS-009 data available today | Scope and freshness |
@@ -109,3 +113,70 @@ FR-08 and AC-15/16 trace this behavior to the existing consent, account, minimum
 
 The engineering implementation is gated on both authorization and reviewed content. Current deployments still use general emergency assessment. Production use of personalized guidance remains blocked.
 Verification after this amendment: 151 API tests passed across 9 Jest suites. All 61 tests in the CTMS-075 mobile classifier, personalization and Survival Chat suites passed using the local Flutter engine directly because the standard runner's loopback connection is unavailable in this environment. This includes the previously reported offline SOS confirmation case on the current develop baseline. The Dart tests exercise an in-memory authorized source to verify the offline mechanism. They do not establish secure-device storage, live consent or clinically approved rules. Policy validation, Biome and targeted Dart analysis passed.
+
+## Account consent amendment — 3 December 2026
+
+This amendment supersedes per-message consent and resetting consent on each new
+conversation. Existing BR-255 and BR-551–BR-555 retain their identifiers and text.
+The following named rules supplement them; these labels are local traceability
+references, not new allocations in the project's numbered BR catalogue.
+
+| Rule | Required behavior and implementation |
+| --- | --- |
+| HP-CONSENT-DEFAULT | No consent record or an outdated consent version means denied. A client boolean cannot grant permission. Ordinary chat remains available. |
+| HP-CONSENT-NOTICE | Enabling the toggle opens the current server notice with purpose, selected fields, Gemini's role, persistence, provider processing and revocation. Cancel/dismiss makes no write. Accepting saves consent without sending the draft message. |
+| HP-CONSENT-ACCOUNT | Consent is bound to the authenticated Camper, persists across conversations and devices, and records version, grant/revoke timestamps and monotonic revision. A purpose/recipient/field change requires a new version. No health data appears in consent audit events. |
+| HP-CONSENT-REVOKE | Disabling saves revocation independently of chat. The device cancels its pending profile-enabled turn and suppresses late results. A failed save is reported as unconfirmed, not successful global revocation. Retry after disabling uses a new request ID and explicitly opts out. |
+| HP-CONSENT-CURRENT | Backend checks the revision at turn start, before profile access and after generating local advice. The profile query joins the current granted consent/version/revision. Revoke/regrant cannot revive advice from an earlier revision. Other devices cannot override a revoked backend record with a chat flag. |
+| HP-CONTEXT-MINIMUM | Only related preparation/activity/food questions can read profile facts. Activity reads declared walking capacity and whether conditions exist; food reads only whether allergy/dietary notes exist. Unrelated fields are not selected. No diagnoses, medications, free-text notes or full profile are loaded by this path. |
+| HP-CONTEXT-BOUNDARY | Health facts and generated profile advice stay out of model prompts, routing, shared caches, persisted chat/answer history, citations and application logs. Advice is appended separately only to an accepted grounded answer, before the source list. A generic answer alone does not imply profile access. |
+| HP-CONTEXT-REVOCATION | Prior profile advice is never used as context on later turns. Already displayed messages and the underlying CTMS-009 profile are not deleted by withdrawing consent; later profile reads stop. User-typed message content is a separate data flow, disclosed in the notice. |
+| HP-SAFETY-PRESERVE | The deterministic Emergency Safety assessment, reviewed protocol gates, Survival RAG, evidence eligibility, grounding and citations remain authoritative. Profile context does not become a knowledge source or permission to provide personalized clinical instructions. The separate emergency-health source retains its existing purpose-specific authorization contract. |
+| HP-PROVIDER-GATE | This version authorizes local preparation advice only. No Gemini health-profile transfer is implemented or enabled, and the API reports `externalHealthContextEnabled=false`. A broader transfer requires a new notice/version and verified provider configuration; accepting this consent cannot enable it. |
+
+### Provider processing review
+
+Checked official Google documentation on 3 December 2026:
+
+- [Gemini API terms](https://ai.google.dev/gemini-api/terms): unpaid-service inputs
+  may support product/model improvement and human review; sensitive/personal data
+  must not be submitted. Paid-service terms distinguish processing, training and
+  potential transient storage in countries where Google or its agents operate.
+  Paid billing alone is not proof that this CTMS workload is approved. The terms
+  also restrict medical-advice uses; no clinical-use approval is claimed here.
+- [Abuse monitoring](https://ai.google.dev/gemini-api/docs/usage-policies): prompts,
+  contextual information and outputs can be retained 55 days for abuse monitoring,
+  with authorized review of flagged material. This is not zero retention.
+- [Logging and sharing](https://ai.google.dev/gemini-api/docs/logs-policy):
+  project logs are distinct from abuse-monitoring records. Current defaults can
+  enable logging; optional dataset contributions change data use and can retain
+  data beyond the ordinary logging window. Do not share sensitive datasets.
+
+**External health-data transfer remains unverified and disabled.** No access to
+the project's Google billing, logging, sharing, data-processing terms or residency
+settings was available, so these were not marked approved. A future transfer must
+document the exact project/tier, recipients, storage locations, applicable terms,
+retention/deletion controls and logging/sharing settings, and obtain a new explicit
+consent covering the additional recipient and purpose. This implementation does
+not promise deletion of previously submitted content at Google after revocation.
+
+Consent metadata and audit events contain account ID, version, status, revision
+and timestamps only; they cascade on account deletion. No new background profile
+copy, health cache or health-context transcript is created. A separate timed
+retention policy for consent evidence is not invented by this change.
+
+### API and deployment
+
+- Authenticated Camper `GET /api/ai/health-profile-consent` returns the current
+  notice/version and effective state. `PATCH` accepts `{granted, version}` and
+  writes current state plus an audit event in one transaction. Both use `no-store`.
+- Stale-version acceptance returns `AI_HEALTH_CONSENT_VERSION_CHANGED` without
+  writing; revocation is accepted even with an old notice version. No endpoint
+  accepts a target account ID from the caller.
+- Migration `CreateAiHealthConsent1799700000000` must run before the new API and
+  mobile flow are used. There is no seed grant and no migration of old per-turn
+  approvals into persistent consent.
+- Unit coverage checks default denial, account scoping, stale notice, grant/audit,
+  denial before profile reads, revocation/regrant during processing, and exclusion
+  of advice from provider input and saved answers. Database-backed migration/API
+  and live-device verification must be reported separately from mock tests.
