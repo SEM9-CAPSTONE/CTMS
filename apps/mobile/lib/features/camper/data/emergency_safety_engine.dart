@@ -539,6 +539,8 @@ EmergencyAssessment assessEmergency(
         (phrase) =>
             phrase.exact.length == words.length && _matchesAt(words, phrase, 0),
       );
+  // A resolution reply uses only its own person and timing, without the closed incident.
+  final context = resolved ? _evaluate(words, onTrail: onTrail) : base;
   final active =
       previous != null && previous.requiresSafetyResponse && !resolved
       ? previous
@@ -548,8 +550,10 @@ EmergencyAssessment assessEmergency(
       : null;
   final person =
       retained?.affectedPerson ??
-      (base.person == AffectedPerson.unknown ? active?.affectedPerson : null) ??
-      base.person;
+      (context.person == AffectedPerson.unknown
+          ? active?.affectedPerson
+          : null) ??
+      context.person;
   final confirmedCurrent =
       retained?.severity == EmergencySeverity.warning &&
       retained?.clarificationId == 'incident_timing' &&
@@ -572,7 +576,7 @@ EmergencyAssessment assessEmergency(
             (resolved ? EmergencySeverity.normal : base.severity);
   final time = confirmedCurrent || recordedOnset
       ? TemporalContext.current
-      : retained?.temporalContext ?? base.time;
+      : retained?.temporalContext ?? context.time;
   final followUp = recordedOnset
       ? 'incident_onset_recorded'
       : confirmedCurrent

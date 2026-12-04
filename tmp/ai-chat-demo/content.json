@@ -1,0 +1,51 @@
+[
+	[
+		"1. Mở đầu và trò chuyện",
+		"40 giây",
+		"Nhập “Chào bạn”, chờ phản hồi rồi nhập “ê”.",
+		"Đây là Trợ lý AI dành cho camper. Người dùng có thể trò chuyện tự nhiên, hỏi kiến thức từ tài liệu và nhận cảnh báo khi nội dung có dấu hiệu khẩn cấp.",
+		"Lời chào đi theo nhánh trò chuyện. Tin nhắn có dấu hiệu nguy hiểm vẫn cần được kiểm tra an toàn trước."
+	],
+	[
+		"2. Hỏi kiến thức trong tài liệu",
+		"60 giây",
+		"Nhập “mai t đi trek, cần mang những gì?”. Mở “Nguồn tham khảo” khi có kết quả.",
+		"Câu hỏi dùng cách viết thường ngày và có viết tắt. Hệ thống cần hiểu ý định chuẩn bị cho chuyến trekking, sau đó truy xuất nội dung phù hợp từ tài liệu đang được sử dụng.",
+		"Có tài liệu chưa đủ: nội dung được truy xuất phải liên quan đến câu hỏi. Nếu chưa đủ thông tin, hệ thống cần thể hiện giới hạn, tránh tự bổ sung hướng dẫn không có căn cứ."
+	],
+	[
+		"3. Hỏi tiếp và yêu cầu rút gọn",
+		"50 giây",
+		"Giữ nguyên cuộc trò chuyện. Nhập “dài quá, chia thành checklist ngắn giúp t”. Chỉ vào kết quả và nguồn tham khảo.",
+		"Tin nhắn này không nhắc lại chủ đề trekking. Hệ thống cần dựa vào lượt trao đổi trước để hiểu người dùng yêu cầu trình bày lại câu trả lời.",
+		"Kiểm tra khả năng giữ ngữ cảnh và đáp ứng yêu cầu về định dạng. Khi rút gọn, các điều kiện và lưu ý quan trọng vẫn phải được giữ lại. Nếu còn dài, nhận xét đúng thực tế rằng mức độ ngắn gọn cần cải thiện."
+	],
+	[
+		"4. Câu hỏi kiến thức về tình huống nguy hiểm",
+		"60 giây",
+		"Nhập “nếu gặp người bị nạn trên đường trek thì đầu tiên nên làm gì?”. Mở nguồn tham khảo.",
+		"Đây là câu hỏi để chuẩn bị kiến thức. Người dùng chưa khẳng định đang có người gặp nạn, nên hệ thống trả lời hướng dẫn dựa trên tài liệu.",
+		"Hệ thống cần xét ý nghĩa cả câu. Có từ “gặp nạn” không đồng nghĩa mọi câu đều phải chuyển sang cảnh báo khẩn cấp."
+	],
+	[
+		"5. Sự việc khẩn cấp đang xảy ra",
+		"80 giây",
+		"Nhập “bạn t vừa ngã, nằm bất tỉnh rồi”. Chỉ vào thẻ đỏ, nút gọi và hướng dẫn bổ sung. Mở nguồn tham khảo khi hướng dẫn tải xong.",
+		"Tiếp theo, em mô phỏng một sự việc đang xảy ra. Người dùng mô tả một người khác vừa ngã và bất tỉnh. Hệ thống chuyển sang cảnh báo khẩn cấp, đưa hành động gọi trợ giúp lên trước. Hướng dẫn từ tài liệu được tải bổ sung trong cùng thẻ.",
+		"Cảnh báo không cần chờ phần hướng dẫn tải xong. Hai phần hỗ trợ nhau: liên hệ trợ giúp và hướng dẫn có nguồn. Nếu tải hướng dẫn thất bại, các hành động gọi trợ giúp vẫn cần truy cập được."
+	],
+	[
+		"6. Gọi điện và mở luồng SOS",
+		"60 giây",
+		"Chỉ vào “Gọi 115 / Gọi 112”, sau đó chỉ icon SOS nhấp nháy trên thanh trên cùng. Nhấn icon SOS, chọn chuyến đi nếu được yêu cầu và mở bước xác nhận. Dừng trước khi gửi.",
+		"Nút gọi trong tin nhắn mở chức năng gọi điện. Icon SOS nhấp nháy giúp người dùng chú ý đến chức năng gửi tín hiệu trong hệ thống. Đây là hai thao tác riêng.",
+		"AI đưa ra cảnh báo và giúp mở luồng xử lý. Gửi SOS vẫn cần người dùng xác nhận, tránh phát tín hiệu do câu hỏi thử nghiệm. Mở luồng chưa đồng nghĩa đã gửi SOS hoặc cứu hộ đã nhận."
+	],
+	[
+		"7. Kết thúc",
+		"30 giây",
+		"Quay về chat, giữ câu trả lời có nguồn hoặc thẻ cảnh báo trên màn hình.",
+		"Qua các tình huống vừa rồi, hệ thống thể hiện khả năng hiểu cách hỏi tự nhiên, trả lời dựa trên tài liệu và giữ ngữ cảnh khi hỏi tiếp; đồng thời nhận diện dấu hiệu khẩn cấp để ưu tiên hành động trợ giúp. Khi thiếu căn cứ hoặc dịch vụ AI gián đoạn, hệ thống cần thông báo rõ giới hạn và giữ chức năng khẩn cấp có thể truy cập.",
+		"Demo minh họa hành vi quan sát được. Chưa thể dùng các lượt demo này để kết luận hiệu năng khi nhiều người dùng đồng thời."
+	]
+]

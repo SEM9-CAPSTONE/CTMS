@@ -311,13 +311,15 @@ export function assessEmergency(
 		patterns.resolution.some(
 			(phrase) => phrase.exact.length === words.length && matchesAt(words, phrase, 0)
 		);
+	// A resolution reply uses only its own person and timing, without the closed incident.
+	const context = resolved ? evaluate(words, onTrail) : base;
 	const active = previous && previous.severity !== "NORMAL" && !resolved ? previous : undefined;
 	const keep = active && rank[active.severity] > rank[base.severity];
 	const person = keep
 		? active.affectedPerson
-		: base.person === "UNKNOWN" && active
+		: context.person === "UNKNOWN" && active
 			? active.affectedPerson
-			: base.person;
+			: context.person;
 	const confirmedCurrent =
 		keep &&
 		active.severity === "WARNING" &&
@@ -341,7 +343,7 @@ export function assessEmergency(
 				? "NORMAL"
 				: base.severity;
 	const time =
-		confirmedCurrent || recordedOnset ? "CURRENT" : keep ? active.temporalContext : base.time;
+		confirmedCurrent || recordedOnset ? "CURRENT" : keep ? active.temporalContext : context.time;
 	const intent =
 		confirmedCurrent || confirmedSerious
 			? person === "OTHER_PERSON"
