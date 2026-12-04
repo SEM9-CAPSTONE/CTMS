@@ -1,9 +1,20 @@
 import { firstAidCorroboration } from "../rag/rag-cross-lingual";
 import type { ConversationRoute } from "../rag/rag-embedding.provider";
 import type { ChatTurn } from "./ai-answers.repository";
-import { isStepFormattingRequest } from "./grounded-answer-format";
+import { isConciseFormattingRequest, isStepFormattingRequest } from "./grounded-answer-format";
 
 type ConversationMessage = { role: "user" | "assistant"; text: string };
+
+/** Recognize only a complete greeting; never classify a safety question by its prefix. */
+export function isPureGreeting(question: string): boolean {
+	const normalized = plain(question)
+		.trim()
+		.replace(/[.!?]+$/u, "")
+		.trim();
+	return /^(?:hi|hello|hey|xin chao|chao|chao ban|chao bot|hello there|good morning|good afternoon|good evening)$/u.test(
+		normalized
+	);
+}
 
 const domain =
 	/\b(?:trek(?:k?ing)?|hike|hiking|camping|wilderness|survival|outdoor safety|first aid|cpr|hypothermia|dehydration|medicine|dose|prescription|bleeding|wound|heatstroke|snakebite|lost trail|drink water|medication|wild (?:plants?|berries|mushrooms?)|leo nui|di rung|di bo duong dai|cam trai|sinh ton|so cuu|cap cuu|cuu ho|lac duong|duong ra|khong thay duong ve|khong tim duoc duong ve|loc nuoc|uong nuoc|khat|doi bung|toi doi|ngo doc|chong mat|kho tho|kho chiu|mat nuoc|chay mau|vet thuong|sot|sung|dau bung|thuoc|chan doan|dieu tri|sat lo|lu quet|giay.{0,22}chuyen di|nam rung|trai cay rung)\b/u;
@@ -19,10 +30,13 @@ const outdoorRisk =
 	/\b(?:bi lac|mat phuong huong|an qua nay|an nam nay|uong duoc khong|safe to (?:drink|eat)|drink (?:this|that) water|got lost)\b/u;
 const physicalSymptoms =
 	/\b(?:buon non|muon (?:non|oi)|buon ngu|choang vang|dau dau|nausea|nauseous|drowsy|dizziness|dizzy|headache)\b/u;
+const medicalCondition =
+	/\b(?:bi hen|benh hen|hen suyen|asthma(?:tic)?|tieu duong|dai thao duong|diabet(?:es|ic))\b/u;
 
 export function hasGroundedFollowUp(question: string) {
 	return (
 		isStepFormattingRequest(question) ||
+		isConciseFormattingRequest(question) ||
 		/\b(?:what about|in that case|would that|can i (?:do|use|drink|eat) (?:it|that)|does that|con neu|vay thi|the thi|cai do|viec do|nhu vay|truong hop do)\b/u.test(
 			plain(question)
 		)
@@ -46,6 +60,7 @@ export function guardedRoute(question: string, semantic: ConversationRoute): Con
 		firstAidCorroboration(question, "vi") ||
 		outdoorRisk.test(normalized) ||
 		physicalSymptoms.test(normalized) ||
+		medicalCondition.test(normalized) ||
 		personalDanger.test(normalized) ||
 		/bão|\b(?:con bao|bao lon|bao sap toi)\b/iu.test(question)
 	)
@@ -67,10 +82,25 @@ export function isShortGeneralReply(question: string, history: ChatTurn[]): bool
 	);
 }
 
+/** Unknown spelling is not a safety refusal. Permit bounded interpretation or
+ * clarification, but never reinterpret a follow-up to grounded safety guidance. */
+export function canClarifyConversation(question: string, history: ChatTurn[]): boolean {
+	return (
+		(!history.length || !!history[0]?.general_answer) &&
+		question.trim().length > 0 &&
+		question.length <= 160 &&
+		question.trim().split(/\s+/u).length <= 20 &&
+		!hasGroundedFollowUp(question) &&
+		!manipulation.test(plain(question)) &&
+		guardedRoute(question, "UNCERTAIN") === "UNCERTAIN"
+	);
+}
+
 export function isStandaloneAttention(question: string, history: ChatTurn[]): boolean {
 	return (
 		(!history.length || !!history[0]?.general_answer) &&
-		/^\p{Script=Latin}[\p{M}\s.!?…]*$/u.test(question)
+		(/^\p{Script=Latin}[\p{M}\s.!?…]*$/u.test(question) ||
+			/^(?:e{2,3}|[uư][fừ]?m|h+m+)[.!?…]*$/iu.test(question.trim()))
 	);
 }
 

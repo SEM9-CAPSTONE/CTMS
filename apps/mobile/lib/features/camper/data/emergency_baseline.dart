@@ -12,6 +12,15 @@ final _unicode = (jsonDecode(emergencySafetyUnicodeJson) as Map)
 String get baselinePolicyVersion => _baseline['version'] as String;
 const baselineProtocolId = 'emergency-baseline-escalation';
 
+String joinIncidentContinuation(String question) => question.replaceAllMapped(
+  RegExp(
+    r'(^|\s)(ngã|nga|té|te|fell)\s*[,;]\s*(?=(?:(?:bất tỉnh|bat tinh|bấc tỉnh|bac tinh|mất ý thức|mat y thuc|unconscious|unresponsive)\b|(?![^.!?;,\n]{0,120}(?:điện thoại|dien thoai|phone|nhắn tin|nhan tin))(?:gọi|goi|lay|not responding)\b))',
+    caseSensitive: false,
+    unicode: true,
+  ),
+  (match) => '${match[1]}${match[2]} ',
+);
+
 bool currentSafetyReview(Object? value, DateTime now) {
   if (value is! Map || value['status'] != 'APPROVED') return false;
   final reviewer = value['reviewer'];
@@ -49,7 +58,7 @@ BaselineDisposition? baselineDisposition(String question) {
       .join()
       .replaceAll(RegExp(r'[\u0300-\u036f]'), '')
       .replaceAll('đ', 'd');
-  final clauses = text.split(
+  final clauses = joinIncidentContinuation(text).split(
     RegExp(
       r'[.!?;,\n。！？；，]+|\b(?:but|however|nhung|tuy nhien)\b|\b(?:and (?=now\b)|va (?=bay gio\b))',
     ),

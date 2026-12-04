@@ -27,6 +27,57 @@ final _connectivity = StreamProvider.autoDispose<bool>((ref) async* {
 
 typedef _SosContext = ({bool eligible, String? delivery});
 
+/// Reuse trip membership checks and the existing confirmation; never submit here.
+Future<void> openSurvivalSosFlow(
+  BuildContext context,
+  WidgetRef ref, {
+  OfflineTripSelection? trip,
+}) async {
+  final account = ref.read(survivalChatAccountProvider);
+  bool current() =>
+      context.mounted &&
+      account != null &&
+      ref.read(survivalChatAccountProvider) == account;
+  if (!current()) return;
+  try {
+    final connected = await ref
+        .read(connectivitySourceProvider)
+        .isConnected()
+        .timeout(const Duration(seconds: 3));
+    if (!current()) return;
+    String? tripId;
+    if (trip != null) {
+      if (trip.accountId != account) return;
+      if (connected) {
+        await ref.read(sosApiProvider).list(trip.tripId);
+      } else {
+        final snapshot = await ref.read(survivalChatSnapshotProvider(trip));
+        if (snapshot == null) throw StateError('No owned offline snapshot');
+      }
+      tripId = trip.tripId;
+    } else if (connected) {
+      tripId = await showDialog<String>(
+        context: context,
+        builder: (_) => const _SosTripSelector(),
+      );
+    } else {
+      throw StateError('No selected offline trip');
+    }
+    if (!current() || tripId == null) return;
+    await TriggerSosDialog.show(context, tripId: tripId);
+    if (current() && trip != null) ref.invalidate(_sosContext(trip));
+  } catch (_) {
+    if (!current()) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Chưa xác định được chuyến đi có thể gửi SOS. Hãy mở chuyến đi của bạn để kiểm tra.',
+        ),
+      ),
+    );
+  }
+}
+
 final _sosContext = FutureProvider.autoDispose
     .family<_SosContext, OfflineTripSelection>((ref, trip) async {
       if (ref.watch(survivalChatAccountProvider) != trip.accountId) {
@@ -76,6 +127,7 @@ class SurvivalSafetyCard extends ConsumerWidget {
     required this.showActions,
     required this.showLocation,
     required this.onStartNewConversation,
+    this.guidance,
   });
 
   final EmergencyAssessment assessment;
@@ -83,6 +135,7 @@ class SurvivalSafetyCard extends ConsumerWidget {
   final bool showActions;
   final VoidCallback showLocation;
   final VoidCallback onStartNewConversation;
+  final Widget? guidance;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -142,7 +195,18 @@ class SurvivalSafetyCard extends ConsumerWidget {
             ),
             const SizedBox(height: AppSpacing.sm),
             if (urgent && showActions) ...[
-              const SurvivalEmergencyContacts(),
+              const SurvivalEmergencyContacts(compact: true),
+              const SizedBox(height: AppSpacing.sm),
+            ] else if (urgent && protocol == null) ...[
+              // Historical cards retain the escalation instruction even when
+              // only the newest card owns interactive call/SOS actions.
+              const Text(
+                SurvivalEmergencyContacts.guidance,
+                style: AppTypography.body,
+              ),
+            ],
+            if (guidance != null) ...[
+              guidance!,
               const SizedBox(height: AppSpacing.sm),
             ],
             if (protocol != null) ...[
@@ -184,29 +248,13 @@ class SurvivalSafetyCard extends ConsumerWidget {
                       icon: const Icon(Icons.sos_rounded),
                       label: const Text('Mở xác nhận SOS'),
                       onPressed: () async {
-                        await TriggerSosDialog.show(
-                          context,
-                          tripId: selection.tripId,
-                        );
-                        if (context.mounted) {
-                          ref.invalidate(_sosContext(selection));
-                        }
+                        await openSurvivalSosFlow(context, ref, trip: selection);
                       },
                     )
                   else if (connection == true && selection == null)
                     TextButton(
                       onPressed: () async {
-                        final account = ref.read(survivalChatAccountProvider);
-                        final tripId = await showDialog<String>(
-                          context: context,
-                          builder: (_) => const _SosTripSelector(),
-                        );
-                        if (context.mounted &&
-                            account != null &&
-                            ref.read(survivalChatAccountProvider) == account &&
-                            tripId != null) {
-                          await TriggerSosDialog.show(context, tripId: tripId);
-                        }
+                        await openSurvivalSosFlow(context, ref);
                       },
                       child: const Text('Chọn chuyến đi để mở SOS'),
                     )

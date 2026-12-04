@@ -1,3 +1,4 @@
+import { joinIncidentContinuation } from "./emergency-baseline";
 import {
 	type FullSafetyPolicy,
 	currentSafetyReview,
@@ -81,7 +82,16 @@ function matchesAt(words: string[], phrase: Phrase, at: number) {
 
 const negativeClarification = compile(["không", "không có", "no"]);
 const positiveClarification = compile(["có", "yes"]);
-const currentClarification = compile(["đang xảy ra", "đang bị", "happening now"]);
+const currentClarification = compile([
+	"đang xảy ra",
+	"đang bị",
+	"vừa mới",
+	"mới bị",
+	"vừa bị",
+	"just now",
+	"just happened",
+	"happening now",
+]);
 const relativeOnset =
 	/^(?:(?:moi|khoang|tam|cach day|about)\s+){0,2}[1-9]\d{0,3}\s*(?:phut|p|min(?:utes?|s)?|gio|g|hours?|h)(?:\s+(?:truoc|ago|roi|thoi)){0,2}$/u;
 const exactReply = (words: string[], phrases: Phrase[]) =>
@@ -111,21 +121,23 @@ const has = (words: string[], pattern: Pattern) =>
 	words.some((_, index) => patterns[pattern]?.some((phrase) => matchesAt(words, phrase, index)));
 
 function clauses(question: string) {
-	return question.split(/[.!?;,\n。！？；，]+/u).flatMap((part) => {
-		const words = tokens(part);
-		const result: string[][] = [];
-		let from = 0;
-		for (let at = 0; at < words.length; at++) {
-			const boundary = patterns.clauseBreak?.find((phrase) => matchesAt(words, phrase, at));
-			if (!boundary) continue;
-			result.push(words.slice(from, at));
-			// A transition such as "and now" carries temporal information forward.
-			from = at + 1;
-			at += boundary.exact.length - 1;
-		}
-		result.push(words.slice(from));
-		return result.filter((value) => value.length > 0);
-	});
+	return joinIncidentContinuation(question)
+		.split(/[.!?;,\n。！？；，]+/u)
+		.flatMap((part) => {
+			const words = tokens(part);
+			const result: string[][] = [];
+			let from = 0;
+			for (let at = 0; at < words.length; at++) {
+				const boundary = patterns.clauseBreak?.find((phrase) => matchesAt(words, phrase, at));
+				if (!boundary) continue;
+				result.push(words.slice(from, at));
+				// A transition such as "and now" carries temporal information forward.
+				from = at + 1;
+				at += boundary.exact.length - 1;
+			}
+			result.push(words.slice(from));
+			return result.filter((value) => value.length > 0);
+		});
 }
 
 function positive(words: string[], match: Match) {
@@ -148,19 +160,33 @@ function trailActivityInProgress(words: string[]) {
 	);
 }
 
-function evaluate(words: string[], onTrail = false): Finding {
-	const person = has(words, "other") ? "OTHER_PERSON" : has(words, "self") ? "SELF" : "UNKNOWN";
+type IncidentContext = Pick<Finding, "person" | "time">;
+
+function evaluate(words: string[], onTrail = false, incident?: IncidentContext): Finding {
+	const reportedPerson = has(words, "other")
+		? "OTHER_PERSON"
+		: has(words, "self")
+			? "SELF"
+			: "UNKNOWN";
 	const prevention = has(words, "prevention");
 	const knowledge = has(words, "knowledge");
 	const hypothetical = has(words, "hypothetical");
 	const past = has(words, "past");
+	const inherit =
+		incident?.time === "CURRENT" &&
+		!past &&
+		!hypothetical &&
+		!knowledge &&
+		!prevention &&
+		(reportedPerson === "UNKNOWN" || reportedPerson === incident.person);
+	const person = reportedPerson === "UNKNOWN" && inherit ? incident.person : reportedPerson;
 	const fatigue = onTrail && !past && !hypothetical ? find(words, patterns.exertionFatigue) : [];
 	const recentFatigue = fatigue.filter(
 		(match) =>
 			!fatigue.some((other) => other.end === match.end && other.start < match.start) &&
 			positive(words, match)
 	);
-	const current = has(words, "current") || recentFatigue.length > 0;
+	const current = has(words, "current") || recentFatigue.length > 0 || inherit;
 	const time = hypothetical
 		? "HYPOTHETICAL"
 		: past && !current
@@ -245,7 +271,17 @@ export function assessEmergency(
 ): EmergencyAssessment {
 	const parts = clauses(question);
 	const onTrail = parts.some(trailActivityInProgress);
-	const findings = parts.map((words) => evaluate(words, onTrail));
+	let incident: IncidentContext | undefined =
+		previous && previous.severity !== "NORMAL" && previous.temporalContext === "CURRENT"
+			? { person: previous.affectedPerson, time: "CURRENT" }
+			: undefined;
+	const findings = parts.map((words) => {
+		const finding = evaluate(words, onTrail, incident);
+		// A live symptom/injury report supplies the omitted subject in the next clause.
+		// Knowledge, past, hypothetical, negated and unrelated clauses clear this scope.
+		incident = finding.severity !== "NORMAL" && finding.time === "CURRENT" ? finding : undefined;
+		return finding;
+	});
 	const base = findings.reduce<Finding>(
 		(best, item) =>
 			rank[item.severity] > rank[best.severity] ||
@@ -277,7 +313,6 @@ export function assessEmergency(
 		);
 	const active = previous && previous.severity !== "NORMAL" && !resolved ? previous : undefined;
 	const keep = active && rank[active.severity] > rank[base.severity];
-	const severity = keep ? active.severity : resolved ? "NORMAL" : base.severity;
 	const person = keep
 		? active.affectedPerson
 		: base.person === "UNKNOWN" && active
@@ -288,19 +323,33 @@ export function assessEmergency(
 		active.severity === "WARNING" &&
 		active.clarificationId === "incident_timing" &&
 		exactReply(words, currentClarification);
-	const time = confirmedCurrent ? "CURRENT" : keep ? active.temporalContext : base.time;
-	const intent = confirmedCurrent
-		? person === "OTHER_PERSON"
-			? "THIRD_PARTY_INCIDENT"
-			: "ACTIVE_INCIDENT"
-		: keep
-			? active.intent
-			: base.intent;
 	const recordedOnset =
 		keep &&
 		active.severity === "WARNING" &&
 		active.clarificationId === "incident_onset" &&
-		relativeOnset.test(words.map(plainWord).join(" "));
+		(relativeOnset.test(words.map(plainWord).join(" ")) || exactReply(words, currentClarification));
+	const confirmedSerious =
+		(confirmedCurrent || recordedOnset) &&
+		signals.some(
+			(signal) => signal.level === "EMERGENCY" && active.matchedSignalIds.includes(signal.id)
+		);
+	const severity = confirmedSerious
+		? "EMERGENCY"
+		: keep
+			? active.severity
+			: resolved
+				? "NORMAL"
+				: base.severity;
+	const time =
+		confirmedCurrent || recordedOnset ? "CURRENT" : keep ? active.temporalContext : base.time;
+	const intent =
+		confirmedCurrent || confirmedSerious
+			? person === "OTHER_PERSON"
+				? "THIRD_PARTY_INCIDENT"
+				: "ACTIVE_INCIDENT"
+			: keep
+				? active.intent
+				: base.intent;
 	const followUp = recordedOnset
 		? "incident_onset_recorded"
 		: confirmedCurrent
@@ -315,6 +364,7 @@ export function assessEmergency(
 	const reasons = resolved
 		? ["INCIDENT_CONTEXT_UPDATED"]
 		: [
+				...(confirmedSerious ? ["SERIOUS_SIGNAL"] : []),
 				...(keep ? [] : base.reasons),
 				...(active ? ["UNRESOLVED_INCIDENT"] : []),
 				...(followUp ? ["CLARIFICATION_ANSWER_RECEIVED"] : []),

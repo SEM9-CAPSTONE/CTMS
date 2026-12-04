@@ -23,6 +23,7 @@ import '../data/survival_local_model.dart';
 import 'widgets/ai_answer_feedback_actions.dart';
 import 'widgets/survival_chat_input.dart';
 import 'widgets/survival_emergency_contacts.dart';
+import 'widgets/survival_emergency_action.dart';
 import 'widgets/survival_safety_card.dart';
 
 class _ChatMessage {
@@ -59,6 +60,17 @@ class _CamperAiAssistantScreenState
   int? _downloadBytes;
   bool _consentSaving = false;
   bool _healthProfileRevokedLocally = false;
+  bool _openingSos = false;
+
+  Future<void> _openSos(OfflineTripSelection? trip) async {
+    if (_openingSos) return;
+    setState(() => _openingSos = true);
+    try {
+      await openSurvivalSosFlow(context, ref, trip: trip);
+    } finally {
+      if (mounted) setState(() => _openingSos = false);
+    }
+  }
 
   bool get _useHealthProfile {
     if (!ref.read(survivalChatV2EnabledProvider)) return false;
@@ -439,6 +451,28 @@ class _CamperAiAssistantScreenState
       showActions: showActions,
       showLocation: _showCurrentLocation,
       onStartNewConversation: startNewChat,
+      guidance:
+          assessment.severity == EmergencySeverity.emergency && showActions
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (turn.emergencyGuidance
+                    case final SurvivalChatAnswer answer) ...[
+                  SelectableText(answer.text, style: AppTypography.body),
+                  _AnswerSources(sources: answer.sources),
+                ] else if (showActions && turn.emergencyGuidancePending)
+                  const Text(
+                    'Đang tìm hướng dẫn phù hợp trong tài liệu…',
+                    style: AppTypography.caption,
+                  )
+                else if (showActions && turn.emergencyGuidanceUnavailable)
+                  Text(
+                    '${turn.emergencyGuidanceMessage ?? "Chưa tải được hướng dẫn đã kiểm chứng."} Đừng chờ trợ lý; hãy gọi trợ giúp ngay.',
+                    style: AppTypography.body,
+                  ),
+              ],
+            )
+          : null,
     );
     if (assessment.severity != EmergencySeverity.warning) return card;
 
@@ -546,6 +580,14 @@ class _CamperAiAssistantScreenState
         model.supported &&
         (ref.watch(survivalLocalModelReadyProvider).valueOrNull ?? false);
     final pending = turns.any((turn) => turn.pending);
+    final emergencyActive =
+        turns.isNotEmpty &&
+        (turns.last.failure?.assessment?.severity ==
+                EmergencySeverity.emergency ||
+            turns.last.failure?.emergency == true);
+    final sosTrip = turns.isNotEmpty
+        ? (turns.last.trip ?? widget.trip)
+        : widget.trip;
     final offlineSetup = [
       if (account != null && model.supported && !modelReady)
         TextButton(
@@ -578,10 +620,9 @@ class _CamperAiAssistantScreenState
       title: 'Trợ lý AI',
       isConnected: null,
       actions: [
-        IconButton(
-          tooltip: 'Gọi trợ giúp khẩn cấp',
-          icon: const Icon(Icons.emergency_outlined),
-          onPressed: () => SurvivalEmergencyContacts.show(context),
+        SurvivalEmergencyAction(
+          active: emergencyActive,
+          onPressed: _openingSos ? null : () => _openSos(sosTrip),
         ),
         if (emergencySafetyEnabled && turns.isNotEmpty)
           IconButton(

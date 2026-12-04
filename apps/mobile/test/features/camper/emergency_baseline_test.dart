@@ -11,6 +11,12 @@ void main() {
         'Tôi không thể thở.': BaselineDisposition.emergency,
         'Bạn tôi đang chảy máu không ngừng.': BaselineDisposition.emergency,
         'They are bleeding heavily.': BaselineDisposition.emergency,
+        'bạn t vừa ngã, gọi mãi không thấy trả lời': BaselineDisposition.emergency,
+        'ban t vua nga, goi mai khong thay tra loi': BaselineDisposition.emergency,
+        'Nếu bạn t ngã, gọi mãi không thấy trả lời thì làm sao?': null,
+        'Hôm qua bạn t ngã, gọi mãi không thấy trả lời': null,
+        'Gọi điện cho bạn t mãi không thấy trả lời': null,
+        'Bạn t vừa ngã, gọi mãi không thấy trả lời điện thoại': null,
         'I was dizzy yesterday and now I am short of breath.':
             BaselineDisposition.emergency,
         'I am not sure if they are breathing.': BaselineDisposition.hold,

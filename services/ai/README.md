@@ -2,6 +2,70 @@
 
 Python service for AI Survival Assistant, rule-based weather scoring, LLM advisories, and future RAG retrieval.
 
+## Gemini model failover for chat
+
+Set `AI_SURVIVAL_MODEL` and optionally `AI_CHAT_GENERAL_MODEL` to the primary model.
+Set `AI_SURVIVAL_FALLBACK_MODEL` to one different Gemini text model to enable automatic failover.
+For example, use `gemini-3.5-flash-lite` as primary and `gemini-3.5-flash` as fallback after validating both against the current account and grounded-answer tests.
+`AI_SURVIVAL_PRIMARY_ATTEMPT_MS=6000` caps a primary completion stage; at most half the remaining stage budget is spent on it so failover has time to run. The original request deadline and draft verification reserve are never extended.
+
+Only transient HTTP 502/503/504, transport errors and timeouts can switch models, once per inference request.
+The fallback stays selected for subsequent stages, recounts its own input tokens, uses the same prompts and evidence, and passes the same grounding/citation/safety verification. Semantic/safety refusals, invalid output, authentication/configuration errors, insufficient evidence and shared-project quota errors do not trigger model switching. Existing admission limits also apply to the fallback. Draft model and verification model remain recorded in inference provenance; `survival_provider_fallback` and generation timing logs contain operational metadata only.
+
+Both models share the same Gemini key/project and provider. This protects against a model-specific failure, not a whole-provider outage, shared quota exhaustion, or loss of connectivity. It does not add offline inference. With an empty fallback setting, existing retry behavior is retained.
+
+Supported Flash 3/3.1-Lite/3.5/3.6 models use explicit `reasoning_effort=minimal` for grounded draft and verification as well as short chat. The independent verification and source safeguards remain in place. This is a latency configuration, not proof of equivalent live answer quality. `survival_provider_call` separates token-count and completion durations for each stage/model, including cancelled attempts, without logging prompts, evidence or credentials. A draft timeout after failover means the shared 16-second draft budget was consumed across attempts, not that the fallback received a fresh 16 seconds.
+
+After changing Docker environment settings or code, recreate the service with `docker compose up -d --build --force-recreate ai`. Restart a separately running API after changing its model configuration. A short direct-model smoke test is not a load test or proof of grounded-answer quality; verify live RAG answers and citations before deployment.
+
+## Ambiguous online chat
+
+### Urgent guidance in the safety card
+
+The mobile controller renders emergency escalation and call/SOS actions before making any network
+request. While connected it separately requests `POST /api/ai/chat/v2/emergency-guidance` and adds
+verified, numbered guidance and expandable citations to that same card. The API reassesses the
+reported incident and validates an optional account-bound emergency context; nonactive requests
+are rejected. Search uses reported signal topics, while bounded current/previous utterances retain
+important context such as a reported fall or age. It reads no health profile and invokes no General
+chat or ungrounded local model. Current published evidence, draft generation, independent grounding
+verification, output safety checks and source revalidation remain mandatory. Rejected text is hidden.
+
+Guidance prefers 3–5 short numbered lines without mechanically truncating warnings or conditions.
+Changing accounts, starting a conversation or sending a newer turn cancels/ignores an old guidance
+response. Offline, unavailable or unsupported guidance leaves escalation visible with a short status.
+Only the latest card owns call/SOS actions. Published documents are the knowledge source; the new
+path does not change pending static-protocol approval flags or bypass SOS confirmation.
+The header emergency icon turns red and pulses slowly while the latest turn reports an active
+emergency. Reduced-motion/accessibility settings keep it steady. It opens the same trip selection,
+membership/offline-snapshot checks and existing SOS confirmation as the card; tapping it or detecting
+an emergency never submits SOS automatically. Telephone call buttons remain inside the message.
+
+With General chat enabled, bounded uncertain messages (at most 160 characters and 20 words)
+can request a generated clarification, including the first message. The API retains the original
+wording and owned conversation history; it never globally rewrites slang, Telex, symptoms or negations.
+Known safety indicators, manipulation, grounded follow-ups and active emergency contexts retain their
+existing guarded paths. The internal optional `clarify: true` selects a clarification-only prompt;
+it does not enable advice. `REQUIRES_GROUNDING` still proceeds to RAG, and conversational output
+continues through output safety checks. No seeded reply or retry is added.
+
+Explicit provider/medical safety refusals retain `AI_SAFETY_REFUSAL`. Draft grounding or citation
+verification failures return `AI_KNOWLEDGE_INSUFFICIENT`, with no rejected text or citations shown.
+API telemetry records routing and rejection reason codes, not raw chat or health-profile content.
+Condition-specific preparation questions about asthma or diabetes also require matching topic
+evidence in the selected excerpts before generation. Broad trip-planning text cannot stand in for
+condition-specific guidance. An uncovered topic returns `AI_KNOWLEDGE_INSUFFICIENT`; term presence
+still requires the full generation, grounding and safety verification. Medication/dose questions
+remain on their existing medical safety path, and this check never reads a health profile.
+Deploy/rebuild AI and restart API together because older AI images reject the new internal field.
+
+Run `python scripts/validate-chat-ambiguity.py` from the repository root to list synthetic live cases.
+Set `PHASE11_ACCESS_TOKEN` or `PHASE11_CAMPER_PASSWORD` for the existing Camper and add `--run`
+to exercise the real local API/E5/Gemini stack; repeatable `--case` filters select a subset.
+The runner is loopback-only, disables health personalization, creates no accounts or seed data,
+and checks statuses and source presence. Read the generated text to assess meaning: HTTP 200
+alone does not prove that slang was understood. These cases do not certify load handling or all dialects.
+
 ## Local Development
 
 ```bash

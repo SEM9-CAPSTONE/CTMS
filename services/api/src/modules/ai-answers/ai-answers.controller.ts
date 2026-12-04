@@ -78,6 +78,13 @@ class AskChatQuestionDto extends AskQuestionDto {
 	useHealthProfile?: boolean;
 }
 
+class AskEmergencyGuidanceDto extends AskQuestionDto {
+	@IsOptional()
+	@IsString()
+	@MaxLength(MAX_QUERY_LENGTH)
+	previousQuestion?: string;
+}
+
 class RateChatTurnDto {
 	@IsIn(["USEFUL", "NOT_USEFUL"] satisfies FeedbackRating[])
 	rating!: FeedbackRating;
@@ -119,6 +126,26 @@ export class AiAnswersController {
 			conversationId: body.conversationId,
 			useHealthProfile: body.useHealthProfile,
 		});
+	}
+
+	@Post("chat/v2/emergency-guidance")
+	@HttpCode(HttpStatus.OK)
+	@Header("Cache-Control", "no-store")
+	@ApiOperation({ summary: "Get grounded guidance after immediate emergency escalation" })
+	async emergencyGuidance(
+		@CurrentUser() actor: AuthenticatedUser,
+		@Body() body: AskEmergencyGuidanceDto,
+		@Res({ passthrough: true }) response: ServerResponse
+	) {
+		const disconnect = new AbortController();
+		const abort = () => disconnect.abort();
+		response.once("close", abort);
+		if (response.destroyed) abort();
+		try {
+			return await this.service.emergencyGuidance(actor, body, disconnect.signal);
+		} finally {
+			response.off("close", abort);
+		}
 	}
 
 	@Patch("chat/v2/:requestId/rating")

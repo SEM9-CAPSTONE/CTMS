@@ -62,3 +62,24 @@ def test_preserves_selection_contract_and_uses_one_nonretrying_call(monkeypatch,
         with pytest.raises(HTTPException):
             asyncio.run(selection.select(payload(), 1000))
     assert calls == ["evidence_selection"]
+
+
+def test_optional_fallback_budget_and_actual_model_are_preserved(monkeypatch):
+    import asyncio
+    monkeypatch.setenv("AI_EVIDENCE_SELECTION_ENABLED", "true")
+    monkeypatch.setenv("NODE_ENV", "development")
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_SURVIVAL_MODEL", "primary-model")
+    monkeypatch.setenv("GEMINI_API_KEY", "unit-key")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_MODEL", "backup-model")
+
+    async def completion(_client, _provider, _model, _key, _prompt, _message, _output, retry, _stage):
+        assert retry is not None
+        assert 0 < retry.deadline - asyncio.get_running_loop().time() <= 1
+        retry.active_model = "backup-model"
+        return {"choices": [{"finish_reason": "stop", "message": {"content": '{"indices":[0]}'}}]}
+
+    monkeypatch.setattr(selection, "request_completion", completion)
+    result = asyncio.run(selection.select(payload(), 1000))
+    assert result["indices"] == [0]
+    assert result["model"] == "backup-model"

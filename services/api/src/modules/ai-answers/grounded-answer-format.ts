@@ -18,6 +18,32 @@ export function isStepFormattingRequest(question: string): boolean {
 	);
 }
 
+/** A complete request for brevity, with no added topic or instruction to omit safeguards. */
+export function isConciseFormattingRequest(question: string): boolean {
+	const text = question
+		.normalize("NFKD")
+		.toLowerCase()
+		.replace(/\p{M}/gu, "")
+		.replace(/đ/gu, "d")
+		.replace(/[.!?,:;]+/gu, " ")
+		.replace(/\s+/gu, " ")
+		.trim();
+	return (
+		/^(?:(?:gi|sao) )?(?:dai dong|dai|lan man)(?: qua| vay| z| the)?(?: vay| z| the)?$/u.test(
+			text
+		) ||
+		/^(?:(?:noi|viet|tra loi) )?ngan(?: gon)?(?: lai| hon| nua)?(?: di| thoi| voi| nhe)?$/u.test(
+			text
+		) ||
+		/^(?:(?:ban|ban oi|hay|vui long) )?(?:tom tat|rut gon)(?: lai)?(?: cau tra loi| noi dung)?(?: tren| truoc| vua roi)?(?: cho (?:toi|minh|t))?(?: thanh checklist| thanh y chinh)?(?: di| voi| nhe| duoc khong)?$/u.test(
+			text
+		) ||
+		/^(?:too long|tl dr|(?:please )?(?:summarize (?:that|it)|make (?:that|it) shorter|keep it brief)(?: please)?)$/u.test(
+			text
+		)
+	);
+}
+
 /** Lossless display transform: retain every sentence, condition, warning and number in order. */
 export function numberedAnswer(answer: string, locale: string): string | undefined {
 	const text = answer.trim();

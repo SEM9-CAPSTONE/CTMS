@@ -273,6 +273,36 @@ class SurvivalChatApi {
 
   final ApiClient _client;
 
+  Future<({SurvivalChatResult result, String? emergencyContext})> emergencyGuidance(
+    String question,
+    String requestId, {
+    required String account,
+    String? previousQuestion,
+    String? emergencyContext,
+    CancelToken? cancelToken,
+  }) async {
+    final response = await _client.post<Map<String, dynamic>>(
+      '/ai/chat/v2/emergency-guidance',
+      receiveTimeout: const Duration(seconds: 26),
+      expectedUserId: account,
+      cancelToken: cancelToken,
+      data: {
+        'question': question,
+        'requestId': requestId,
+        'locale': 'vi',
+        if (emergencyContext != null) 'emergencyContext': emergencyContext,
+        if (previousQuestion != null)
+          'previousQuestion': previousQuestion,
+      },
+    );
+    final data = response.data;
+    final context = data?['emergencyContext'];
+    return (
+      result: SurvivalChatResult.fromJson(data),
+      emergencyContext: context is String ? context : null,
+    );
+  }
+
   Future<void> rateConversation(
     String requestId,
     String rating, {

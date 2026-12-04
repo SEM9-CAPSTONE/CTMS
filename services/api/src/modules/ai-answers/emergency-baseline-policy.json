@@ -37,7 +37,18 @@
 		"bleeding a lot",
 		"bleeding won t stop",
 		"bleeding will not stop",
-		"choking"
+		"choking",
+		"nga goi mai khong thay tra loi",
+		"nga goi khong tra loi",
+		"nga goi khong phan ung",
+		"nga lay goi khong phan ung",
+		"nga lay goi khong thay tra loi",
+		"te goi mai khong thay tra loi",
+		"te goi khong tra loi",
+		"te goi khong phan ung",
+		"te lay goi khong phan ung",
+		"te lay goi khong thay tra loi",
+		"fell not responding"
 	],
 	"contextual": [
 		"kho tho",
