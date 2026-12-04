@@ -93,6 +93,31 @@ def test_general_chat_is_opt_in_and_passes_the_real_bounded_conversation(questio
     assert calls == [payload]
 
 
+@pytest.mark.parametrize("raw_reply", [
+    {"status": "CONVERSATION", "answer": "Bạn nói rõ ý hơn được không?"},
+    {"status": "REQUIRES_GROUNDING"},
+])
+def test_ambiguous_chat_uses_clarification_prompt_without_dropping_grounding(question, monkeypatch, raw_reply):
+    monkeypatch.setenv("AI_CHAT_GENERAL_ENABLED", "true")
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    payload = {"kind": "GENERAL", "question": "ý là z á?", "locale": "vi", "history": [], "clarify": True}
+    calls = []
+
+    async def fake(_client, _provider, _model, _key, prompt, data, *_args):
+        assert prompt == survival_answers.CLARIFICATION_PROMPT
+        calls.append(json.loads(data))
+        return completion(json.dumps(raw_reply))
+
+    monkeypatch.setattr(survival_answers, "request_completion", fake)
+    response = client.post(endpoint, headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json() == raw_reply
+    assert calls == [payload]
+    assert len((survival_answers.CLARIFICATION_PROMPT + json.dumps(payload)).encode()) < survival_answers.GENERAL_PREFLIGHT_FREE_BYTES
+    assert client.post(endpoint, headers=headers, json=payload | {"clarify": "true"}).status_code == 422
+
+
 @pytest.mark.parametrize("long_input", [False, True])
 def test_general_chat_preflight_only_for_larger_turns(question, monkeypatch, long_input):
     model = "gemini-3.5-flash-lite"
@@ -525,6 +550,232 @@ def test_uses_the_later_quota_hint():
     assert survival_answers.quota_guidance(b"{}", "invalid") is None
 
 
+def test_refusal_reason_is_visible_with_default_warning_logging(caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        assert survival_answers.refused("MODEL_SEMANTIC_REFUSAL", False) == {"status": "REFUSED"}
+    assert "survival_answer_rejected reason=MODEL_SEMANTIC_REFUSAL" in caplog.text
+
+
+@pytest.mark.parametrize("model,expected", [
+    ("gemini-3.5-flash-lite", "minimal"),
+    ("gemini-3.5-flash", "minimal"),
+    ("gemini-3.6-flash", "minimal"),
+    ("gemini-3.8-flash", None),
+])
+@pytest.mark.parametrize("stage", ["draft", "verification"])
+def test_grounded_stages_configure_supported_reasoning_and_keep_evidence(monkeypatch, caplog, model, expected, stage):
+    sent = []
+
+    def handle(request):
+        data = json.loads(request.content)
+        if request.url.path.endswith(":countTokens"):
+            return httpx.Response(200, json={"totalTokens": 100})
+        sent.append(data)
+        return httpx.Response(200, json=completion('{"supported":true}'))
+
+    async def exercise():
+        async with AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            await survival_answers.request_completion(http, "gemini", model, "private-key-value",
+                                                      "fixed-grounding-prompt", "private-evidence-value", 64, None, stage)
+
+    monkeypatch.setenv("AI_SURVIVAL_TOKEN_COUNT_CACHE_ENABLED", "false")
+    asyncio.run(exercise())
+    assert sent[0].get("reasoning_effort") == expected
+    assert sent[0]["messages"] == [{"role": "system", "content": "fixed-grounding-prompt"},
+                                    {"role": "user", "content": "private-evidence-value"}]
+    assert sent[0]["response_format"] == {"type": "json_object"}
+    assert "operation=count_tokens" in caplog.text
+    assert "operation=completion" in caplog.text
+    assert "private-key-value" not in caplog.text
+    assert "private-evidence-value" not in caplog.text
+
+
+@pytest.mark.parametrize("failed_call", [1, 2, 4])
+@pytest.mark.parametrize("supported", [True, False])
+def test_fallback_recounts_tokens_and_preserves_grounding_and_model_provenance(question, monkeypatch, failed_call, supported):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_MODEL", "backup-model")
+    monkeypatch.setenv("AI_SURVIVAL_LLM_TIMEOUT_MS", "20000")
+    monkeypatch.setattr(survival_answers, "TRANSIENT_RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(survival_answers, "uniform", lambda *_: 0)
+    calls = []
+    chunk = question["evidence"][0]["chunkId"]
+
+    def handle(request):
+        data = json.loads(request.content)
+        calls.append((request.url.path, data))
+        if len(calls) == failed_call:
+            return httpx.Response(503)
+        if request.url.path.endswith(":countTokens"):
+            return httpx.Response(200, json={"totalTokens": 100})
+        drafting = data["max_tokens"] == survival_answers.DRAFT_OUTPUT_TOKENS
+        body = ({"status": "ANSWERED", "answerText": "Read the map legend.", "usedEvidenceIds": [chunk]}
+                if drafting else {"supported": supported})
+        return httpx.Response(200, json=completion(json.dumps(body)) | {"model": data["model"]})
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient",
+                        lambda **kw: AsyncClient(transport=httpx.MockTransport(handle), **kw))
+    result = client.post(endpoint, headers=headers | {"X-CTMS-Inference-Trace": "1"}, json=question)
+    assert result.status_code == 200
+    if not supported:
+        assert result.json()["status"] == "REFUSED"
+        assert result.json()["reason"] == "GROUNDING_REJECTED"
+        return
+    assert result.json()["status"] == "ANSWERED"
+    assert result.json()["usedEvidenceIds"] == [chunk]
+    assert result.json()["trace"]["verificationModel"] == "backup-model"
+    assert result.json()["model"] == ("test-model" if failed_call == 4 else "backup-model")
+    assert any("/models/backup-model:countTokens" in path for path, _ in calls)
+    assert all(data["model"] == "backup-model" for path, data in calls[failed_call:]
+               if path.endswith("/chat/completions"))
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 429])
+def test_fallback_does_not_bypass_configuration_permissions_or_shared_quota(question, monkeypatch, status):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_MODEL", "backup-model")
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(status)
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient",
+                        lambda **kw: AsyncClient(transport=httpx.MockTransport(handle), **kw))
+    result = client.post(endpoint, headers=headers, json=question)
+    assert result.status_code in (429, 503)
+    assert len(calls) == 1
+    assert all("backup-model" not in path for path in calls)
+
+
+def test_fallback_does_not_override_a_semantic_refusal(question, monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_MODEL", "backup-model")
+    models = []
+
+    def handle(request):
+        if request.url.path.endswith(":countTokens"):
+            return httpx.Response(200, json={"totalTokens": 100})
+        models.append(json.loads(request.content)["model"])
+        return httpx.Response(200, json=completion('{"status":"REFUSED"}'))
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient",
+                        lambda **kw: AsyncClient(transport=httpx.MockTransport(handle), **kw))
+    result = client.post(endpoint, headers=headers, json=question)
+    assert result.status_code == 200 and result.json()["status"] == "REFUSED"
+    assert models == ["test-model"]
+
+
+def test_both_models_failing_is_bounded_to_two_attempts(question, monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_MODEL", "backup-model")
+    monkeypatch.setattr(survival_answers, "TRANSIENT_RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr(survival_answers, "uniform", lambda *_: 0)
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(503)
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient",
+                        lambda **kw: AsyncClient(transport=httpx.MockTransport(handle), **kw))
+    result = client.post(endpoint, headers=headers, json=question)
+    assert result.status_code == 503
+    assert len(calls) == 2
+    assert "test-model" in calls[0] and "backup-model" in calls[1]
+
+
+def test_slow_primary_switches_within_the_same_stage_deadline(monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_MODEL", "backup-model")
+    monkeypatch.setenv("AI_SURVIVAL_PRIMARY_ATTEMPT_MS", "100")
+    seen = []
+    primary_cancelled = []
+
+    async def fake(_client, _provider, model, *_args):
+        seen.append(model)
+        if model == "primary-model":
+            try:
+                await asyncio.sleep(1)
+            finally:
+                primary_cancelled.append(True)
+        return {"model": model}
+
+    monkeypatch.setattr(survival_answers, "_request_completion_single", fake)
+
+    async def exercise():
+        now = asyncio.get_running_loop().time()
+        budget = survival_answers.GeminiRetryBudget(now + 2, draft_deadline=now + 0.6)
+        result = await survival_answers.request_completion(None, "gemini", "primary-model", "test-key",
+                                                          "prompt", "evidence", 32, budget, "draft")
+        assert result["model"] == "backup-model"
+        assert budget.deadline == now + 2
+        assert budget.draft_deadline == now + 0.6
+        assert asyncio.get_running_loop().time() < budget.draft_deadline
+
+    monkeypatch.setattr(survival_answers, "MINIMUM_RETRY_WINDOW_SECONDS", 0.05)
+    asyncio.run(exercise())
+    assert seen == ["primary-model", "backup-model"]
+    assert primary_cancelled == [True]
+
+
+@pytest.mark.parametrize(("hint", "expected_delay"), [(None, 1.0), ("2", 2.0)])
+def test_overload_retry_waits_without_adding_more_provider_attempts(monkeypatch, hint, expected_delay):
+    calls = []
+    delays = []
+
+    async def fake_request(*_args):
+        calls.append(True)
+        if len(calls) == 1:
+            response = httpx.Response(503, request=httpx.Request("POST", "https://provider.invalid/generate"),
+                                      headers={"Retry-After": hint} if hint else {})
+            raise httpx.HTTPStatusError("overloaded", request=response.request, response=response)
+        return {"ok": True}
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr(survival_answers, "request_json", fake_request)
+    monkeypatch.setattr(survival_answers, "uniform", lambda *_: 0)
+    monkeypatch.setattr(survival_answers.asyncio, "sleep", fake_sleep)
+
+    async def exercise():
+        now = asyncio.get_running_loop().time()
+        retry = survival_answers.GeminiRetryBudget(now + 10, draft_deadline=now + 6)
+        return await survival_answers.request_gemini(None, "https://provider.invalid/generate", {}, {}, retry, "draft")
+
+    assert asyncio.run(exercise()) == {"ok": True}
+    assert delays == [expected_delay]
+    assert len(calls) == 2
+
+
+def test_overload_does_not_retry_when_backoff_would_consume_verification_time(monkeypatch):
+    calls = []
+
+    async def fail(*_args):
+        calls.append(True)
+        response = httpx.Response(503, request=httpx.Request("POST", "https://provider.invalid/generate"))
+        raise httpx.HTTPStatusError("overloaded", request=response.request, response=response)
+
+    monkeypatch.setattr(survival_answers, "request_json", fail)
+    monkeypatch.setattr(survival_answers, "uniform", lambda *_: 0)
+
+    async def exercise():
+        now = asyncio.get_running_loop().time()
+        retry = survival_answers.GeminiRetryBudget(now + 10, draft_deadline=now + 1)
+        with pytest.raises(httpx.HTTPStatusError):
+            await survival_answers.request_gemini(None, "https://provider.invalid/generate", {}, {}, retry, "draft")
+        assert not retry.used
+
+    asyncio.run(exercise())
+    assert len(calls) == 1
+
+
 def test_token_cache_reuses_exact_input_and_recounts_changed_revision(monkeypatch):
     monkeypatch.setenv("AI_SURVIVAL_TOKEN_COUNT_CACHE_ENABLED", "true")
     monkeypatch.setattr(survival_answers, "_count_cache", survival_answers.OrderedDict())
@@ -552,6 +803,7 @@ def test_slow_draft_retry_cannot_run_into_verification_reserve(question, monkeyp
     monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     monkeypatch.setattr(survival_answers, "MINIMUM_RETRY_WINDOW_SECONDS", 0.05)
+    monkeypatch.setattr(survival_answers, "TRANSIENT_RETRY_DELAY_SECONDS", 0.1)
     monkeypatch.setattr(survival_answers, "uniform", lambda *_: 0)
     times = []
     started = []

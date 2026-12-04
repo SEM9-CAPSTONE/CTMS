@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from .gemini_quota import GeminiQuotaLimited, GeminiQuotaUnavailable
 from .survival_answers import (
-    ProviderRateLimited, completion_content, provider_config, request_completion,
+    GeminiRetryBudget, ProviderRateLimited, completion_content, provider_config, request_completion,
     require_token, slots,
 )
 
@@ -63,18 +63,21 @@ async def select(payload: SelectionInput, budget_ms: int):
     if provider != "gemini":
         raise HTTPException(503, detail={"code": "EVIDENCE_SELECTION_UNAVAILABLE"})
     timeout = min(timeout, budget_ms / 1000)
+    retry = (GeminiRetryBudget(asyncio.get_running_loop().time() + timeout)
+             if os.getenv("AI_SURVIVAL_FALLBACK_MODEL", "").strip() else None)
     try:
         async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
-            # One completion, no retry. Existing counting, input cap and shared quota still apply.
+            # Optional failover shares this endpoint's existing deadline and admission limits.
             completion = await request_completion(client, provider, model, key, PROMPT,
-                                                  payload.model_dump_json(), 128, None, "evidence_selection")
+                                                  payload.model_dump_json(), 128, retry, "evidence_selection")
+            selected_model = retry.active_model if retry and retry.active_model else model
             raw = completion_content(completion) if completion is not None else None
             if raw is None:
-                return {"indices": [], "version": VERSION, "model": model}
+                return {"indices": [], "version": VERSION, "model": selected_model}
             reply = SelectionReply.model_validate_json(raw)
             if len(reply.indices) > payload.topK or len(set(reply.indices)) != len(reply.indices) or any(i < 0 or i >= len(payload.candidates) for i in reply.indices):
                 raise ValueError("Invalid selected indices")
-            return {"indices": reply.indices, "version": VERSION, "model": model}
+            return {"indices": reply.indices, "version": VERSION, "model": selected_model}
     except (ProviderRateLimited, GeminiQuotaLimited):
         raise HTTPException(429, detail={"code": "AI_PROVIDER_RATE_LIMITED"}) from None
     except (TimeoutError, httpx.TimeoutException):

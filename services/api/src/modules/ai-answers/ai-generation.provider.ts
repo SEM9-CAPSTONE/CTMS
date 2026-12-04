@@ -34,10 +34,17 @@ export class AiGenerationProvider {
 		locale: "en" | "vi",
 		history: ReturnType<typeof generalConversationMessages>,
 		signal: AbortSignal,
-		remainingMs: number
+		remainingMs: number,
+		clarify = false
 	) {
 		return this.request(
-			JSON.stringify({ kind: "GENERAL", question, locale, history }),
+			JSON.stringify({
+				kind: "GENERAL",
+				question,
+				locale,
+				history,
+				...(clarify ? { clarify } : {}),
+			}),
 			signal,
 			remainingMs,
 			(value) => this.parseConversation(value, 800)

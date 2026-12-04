@@ -4,13 +4,21 @@ import { currentSafetyReview } from "./emergency-policy-review";
 export const baselineVersion = policy.version;
 export const baselineProtocolId = "emergency-baseline-escalation";
 
+/** Join only a physical fall and its immediate response description across a comma. */
+export function joinIncidentContinuation(question: string): string {
+	return question.replace(
+		/(^|\s)(ngã|nga|té|te|fell)\s*[,;]\s*(?=(?:(?:bất tỉnh|bat tinh|bấc tỉnh|bac tinh|mất ý thức|mat y thuc|unconscious|unresponsive)\b|(?![^.!?;,\n]{0,120}(?:điện thoại|dien thoai|phone|nhắn tin|nhan tin))(?:gọi|goi|lay|not responding)\b))/giu,
+		"$1$2 "
+	);
+}
+
 function plain(text: string) {
 	return text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/đ/gu, "d");
 }
 
 /** Pending rules may withhold inference. Only a current approval permits escalation copy. */
 export function baselineDisposition(question: string): "EMERGENCY" | "HOLD" | null {
-	const clauses = plain(question).split(
+	const clauses = joinIncidentContinuation(plain(question)).split(
 		/[.!?;,\n。！？；，]+|\b(?:but|however|nhung|tuy nhien)\b|\b(?:and (?=now\b)|va (?=bay gio\b))/u
 	);
 	let hold = false;

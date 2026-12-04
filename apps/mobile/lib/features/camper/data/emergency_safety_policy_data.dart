@@ -131,7 +131,13 @@ const emergencySafetyPolicyJson = r'''
       "another person",
       "he",
       "she",
-      "they"
+      "they",
+      "bạn t",
+      "bạn tao",
+      "nó",
+      "b t",
+      "b tôi",
+      "b mình"
     ],
     "negation": [
       "không",
@@ -196,7 +202,15 @@ const emergencySafetyPolicyJson = r'''
       "tôi cần giúp đỡ",
       "cần được giúp đỡ",
       "i need help",
-      "help please"
+      "help please",
+      "bị ngã",
+      "vừa ngã",
+      "mới ngã",
+      "bị té",
+      "vừa té",
+      "mới té",
+      "fell",
+      "has fallen"
     ],
     "trailActivity": [
       "đi trekking",
@@ -323,7 +337,18 @@ const emergencySafetyPolicyJson = r'''
         "không tỉnh",
         "unconscious",
         "unresponsive",
-        "passed out"
+        "passed out",
+        "ngã gọi mãi không thấy trả lời",
+        "ngã gọi không trả lời",
+        "ngã gọi không phản ứng",
+        "ngã lay gọi không phản ứng",
+        "ngã lay gọi không thấy trả lời",
+        "té gọi mãi không thấy trả lời",
+        "té gọi không trả lời",
+        "té gọi không phản ứng",
+        "té lay gọi không phản ứng",
+        "té lay gọi không thấy trả lời",
+        "fell not responding"
       ]
     },
     {
@@ -479,7 +504,18 @@ const emergencyBaselinePolicyJson = r'''
     "bleeding a lot",
     "bleeding won t stop",
     "bleeding will not stop",
-    "choking"
+    "choking",
+    "nga goi mai khong thay tra loi",
+    "nga goi khong tra loi",
+    "nga goi khong phan ung",
+    "nga lay goi khong phan ung",
+    "nga lay goi khong thay tra loi",
+    "te goi mai khong thay tra loi",
+    "te goi khong tra loi",
+    "te goi khong phan ung",
+    "te lay goi khong phan ung",
+    "te lay goi khong thay tra loi",
+    "fell not responding"
   ],
   "contextual": [
     "kho tho",

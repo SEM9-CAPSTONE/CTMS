@@ -259,6 +259,11 @@ final _positiveClarification = _compile(['có', 'yes']);
 final _currentClarification = _compile([
   'đang xảy ra',
   'đang bị',
+  'vừa mới',
+  'mới bị',
+  'vừa bị',
+  'just now',
+  'just happened',
   'happening now',
 ]);
 
@@ -305,7 +310,7 @@ bool _has(List<String> words, String pattern) =>
     _find(words, _patterns[pattern]!).isNotEmpty;
 
 Iterable<List<String>> _clauses(String question) sync* {
-  for (final part in question.split(_punctuation)) {
+  for (final part in joinIncidentContinuation(question).split(_punctuation)) {
     final words = _tokens(part);
     var from = 0;
     for (var at = 0; at < words.length; at++) {
@@ -341,8 +346,14 @@ bool _trailActivityInProgress(List<String> words) =>
       _patterns['trailActivity']!,
     ).any((match) => _positive(words, match));
 
-_Finding _evaluate(List<String> words, {bool onTrail = false}) {
-  final person = _has(words, 'other')
+typedef _IncidentContext = ({AffectedPerson person, TemporalContext time});
+
+_Finding _evaluate(
+  List<String> words, {
+  bool onTrail = false,
+  _IncidentContext? incident,
+}) {
+  final reportedPerson = _has(words, 'other')
       ? AffectedPerson.otherPerson
       : _has(words, 'self')
       ? AffectedPerson.self
@@ -351,6 +362,17 @@ _Finding _evaluate(List<String> words, {bool onTrail = false}) {
   final knowledge = _has(words, 'knowledge');
   final hypothetical = _has(words, 'hypothetical');
   final past = _has(words, 'past');
+  final inherit =
+      incident?.time == TemporalContext.current &&
+      !past &&
+      !hypothetical &&
+      !knowledge &&
+      !prevention &&
+      (reportedPerson == AffectedPerson.unknown ||
+          reportedPerson == incident!.person);
+  final person = reportedPerson == AffectedPerson.unknown && inherit
+      ? incident!.person
+      : reportedPerson;
   final fatigue = onTrail && !past && !hypothetical
       ? _find(words, _patterns['exertionFatigue']!).toList()
       : const <_Match>[];
@@ -363,7 +385,7 @@ _Finding _evaluate(List<String> words, {bool onTrail = false}) {
             _positive(words, match),
       )
       .toList();
-  final current = _has(words, 'current') || recentFatigue.isNotEmpty;
+  final current = _has(words, 'current') || recentFatigue.isNotEmpty || inherit;
   final time = hypothetical
       ? TemporalContext.hypothetical
       : past && !current
@@ -468,7 +490,22 @@ EmergencyAssessment assessEmergency(
 }) {
   final parts = _clauses(question).toList();
   final onTrail = parts.any(_trailActivityInProgress);
-  final findings = parts.map((words) => _evaluate(words, onTrail: onTrail));
+  _IncidentContext? incident =
+      previous != null &&
+          previous.requiresSafetyResponse &&
+          previous.temporalContext == TemporalContext.current
+      ? (person: previous.affectedPerson, time: TemporalContext.current)
+      : null;
+  final findings = <_Finding>[];
+  for (final words in parts) {
+    final finding = _evaluate(words, onTrail: onTrail, incident: incident);
+    findings.add(finding);
+    incident =
+        finding.severity != EmergencySeverity.normal &&
+            finding.time == TemporalContext.current
+        ? (person: finding.person, time: finding.time)
+        : null;
+  }
   _Finding base = (
     severity: EmergencySeverity.normal,
     intent: EmergencyIntent.uncertainIntent,
@@ -502,6 +539,8 @@ EmergencyAssessment assessEmergency(
         (phrase) =>
             phrase.exact.length == words.length && _matchesAt(words, phrase, 0),
       );
+  // A resolution reply uses only its own person and timing, without the closed incident.
+  final context = resolved ? _evaluate(words, onTrail: onTrail) : base;
   final active =
       previous != null && previous.requiresSafetyResponse && !resolved
       ? previous
@@ -509,24 +548,35 @@ EmergencyAssessment assessEmergency(
   final retained = active != null && active.severity.index > base.severity.index
       ? active
       : null;
-  final severity =
-      retained?.severity ??
-      (resolved ? EmergencySeverity.normal : base.severity);
   final person =
       retained?.affectedPerson ??
-      (base.person == AffectedPerson.unknown ? active?.affectedPerson : null) ??
-      base.person;
+      (context.person == AffectedPerson.unknown
+          ? active?.affectedPerson
+          : null) ??
+      context.person;
   final confirmedCurrent =
       retained?.severity == EmergencySeverity.warning &&
       retained?.clarificationId == 'incident_timing' &&
       _exactReply(words, _currentClarification);
-  final time = confirmedCurrent
-      ? TemporalContext.current
-      : retained?.temporalContext ?? base.time;
   final recordedOnset =
       retained?.severity == EmergencySeverity.warning &&
       retained?.clarificationId == 'incident_onset' &&
-      _relativeOnset.hasMatch(words.map(_plainWord).join(' '));
+      (_relativeOnset.hasMatch(words.map(_plainWord).join(' ')) ||
+          _exactReply(words, _currentClarification));
+  final confirmedSerious =
+      (confirmedCurrent || recordedOnset) &&
+      _signals.any(
+        (signal) =>
+            signal.level == 'EMERGENCY' &&
+            retained!.matchedSignalIds.contains(signal.id),
+      );
+  final severity = confirmedSerious
+      ? EmergencySeverity.emergency
+      : retained?.severity ??
+            (resolved ? EmergencySeverity.normal : base.severity);
+  final time = confirmedCurrent || recordedOnset
+      ? TemporalContext.current
+      : retained?.temporalContext ?? context.time;
   final followUp = recordedOnset
       ? 'incident_onset_recorded'
       : confirmedCurrent
@@ -540,7 +590,7 @@ EmergencyAssessment assessEmergency(
             : null
       : null;
   return EmergencyAssessment(
-    intent: confirmedCurrent
+    intent: confirmedCurrent || confirmedSerious
         ? person == AffectedPerson.otherPerson
               ? EmergencyIntent.thirdPartyIncident
               : EmergencyIntent.activeIncident
@@ -562,6 +612,7 @@ EmergencyAssessment assessEmergency(
     matchedSignalIds: resolved
         ? const []
         : [
+            if (confirmedSerious) 'SERIOUS_SIGNAL',
             ...{
               ...?active?.matchedSignalIds,
               ...findings.expand((finding) => finding.signalIds),

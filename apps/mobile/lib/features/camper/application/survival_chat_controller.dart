@@ -28,6 +28,10 @@ class SurvivalChatTurn {
     this.canRateConversation = false,
     this.conversationRating,
     this.useHealthProfile = false,
+    this.emergencyGuidance,
+    this.emergencyGuidancePending = false,
+    this.emergencyGuidanceUnavailable = false,
+    this.emergencyGuidanceMessage,
   });
 
   final String id;
@@ -40,6 +44,10 @@ class SurvivalChatTurn {
   final bool canRateConversation;
   final AiAnswerRating? conversationRating;
   final bool useHealthProfile;
+  final SurvivalChatAnswer? emergencyGuidance;
+  final bool emergencyGuidancePending;
+  final bool emergencyGuidanceUnavailable;
+  final String? emergencyGuidanceMessage;
 
   bool get pending => answer == null && failure == null;
 
@@ -49,6 +57,10 @@ class SurvivalChatTurn {
     DateTime? answeredAt,
     bool canRateConversation = false,
     AiAnswerRating? conversationRating,
+    SurvivalChatAnswer? emergencyGuidance,
+    bool emergencyGuidancePending = false,
+    bool emergencyGuidanceUnavailable = false,
+    String? emergencyGuidanceMessage,
   }) => SurvivalChatTurn(
     id,
     question,
@@ -60,6 +72,10 @@ class SurvivalChatTurn {
     canRateConversation: canRateConversation,
     conversationRating: conversationRating,
     useHealthProfile: useHealthProfile,
+    emergencyGuidance: emergencyGuidance,
+    emergencyGuidancePending: emergencyGuidancePending,
+    emergencyGuidanceUnavailable: emergencyGuidanceUnavailable,
+    emergencyGuidanceMessage: emergencyGuidanceMessage,
   );
 }
 
@@ -191,6 +207,9 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
   final _turnConversationIds = <String, String?>{};
   final _ratingInProgress = <String>{};
   CancelToken? _onlineCancellation;
+  CancelToken? _guidanceCancellation;
+  String? _emergencyContext;
+  String? _previousIncidentQuestion;
   bool _offlineAccessDenied = false;
   EmergencyAssessment? _incident;
 
@@ -202,10 +221,14 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     _conversationId = null;
     _turnConversationIds.clear();
     _onlineCancellation?.cancel();
+    _guidanceCancellation?.cancel();
+    _emergencyContext = null;
+    _previousIncidentQuestion = null;
     _session = Object();
     ref.onDispose(() {
       _session = null;
       _onlineCancellation?.cancel();
+      _guidanceCancellation?.cancel();
     });
     return const [];
   }
@@ -216,6 +239,9 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     _conversationId = null;
     _turnConversationIds.clear();
     _onlineCancellation?.cancel();
+    _guidanceCancellation?.cancel();
+    _emergencyContext = null;
+    _previousIncidentQuestion = null;
     state = const [];
   }
 
@@ -241,6 +267,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       sentAt: DateTime.now(),
       useHealthProfile: useHealthProfile,
     );
+    _guidanceCancellation?.cancel();
     state = [...state, turn];
     _request(turn);
     return true;
@@ -369,9 +396,11 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       }
       _incident = assessment.requiresSafetyResponse ? assessment : null;
       if (assessment.requiresSafetyResponse) {
-        _replace(_safetyTurn(pending, assessment));
+        _presentSafetyTurn(pending, assessment);
         return;
       }
+      _emergencyContext = null;
+      _previousIncidentQuestion = null;
     } else {
       final disposition = baselineDisposition(pending.question);
       if (disposition != null || _incident?.requiresSafetyResponse == true) {
@@ -385,7 +414,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
             protocolVersion: 1,
           );
           _incident = assessment;
-          _replace(_safetyTurn(pending, assessment));
+          _presentSafetyTurn(pending, assessment);
         } else {
           final legacyEmergency =
               disposition == BaselineDisposition.emergency &&
@@ -559,7 +588,12 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       result = pending.withResult(failure: SurvivalChatFailure.uncertain);
     }
     if (current() && state.contains(pending)) {
-      _replace(result);
+      if (result.failure?.assessment
+          case final EmergencyAssessment assessment) {
+        _presentSafetyTurn(pending, assessment);
+      } else {
+        _replace(result);
+      }
     }
   }
 
@@ -574,6 +608,109 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       emergency: assessment.severity == EmergencySeverity.emergency,
     ),
   );
+
+  void _presentSafetyTurn(
+    SurvivalChatTurn turn,
+    EmergencyAssessment assessment,
+  ) {
+    final previousQuestion = _previousIncidentQuestion;
+    // Keep the symptom report through short clarification replies such as
+    // "Không" / "vừa mới", so server reassessment receives the actual incident.
+    if (previousQuestion == null ||
+        assessEmergency(turn.question).matchedSignalIds.isNotEmpty) {
+      _previousIncidentQuestion = turn.question;
+    }
+    _guidanceCancellation?.cancel();
+    final urgent = assessment.severity == EmergencySeverity.emergency;
+    final safety = _safetyTurn(turn, assessment);
+    final shown = safety.withResult(
+      failure: safety.failure,
+      answeredAt: DateTime.now(),
+      emergencyGuidancePending: urgent,
+    );
+    _replace(shown);
+    if (urgent) _loadEmergencyGuidance(shown, previousQuestion);
+  }
+
+  Future<void> _loadEmergencyGuidance(
+    SurvivalChatTurn shown,
+    String? previousQuestion,
+  ) async {
+    final session = _session;
+    final account = ref.read(survivalChatAccountProvider);
+    final cancellation = CancelToken();
+    _guidanceCancellation = cancellation;
+    bool current() =>
+        identical(session, _session) &&
+        account != null &&
+        ref.read(survivalChatAccountProvider) == account &&
+        state.isNotEmpty &&
+        state.last.id == shown.id &&
+        !cancellation.isCancelled;
+    SurvivalChatAnswer? guidance;
+    String? unavailableMessage;
+    try {
+      final connected = await ref
+          .read(connectivitySourceProvider)
+          .isConnected()
+          .timeout(const Duration(seconds: 2));
+      if (!current()) return;
+      if (connected) {
+        final reply = await ref
+            .read(survivalChatApiProvider)
+            .emergencyGuidance(
+              shown.question,
+              newClientUuid(),
+              account: account!,
+              previousQuestion: previousQuestion,
+              emergencyContext: _emergencyContext,
+              cancelToken: cancellation,
+            );
+        if (!current()) return;
+        _emergencyContext = reply.emergencyContext;
+        if (reply.result case final SurvivalChatAnswer answer
+            when !answer.isConversation &&
+                !answer.isLocal &&
+                answer.sources.isNotEmpty &&
+                !blocksEmergencyConflictingOutput(answer.text)) {
+          guidance = answer;
+        } else if (reply.result case SurvivalChatUnavailable(:final refused)) {
+          unavailableMessage = refused
+              ? 'Chưa xác minh được hướng dẫn an toàn cho tình huống này.'
+              : 'Tài liệu hiện có chưa đủ để đưa ra hướng dẫn phù hợp.';
+        }
+      } else {
+        unavailableMessage =
+            'Thiết bị đang ngoại tuyến, chưa tải được hướng dẫn.';
+      }
+    } on ApiException catch (error) {
+      final data = error.errorData;
+      final code = data is Map ? data['code'] : null;
+      unavailableMessage =
+          error.kind == ApiExceptionKind.timeout || code == 'AI_TIMEOUT'
+          ? 'Phần hướng dẫn phản hồi quá lâu.'
+          : code == 'AI_PROVIDER_RATE_LIMITED'
+          ? 'Trợ lý đang bận, chưa tải được hướng dẫn.'
+          : 'Dịch vụ hướng dẫn đang gián đoạn.';
+    } catch (_) {
+      // Escalation stays visible. Never generate an ungrounded local emergency answer.
+    } finally {
+      if (identical(_guidanceCancellation, cancellation)) {
+        _guidanceCancellation = null;
+      }
+      if (current()) {
+        _replace(
+          shown.withResult(
+            failure: shown.failure,
+            answeredAt: shown.answeredAt,
+            emergencyGuidance: guidance,
+            emergencyGuidanceUnavailable: guidance == null,
+            emergencyGuidanceMessage: unavailableMessage,
+          ),
+        );
+      }
+    }
+  }
 
   Future<SurvivalChatResult> _localReply(
     SurvivalLocalModel model,

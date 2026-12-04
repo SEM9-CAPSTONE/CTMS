@@ -13,6 +13,97 @@ import {
 import fixtures from "./emergency-safety.engine-fixtures.json";
 
 describe("CTMS-075 engineering-only safety fixtures", () => {
+	it.each([
+		"b t vừa ngã, nằm bất tỉnh r",
+		"b t vua nga, dang nam bat tinh r",
+		"Bạn tôi vừa bị té. Nằm bất tỉnh rồi",
+	])("retains an active incident through descriptive words: %s", (question) => {
+		expect(assessEmergency(question)).toMatchObject({
+			severity: "EMERGENCY",
+			affectedPerson: "OTHER_PERSON",
+			matchedSignalIds: expect.arrayContaining(["unresponsive"]),
+			clarificationId: null,
+		});
+	});
+	it("retains the incident subject in the next symptom report", () => {
+		const previous = assessEmergency("Bạn tôi vừa bị ngã");
+		expect(assessEmergency("nằm bất tỉnh rồi", previous)).toMatchObject({
+			severity: "EMERGENCY",
+			affectedPerson: "OTHER_PERSON",
+		});
+		for (const question of [
+			"Nếu nằm bất tỉnh thì sao?",
+			"Hôm qua nằm bất tỉnh",
+			"không bất tỉnh",
+		]) {
+			expect(assessEmergency(question, previous).severity).not.toBe("EMERGENCY");
+		}
+	});
+	it.each([
+		"b t bị ngã, bất tỉnh r",
+		"b t bi nga, bat tinh r",
+		"bạn tôi bị ngã, bất tỉnh",
+		"b t bị ngã, bất tỉnh tôi đang gọi điện thoại cấp cứu",
+	])("keeps the reported person across a fall and an unresponsive continuation: %s", (question) => {
+		expect(assessEmergency(question)).toMatchObject({
+			severity: "EMERGENCY",
+			affectedPerson: "OTHER_PERSON",
+			clarificationId: null,
+		});
+	});
+	it.each([
+		"Nếu b t bị ngã, bất tỉnh thì sao?",
+		"Hôm qua b t bị ngã, bất tỉnh",
+		"b t bị ngã, không bất tỉnh",
+	])("does not promote a hypothetical, past or negated state: %s", (question) => {
+		expect(assessEmergency(question).severity).not.toBe("EMERGENCY");
+	});
+	it.each(["Đang xảy ra", "vừa mới", "just now"])(
+		"escalates a serious signal when its timing is confirmed: %s",
+		(reply) => {
+			const unclear = assessEmergency("Unconscious");
+			expect(unclear.severity).toBe("WARNING");
+			expect(assessEmergency(reply, unclear)).toMatchObject({
+				severity: "EMERGENCY",
+				temporalContext: "CURRENT",
+				clarificationId: null,
+			});
+		}
+	);
+	it("records 'vừa mới' for a noncritical onset without repeating the onset question", () => {
+		const warning = assessEmergency("hơi choáng");
+		const current = assessEmergency("Đang xảy ra", warning);
+		const onset = assessEmergency("Không", current);
+		expect(assessEmergency("vừa mới", onset)).toMatchObject({
+			severity: "WARNING",
+			clarificationId: "incident_onset_recorded",
+			temporalContext: "CURRENT",
+		});
+	});
+	it.each([
+		"bạn t vừa ngã, gọi mãi không thấy trả lời",
+		"ban t vua nga, goi mai khong thay tra loi",
+		"bạn tôi vừa té, lay gọi không phản ứng",
+	])("detects an unresponsive person after a fall: %s", (question) => {
+		expect(assessEmergency(question)).toMatchObject({
+			severity: "EMERGENCY",
+			affectedPerson: "OTHER_PERSON",
+			temporalContext: "CURRENT",
+			matchedSignalIds: expect.arrayContaining(["unresponsive"]),
+		});
+	});
+	it.each([
+		"Nếu bạn t ngã, gọi mãi không thấy trả lời thì làm sao?",
+		"Hôm qua bạn t ngã, gọi mãi không thấy trả lời",
+		"Bạn t không ngã, gọi mãi không thấy trả lời",
+		"Gọi điện cho bạn t mãi không thấy trả lời",
+		"Bạn t vừa ngã, gọi mãi không thấy trả lời điện thoại",
+	])(
+		"does not promote hypothetical, past, negated or telephone reports to an active emergency: %s",
+		(question) => {
+			expect(assessEmergency(question).severity).not.toBe("EMERGENCY");
+		}
+	);
 	it.each(fixtures.scenarios)("$name", ({ turns }) => {
 		let previous: ReturnType<typeof assessEmergency> | undefined;
 		for (const { question, expected } of turns) {

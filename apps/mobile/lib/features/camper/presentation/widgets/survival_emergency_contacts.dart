@@ -5,7 +5,13 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 
 class SurvivalEmergencyContacts extends StatelessWidget {
-  const SurvivalEmergencyContacts({super.key});
+  const SurvivalEmergencyContacts({super.key, this.compact = false});
+
+  final bool compact;
+
+  static const guidance =
+      'Nếu có người đang gặp nguy hiểm, hãy gọi trợ giúp ngay. '
+      'Nếu không gọi được, nhờ người gần đó gọi giúp.';
 
   static Future<void> show(BuildContext context) => showDialog<void>(
     context: context,
@@ -42,9 +48,8 @@ class SurvivalEmergencyContacts extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     mainAxisSize: MainAxisSize.min,
     children: [
-      const Text(
-        'Nếu có người đang gặp nguy hiểm, hãy gọi trợ giúp ngay. '
-        'Nếu không gọi được, nhờ người gần đó gọi giúp.',
+      Text(
+        compact ? 'Gọi cấp cứu ngay. Nhờ người gần đó gọi giúp nếu cần.' : guidance,
         style: AppTypography.bodyStrong,
       ),
       const SizedBox(height: AppSpacing.sm),
@@ -55,16 +60,22 @@ class SurvivalEmergencyContacts extends StatelessWidget {
           FilledButton.icon(
             onPressed: () => _dial(context, '115'),
             icon: const Icon(Icons.call_outlined),
-            label: const Text('Gọi cấp cứu y tế 115'),
+            label: Text(
+              compact ? 'Gọi 115' : 'Gọi cấp cứu y tế 115',
+              semanticsLabel: 'Gọi cấp cứu y tế 115',
+            ),
           ),
           OutlinedButton.icon(
             onPressed: () => _dial(context, '112'),
             icon: const Icon(Icons.call_outlined),
-            label: const Text('Gọi trợ giúp khẩn cấp 112'),
+            label: Text(
+              compact ? 'Gọi 112' : 'Gọi trợ giúp khẩn cấp 112',
+              semanticsLabel: 'Gọi trợ giúp khẩn cấp 112',
+            ),
           ),
         ],
       ),
-      const Text('Số khẩn cấp tại Việt Nam.'),
+      if (!compact) const Text('Số khẩn cấp tại Việt Nam.'),
     ],
   );
 }

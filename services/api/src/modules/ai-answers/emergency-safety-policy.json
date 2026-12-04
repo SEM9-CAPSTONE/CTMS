@@ -118,7 +118,13 @@
 			"another person",
 			"he",
 			"she",
-			"they"
+			"they",
+			"bạn t",
+			"bạn tao",
+			"nó",
+			"b t",
+			"b tôi",
+			"b mình"
 		],
 		"negation": [
 			"không",
@@ -183,7 +189,15 @@
 			"tôi cần giúp đỡ",
 			"cần được giúp đỡ",
 			"i need help",
-			"help please"
+			"help please",
+			"bị ngã",
+			"vừa ngã",
+			"mới ngã",
+			"bị té",
+			"vừa té",
+			"mới té",
+			"fell",
+			"has fallen"
 		],
 		"trailActivity": [
 			"đi trekking",
@@ -310,7 +324,18 @@
 				"không tỉnh",
 				"unconscious",
 				"unresponsive",
-				"passed out"
+				"passed out",
+				"ngã gọi mãi không thấy trả lời",
+				"ngã gọi không trả lời",
+				"ngã gọi không phản ứng",
+				"ngã lay gọi không phản ứng",
+				"ngã lay gọi không thấy trả lời",
+				"té gọi mãi không thấy trả lời",
+				"té gọi không trả lời",
+				"té gọi không phản ứng",
+				"té lay gọi không phản ứng",
+				"té lay gọi không thấy trả lời",
+				"fell not responding"
 			]
 		},
 		{
