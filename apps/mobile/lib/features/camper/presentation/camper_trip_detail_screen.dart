@@ -34,6 +34,7 @@ import '../../trip_weather/presentation/weather_reschedule_response_card.dart';
 import '../../trip_reviews/domain/review_models.dart';
 import '../../trip_reviews/presentation/trip_reviews_screen.dart';
 import '../data/camper_explore_api.dart';
+import 'trip_cancellation_policy_card.dart';
 
 class CamperTripDetailScreen extends ConsumerStatefulWidget {
   const CamperTripDetailScreen({super.key, required this.booking});
@@ -146,9 +147,10 @@ class _CamperTripDetailScreenState
     final (syncBadgeLabel, syncBadgeStatus) = _syncBadgeInfo(summary.state);
 
     final booking = widget.booking;
-    final trip = ref
-        .watch(publishedTripDetailsProvider(effectiveTripId))
-        .valueOrNull;
+    final tripDetails = ref.watch(
+      publishedTripDetailsProvider(effectiveTripId),
+    );
+    final trip = tripDetails.valueOrNull;
     final tripName = trip?.title ?? booking.title;
     final statusLabel = switch (booking.status) {
       'completed' => 'Đã hoàn thành',
@@ -372,6 +374,11 @@ class _CamperTripDetailScreenState
                 ),
 
                 HostReputationPanel(tripId: effectiveTripId),
+
+                TripCancellationPolicyCard(
+                  cancellationPolicy: trip?.cancellationPolicy,
+                  isLoading: tripDetails.isLoading,
+                ),
 
                 // Safety and Emergency assistance
                 Text(

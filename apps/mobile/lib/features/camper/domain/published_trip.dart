@@ -18,6 +18,7 @@ class PublishedTrip {
     this.imageUrls = const [],
     this.hostReputation,
     this.hostName,
+    this.cancellationPolicy,
     this.loadedForAccount,
   });
 
@@ -51,6 +52,7 @@ class PublishedTrip {
       ],
       hostReputation: ReviewReputation.fromJson(json['hostReputation']),
       hostName: (json['host'] as Map?)?['fullName'] as String?,
+      cancellationPolicy: json['cancellationPolicy'],
       loadedForAccount: loadedForAccount,
     );
   }
@@ -71,6 +73,9 @@ class PublishedTrip {
   final List<String> imageUrls;
   final ReviewReputation? hostReputation;
   final String? hostName;
+
+  /// Raw `cancellationPolicy` from the Trip detail API; null in list results.
+  final Object? cancellationPolicy;
 
   /// Local ownership metadata; never serialized to the API.
   final String? loadedForAccount;
