@@ -25,6 +25,7 @@ import {
 } from "../modules/bookings/cancellation-policy";
 import { InAppNotificationType } from "../modules/in-app-notifications/in-app-notification.entity";
 import { InAppNotificationsService } from "../modules/in-app-notifications/in-app-notifications.service";
+import { MAX_TRIP_IMAGES } from "../modules/trips/services/trip-images.service";
 import dataSource from "../shared/database/data-source";
 
 import { randomUUID } from "node:crypto";
@@ -888,6 +889,438 @@ function rewriteDaNangSeedJson(value: unknown): unknown {
 			Object.entries(value).map(([key, item]) => [key, rewriteDaNangSeedJson(item)])
 		);
 	return value;
+}
+
+function commonsSeedPhoto(file: string, width?: number): string {
+	const name = file.replaceAll(" ", "_");
+	const hash = createHash("md5").update(name).digest("hex");
+	const encoded = encodeURIComponent(name).replaceAll("(", "%28").replaceAll(")", "%29");
+	const path = `${hash[0]}/${hash.slice(0, 2)}/${encoded}`;
+	return width
+		? `https://thumb.wikimedia.org/wikipedia/commons/thumb/${path}/${width}px-${encoded}`
+		: `https://upload.wikimedia.org/wikipedia/commons/${path}`;
+}
+
+// Wikimedia Commons File pages are named below. They list the author and reuse terms.
+const DA_NANG_PHOTOS = {
+	sonTra: commonsSeedPhoto("Ban dao Son Tra.jpg"),
+	sonTraLookout: commonsSeedPhoto("My Khe Beach seen from the Son Tra Mountain.jpg", 960),
+	sonTraCoast: commonsSeedPhoto("Hoàng Sa Road, Son Tra Peninsula.jpg", 960),
+	sonTraSunrise: commonsSeedPhoto("Glory Morning (62376451).jpeg", 960), // Khanh Mac, CC BY 3.0
+	douc: commonsSeedPhoto(
+		"Red-shanked douc langur (Pygathrix nemaeus) female and juvenile Son Tra 2.jpg",
+		960
+	),
+	haiVanGate: commonsSeedPhoto("Hải Vân Gate, Hải Vân Pass, Vietnam (6944533488).jpg", 960),
+	haiVanSea: commonsSeedPhoto("Hai Van pass, sea view.jpg", 960),
+	haiVanSouth: commonsSeedPhoto("Hai Van Pass, Vietnam, View southwards.jpg", 960),
+	haiVanFog: commonsSeedPhoto("Hai Van Pass, Vietnam, View northwards.jpg", 960),
+	langCo: commonsSeedPhoto("Da Nang Lang Co Deo Hai Van.jpg", 960),
+	cuDe: commonsSeedPhoto("Cu Đê River, Da Nang.jpg", 960),
+	baNa: commonsSeedPhoto("Bà Nà Hills mountains (30594984477).jpg", 960),
+	baNaClouds: commonsSeedPhoto("Bà Nà Hills in the clouds (45485212342).jpg", 960),
+	huyenKhong: commonsSeedPhoto("Sunlight Huyen Khong Cave.jpg"),
+	nonNuoc: commonsSeedPhoto("Non nuoc Basket boats.jpg", 960),
+	namO: commonsSeedPhoto("Nam Ô, Đà Nẵng.jpg", 960),
+	thanhBinh: commonsSeedPhoto("Da Nang North Beach vista.JPG", 960),
+	dragonBridge: commonsSeedPhoto("Da Nang Dragon Bridge (I).jpg", 960),
+	camLe: commonsSeedPhoto("Sông Cầu Đỏ.jpg", 960),
+	thanTai: commonsSeedPhoto("CVKSN Núi Thần Tài.jpg", 960),
+};
+
+const DA_NANG_TRIP_PHOTOS: ReadonlyArray<{
+	titles: readonly string[];
+	photos: readonly [string, ...string[]];
+}> = [
+	{
+		titles: [
+			"Khám phá bán đảo Sơn Trà",
+			"Khám Phá Bán Đảo Sơn Trà",
+			"Trekking bán đảo Sơn Trà qua đêm",
+			"Đi bộ ven rừng Sơn Trà",
+			"Sơn Trà – Dạo bước dưới tán rừng",
+			"Sơn Trà – Đường mòn dưới tán rừng",
+			"Sơn Trà – Hẹn mùa lá mới",
+			"Khám phá Sơn Trà – Trải nghiệm thiên nhiên",
+		],
+		photos: [DA_NANG_PHOTOS.sonTra, DA_NANG_PHOTOS.sonTraCoast],
+	},
+	{
+		titles: [
+			"Khám Phá Rừng Nguyên Sinh Sơn Trà - Đỉnh Bàn Cờ",
+			"Săn mây đỉnh Bàn Cờ – Sơn Trà",
+			"Khám phá Đỉnh Bàn Cờ",
+			"Ngắm biển từ đỉnh Bàn Cờ",
+			"Đỉnh Bàn Cờ – Đón gió biển",
+			"Trekking Sơn Trà – Đỉnh Bàn Cờ",
+			"Sơn Trà – Bình minh trên đỉnh Bàn Cờ",
+			"Săn mây đỉnh Bàn Cờ buổi sớm",
+			"Sơn Trà – Ngắm biển từ sườn phía tây",
+		],
+		photos: [DA_NANG_PHOTOS.sonTraLookout, DA_NANG_PHOTOS.sonTra],
+	},
+	{
+		titles: [
+			"Sơn Trà – Hoàng hôn Mũi Nghê",
+			"Dạo bộ rừng ven biển Bãi Bụt – Sơn Trà",
+			"Trekking Sơn Trà – Hành trình ven biển",
+			"Sơn Trà – Hành trình ven biển",
+			"[DEMO CTMS-316] Sơn Trà - Quay lại tuyến",
+			"Trekking Sơn Trà – Lối mòn ven biển",
+			"Cắm trại bãi Tiên Sa – Sơn Trà",
+			"Tiên Sa – Nghỉ dưỡng và dã ngoại ven biển",
+			"Bãi Bắc – Dã ngoại bán đảo Sơn Trà",
+			"Hành trình cắm trại bãi Rạng Sơn Trà",
+		],
+		photos: [DA_NANG_PHOTOS.sonTraCoast, DA_NANG_PHOTOS.sonTra],
+	},
+	{
+		titles: [
+			"Đón bình minh trên bán đảo Sơn Trà",
+			"Trekking Sơn Trà – Đón bình minh",
+			"Khám phá Sơn Trà – Bình minh trên biển",
+		],
+		photos: [DA_NANG_PHOTOS.sonTraSunrise, DA_NANG_PHOTOS.sonTraCoast],
+	},
+	{
+		titles: ["Ngắm voọc chà vá chân nâu – Rừng Sơn Trà"],
+		photos: [DA_NANG_PHOTOS.douc, DA_NANG_PHOTOS.sonTra],
+	},
+	{
+		titles: ["Hải Vân Quan - Vịnh Làng Vân"],
+		photos: [DA_NANG_PHOTOS.haiVanSouth, DA_NANG_PHOTOS.haiVanGate],
+	},
+	{
+		titles: ["Cắm Trại Đêm Vịnh Làng Vân & Trekking Đèo Hải Vân"],
+		photos: [DA_NANG_PHOTOS.haiVanSouth, DA_NANG_PHOTOS.haiVanSea],
+	},
+	{
+		titles: [
+			"Chinh phục đèo Hải Vân",
+			"Hành trình xanh Hải Vân",
+			"Trekking Nam Hải Vân – Khám phá rừng ven biển",
+			"Hải Vân – Dọc sườn núi ven biển",
+			"Cắm trại suối Lương – Chân đèo Hải Vân",
+			"Suối Lương – Dạo bước dưới tán cây",
+		],
+		photos: [DA_NANG_PHOTOS.haiVanSouth],
+	},
+	{
+		titles: ["Vượt đèo Hải Vân ngắm vịnh Lăng Cô"],
+		photos: [DA_NANG_PHOTOS.langCo, DA_NANG_PHOTOS.haiVanSouth],
+	},
+	{
+		// The river photo is from downstream. It illustrates the Cu Đê valley trips.
+		titles: [
+			"Trekking Khe Ram - Rừng Hòa Bắc",
+			"Trekking Khe Ram – Dòng suối giữa rừng",
+			"Thám Hiểm Rừng Hòa Bắc",
+			"Vượt suối khám phá rừng sâu Hòa Bắc",
+			"Trekking Tà Lang – Giàn Bí, bản làng Cơ Tu Hòa Bắc",
+			"Chèo kayak sông Cu Đê – Hòa Bắc",
+			"Hòa Bắc – Khám phá bản làng Cơ Tu",
+			"Sông Cu Đê – Hành trình qua thung lũng",
+		],
+		photos: [DA_NANG_PHOTOS.cuDe],
+	},
+	{
+		titles: [
+			"Thám Hiểm Rừng Bà Nà - Núi Chúa",
+			"Chinh Phục Đỉnh Núi Chúa",
+			"Chinh phục đỉnh Núi Chúa – Rừng Bà Nà",
+			"Chinh phục sống lưng núi Chúa – Hòa Vang",
+			"Xuyên rừng Bà Nà – Chinh phục đỉnh Núi Chúa",
+			"Xuyên rừng Bà Nà – Hành trình qua suối",
+			"Khám phá thác Tóc Tiên – Rừng Bà Nà",
+			"Trekking rừng Bà Nà – Khám phá thác và suối",
+			"Trekking Suối Mơ Hòa Vang",
+			"Khám phá suối Mơ và rừng nguyên sinh",
+			"Bà Nà – Đường rừng buổi sớm",
+			"Bà Nà – Khám phá rừng nguyên sinh",
+			"Bà Nà – Hành trình qua suối và rừng",
+			"Bà Nà – Cắm trại giữa rừng xanh",
+			"Núi Chúa – Khám phá đường rừng Hòa Vang",
+		],
+		photos: [DA_NANG_PHOTOS.baNa],
+	},
+	{
+		titles: [
+			"Cắm trại đón bình minh trên sườn Bà Nà",
+			"Săn mây Bà Nà – Bình minh trên đỉnh núi",
+			"Săn mây đỉnh Núi Chúa – Hòa Vang",
+		],
+		photos: [DA_NANG_PHOTOS.baNaClouds, DA_NANG_PHOTOS.baNa],
+	},
+	{
+		titles: [
+			"Leo núi Ngũ Hành Sơn – Động Huyền Không",
+			"Ngũ Hành Sơn – Hành trình qua các hang động",
+			"Đón gió đông trên đỉnh Ngũ Hành Sơn",
+			"Khám phá hang động Thủy Sơn đầu xuân",
+			"Chinh phục Ngũ Hành Sơn dịp nghỉ lễ",
+		],
+		photos: [DA_NANG_PHOTOS.huyenKhong],
+	},
+	{
+		titles: [
+			"Leo núi Thủy Sơn – Ngắm bình minh Non Nước",
+			"Hành trình ngắm bình minh Ngũ Hành Sơn giữa hè",
+		],
+		photos: [DA_NANG_PHOTOS.nonNuoc, DA_NANG_PHOTOS.huyenKhong],
+	},
+	{
+		titles: ["Cắm trại rạn Nam Ô – Ngắm hoàng hôn", "Nam Ô – Đi bộ ven rạn đá"],
+		photos: [DA_NANG_PHOTOS.namO],
+	},
+	{
+		titles: [
+			"Bình minh biển Thanh Bình – Làng chài Thanh Khê",
+			"Bình minh làng chài Thanh Bình tháng Ba",
+			"Đón nắng sớm bãi biển Thanh Bình",
+		],
+		photos: [DA_NANG_PHOTOS.thanhBinh],
+	},
+	{
+		titles: [
+			"Đi bộ đêm ven sông Hàn – Xem cầu Rồng phun lửa",
+			"Dạo bộ đầu xuân ven sông Hàn",
+			"Đi bộ hoàng hôn ven sông Hàn tháng Năm",
+		],
+		photos: [DA_NANG_PHOTOS.dragonBridge],
+	},
+	{
+		titles: ["Đi bộ ven sông Cẩm Lệ – Làng rau La Hường"],
+		photos: [DA_NANG_PHOTOS.camLe],
+	},
+	{
+		titles: ["Núi Thần Tài – Nghỉ chân bên suối"],
+		photos: [DA_NANG_PHOTOS.thanTai],
+	},
+];
+
+const DA_NANG_PUBLISHED_SEED_ROUTES = new Map([
+	["Khám Phá Bán Đảo Sơn Trà", "Bán Đảo Sơn Trà Discovery"],
+	["Hải Vân Quan - Vịnh Làng Vân", "Hải Vân Pass - Nam Hải Vân Trail"],
+	["Thám Hiểm Rừng Bà Nà - Núi Chúa", "Rừng Nguyên Sinh Bà Nà - Núi Chúa"],
+	["Trekking Khe Ram - Rừng Hòa Bắc", "Khe Ram - Suối Mơ - Rừng Hòa Bắc"],
+	["Sơn Trà – Hoàng hôn Mũi Nghê", "Bán Đảo Sơn Trà Discovery"],
+	["Cắm Trại Đêm Vịnh Làng Vân & Trekking Đèo Hải Vân", "Hải Vân Pass - Nam Hải Vân Trail"],
+	["Khám Phá Rừng Nguyên Sinh Sơn Trà - Đỉnh Bàn Cờ", "Bán Đảo Sơn Trà Discovery"],
+]);
+
+const DA_NANG_GALLERY_ADDITIONS = new Map<string, readonly string[]>([
+	[
+		"Dạo bộ rừng ven biển Bãi Bụt – Sơn Trà",
+		[
+			commonsSeedPhoto("Da Nang and the Son Tra Peninsula.jpg", 960),
+			commonsSeedPhoto("2024-12-07 Linh Ung Pagoda 5.jpg", 960),
+		],
+	],
+	[
+		"Khám Phá Rừng Nguyên Sinh Sơn Trà - Đỉnh Bàn Cờ",
+		[
+			commonsSeedPhoto("Road on the Son Tra Mountain.jpg", 960),
+			commonsSeedPhoto("Da Nang view from top of Son Tra.jpg", 960),
+		],
+	],
+	[
+		"Cắm trại đón bình minh trên sườn Bà Nà",
+		[commonsSeedPhoto("Bà Nà Hills mountains (44621781075).jpg", 960)],
+	],
+	[
+		"Chinh phục sống lưng núi Chúa – Hòa Vang",
+		[
+			commonsSeedPhoto("Bà Nà Hills mountains (44621781075).jpg", 960),
+			commonsSeedPhoto("Bà Nà Hills mountains (30594986297).jpg", 960),
+		],
+	],
+	[
+		"Cắm Trại Đêm Vịnh Làng Vân & Trekking Đèo Hải Vân",
+		[
+			DA_NANG_PHOTOS.haiVanGate,
+			commonsSeedPhoto("Hai Van Pass, Vietnam, North-South Railway.jpg", 960),
+		],
+	],
+]);
+
+// Match only known stock photos with the cover or gallery URL parameters used by the app.
+const LEGACY_DA_NANG_PHOTOS = new Set([
+	...[
+		"1448375240586-882707db888b",
+		"1464822759023-fed622ff2c3b",
+		"1478131143081-80f7f84ca84d",
+		"1504280390367-361c6d9f38f4",
+		"1506744038136-46273834b3fb",
+		"1507525428034-b723cf961d3e",
+		"1510312305653-8ed496efae75",
+		"1519681393784-d120267933ba",
+	].flatMap((id) =>
+		[800, 1200, 1600].map(
+			(width) => `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=${width}&q=80`
+		)
+	),
+]);
+
+export async function refreshDaNangSeedImages(
+	ds: DataSource = dataSource,
+	publishedOnly = false
+): Promise<number> {
+	if (process.env.NODE_ENV === "production")
+		throw new Error("Da Nang seed image maintenance refuses production.");
+	if (!ds.isInitialized) {
+		ds.setOptions({ migrationsRun: false });
+		await ds.initialize();
+	}
+	const photosByTitle = new Map(
+		DA_NANG_TRIP_PHOTOS.flatMap(({ titles, photos }) =>
+			titles.map((title) => [title, photos] as const)
+		)
+	);
+	// These older names already describe the same route. Geographic moves are handled by the full seed.
+	const legacyTitles = new Map(
+		DA_NANG_SEED_TITLE_UPDATES.filter(([from, title]) => {
+			if (!photosByTitle.has(title)) return false;
+			if (DA_NANG_PUBLISHED_SEED_ROUTES.has(title)) return true;
+			const previous = from.toLowerCase();
+			const current = title.toLowerCase();
+			return AREA_KEYWORDS.some(({ keywords }) =>
+				keywords.some((keyword) => previous.includes(keyword) && current.includes(keyword))
+			);
+		})
+	);
+	legacyTitles.set(
+		"[CTMS-024] Khám Phá Sơn Trà (Bình thường - Còn 12 chỗ)",
+		"Khám Phá Bán Đảo Sơn Trà"
+	);
+	legacyTitles.set(
+		"[Demo phạt] Núi Thần Tài (lần 3, quá hạn xem)",
+		"Núi Thần Tài – Nghỉ chân bên suối"
+	);
+	const inboxTitles = new Set(HAI_VAN_INBOX_TRIP_TITLES);
+	for (const title of inboxTitles) {
+		const cover = title.toLowerCase().includes("mây")
+			? DA_NANG_PHOTOS.haiVanFog
+			: DA_NANG_PHOTOS.haiVanSouth;
+		photosByTitle.set(title, [cover, DA_NANG_PHOTOS.haiVanGate]);
+	}
+	const seedHosts = [
+		"host@ctms.local",
+		"host2@ctms.local",
+		"host.blocked@ctms.local",
+		"host.suspended@ctms.local",
+	];
+
+	return ds.transaction(async (manager) => {
+		const trips: Array<{
+			id: string;
+			title: string;
+			route_name: string | null;
+			cover_image_url: string | null;
+			itinerary: { images?: unknown } | null;
+		}> = await manager.query(
+			`SELECT t.id, t.title, r.name AS route_name, t.cover_image_url, t.itinerary
+			 FROM trips t JOIN users u ON u.id=t.host_id
+			 LEFT JOIN trekking_routes r ON r.id=t.route_id
+			 WHERE u.email=ANY($1::text[]) AND t.title=ANY($2::text[])
+			 AND (NOT $3::boolean OR (t.status='published' AND t.ends_at > now()))
+			 ORDER BY t.id FOR UPDATE OF t`,
+			[seedHosts, [...photosByTitle.keys(), ...legacyTitles.keys()], publishedOnly]
+		);
+
+		let updated = 0;
+		for (const trip of trips) {
+			const title = legacyTitles.get(trip.title) ?? trip.title;
+			const publishedRoute = DA_NANG_PUBLISHED_SEED_ROUTES.get(title);
+			if (publishedRoute && trip.route_name !== publishedRoute) continue;
+			if (inboxTitles.has(title) && !/hải vân|hai van/i.test(trip.route_name ?? "")) continue;
+			const photos = photosByTitle.get(title);
+			if (!photos) continue;
+			const gallery: Array<{
+				id: string;
+				url: string;
+				sort_order: number;
+				storage_key: string | null;
+				media_type: string;
+			}> = await manager.query(
+				"SELECT id,url,sort_order,storage_key,media_type FROM trip_images WHERE trip_id=$1 ORDER BY sort_order",
+				[trip.id]
+			);
+			const obsoleteRows = gallery.filter(
+				(image) =>
+					image.storage_key === null &&
+					image.media_type === "legacy" &&
+					LEGACY_DA_NANG_PHOTOS.has(image.url)
+			);
+			const currentCover = trip.cover_image_url;
+			const retainedCover =
+				currentCover?.trim() && !LEGACY_DA_NANG_PHOTOS.has(currentCover) ? currentCover : null;
+			const retained = gallery.filter((image) => !obsoleteRows.includes(image));
+			const firstRetained = retained[0];
+			const cover = retainedCover ?? firstRetained?.url ?? photos[0];
+			const initialPhotos = firstRetained
+				? []
+				: photos.includes(cover)
+					? [cover, ...photos.filter((photo) => photo !== cover)]
+					: obsoleteRows.length
+						? [cover]
+						: [];
+			const additions = photos.includes(cover) ? (DA_NANG_GALLERY_ADDITIONS.get(title) ?? []) : [];
+			const retainedUrls = new Set(retained.map((image) => image.url));
+			const insertPhotos = [...new Set([...initialPhotos, ...additions])]
+				.filter((url) => !retainedUrls.has(url))
+				.slice(0, Math.max(0, MAX_TRIP_IMAGES - retained.length));
+			if (obsoleteRows.length) {
+				await manager.query("DELETE FROM trip_images WHERE id=ANY($1::uuid[])", [
+					obsoleteRows.map((image) => image.id),
+				]);
+			}
+			if (insertPhotos.length) {
+				const nextSortOrder = (retained.at(-1)?.sort_order ?? -1) + 1;
+				await manager.query(
+					`INSERT INTO trip_images(trip_id,url,content_hash,media_type,sort_order)
+					 SELECT $1,url,md5(url),'legacy',($3::int + position - 1)::int
+					 FROM unnest($2::text[]) WITH ORDINALITY AS photo(url,position)`,
+					[trip.id, insertPhotos, nextSortOrder]
+				);
+			}
+
+			const currentImages = trip.itinerary?.images;
+			const seedItineraryImages =
+				Array.isArray(currentImages) &&
+				currentImages.some(
+					(image) => typeof image === "string" && LEGACY_DA_NANG_PHOTOS.has(image)
+				);
+			const nextImages = seedItineraryImages
+				? [
+						...new Set([
+							...insertPhotos,
+							...currentImages.filter(
+								(image) => typeof image !== "string" || !LEGACY_DA_NANG_PHOTOS.has(image)
+							),
+						]),
+					]
+				: null;
+			const itineraryChanged =
+				nextImages !== null && JSON.stringify(nextImages) !== JSON.stringify(currentImages);
+			if (
+				obsoleteRows.length ||
+				insertPhotos.length ||
+				cover !== currentCover ||
+				itineraryChanged
+			) {
+				await manager.query(
+					`UPDATE trips SET cover_image_url=$2,
+					 itinerary=CASE WHEN $3::jsonb IS NULL THEN itinerary
+					  ELSE jsonb_set(itinerary,'{images}',$3::jsonb) END,
+					 updated_at=GREATEST(date_trunc('milliseconds',clock_timestamp()),updated_at+interval '1 millisecond')
+					 WHERE id=$1`,
+					[trip.id, cover, itineraryChanged ? JSON.stringify(nextImages) : null]
+				);
+				updated++;
+			}
+		}
+		return updated;
+	});
 }
 
 /** Copy/location-only repair: no accounts or records are created; links and money stay intact. */
@@ -3215,8 +3648,7 @@ export async function seedDevTrips(): Promise<void> {
 				routeName: "Bán Đảo Sơn Trà Discovery",
 				description:
 					"Chuyến đi bộ dã ngoại trong ngày ngắm voọc chà vá chân nâu và Đỉnh Bàn Cờ tại bán đảo Sơn Trà, Đà Nẵng.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.sonTra,
 				tripType: "day_trip",
 				durationNights: 0,
 				startsAt: inDays(8, 7),
@@ -3282,8 +3714,7 @@ export async function seedDevTrips(): Promise<void> {
 				routeName: "Hải Vân Pass - Nam Hải Vân Trail",
 				description:
 					"Hành trình trekking 2N1Đ vượt sườn đèo Hải Vân và cắm trại vịnh biển Làng Vân hoang sơ dưới chân đèo.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.haiVanSouth,
 				tripType: "overnight",
 				durationNights: 1,
 				startsAt: inDays(6, 6),
@@ -3356,8 +3787,7 @@ export async function seedDevTrips(): Promise<void> {
 				routeName: "Rừng Nguyên Sinh Bà Nà - Núi Chúa",
 				description:
 					"Cung trekking thám hiểm lõi rừng nguyên sinh Bà Nà - Núi Chúa tại huyện Hòa Vang, Đà Nẵng.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.baNa,
 				tripType: "overnight",
 				durationNights: 1,
 				startsAt: inDays(8, 6),
@@ -3430,8 +3860,7 @@ export async function seedDevTrips(): Promise<void> {
 				routeName: "Khe Ram - Suối Mơ - Rừng Hòa Bắc",
 				description:
 					"Cung trekking băng rừng thung lũng sông Cu Đê, vượt suối ghềnh đá Khe Ram tại Hòa Bắc, Đà Nẵng.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.cuDe,
 				tripType: "overnight",
 				durationNights: 1,
 				startsAt: inDays(2, 6),
@@ -3504,8 +3933,7 @@ export async function seedDevTrips(): Promise<void> {
 				routeName: "Bán Đảo Sơn Trà Discovery",
 				description:
 					"Đi bộ men theo sườn núi Sơn Trà ra Mũi Nghê, dừng ngắm biển và hoàng hôn cuối ngày.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1510312305653-8ed496efae75?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.sonTraCoast,
 				tripType: "day_trip",
 				durationNights: 0,
 				startsAt: inDays(2, 14),
@@ -3561,8 +3989,7 @@ export async function seedDevTrips(): Promise<void> {
 				routeName: "Hải Vân Pass - Nam Hải Vân Trail",
 				description:
 					"Chuyến đi trekking khám phá đèo Hải Vân và cắm trại đêm tại bãi biển hoang sơ Vịnh Làng Vân vào tháng 12/2026. Lịch trình có cắm trại bãi biển, sử dụng lều, túi ngủ và đèn pin dã ngoại.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.haiVanSouth,
 				tripType: "overnight",
 				durationNights: 1,
 				startsAt: "2026-12-19T06:00:00.000Z",
@@ -3577,12 +4004,7 @@ export async function seedDevTrips(): Promise<void> {
 				itinerary: {
 					summary:
 						"Ngày 1: Tập kết chân đèo Hải Vân, trekking xuyên rừng dẻ xuống Vịnh Làng Vân, dựng trại và tiệc BBQ bãi biển. Ngày 2: Đón bình minh, khám phá Hải Vân Quan, kết thúc hành trình.",
-					images: [
-						"https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1600&q=80",
-						"https://images.unsplash.com/photo-1510312305653-8ed496efae75?auto=format&fit=crop&w=1600&q=80",
-						"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1600&q=80",
-						"https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1600&q=80",
-					],
+					images: [DA_NANG_PHOTOS.haiVanSouth, DA_NANG_PHOTOS.haiVanSea],
 				},
 				includes: null,
 				excludes: null,
@@ -3632,8 +4054,7 @@ export async function seedDevTrips(): Promise<void> {
 				routeName: "Bán Đảo Sơn Trà Discovery",
 				description:
 					"Trekking khám phá thảm thực vật bán đảo Sơn Trà trong tiết trời dịu mát của tháng 12/2026. Lộ trình nhẹ nhàng, dễ đi, có sẵn nhiều thiết bị hỗ trợ trợ lực gậy trekking, balo cho thuê.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.sonTraLookout,
 				tripType: "day_trip",
 				durationNights: 0,
 				startsAt: "2026-12-12T07:00:00.000Z",
@@ -3648,11 +4069,7 @@ export async function seedDevTrips(): Promise<void> {
 				itinerary: {
 					summary:
 						"06:30 tập trung Chùa Linh Ứng, 07:00 trekking đường mòn râm mát, 11:30 ngắm vịnh Đà Nẵng tại Đỉnh Bàn Cờ và ăn trưa picnic, 16:00 kết thúc.",
-					images: [
-						"https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1600&q=80",
-						"https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=1600&q=80",
-						"https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=1600&q=80",
-					],
+					images: [DA_NANG_PHOTOS.sonTraLookout, DA_NANG_PHOTOS.sonTra],
 				},
 				includes: null,
 				excludes: null,
@@ -3714,7 +4131,7 @@ export async function seedDevTrips(): Promise<void> {
 						route_id = $2,
 						title = $3,
 						description = $4,
-						cover_image_url = $5,
+						cover_image_url = COALESCE(cover_image_url, $5),
 						trip_type = $6,
 						duration_nights = $7,
 						starts_at = $8,
@@ -3730,7 +4147,9 @@ export async function seedDevTrips(): Promise<void> {
 							WHERE b.trip_id = $1 AND b.status IN ('confirmed', 'pending_payment')
 						)),
 						price_per_person = $16,
-						itinerary = $17::jsonb,
+						itinerary = CASE WHEN itinerary ? 'images'
+							THEN jsonb_set($17::jsonb, '{images}', itinerary->'images')
+							ELSE $17::jsonb END,
 						includes = $18::jsonb,
 						excludes = $19::jsonb,
 						cancellation_policy = $20::jsonb,
@@ -3816,16 +4235,6 @@ export async function seedDevTrips(): Promise<void> {
 				);
 			}
 		}
-
-		// Ensure completed demo trips (e.g. Trekking Nam Hải Vân – Khám phá rừng ven biển) have cover images
-		await dataSource.query(`
-			UPDATE "trips"
-			SET "cover_image_url" = COALESCE("cover_image_url", 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80')
-			WHERE "title" ILIKE '%Khiếu Nại%' OR "id" IN (
-				'01e326fb-b463-4e36-88aa-265320888f4e',
-				'476e6c30-2e43-4db4-863f-e593be61939b'
-			)
-		`);
 
 		// Seed Route Checkpoints & Danger Zones
 		await seedRouteCheckpointsAndDangerZones(routeIds);
@@ -4851,7 +5260,7 @@ async function seedDiverseTripAndRouteStatuses(
 				itinerary, includes, excludes, cancellation_policy, status
 			) VALUES (
 				$1, $2, $3, 'Chuyến thám hiểm mới được Host tạo, đang trong hàng đợi chờ Admin kiểm tra và phê duyệt xuất bản.',
-				'https://images.unsplash.com/photo-1510312305653-8ed496efae75?auto=format&fit=crop&w=1200&q=80',
+				$9,
 				'day_trip', 0, $4, $5,
 				ST_GeogFromText('SRID=4326;POINT(108.020 16.090)'), $6, $7,
 				6, 15, 0, '650000',
@@ -4870,6 +5279,7 @@ async function seedDiverseTripAndRouteStatuses(
 				inDays(10, 6),
 				inDays(8, 18),
 				JSON.stringify(DEFAULT_CANCELLATION_POLICY),
+				DA_NANG_PHOTOS.cuDe,
 			]
 		);
 	}
@@ -4890,7 +5300,7 @@ async function seedDiverseTripAndRouteStatuses(
 				itinerary, includes, excludes, cancellation_policy, status
 			) VALUES (
 				$1, $2, $3, 'Hành trình đi bộ ven suối Mơ, nghỉ dưới tán cây và khám phá thiên nhiên Hòa Vang.',
-				'https://images.unsplash.com/photo-1478131143081-80f7f84ca84d?auto=format&fit=crop&w=1200&q=80',
+				$9,
 				'day_trip', 0, $4, $5,
 				ST_GeogFromText('SRID=4326;POINT(108.030 16.100)'), $6, $7,
 				5, 20, 0, '350000',
@@ -4909,6 +5319,7 @@ async function seedDiverseTripAndRouteStatuses(
 				inDays(14, 7),
 				inDays(12, 18),
 				JSON.stringify(DEFAULT_CANCELLATION_POLICY),
+				DA_NANG_PHOTOS.baNa,
 			]
 		);
 	}
@@ -4929,7 +5340,7 @@ async function seedDiverseTripAndRouteStatuses(
 				itinerary, includes, excludes, cancellation_policy, status
 			) VALUES (
 				$1, $2, $3, 'Đi bộ xuyên rừng lên đỉnh Núi Chúa, dừng nghỉ bên suối và ngắm cảnh núi rừng Hòa Vang.',
-				'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1200&q=80',
+				$9,
 				'day_trip', 0, $4, $5,
 				ST_GeogFromText('SRID=4326;POINT(108.010 15.990)'), $6, $7,
 				10, 25, 2, '550000',
@@ -4948,6 +5359,7 @@ async function seedDiverseTripAndRouteStatuses(
 				inDays(2, 6),
 				inDays(1, 18),
 				JSON.stringify(DEFAULT_CANCELLATION_POLICY),
+				DA_NANG_PHOTOS.baNa,
 			]
 		);
 	}
@@ -5647,8 +6059,7 @@ export async function seedHealthRecommendationTrips(ds: DataSource = dataSource)
 				tripTitle: "Dạo bộ rừng ven biển Bãi Bụt – Sơn Trà",
 				tripDescription:
 					"Đi bộ nhẹ nhàng qua tán rừng ven biển Bãi Bụt, dừng ngắm vịnh Đà Nẵng và thư giãn bên bãi đá tự nhiên.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.sonTraCoast,
 				tripType: TripType.DAY_TRIP,
 				durationNights: 0,
 				startDaysFromNow: 9,
@@ -5674,8 +6085,7 @@ export async function seedHealthRecommendationTrips(ds: DataSource = dataSource)
 				tripTitle: "Cắm trại đón bình minh trên sườn Bà Nà",
 				tripDescription:
 					"Cắm trại qua đêm giữa rừng thông sườn Bà Nà, săn mây và đón bình minh buổi sớm cùng nhóm nhỏ.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1504280390367-361c6d9f38f4?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.baNaClouds,
 				tripType: TripType.OVERNIGHT,
 				durationNights: 1,
 				startDaysFromNow: 12,
@@ -5701,8 +6111,7 @@ export async function seedHealthRecommendationTrips(ds: DataSource = dataSource)
 				tripTitle: "Vượt suối khám phá rừng sâu Hòa Bắc",
 				tripDescription:
 					"Hành trình đi bộ đường dài dọc khe suối thượng nguồn Hòa Bắc, xuyên qua rừng tự nhiên và dừng nghỉ ven thác.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.cuDe,
 				tripType: TripType.DAY_TRIP,
 				durationNights: 0,
 				startDaysFromNow: 15,
@@ -5728,8 +6137,7 @@ export async function seedHealthRecommendationTrips(ds: DataSource = dataSource)
 				tripTitle: "Chinh phục sống lưng núi Chúa – Hòa Vang",
 				tripDescription:
 					"Cung đường dốc liên tục dọc sống lưng núi Chúa với địa hình đá và nhiều đoạn leo kéo dài dành cho người giàu kinh nghiệm.",
-				coverImageUrl:
-					"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1200&q=80",
+				coverImageUrl: DA_NANG_PHOTOS.baNa,
 				tripType: TripType.DAY_TRIP,
 				durationNights: 0,
 				startDaysFromNow: 18,
@@ -9754,37 +10162,38 @@ export async function seedHostMonitoringAlerts(ds: DataSource): Promise<void> {
 	console.log("[seed:host-monitoring] GPS, recovery and Porter checkpoint confirmations prepared");
 }
 
+const HAI_VAN_INBOX_TRIP_TITLES = [
+	"Bình minh trên đèo Hải Vân",
+	"Hải Vân – Cung đường ven núi",
+	"Hải Vân – Mùa cỏ lau",
+	"Hải Vân – Khám phá rừng xanh",
+	"Hải Vân – Ngắm vịnh từ trên cao",
+	"Hải Vân – Hành trình trong mây",
+	"Hải Vân – Dấu chân bên sườn núi",
+	"Hải Vân – Đón nắng đầu ngày",
+	"Hải Vân – Gió biển và rừng núi",
+	"Hải Vân – Cuối tuần giữa thiên nhiên",
+	"Hải Vân – Con đường qua triền dốc",
+	"Hải Vân – Khám phá đỉnh đèo",
+	"Hải Vân – Sắc xanh mùa mới",
+	"Hải Vân – Hẹn cùng bình minh",
+	"Hải Vân – Về phía biển",
+	"Hải Vân – Lắng nghe núi rừng",
+	"Hải Vân – Ngày mới trên đỉnh núi",
+	"Hải Vân – Bước qua rừng già",
+	"Hải Vân – Dọc theo mây trắng",
+	"Hải Vân – Vịnh xanh dưới chân đèo",
+	"Hải Vân – Ngắm biển mùa thu",
+	"Hải Vân – Nắng sớm bên đường mòn",
+	"Hải Vân – Hành trình đón gió",
+	"Hải Vân – Hoàng hôn trên sườn núi",
+	"Hải Vân – Buổi sáng giữa tầng mây",
+];
+
 /** CTMS-380: additive inbox scenarios using the existing primary Host/Admin accounts. */
 export async function seedInAppNotificationScenarios(ds: DataSource = dataSource): Promise<void> {
 	if (!ds.isInitialized) await ds.initialize();
 	const notices = new InAppNotificationsService(ds);
-	const titles = [
-		"Bình minh trên đèo Hải Vân",
-		"Hải Vân – Cung đường ven núi",
-		"Hải Vân – Mùa cỏ lau",
-		"Hải Vân – Khám phá rừng xanh",
-		"Hải Vân – Ngắm vịnh từ trên cao",
-		"Hải Vân – Hành trình trong mây",
-		"Hải Vân – Dấu chân bên sườn núi",
-		"Hải Vân – Đón nắng đầu ngày",
-		"Hải Vân – Gió biển và rừng núi",
-		"Hải Vân – Cuối tuần giữa thiên nhiên",
-		"Hải Vân – Con đường qua triền dốc",
-		"Hải Vân – Khám phá đỉnh đèo",
-		"Hải Vân – Sắc xanh mùa mới",
-		"Hải Vân – Hẹn cùng bình minh",
-		"Hải Vân – Về phía biển",
-		"Hải Vân – Lắng nghe núi rừng",
-		"Hải Vân – Ngày mới trên đỉnh núi",
-		"Hải Vân – Bước qua rừng già",
-		"Hải Vân – Dọc theo mây trắng",
-		"Hải Vân – Vịnh xanh dưới chân đèo",
-		"Hải Vân – Ngắm biển mùa thu",
-		"Hải Vân – Nắng sớm bên đường mòn",
-		"Hải Vân – Hành trình đón gió",
-		"Hải Vân – Hoàng hôn trên sườn núi",
-		"Hải Vân – Buổi sáng giữa tầng mây",
-	];
 	await ds.transaction(async (manager) => {
 		const actors: { id: string; email: string }[] = await manager.query(
 			"SELECT id,email FROM users WHERE email = ANY($1) AND status = 'active'",
@@ -9805,7 +10214,7 @@ export async function seedInAppNotificationScenarios(ds: DataSource = dataSource
 			WHERE (id = $1 AND full_name = 'Nguyễn Thị Ban Mai') OR (id = $2 AND full_name = 'Lê Minh Tuấn')`,
 			[host.id, admin.id]
 		);
-		for (const [index, title] of titles.entries()) {
+		for (const [index, title] of HAI_VAN_INBOX_TRIP_TITLES.entries()) {
 			// Keep scenario identities stable when adding a new submission for realtime verification.
 			const rejected = index === 23;
 			const reminder = index === 22;
@@ -10316,6 +10725,18 @@ export async function runMasterSeed(): Promise<void> {
 	if (process.env.NODE_ENV === "production") {
 		throw new Error("[seed:master] Refusing to run seed script in production environment!");
 	}
+	if (process.argv.includes("--da-nang-images-only")) {
+		try {
+			const updated = await refreshDaNangSeedImages(
+				dataSource,
+				process.argv.includes("--published-only")
+			);
+			console.log("[seed:da-nang-images] Số chuyến đã cập nhật ảnh:", updated);
+		} finally {
+			if (dataSource.isInitialized) await dataSource.destroy();
+		}
+		return;
+	}
 	if (process.argv.includes("--member-locations-only")) {
 		try {
 			await seedMemberLocations();
@@ -10654,6 +11075,10 @@ export async function runMasterSeed(): Promise<void> {
 		await seedOperationalOfflinePackages(dataSource);
 		// Terms and Conditions baseline version (CTMS-454) — idempotent upsert preserving acceptance history.
 		await seedTermsVersions(dataSource);
+		console.log(
+			"[seed:da-nang-images] Số chuyến đã cập nhật ảnh:",
+			await refreshDaNangSeedImages(dataSource)
+		);
 
 		const elapsedSec = ((Date.now() - startTime) / 1000).toFixed(2);
 
