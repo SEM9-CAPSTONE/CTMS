@@ -28,6 +28,7 @@ import { ReputationSummary } from "../../review-reputation/ReputationSummary";
 import { HostWeatherDecisionCard } from "../../weather-decisions/components/HostWeatherDecisionCard";
 import { useTripDatesWeatherForecast } from "../hooks/useTripDatesWeatherForecast";
 import { type BookTripResponse, type TripDetails, formatTripStatus } from "../types";
+import { formatCamperCancellationTiers } from "../utils/cancellation-policy-tiers";
 import { FAR_RED_FORECAST_WARNING, isFarRedForecast } from "../utils/trip-forecast-reliability";
 import { type BookingAccess, BookingPanel } from "./BookingPanel";
 import { HostTripOperationsPanel } from "./HostTripOperationsPanel";
@@ -131,6 +132,7 @@ export function TripDetailView({
 	hostOperations,
 	hostPorterManagement,
 }: TripDetailViewProps) {
+	const cancellationPolicyRules = formatCamperCancellationTiers(trip.cancellationPolicy);
 	const [packingListRefreshKey, setPackingListRefreshKey] = useState(0);
 	const [isPackingListModalOpen, setIsPackingListModalOpen] = useState(false);
 	const [bookingTotalAmount, setBookingTotalAmount] = useState<string | null>(null);
@@ -603,19 +605,46 @@ export function TripDetailView({
 					/>
 
 					{/* Cancellation Policy */}
-					{trip.cancellationPolicy && (
-						<section className="rounded-3xl border border-[#dfe8df] bg-white p-6 shadow-sm">
-							<h3 className="flex items-center gap-2 text-base font-extrabold text-[#10221b]">
-								<FileText className="size-5 text-[#164027]" />
-								<span>Chính sách hoàn hủy</span>
-							</h3>
-							<div className="mt-3 text-xs text-[#4f6356] leading-relaxed">
-								{typeof trip.cancellationPolicy.policy === "string"
-									? trip.cancellationPolicy.policy
-									: JSON.stringify(trip.cancellationPolicy)}
-							</div>
-						</section>
-					)}
+					<section
+						aria-labelledby="trip-cancellation-policy-heading"
+						className="rounded-3xl border border-[#dfe8df] bg-white p-6 shadow-sm"
+					>
+						<h3
+							id="trip-cancellation-policy-heading"
+							className="flex items-center gap-2 text-base font-extrabold text-[#10221b]"
+						>
+							<FileText className="size-5 text-[#164027]" />
+							<span>Chính sách hoàn hủy</span>
+						</h3>
+						<h4 className="mt-4 text-sm font-extrabold text-[#10221b]">Khi bạn hủy đặt chỗ</h4>
+						{cancellationPolicyRules ? (
+							<ul className="mt-2 space-y-2 text-sm leading-relaxed text-[#4f6356]">
+								{cancellationPolicyRules.map((rule) => (
+									<li key={rule} className="rounded-xl bg-[#f4f7f2] px-4 py-3">
+										{rule}
+									</li>
+								))}
+							</ul>
+						) : (
+							<p className="mt-2 text-sm text-[#667a6d]">
+								Chưa có thông tin mức hoàn tiền cho chuyến đi này.
+							</p>
+						)}
+						<p className="mt-2 text-sm text-[#4f6356]">
+							Sau giờ khởi hành không thể tự hủy đặt chỗ.
+						</p>
+						<h4 className="mt-4 text-sm font-extrabold text-[#10221b]">
+							Khi chuyến đi bị hủy bởi chủ chuyến hoặc hệ thống
+						</h4>
+						<p className="mt-2 text-sm leading-relaxed text-[#4f6356]">
+							Nếu chuyến đi bị hủy vì thời tiết xấu, không đủ người tham gia, thiếu người dẫn đường
+							hoặc chủ chuyến hủy, bạn được hoàn 100% số tiền đã thanh toán. Nếu chuyến dời lịch,
+							bạn chọn đi ngày mới hoặc hủy và được hoàn 100%.
+						</p>
+						<p className="mt-4 text-xs text-[#667a6d]">
+							Tiền hoàn được xác nhận chuyển khoản sau khi quản trị viên xử lý.
+						</p>
+					</section>
 				</div>
 
 				{/* Right Column: Sticky Booking Action Card & Sidebar */}

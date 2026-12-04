@@ -20,6 +20,7 @@ import '../../offline_packages/presentation/offline_package_screen.dart';
 import '../data/camper_explore_api.dart';
 import '../data/trip_recommendations_api.dart';
 import '../domain/published_trip.dart';
+import 'trip_cancellation_policy_card.dart';
 import 'widgets/trip_image_gallery.dart';
 import 'widgets/trip_recommendation_explanation_card.dart';
 import 'widgets/trip_recommendations_sheet.dart';
@@ -371,15 +372,17 @@ class _ExploreTripCard extends StatelessWidget {
           ],
           const SizedBox(height: AppSpacing.sm),
           const Divider(),
-          Wrap(
-            spacing: AppSpacing.md,
-            runSpacing: AppSpacing.sm,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          Row(
             children: [
-              Text(
-                _priceLabel(trip),
-                style: AppTypography.h3.copyWith(color: AppColors.brandPrimary),
+              Expanded(
+                child: Text(
+                  _priceLabel(trip),
+                  style: AppTypography.h3.copyWith(
+                    color: AppColors.brandPrimary,
+                  ),
+                ),
               ),
+              const SizedBox(width: AppSpacing.md),
               CtmsButton(
                 label: 'Xem chi tiết',
                 onPressed: () async {
@@ -483,6 +486,8 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
             title: Text(label, style: AppTypography.caption),
             subtitle: Text(value, style: AppTypography.bodyStrong),
           ),
+        const SizedBox(height: AppSpacing.md),
+        TripCancellationPolicyCard(cancellationPolicy: trip.cancellationPolicy),
         // Leader follow-up: book the Trip, rent equipment and pay on mobile.
         if (trip.isBookable) ...[
           CtmsButton(

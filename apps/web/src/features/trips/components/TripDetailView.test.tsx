@@ -250,6 +250,53 @@ describe("TripDetailView", () => {
 		expect(onBook).toHaveBeenCalledWith("trip-999", 1);
 	});
 
+	it("explains Camper cancellation tiers and the full refund when the Trip is cancelled for them", () => {
+		render(
+			<TripDetailView
+				trip={{
+					...mockTripDetails,
+					cancellationPolicy: {
+						version: 1,
+						rules: [
+							{ minHoursBeforeTrip: 0, refundPercent: 0 },
+							{ minHoursBeforeTrip: 72, refundPercent: 100 },
+							{ minHoursBeforeTrip: 48, refundPercent: 30 },
+						],
+					},
+				}}
+				onBook={vi.fn()}
+			/>
+		);
+
+		const section = screen.getByRole("region", { name: "Chính sách hoàn hủy" });
+		const tiers = Array.from(section.querySelectorAll("li"), (item) => item.textContent);
+		expect(tiers).toEqual([
+			"Trước giờ khởi hành ít nhất 72 giờ: hoàn 100%",
+			"Từ 48 đến dưới 72 giờ: hoàn 30%",
+			"Dưới 48 giờ: không hoàn tiền",
+		]);
+		expect(section).toHaveTextContent("Sau giờ khởi hành không thể tự hủy đặt chỗ.");
+		expect(section).toHaveTextContent("Khi chuyến đi bị hủy bởi chủ chuyến hoặc hệ thống");
+		expect(section).toHaveTextContent("bạn được hoàn 100% số tiền đã thanh toán");
+		expect(section).not.toHaveTextContent("minHoursBeforeTrip");
+	});
+
+	it.each(["completed", "cancelled"] as const)(
+		"keeps the cancellation policy visible on a %s Trip without policy data",
+		(status) => {
+			render(
+				<TripDetailView
+					trip={{ ...mockTripDetails, status, cancellationPolicy: null }}
+					onBook={vi.fn()}
+				/>
+			);
+
+			const section = screen.getByRole("region", { name: "Chính sách hoàn hủy" });
+			expect(section).toHaveTextContent("Chưa có thông tin mức hoàn tiền cho chuyến đi này.");
+			expect(section).toHaveTextContent("Khi chuyến đi bị hủy bởi chủ chuyến hoặc hệ thống");
+		}
+	);
+
 	it("adjusts participant count up to remainingSeats limit and updates total price", () => {
 		const onBook = vi.fn();
 
