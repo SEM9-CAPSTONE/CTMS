@@ -1,6 +1,4 @@
-import { ChevronDown, ChevronUp, Filter } from "lucide-react";
-import { useState } from "react";
-import { Button } from "../../../shared/components/Button";
+import { ArrowRight, Filter } from "lucide-react";
 import type { TripDetails, TripStatus } from "../../trips/types";
 
 type OperationalTrip = TripDetails & { displayStatus: TripStatus };
@@ -11,118 +9,86 @@ const statusTabs: Array<{ key: OperationalStatus; label: string }> = [
 	{ key: "published", label: "Sắp khởi hành" },
 ];
 
-export function HostOperationalTripSelector({
+const tripDate = new Intl.DateTimeFormat("vi-VN", {
+	day: "2-digit",
+	month: "2-digit",
+	year: "numeric",
+	timeZone: "Asia/Ho_Chi_Minh",
+});
+
+export function HostOperationalStatusTabs({
 	trips,
 	status,
 	onStatusChange,
-	selectedTripId,
-	onSelect,
-	compact = false,
-	onlyOngoing = false,
 }: {
-	compact?: boolean;
-	onlyOngoing?: boolean;
 	trips: OperationalTrip[];
 	status: OperationalStatus;
 	onStatusChange: (status: OperationalStatus) => void;
+}) {
+	return (
+		<fieldset aria-label="Lọc chuyến theo trạng thái" className="flex flex-wrap items-center gap-2">
+			<span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#526157]">
+				<Filter aria-hidden="true" className="size-3.5" />
+				Lọc trạng thái:
+			</span>
+			{statusTabs.map(({ key, label }) => {
+				const isActive = status === key;
+				const count = trips.filter((trip) => trip.displayStatus === key).length;
+				return (
+					<button
+						key={key}
+						type="button"
+						onClick={() => onStatusChange(key)}
+						aria-pressed={isActive}
+						className={`inline-flex min-h-7 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#2d6a4f] ${isActive ? "bg-[#164027] text-white" : "bg-[#f1f4ee] text-[#475e50] hover:bg-[#e7eee5]"}`}
+					>
+						{label}
+						<span
+							className={`min-w-4 rounded-full px-1 text-center text-[10px] tabular-nums ${isActive ? "bg-white/20" : "bg-[#e6ece3]"}`}
+						>
+							{count}
+						</span>
+					</button>
+				);
+			})}
+		</fieldset>
+	);
+}
+
+export function HostOperationalTripSelector({
+	trips,
+	selectedTripId,
+	onSelect,
+}: {
+	trips: OperationalTrip[];
 	selectedTripId?: string;
 	onSelect: (tripId: string) => void;
 }) {
-	const [expanded, setExpanded] = useState(false);
-	const targetStatus = onlyOngoing ? "ongoing" : status;
-	const filteredTrips = trips.filter((trip) => trip.displayStatus === targetStatus);
-	const visibleTrips =
-		compact && !expanded
-			? filteredTrips.filter((trip) => trip.id === selectedTripId)
-			: filteredTrips;
 	return (
-		<div aria-label="Chọn chuyến đi vận hành" className="mt-4 space-y-3">
-			{!onlyOngoing && (
-				<div className="flex flex-wrap items-center gap-2">
-					<div className="mr-1 flex items-center gap-1.5 text-xs font-bold text-[#7b8c82]">
-						<Filter className="size-3.5" />
-						<span>Lọc trạng thái:</span>
-					</div>
-					{statusTabs.map((tab) => {
-						const count = trips.filter((trip) => trip.displayStatus === tab.key).length;
-						const isActive = status === tab.key;
-						return (
-							<button
-								key={tab.key}
-								type="button"
-								onClick={() => onStatusChange(tab.key)}
-								aria-pressed={isActive}
-								className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
-									isActive
-										? "bg-[#164027] text-white shadow-sm shadow-[#164027]/20"
-										: "bg-[#f4f7f2] text-[#55685a] hover:bg-[#e7eee7] hover:text-[#164027]"
-								}`}
-							>
-								<span>{tab.label}</span>
-								<span
-									className={`rounded-full px-1.5 text-[10px] font-extrabold ${
-										isActive ? "bg-white/20 text-white" : "bg-[#dfe8df] text-[#4a5e51]"
-									}`}
-								>
-									{count}
-								</span>
-							</button>
-						);
-					})}
-				</div>
-			)}
-			{compact && (
-				<Button
-					variant="outline"
-					size="md"
-					aria-expanded={expanded}
-					className="w-full gap-2 rounded-lg border-emerald-800 bg-emerald-50 text-emerald-950 shadow-sm hover:bg-emerald-100 focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
-					onClick={() => setExpanded((value) => !value)}
-				>
-					{expanded ? (
-						<ChevronUp className="size-4" aria-hidden="true" />
-					) : (
-						<ChevronDown className="size-4" aria-hidden="true" />
-					)}
-					<span className="font-semibold">
-						{expanded ? "Thu gọn danh sách chuyến" : "Đổi chuyến"}
-					</span>
-				</Button>
-			)}
-			{filteredTrips.length ? (
-				<div className="flex max-h-60 flex-col gap-2 overflow-y-auto pr-1">
-					{visibleTrips.map((trip) => (
-						<Button
-							key={trip.id}
-							variant={selectedTripId === trip.id ? "primary" : "outline"}
-							aria-pressed={selectedTripId === trip.id}
-							onClick={() => {
-								onSelect(trip.id);
-								setExpanded(false);
-							}}
-							className={`justify-start rounded-xl border px-3 py-2 text-left text-sm font-bold ${selectedTripId === trip.id ? "border-[#164027] bg-[#164027] text-white" : "border-[#dfe8df] bg-white text-[#164027] hover:bg-[#f2f7ef]"}`}
+		<ul aria-label="Chọn chuyến đi vận hành" className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
+			{trips.map((trip) => {
+				const selected = selectedTripId === trip.id;
+				return (
+					<li key={trip.id}>
+						<button
+							type="button"
+							aria-pressed={selected}
+							onClick={() => onSelect(trip.id)}
+							className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2d6a4f] ${selected ? "border-[#aec8b1] bg-[#eaf2e8]" : "border-transparent hover:bg-[#f0f4ee]"}`}
 						>
-							<span>
-								{trip.title}
-								<span className="mt-1 block text-xs font-normal">
-									{new Date(trip.startsAt).toLocaleDateString("vi-VN", {
-										day: "2-digit",
-										month: "2-digit",
-										year: "numeric",
-										timeZone: "Asia/Ho_Chi_Minh",
-									})}
+							<span className="min-w-0">
+								<span className="block break-words text-sm font-bold text-[#10221b]">
+									{trip.title}
+								</span>
+								<span className="mt-1 block text-xs tabular-nums text-[#53695a]">
+									{tripDate.format(new Date(trip.startsAt))}
 								</span>
 							</span>
-						</Button>
-					))}
-				</div>
-			) : (
-				<p className="text-sm text-[#667a6d]">
-					{onlyOngoing
-						? "Chưa có chuyến đi nào đang diễn ra."
-						: "Không có chuyến đi nào ở trạng thái này."}
-				</p>
-			)}
-		</div>
+							<ArrowRight aria-hidden="true" className="size-4 shrink-0 text-[#467352]" />
+						</button>
+					</li>
+				);
+			})}
+		</ul>
 	);
 }

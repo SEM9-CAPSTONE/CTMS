@@ -34,8 +34,16 @@ vi.mock("../components/AvailablePortersPanel", () => ({
 	AvailablePortersPanel: () => null,
 }));
 
-vi.mock("../components/TripImageGallery", () => ({
-	TripImageGallery: () => null,
+vi.mock("../hooks/useTripImages", () => ({
+	useTripImageList: () => ({ data: [] }),
+}));
+vi.mock("../components/TripImageEditor", () => ({
+	TripImageEditor: () => (
+		<label>
+			Thêm ảnh
+			<input type="file" />
+		</label>
+	),
 }));
 
 vi.mock("../../trip-incidents", () => ({
@@ -194,6 +202,72 @@ describe("TripDetailPage", () => {
 		vi.mocked(useTripOperations).mockReturnValue({
 			...defaultTripOperationsState,
 		});
+	});
+
+	it("opens photo editing from the header for the owner of a published trip", () => {
+		vi.mocked(useTripDetail).mockReturnValue({
+			trip: { ...mockTrip, bookingDeadline: "2000-01-01T00:00:00Z" },
+			isLoading: false,
+			error: null,
+			isNotFound: false,
+			retry: vi.fn(),
+		});
+		const { container } = render(
+			<TripDetailPage
+				tripId={mockTrip.id}
+				onBackToList={vi.fn()}
+				canManageTrips
+				currentUserId={mockTrip.hostId}
+			/>
+		);
+		expect(container.querySelector('input[type="file"]')).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Chỉnh sửa ảnh" }));
+		expect(screen.getByRole("dialog", { name: "Chỉnh sửa ảnh chuyến đi" })).toBeVisible();
+		expect(screen.getByLabelText("Thêm ảnh")).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "Đóng" }));
+		expect(container.querySelector('input[type="file"]')).not.toBeInTheDocument();
+	});
+
+	it("hides photo editing after departure when the trip still has published status", () => {
+		vi.mocked(useTripDetail).mockReturnValue({
+			trip: { ...mockTrip, startsAt: "2000-01-01T00:00:00Z", endsAt: "2000-01-02T00:00:00Z" },
+			isLoading: false,
+			error: null,
+			isNotFound: false,
+			retry: vi.fn(),
+		});
+		render(
+			<TripDetailPage
+				tripId={mockTrip.id}
+				onBackToList={vi.fn()}
+				canManageTrips
+				currentUserId={mockTrip.hostId}
+			/>
+		);
+		expect(screen.queryByRole("button", { name: "Chỉnh sửa ảnh" })).not.toBeInTheDocument();
+	});
+
+	it("opens the trip edit page from the header for the owner of a draft", () => {
+		vi.mocked(useTripDetail).mockReturnValue({
+			trip: { ...mockTrip, status: "draft" },
+			isLoading: false,
+			error: null,
+			isNotFound: false,
+			retry: vi.fn(),
+		});
+		const edit = vi.fn();
+		render(
+			<TripDetailPage
+				tripId={mockTrip.id}
+				onBackToList={vi.fn()}
+				canManageTrips
+				currentUserId={mockTrip.hostId}
+				onEditTrip={edit}
+			/>
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Chỉnh sửa chuyến đi" }));
+		expect(edit).toHaveBeenCalledExactlyOnceWith(mockTrip.id);
+		expect(screen.queryByRole("button", { name: "Chỉnh sửa ảnh" })).not.toBeInTheDocument();
 	});
 
 	it("uses cancelled detail state over the same Booking's stale creation result and refreshes capacity", () => {

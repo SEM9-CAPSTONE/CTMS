@@ -124,6 +124,12 @@ const draftTrip: Trip = {
 	],
 };
 
+function clickRouteAt(x: number, y: number) {
+	const map = screen.getByTestId("trip-waypoint-location-map");
+	vi.spyOn(map, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 500));
+	fireEvent.click(map, { clientX: x, clientY: y });
+}
+
 describe("ConfigureTripWaypointsPanel", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -133,6 +139,35 @@ describe("ConfigureTripWaypointsPanel", () => {
 			error: "",
 			reload: vi.fn(),
 		};
+	});
+
+	it.each(["start", "finish"] as const)("can move the trip %s inside the route", async (type) => {
+		const index = type === "start" ? 0 : 1;
+		vi.mocked(tripsService.updateWaypoint).mockResolvedValue(draftTrip);
+		render(<ConfigureTripWaypointsPanel trip={draftTrip} route={route} />);
+
+		expect(
+			screen.queryByRole("button", { name: /Chọn vị trí tuyến|cố định/ })
+		).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: `Mở chỉnh sửa điểm dừng ${index + 1}` }));
+		clickRouteAt(623, 250);
+		fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+
+		await waitFor(() =>
+			expect(tripsService.updateWaypoint).toHaveBeenCalledWith(
+				draftTrip.id,
+				draftTrip.waypoints[index].id,
+				expect.objectContaining({
+					type,
+					location: {
+						type: "Point",
+						coordinates: [expect.closeTo(108.24, 4), expect.closeTo(16.05, 4)],
+					},
+					metadata: { routeOrder: expect.stringMatching(/^0\./) },
+				})
+			)
+		);
+		expect(tripsService.createWaypoint).not.toHaveBeenCalled();
 	});
 
 	it("saves a new route point to the database, then submits the stored waypoints", async () => {
@@ -161,7 +196,7 @@ describe("ConfigureTripWaypointsPanel", () => {
 		});
 		render(<ConfigureTripWaypointsPanel trip={draftTrip} route={route} />);
 
-		fireEvent.click(screen.getByRole("button", { name: "Chọn vị trí tuyến 2" }));
+		clickRouteAt(623, 250);
 		fireEvent.change(screen.getByLabelText("Thời gian điểm dừng 2"), {
 			target: { value: "2026-10-01T12:00" },
 		});
@@ -176,7 +211,9 @@ describe("ConfigureTripWaypointsPanel", () => {
 				expect.objectContaining({
 					type: "rest",
 					name: "",
-					location: expect.objectContaining({ coordinates: [108.24, 16.05] }),
+					location: expect.objectContaining({
+						coordinates: [expect.closeTo(108.24, 4), expect.closeTo(16.05, 4)],
+					}),
 					plannedAt: expect.any(String),
 					metadata: { routeOrder: expect.any(String) },
 				})
@@ -228,7 +265,7 @@ describe("ConfigureTripWaypointsPanel", () => {
 	it("does not offer overnight stops on a day trip", () => {
 		render(<ConfigureTripWaypointsPanel trip={draftTrip} route={route} />);
 
-		fireEvent.click(screen.getByRole("button", { name: "Chọn vị trí tuyến 2" }));
+		clickRouteAt(623, 250);
 
 		const options = Array.from(
 			(screen.getByLabelText("Điểm dừng 2") as HTMLSelectElement).options
@@ -239,7 +276,7 @@ describe("ConfigureTripWaypointsPanel", () => {
 	it("validates the waypoint time before saving it", () => {
 		render(<ConfigureTripWaypointsPanel trip={draftTrip} route={route} />);
 
-		fireEvent.click(screen.getByRole("button", { name: "Chọn vị trí tuyến 2" }));
+		clickRouteAt(623, 250);
 		fireEvent.click(screen.getByRole("button", { name: "Lưu điểm dừng" }));
 
 		expect(screen.getByText("Thời gian điểm dừng là bắt buộc.")).toBeVisible();
@@ -295,7 +332,7 @@ describe("ConfigureTripWaypointsPanel", () => {
 	it("discards an unsaved new waypoint when its editor is closed", async () => {
 		render(<ConfigureTripWaypointsPanel trip={draftTrip} route={route} />);
 
-		fireEvent.click(screen.getByRole("button", { name: "Chọn vị trí tuyến 2" }));
+		clickRouteAt(623, 250);
 		expect(screen.getByText("Chưa lưu")).toBeVisible();
 		fireEvent.click(screen.getByRole("button", { name: "Đóng form điểm dừng" }));
 
@@ -307,7 +344,7 @@ describe("ConfigureTripWaypointsPanel", () => {
 	it("keeps selected day-trip route points on day one before arrival time is chosen", () => {
 		render(<ConfigureTripWaypointsPanel trip={draftTrip} route={route} />);
 
-		fireEvent.click(screen.getByRole("button", { name: "Chọn vị trí tuyến 2" }));
+		clickRouteAt(623, 250);
 
 		expect(screen.getAllByText("Ngày 1").length).toBeGreaterThanOrEqual(3);
 	});

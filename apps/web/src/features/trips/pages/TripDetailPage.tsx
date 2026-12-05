@@ -4,10 +4,13 @@ import {
 	BriefcaseBusiness,
 	Compass,
 	Loader2,
+	Pencil,
 	RefreshCw,
 	Users,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button } from "../../../shared/components/Button";
+import { Modal } from "../../../shared/components/Modal";
 import type { BookingDetails } from "../../booking-details/types";
 import { bookingEquipmentService } from "../../booking-equipment/services/booking-equipment.service";
 import { TripMemberRoster } from "../../booking-members/components/TripMemberRoster";
@@ -27,6 +30,7 @@ import { TripRecommendationExplanation } from "../../trip-recommendations/compon
 import type { BookingAccess } from "../components/BookingPanel";
 import type { SelectedEquipmentItem } from "../components/RentableEquipmentModal";
 import { TripDetailView } from "../components/TripDetailView";
+import { TripImageEditor } from "../components/TripImageEditor";
 import { useBookTrip } from "../hooks/useBookTrip";
 import { useTripBooking } from "../hooks/useTripBooking";
 import { useTripDetail } from "../hooks/useTripDetail";
@@ -110,6 +114,8 @@ export function TripDetailPage({
 	const [activeTab, setActiveTab] = useState<"overview" | "roster" | "incidents">(
 		initialTab ?? "overview"
 	);
+	const [editingImagesFor, setEditingImagesFor] = useState<string | null>(null);
+	const [savingImages, setSavingImages] = useState(false);
 	const [isAddingEquipment, setIsAddingEquipment] = useState(false);
 	const { trip, isLoading, error, isNotFound, retry } = useTripDetail(tripId);
 	const {
@@ -179,6 +185,12 @@ export function TripDetailPage({
 	const canManageThisTrip = Boolean(
 		canManageTrips && currentUserId && trip?.hostId === currentUserId
 	);
+	const canEditTripDetails =
+		canManageThisTrip && (trip?.status === "draft" || trip?.status === "pending_approval");
+	const canEditPhotosSeparately =
+		canManageThisTrip &&
+		(trip?.status === "published" || trip?.status === "rejected") &&
+		Date.parse(trip.startsAt) > Date.now();
 	const isRosterVisible = useMemo(() => {
 		if (!showOperationalRoster) return false;
 		if (currentUserId && trip?.hostId) {
@@ -262,8 +274,40 @@ export function TripDetailPage({
 
 						<h1 className="text-lg font-extrabold text-[#10221b] sm:text-xl">Chi tiết chuyến đi</h1>
 					</div>
+					{canEditTripDetails && trip && onEditTrip && (
+						<Button
+							variant="outline"
+							className="shrink-0 gap-2"
+							onClick={() => onEditTrip(trip.id)}
+						>
+							<Pencil className="size-4" aria-hidden="true" />
+							Chỉnh sửa chuyến đi
+						</Button>
+					)}
+					{canEditPhotosSeparately && trip && (
+						<Button
+							variant="outline"
+							className="shrink-0 gap-2"
+							onClick={() => setEditingImagesFor(trip.id)}
+						>
+							<Pencil className="size-4" aria-hidden="true" />
+							Chỉnh sửa ảnh
+						</Button>
+					)}
 				</div>
 			</header>
+
+			{canEditPhotosSeparately && trip && editingImagesFor === trip.id && (
+				<Modal
+					isOpen
+					title="Chỉnh sửa ảnh chuyến đi"
+					size="xl"
+					isCloseDisabled={savingImages}
+					onClose={() => setEditingImagesFor(null)}
+				>
+					<TripImageEditor tripId={trip.id} embedded onBusyChange={setSavingImages} />
+				</Modal>
+			)}
 
 			{/* Main Content */}
 			<main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">

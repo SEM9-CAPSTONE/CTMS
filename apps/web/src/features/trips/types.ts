@@ -33,6 +33,19 @@ export function formatTripStatus(status: TripStatus): string {
 	return TRIP_STATUS_LABELS[status] ?? status;
 }
 
+export function getPublishedTripBookingStatus(
+	trip: Pick<Trip, "bookingDeadline" | "startsAt" | "endsAt">,
+	now = Date.now()
+): { label: string; bookingClosed: boolean } {
+	if (Date.parse(trip.endsAt) <= now) {
+		return { label: "Quá giờ kết thúc dự kiến", bookingClosed: true };
+	}
+	if (Date.parse(trip.bookingDeadline) <= now || Date.parse(trip.startsAt) <= now) {
+		return { label: "Đã hết hạn đặt chỗ", bookingClosed: true };
+	}
+	return { label: "Đang mở bán", bookingClosed: false };
+}
+
 export const TRIP_WAYPOINT_TYPES = [
 	"start",
 	"checkpoint",

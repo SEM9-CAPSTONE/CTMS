@@ -6,6 +6,7 @@ import { buildHostOperationalOverview } from "../utils/host-operational-overview
 import { HostOperationalOverview } from "./HostOperationalOverview";
 
 vi.mock("../hooks/useHostOperationalOverview", () => ({ useHostOperationalOverview: vi.fn() }));
+vi.mock("./HostOperationalLandscape", () => ({ HostOperationalLandscape: () => null }));
 vi.mock("./HostTripMap", () => ({
 	HostTripMap: ({ trip }: { trip: TripDetails }) => <div data-testid="selected-map">{trip.id}</div>,
 }));
@@ -125,5 +126,36 @@ describe("HostOperationalOverview trip selection", () => {
 		expect(screen.getByRole("button", { name: "live15/10/2026" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Sắp khởi hành/ })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "soon20/10/2026" })).not.toBeInTheDocument();
+	});
+
+	it("changes months using the arrows and keeps the status counts in sync", () => {
+		setTrips([
+			trip("Chuyến tháng mười"),
+			{
+				...trip("Chuyến tháng mười một"),
+				status: "published",
+				startsAt: "2026-11-02T08:00:00+07:00",
+				endsAt: "2026-11-02T17:00:00+07:00",
+			},
+		]);
+		render(<HostOperationalOverview hostId="host" showMonthNavigation />);
+		expect(screen.getByText("10/2026")).toBeVisible();
+		expect(screen.getByRole("button", { name: /Sắp khởi hành\s*0/ })).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: "Tháng sau" }));
+		expect(screen.getByText("11/2026")).toBeVisible();
+		fireEvent.click(screen.getByRole("button", { name: /Sắp khởi hành\s*1/ }));
+		expect(screen.getByTestId("selected-map")).toHaveTextContent("Chuyến tháng mười một");
+		expect(screen.queryByRole("button", { name: "Tháng này" })).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Tháng trước" }));
+		expect(screen.getByText("10/2026")).toBeVisible();
+		expect(screen.getByText("Chưa có chuyến sắp khởi hành")).toBeVisible();
+	});
+
+	it("renders the empty monitoring state without a second create button", () => {
+		setTrips([]);
+		render(<HostOperationalOverview hostId="host" showMonthNavigation />);
+		expect(screen.getByText("Chưa có chuyến đi cần giám sát")).toBeVisible();
+		expect(screen.queryByTestId("selected-map")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Tạo chuyến đi" })).not.toBeInTheDocument();
 	});
 });

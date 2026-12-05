@@ -41,7 +41,7 @@ describe("Trip images database invariants", () => {
 		});
 		await db.initialize();
 		await db.query(
-			"CREATE TABLE trips(id uuid PRIMARY KEY,host_id uuid NOT NULL,status text NOT NULL,updated_at timestamptz NOT NULL DEFAULT now(),cover_image_url varchar(500))"
+			"CREATE TABLE trips(id uuid PRIMARY KEY,host_id uuid NOT NULL,status text NOT NULL,starts_at timestamptz NOT NULL DEFAULT now()+interval '1 day',updated_at timestamptz NOT NULL DEFAULT now(),cover_image_url varchar(500))"
 		);
 		await db.synchronize();
 		await new ManageTripImages1792800000000().up(db.createQueryRunner());
@@ -64,6 +64,18 @@ describe("Trip images database invariants", () => {
 			await admin.destroy();
 		}
 	});
+	it("keeps saved photos read-only after departure even before the trip status updates", async () => {
+		const images = await service.add(host, trip, file(0));
+		await db.query(
+			"UPDATE trips SET status='published', starts_at='2000-01-01T00:00:00Z' WHERE id=$1",
+			[trip]
+		);
+
+		await expect(service.add(host, trip, file(1))).rejects.toMatchObject({ status: 409 });
+		await expect(service.remove(host, trip, images[0].id)).rejects.toMatchObject({ status: 409 });
+		expect(await service.list(trip)).toEqual(images);
+	});
+
 	it("serializes concurrent distinct uploads at five and preserves the first cover", async () => {
 		const first = await service.add(host, trip, file(0));
 		const results = await Promise.allSettled(

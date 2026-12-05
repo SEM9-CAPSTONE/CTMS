@@ -875,14 +875,14 @@ export class TripsService {
 		}[]
 	): FieldValidationError[] {
 		const position = (w: (typeof waypoints)[number], index: number) => {
-			if (w.type === WaypointType.START) return 0;
-			if (w.type === WaypointType.FINISH) return 1;
 			const raw = w.metadata?.routeOrder;
 			if (
 				(typeof raw === "number" || (typeof raw === "string" && raw.trim())) &&
 				Number.isFinite(Number(raw))
 			)
 				return Number(raw);
+			if (w.type === WaypointType.START) return 0;
+			if (w.type === WaypointType.FINISH) return 1;
 			return ((w.sequenceOrder ?? index + 1) - 1) / Math.max(1, waypoints.length - 1);
 		};
 		const ordered = waypoints

@@ -34,7 +34,11 @@ describe("TripImagesService", () => {
 	};
 	const dbQuery = jest.fn();
 	const db = {
-		manager: { query: jest.fn(async () => [{ host_id: "host", status: "draft" }]) },
+		manager: {
+			query: jest.fn(async () => [
+				{ host_id: "host", status: "draft", starts_at: new Date("2099-01-01T00:00:00Z") },
+			]),
+		},
 		transaction,
 		query: dbQuery,
 	};
@@ -45,6 +49,11 @@ describe("TripImagesService", () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		query.mockReset();
+		db.manager.query
+			.mockReset()
+			.mockResolvedValue([
+				{ host_id: "host", status: "draft", starts_at: new Date("2099-01-01T00:00:00Z") },
+			]);
 		dbQuery.mockResolvedValue([{ id: "receipt" }]);
 		uploads.prepareTripImage.mockImplementation(() => ({
 			url: image.url,
@@ -74,7 +83,9 @@ describe("TripImagesService", () => {
 	});
 	it("keeps the thumbnail when adding a subsequent image", async () => {
 		query
-			.mockResolvedValueOnce([{ host_id: "host", status: "published" }])
+			.mockResolvedValueOnce([
+				{ host_id: "host", status: "published", starts_at: new Date("2099-01-01T00:00:00Z") },
+			])
 			.mockResolvedValueOnce([image])
 			.mockResolvedValueOnce([])
 			.mockResolvedValueOnce([])
@@ -108,6 +119,20 @@ describe("TripImagesService", () => {
 			expect(uploads.uploadImage).not.toHaveBeenCalled();
 		}
 	);
+	it("blocks adding and removing photos once a published trip has reached its start time", async () => {
+		const trip = {
+			host_id: "host",
+			status: "published",
+			starts_at: new Date("2000-01-01T00:00:00Z"),
+		};
+		db.manager.query.mockResolvedValueOnce([trip]);
+		query.mockResolvedValueOnce([trip]);
+
+		await expect(service.add("host", "trip", file)).rejects.toBeInstanceOf(ConflictException);
+		await expect(service.remove("host", "trip", "image")).rejects.toBeInstanceOf(ConflictException);
+		expect(uploads.prepareTripImage).not.toHaveBeenCalled();
+		expect(query).toHaveBeenCalledTimes(1);
+	});
 	it("rejects unrelated Hosts", async () => {
 		query.mockResolvedValueOnce([{ host_id: "other", status: "draft" }]);
 		await expect(service.remove("host", "trip", "image")).rejects.toBeInstanceOf(

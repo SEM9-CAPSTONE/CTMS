@@ -6,7 +6,6 @@ import type { NotificationItem } from "./notification-panel.types";
 
 interface Props {
 	items: NotificationItem[];
-	feedKey: string;
 	loading: boolean;
 	error?: string;
 	onRefresh: () => void;
@@ -15,11 +14,9 @@ interface Props {
 	onLoadMore?: () => void;
 	hasMore?: boolean;
 	loadingMore?: boolean;
-	onlyUnread: boolean;
 }
 export function NotificationList({
 	items,
-	feedKey,
 	loading,
 	error,
 	onRefresh,
@@ -28,11 +25,9 @@ export function NotificationList({
 	onLoadMore,
 	hasMore,
 	loadingMore,
-	onlyUnread,
 }: Props) {
 	const body = useRef<HTMLDivElement>(null);
 	const anchor = useRef<{ id: string; offset: number } | null>(null);
-	const previousFeed = useRef(feedKey);
 	const recordAnchor = useCallback(() => {
 		const root = body.current;
 		if (!root || root.scrollTop === 0) {
@@ -51,11 +46,6 @@ export function NotificationList({
 		if (items.length === 0) anchor.current = null;
 		const root = body.current;
 		if (!root) return;
-		if (previousFeed.current !== feedKey) {
-			root.scrollTop = 0;
-			anchor.current = null;
-			previousFeed.current = feedKey;
-		}
 		if (anchor.current) {
 			const row = [...root.querySelectorAll<HTMLElement>("[data-notification-id]")].find(
 				(entry) => entry.dataset.notificationId === anchor.current?.id
@@ -67,7 +57,7 @@ export function NotificationList({
 					anchor.current.offset;
 		}
 		recordAnchor();
-	}, [items, feedKey, recordAnchor]);
+	}, [items, recordAnchor]);
 	return (
 		<div
 			ref={body}
@@ -87,7 +77,7 @@ export function NotificationList({
 			{!loading && !error && items.length === 0 && (
 				<div className="px-4 py-10 text-center text-sm text-[#627769]">
 					<Bell aria-hidden="true" className="mx-auto mb-3 size-7 text-[#8fa096]" />
-					{onlyUnread ? "Bạn đã đọc hết thông báo." : "Bạn chưa có thông báo mới."}
+					Bạn chưa có thông báo.
 				</div>
 			)}
 			<ul className="divide-y divide-[#edf2ee]">

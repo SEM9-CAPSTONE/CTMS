@@ -7,6 +7,20 @@ const vietnamDate = new Intl.DateTimeFormat("en-CA", {
 	day: "2-digit",
 });
 
+export function shiftOperationalMonth(month: string, offset: number): string {
+	const [year, monthNumber] = month.split("-").map(Number);
+	return new Date(Date.UTC(year, monthNumber - 1 + offset, 1)).toISOString().slice(0, 7);
+}
+
+export function overlapsOperationalMonth(
+	trip: Pick<TripDetails, "startsAt" | "endsAt">,
+	month: string
+): boolean {
+	const start = Date.parse(`${month}-01T00:00:00+07:00`);
+	const end = Date.parse(`${shiftOperationalMonth(month, 1)}-01T00:00:00+07:00`);
+	return Date.parse(trip.startsAt) < end && Date.parse(trip.endsAt) > start;
+}
+
 export function getOperationalTripHeading(trip?: {
 	weatherRiskLevel?: TripDetails["weatherRiskLevel"];
 	displayStatus: TripDetails["status"];
@@ -36,7 +50,11 @@ export function buildHostOperationalOverview(
 			Date.parse(trip.endsAt) > todayStart
 	);
 	const scheduled = normalized
-		.filter((trip) => trip.displayStatus === "published" || trip.displayStatus === "ongoing")
+		.filter(
+			(trip) =>
+				trip.displayStatus === "ongoing" ||
+				(trip.displayStatus === "published" && Date.parse(trip.startsAt) > now)
+		)
 		.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
 	const todayIds = new Set(todayTrips.map((trip) => trip.id));
 	const porterIds = new Set(
@@ -55,6 +73,7 @@ export function buildHostOperationalOverview(
 	);
 	const focusTrip = operationalTrips[0];
 	return {
+		currentMonth: today.slice(0, 7),
 		focusHeading: getOperationalTripHeading(focusTrip),
 		operationalTrips,
 		todayTrips: todayTrips.length,

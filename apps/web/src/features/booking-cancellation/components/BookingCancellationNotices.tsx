@@ -16,7 +16,7 @@ export function BookingCancellationNotices() {
 			}))}
 			legacyLoading={query.isLoading}
 			legacyError={query.isError ? "Chưa tải được thông báo." : undefined}
-			onLegacyRefresh={() => void query.refetch()}
+			onLegacyRefresh={() => query.refetch()}
 			onLegacyRead={(item) => markRead.mutateAsync(item.id)}
 		/>
 	);

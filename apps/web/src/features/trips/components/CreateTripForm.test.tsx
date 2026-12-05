@@ -169,6 +169,34 @@ describe("CreateTripForm", () => {
 		expect(vi.mocked(props.onSubmit).mock.calls[0][0]).not.toHaveProperty("areaCode");
 	});
 
+	it("preserves the start position chosen in the itinerary when editing trip details", async () => {
+		const defaults = {
+			...rangePickerDefaults,
+			waypoints: rangePickerDefaults.waypoints.map((waypoint) =>
+				waypoint.type === "start"
+					? { ...waypoint, longitude: "108.23", latitude: "16.045", routeOrder: "0.25" }
+					: waypoint
+			),
+		};
+		const props = renderForm({ defaultValues: defaults });
+		fireEvent.change(screen.getByLabelText("Tên trip"), { target: { value: "Đèo Hải Vân" } });
+		submitFormDirectly();
+
+		await waitFor(() =>
+			expect(props.onSubmit).toHaveBeenCalledWith(
+				expect.objectContaining({
+					waypoints: expect.arrayContaining([
+						expect.objectContaining({
+							type: "start",
+							location: { type: "Point", coordinates: [108.23, 16.045] },
+							metadata: { routeOrder: "0.25" },
+						}),
+					]),
+				})
+			)
+		);
+	});
+
 	it("reports incomplete changes for autosave without a manual save button", async () => {
 		const changed = vi.fn();
 		const props = renderForm({ onDraftChange: changed });
@@ -444,13 +472,16 @@ describe("CreateTripForm", () => {
 	it("does not select a route automatically and clears the map when the selection is cleared", () => {
 		renderForm();
 		expect(screen.getByLabelText("Tuyến đã duyệt")).toHaveValue("");
-		expect(screen.getByText("Điểm bắt đầu: Chưa có tuyến")).toBeVisible();
+		expect(screen.getByText("Điểm tập trung: Chưa chọn")).toBeVisible();
 		fireEvent.change(screen.getByLabelText("Tuyến đã duyệt"), {
 			target: { value: activeRoute.id },
 		});
-		expect(screen.getByText("Điểm bắt đầu: 108.22, 16.04")).toBeVisible();
+		const map = screen.getByTestId("trip-route-map");
+		expect(map.querySelector("polyline")).toBeInTheDocument();
+		expect(screen.queryByText(/Điểm bắt đầu:/)).not.toBeInTheDocument();
 		fireEvent.change(screen.getByLabelText("Tuyến đã duyệt"), { target: { value: "" } });
-		expect(screen.getByText("Điểm bắt đầu: Chưa có tuyến")).toBeVisible();
+		expect(screen.getByText("Điểm tập trung: Chưa chọn")).toBeVisible();
+		expect(map.querySelector("polyline")).not.toBeInTheDocument();
 		expect(screen.queryByText("Xem checkpoint và vùng nguy hiểm")).not.toBeInTheDocument();
 	});
 	it("reports draft edits even when no approved route is available", async () => {

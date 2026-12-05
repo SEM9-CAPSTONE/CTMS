@@ -10,7 +10,12 @@ function nearestPointOnSegment(position: Position, start: Position, finish: Posi
 	const segmentLongitude = finish[0] - start[0];
 	const segmentLatitude = finish[1] - start[1];
 	const segmentLengthSquared = segmentLongitude ** 2 + segmentLatitude ** 2;
-	if (segmentLengthSquared === 0) return { point: start, ratio: 0, distanceSquared: 0 };
+	if (segmentLengthSquared === 0)
+		return {
+			point: start,
+			ratio: 0,
+			distanceSquared: (position[0] - start[0]) ** 2 + (position[1] - start[1]) ** 2,
+		};
 	const ratio = clamp(
 		((position[0] - start[0]) * segmentLongitude + (position[1] - start[1]) * segmentLatitude) /
 			segmentLengthSquared,

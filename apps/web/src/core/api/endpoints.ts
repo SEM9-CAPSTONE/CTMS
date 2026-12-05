@@ -2,6 +2,7 @@ export const API_ENDPOINTS = {
 	IN_APP_NOTIFICATIONS: {
 		LIST: "/in-app-notifications",
 		COUNT: "/in-app-notifications/unread-count",
+		READ_ALL: "/in-app-notifications/read-all",
 		READ: (id: string) => `/in-app-notifications/${id}/read`,
 	},
 	HOST_MONITORING: {

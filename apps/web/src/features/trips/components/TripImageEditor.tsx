@@ -1,5 +1,6 @@
 import { ImageIcon, Plus } from "lucide-react";
 import { useRef, useState } from "react";
+import { toast } from "../../../shared/components/Toast";
 import { useTripImages } from "../hooks/useTripImages";
 import { tripImageText } from "../trip-image-text";
 import {
@@ -12,9 +13,15 @@ import { TripImagePreview } from "./TripImagePreview";
 interface Props {
 	tripId: string;
 	disabled?: boolean;
+	embedded?: boolean;
 	onBusyChange: (busy: boolean) => void;
 }
-export function TripImageEditor({ tripId, disabled = false, onBusyChange }: Props) {
+export function TripImageEditor({
+	tripId,
+	disabled = false,
+	embedded = false,
+	onBusyChange,
+}: Props) {
 	const { query, add, remove } = useTripImages(tripId);
 	const input = useRef<HTMLInputElement>(null);
 	const working = useRef(false);
@@ -23,7 +30,7 @@ export function TripImageEditor({ tripId, disabled = false, onBusyChange }: Prop
 	const text = tripImageText("vi");
 	const images = query.data ?? [];
 	const blocked = disabled || busy || query.isPending || query.isError;
-	async function perform(action: () => Promise<unknown>) {
+	async function perform(action: () => Promise<unknown>, successMessage: string) {
 		if (blocked || working.current) return;
 		working.current = true;
 		setBusy(true);
@@ -31,8 +38,9 @@ export function TripImageEditor({ tripId, disabled = false, onBusyChange }: Prop
 		setError("");
 		try {
 			await action();
+			toast.success(successMessage);
 		} catch {
-			setError(text.failed);
+			toast.error(text.failed);
 		} finally {
 			working.current = false;
 			setBusy(false);
@@ -51,20 +59,26 @@ export function TripImageEditor({ tripId, disabled = false, onBusyChange }: Prop
 		}
 		await perform(async () => {
 			for (const file of files) await add.mutateAsync(file);
-		});
+		}, "Đã thêm ảnh chuyến đi.");
 	}
 	return (
 		<section
 			aria-label={text.pickerTitle}
-			className="min-w-0 space-y-3 rounded-xl border border-[#e5ece7] bg-[#fafcfb] p-3 sm:p-4"
+			className={
+				embedded
+					? "min-w-0 space-y-3"
+					: "min-w-0 space-y-3 rounded-xl border border-[#e5ece7] bg-[#fafcfb] p-3 sm:p-4"
+			}
 		>
-			<div className="flex items-center justify-between gap-4">
-				<h3 className="flex items-center gap-2 text-sm font-extrabold text-[#10221b]">
-					<span className="flex size-8 items-center justify-center rounded-lg bg-[#e6f2ea] text-[#167347]">
-						<ImageIcon className="size-4" aria-hidden="true" />
-					</span>
-					{text.pickerTitle}
-				</h3>
+			<div className={`flex items-center gap-4 ${embedded ? "justify-end" : "justify-between"}`}>
+				{!embedded && (
+					<h3 className="flex items-center gap-2 text-sm font-extrabold text-[#10221b]">
+						<span className="flex size-8 items-center justify-center rounded-lg bg-[#e6f2ea] text-[#167347]">
+							<ImageIcon className="size-4" aria-hidden="true" />
+						</span>
+						{text.pickerTitle}
+					</h3>
+				)}
 				<span
 					aria-live="polite"
 					className="rounded-full bg-[#edf4ee] px-3 py-1 text-xs font-semibold text-[#667a6d]"
@@ -115,7 +129,9 @@ export function TripImageEditor({ tripId, disabled = false, onBusyChange }: Prop
 						name={`${text.title} ${index + 1}`}
 						index={index}
 						disabled={blocked}
-						onRemove={() => void perform(() => remove.mutateAsync(image.id))}
+						onRemove={() =>
+							void perform(() => remove.mutateAsync(image.id), "Đã xóa ảnh chuyến đi.")
+						}
 					/>
 				))}
 				{images.length < MAX_TRIP_IMAGES && (
@@ -129,15 +145,16 @@ export function TripImageEditor({ tripId, disabled = false, onBusyChange }: Prop
 						<span className="text-sm font-semibold">{text.add}</span>
 					</button>
 				)}
-				{TRIP_IMAGE_SLOT_IDS.slice(images.length + 1).map((slotId) => (
-					<div
-						key={slotId}
-						aria-hidden="true"
-						className="flex aspect-[2/1] min-h-24 items-center justify-center rounded-lg border border-dashed border-[#dce4e0] bg-white/60"
-					>
-						<ImageIcon className="size-6 text-[#a4adbd]" />
-					</div>
-				))}
+				{!embedded &&
+					TRIP_IMAGE_SLOT_IDS.slice(images.length + 1).map((slotId) => (
+						<div
+							key={slotId}
+							aria-hidden="true"
+							className="flex aspect-[2/1] min-h-24 items-center justify-center rounded-lg border border-dashed border-[#dce4e0] bg-white/60"
+						>
+							<ImageIcon className="size-6 text-[#a4adbd]" />
+						</div>
+					))}
 			</div>
 			<p className="text-xs leading-5 text-[#7b8c80]">{text.constraints}</p>
 			<output aria-live="polite" className="block text-xs text-[#667a6d]">

@@ -12,7 +12,3 @@ export const NOTIFICATION_EVENTS = {
 	REVIEW_MODERATION_ESCALATED: "trip.review.moderation_escalated",
 	TREKKING_ROUTE_APPROVED: "trekking_route.approved",
 } as const;
-export const NOTIFICATION_GROUPS = [
-	{ id: "trips", label: "Chuyến đi" },
-	{ id: "other", label: "Hoạt động khác" },
-] as const;

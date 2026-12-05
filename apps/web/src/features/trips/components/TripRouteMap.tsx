@@ -72,8 +72,6 @@ export function TripRouteMap({
 	const fallback = !styleUrl || Boolean(mapError);
 	const selectedRouteId = route?.id ?? null;
 	const coordinates = route?.geometry.coordinates ?? [];
-	const start = coordinates[0] ?? null;
-	const finish = coordinates.at(-1) ?? null;
 
 	useEffect(() => {
 		routeRef.current = route;
@@ -226,7 +224,7 @@ export function TripRouteMap({
 				</div>
 				{route && (
 					<span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
-						≈ {approximateLengthMeters(coordinates).toFixed(0)} m · {coordinates.length} điểm
+						≈ {approximateLengthMeters(coordinates).toFixed(0)} m
 					</span>
 				)}
 			</div>
@@ -250,32 +248,22 @@ export function TripRouteMap({
 					/>
 				)}
 				{fallback && coordinates.length > 1 && (
-					<svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full">
+					<svg
+						aria-hidden="true"
+						viewBox="0 0 100 100"
+						preserveAspectRatio="none"
+						className="pointer-events-none absolute inset-0 size-full"
+					>
 						<polyline
 							points={fallbackPolyline(coordinates)}
 							fill="none"
 							stroke="#ef6c35"
 							strokeWidth="5"
+							vectorEffect="non-scaling-stroke"
 							strokeLinecap="round"
 							strokeLinejoin="round"
 						/>
 					</svg>
-				)}
-				{fallback && start && (
-					<span
-						className="-translate-x-1/2 -translate-y-1/2 absolute z-10 flex size-8 items-center justify-center rounded-full border-2 border-white bg-[#164027] text-xs font-black text-white shadow"
-						style={fallbackPosition(start)}
-					>
-						S
-					</span>
-				)}
-				{fallback && finish && (
-					<span
-						className="-translate-x-1/2 -translate-y-1/2 absolute z-10 flex size-8 items-center justify-center rounded-full border-2 border-white bg-orange-600 text-xs font-black text-white shadow"
-						style={fallbackPosition(finish)}
-					>
-						E
-					</span>
 				)}
 				{fallback && route && meetingPoint && (
 					<span
@@ -311,9 +299,7 @@ export function TripRouteMap({
 					</span>
 				)}
 			</div>
-			<div className="mt-3 grid gap-2 text-xs font-bold text-[#667a6d] sm:grid-cols-3">
-				<p>Điểm bắt đầu: {start ? start.join(", ") : "Chưa có tuyến"}</p>
-				<p>Điểm kết thúc: {finish ? finish.join(", ") : "Chưa có tuyến"}</p>
+			<div className="mt-3 text-xs font-bold text-[#667a6d]">
 				<p>Điểm tập trung: {route && meetingPoint ? meetingPoint.join(", ") : "Chưa chọn"}</p>
 			</div>
 		</section>

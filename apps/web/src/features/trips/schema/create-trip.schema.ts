@@ -84,6 +84,7 @@ export const createCreateTripFormSchema = () =>
 					longitude: z.string().trim().catch(""),
 					latitude: z.string().trim().catch(""),
 					plannedAt: z.string().catch(""),
+					routeOrder: z.string().optional(),
 				})
 			),
 		})
@@ -183,15 +184,15 @@ export const CREATE_TRIP_DEFAULT_VALUES: CreateTripFormValues = {
 		{
 			type: "start",
 			name: "",
-			longitude: "108.2208",
-			latitude: "16.0471",
+			longitude: "",
+			latitude: "",
 			plannedAt: "",
 		},
 		{
 			type: "finish",
 			name: "",
-			longitude: "108.2508",
-			latitude: "16.0671",
+			longitude: "",
+			latitude: "",
 			plannedAt: "",
 		},
 	],
@@ -230,6 +231,8 @@ export function toCreateTripFormValues(trip: Trip): CreateTripFormValues {
 			longitude: String(waypoint.location.coordinates[0]),
 			latitude: String(waypoint.location.coordinates[1]),
 			plannedAt: toDateTimeLocalValue(waypoint.plannedAt),
+			routeOrder:
+				waypoint.metadata?.routeOrder == null ? undefined : String(waypoint.metadata.routeOrder),
 		})),
 	};
 }
@@ -262,6 +265,7 @@ export function toCreateTripInput(values: CreateTripFormValues): CreateTripInput
 				coordinates: [Number(waypoint.longitude), Number(waypoint.latitude)],
 			},
 			plannedAt: toIsoString(waypoint.plannedAt),
+			...(waypoint.routeOrder ? { metadata: { routeOrder: waypoint.routeOrder } } : {}),
 		})),
 	};
 }

@@ -11,13 +11,11 @@ const messages = {
 		add: "Thêm ảnh",
 		remove: "Xóa ảnh",
 		cover: "Ảnh đại diện",
-		hint: "Tối đa 5 ảnh, mỗi ảnh 5 MB (JPG, PNG, WebP). Ảnh tải lên đầu tiên là ảnh đại diện.",
 		invalid: "Chọn ảnh JPG, PNG hoặc WebP tối đa 5 MB.",
 		limit: "Mỗi chuyến đi chỉ được có tối đa 5 ảnh.",
 		failed: "Không thể cập nhật ảnh. Vui lòng thử lại.",
 		loading: "Đang tải ảnh…",
 		retry: "Thử lại",
-		queued: "Đã xóa bản ghi ảnh. File đang được xóa khỏi storage.",
 		createHint:
 			"Chọn tối đa 5 ảnh cho chuyến đi. Ảnh đầu tiên là ảnh đại diện; ảnh sẽ được tải lên khi lưu.",
 		createUploadFailed:
@@ -34,13 +32,11 @@ const messages = {
 		add: "Add image",
 		remove: "Remove image",
 		cover: "Thumbnail",
-		hint: "Up to 5 images, 5 MB each (JPG, PNG, WebP). The first upload is the thumbnail.",
 		invalid: "Choose a JPG, PNG or WebP image up to 5 MB.",
 		limit: "A trip can contain at most 5 images.",
 		failed: "Could not update images. Please retry.",
 		loading: "Loading images…",
 		retry: "Retry",
-		queued: "Image record removed. Storage deletion is queued.",
 		createHint:
 			"Choose up to 5 trip images. The first image is the thumbnail; images upload when you save.",
 		createUploadFailed:

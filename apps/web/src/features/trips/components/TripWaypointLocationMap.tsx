@@ -1,15 +1,13 @@
 import "maplibre-gl/dist/maplibre-gl.css";
-import { Lock } from "lucide-react";
 import type { Map as MapLibreMap, MapMouseEvent, Marker } from "maplibre-gl";
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CreatedTrekkingRoute, Position, RouteCheckpoint } from "../../trekking-routes/types";
 import { approximateLengthMeters } from "../../trekking-routes/utils/route-import";
 import { DEFAULT_ROUTE_CENTER } from "../../trekking-routes/utils/route-map";
 import { getRouteMapStyleUrl } from "../../trekking-routes/utils/route-map";
 import { nearestRoutePoint } from "../../trekking-routes/utils/route-snap";
 import type { ConfigureTripWaypointFormItem } from "../schema/configure-trip-waypoints.schema";
-import type { TripWaypointType } from "../types";
 
 interface TripWaypointLocationMapProps {
 	route?: CreatedTrekkingRoute | null;
@@ -82,11 +80,6 @@ function routeOrderOf(waypoint: ConfigureTripWaypointFormItem): number {
 	return Number.MAX_SAFE_INTEGER;
 }
 
-function isFixedEndpoint(waypoint: ConfigureTripWaypointFormItem | TripWaypointType): boolean {
-	const type = typeof waypoint === "string" ? waypoint : waypoint.type;
-	return type === "start" || type === "finish";
-}
-
 function positionFromFallbackPointer(
 	clientX: number,
 	clientY: number,
@@ -143,6 +136,8 @@ export function TripWaypointLocationMap({
 		() => JSON.parse(waypointVersion) as ConfigureTripWaypointFormItem[],
 		[waypointVersion]
 	);
+	const mapLabelId = useId();
+	const mapHelpId = useId();
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const mapRef = useRef<MapLibreMap | null>(null);
 	const markerRefs = useRef<Marker[]>([]);
@@ -185,11 +180,6 @@ export function TripWaypointLocationMap({
 		() => getViewBounds([...coordinates, ...checkpointPositions, ...waypointPositions]),
 		[checkpointPositions, coordinates, waypointPositions]
 	);
-	const startLocked = activeWaypoint?.type === "start";
-	const finishLocked = activeWaypoint?.type === "finish";
-	const isActiveLocked = Boolean(activeWaypoint && isFixedEndpoint(activeWaypoint));
-	const start = coordinates[0] ?? null;
-	const finish = coordinates.at(-1) ?? null;
 	const useFallback = !styleUrl || Boolean(mapError);
 	const activeScreenPosition = activePosition
 		? !useFallback && activeOverlayPosition
@@ -315,32 +305,6 @@ export function TripWaypointLocationMap({
 		let disposed = false;
 		void import("../../../core/maps/maplibre").then((maplibre) => {
 			if (disposed || mapRef.current !== map) return;
-			coordinates.forEach((coordinate, routeOrder) => {
-				const isEndpoint = routeOrder === 0 || routeOrder === coordinates.length - 1;
-				const element = document.createElement("button");
-				element.type = "button";
-				element.disabled = disabled || isEndpoint;
-				element.className = isEndpoint
-					? "size-7 cursor-not-allowed rounded-full border-2 border-white bg-[#164027] shadow"
-					: "size-4 rounded-full border-2 border-white bg-white shadow hover:bg-[#164027]";
-				element.setAttribute(
-					"aria-label",
-					isEndpoint
-						? routeOrder === 0
-							? "Điểm bắt đầu cố định"
-							: "Điểm kết thúc cố định"
-						: `Chọn vị trí tuyến ${routeOrder + 1}`
-				);
-				element.addEventListener("click", (event) => {
-					event.stopPropagation();
-					if (disabledRef.current || isEndpoint) return;
-					onRouteNodeSelectRef.current(
-						coordinate,
-						Number((routeOrder / Math.max(coordinates.length - 1, 1)).toFixed(6))
-					);
-				});
-				markerRefs.current.push(new maplibre.Marker({ element }).setLngLat(coordinate).addTo(map));
-			});
 			for (const checkpoint of checkpoints) {
 				const element = document.createElement("button");
 				element.type = "button";
@@ -350,7 +314,7 @@ export function TripWaypointLocationMap({
 				element.title = checkpoint.name;
 				element.addEventListener("click", (event) => {
 					event.stopPropagation();
-					if (disabledRef.current) return;
+					if (disabledRef.current || coordinates.length < 2) return;
 					const snapped = nearestRoutePoint(checkpoint.location.coordinates, coordinates);
 					onRouteNodeSelectRef.current(snapped.position, snapped.routeOrder);
 				});
@@ -364,35 +328,22 @@ export function TripWaypointLocationMap({
 				const element = document.createElement("button");
 				element.type = "button";
 				const sortedIndex = sortedWaypoints.findIndex((item) => item.index === index);
-				const lockedWaypoint = isFixedEndpoint(waypoint);
 				element.className = `flex size-9 items-center justify-center rounded-full border-4 border-white shadow-lg ${
 					index === activeIndex ? "bg-[#164027] text-white" : "bg-white text-[#164027]"
-				} ${lockedWaypoint || disabled ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`;
+				} ${disabled ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`;
 				element.textContent = String(sortedIndex + 1);
-				element.setAttribute(
-					"aria-label",
-					`Chọn điểm dừng ${sortedIndex + 1}${lockedWaypoint ? " (cố định)" : ""}`
-				);
-				if (lockedWaypoint) {
-					const badge = document.createElement("span");
-					badge.className =
-						"absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-white text-[#164027] ring-1 ring-[#cbd9ce]";
-					badge.setAttribute("aria-hidden", "true");
-					badge.innerHTML =
-						'<svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="10" x="5" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
-					element.appendChild(badge);
-				}
+				element.setAttribute("aria-label", `Chọn điểm dừng ${sortedIndex + 1}`);
 				element.addEventListener("click", (event) => {
 					event.stopPropagation();
 					onActiveIndexChangeRef.current(index);
 				});
 				const marker = new maplibre.Marker({
 					element,
-					draggable: !disabled && !lockedWaypoint,
+					draggable: !disabled && coordinates.length > 1,
 				})
 					.setLngLat(position)
 					.addTo(map);
-				if (!disabled && !lockedWaypoint) {
+				if (!disabled && coordinates.length > 1) {
 					marker.on("dragend", () => {
 						const lngLat = marker.getLngLat();
 						const snapped = nearestRoutePoint(
@@ -448,12 +399,17 @@ export function TripWaypointLocationMap({
 		<section className="rounded-2xl border border-[#e0ebe0] bg-white p-5 shadow-sm">
 			<div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 				<div>
-					<h3 className="font-extrabold text-[#10221b]">Chọn điểm dừng trên bản đồ</h3>
+					<h3 id={mapLabelId} className="font-extrabold text-[#10221b]">
+						Chọn điểm dừng trên bản đồ
+					</h3>
+					<p id={mapHelpId} className="mt-1 text-sm text-[#667a6d]">
+						Bấm trên tuyến để thêm điểm dừng. Chọn một điểm đã có để đổi vị trí.
+					</p>
 				</div>
 				<div className="flex flex-col items-start gap-2 sm:items-end">
 					{route && (
 						<span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">
-							≈ {approximateLengthMeters(coordinates).toFixed(0)} m · {coordinates.length} điểm
+							≈ {approximateLengthMeters(coordinates).toFixed(0)} m
 						</span>
 					)}
 				</div>
@@ -464,8 +420,31 @@ export function TripWaypointLocationMap({
 				data-map-mode={useFallback ? "fallback" : mapReady ? "maplibre" : "loading"}
 				className="relative mt-4 h-[420px] overflow-hidden rounded-xl border border-[#cbd9ce] bg-[linear-gradient(135deg,#dcebdd,#f7faf5_48%,#cfe3da)]"
 				onKeyDown={(event) => {
-					if (disabled || isActiveLocked || event.key !== "Enter" || !activeWaypoint) return;
-					onRouteNodeSelect(activePosition ?? DEFAULT_ROUTE_CENTER, routeOrderOf(activeWaypoint));
+					if (disabled || coordinates.length < 2 || event.target !== event.currentTarget) return;
+					if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+					event.preventDefault();
+					const position = activePosition ?? coordinates[0];
+					let closestIndex = 0;
+					let closestDistance = Number.POSITIVE_INFINITY;
+					for (let index = 0; index < coordinates.length; index += 1) {
+						const [longitude, latitude] = coordinates[index];
+						const distance = (longitude - position[0]) ** 2 + (latitude - position[1]) ** 2;
+						if (distance < closestDistance) {
+							closestIndex = index;
+							closestDistance = distance;
+						}
+					}
+					const step = event.key === "ArrowLeft" ? -1 : 1;
+					let nextIndex = closestIndex + step;
+					while (
+						coordinates[nextIndex]?.[0] === coordinates[closestIndex][0] &&
+						coordinates[nextIndex]?.[1] === coordinates[closestIndex][1]
+					)
+						nextIndex += step;
+					const nextPoint = coordinates[nextIndex];
+					if (!nextPoint) return;
+					const snapped = nearestRoutePoint(nextPoint, coordinates);
+					onRouteNodeSelect(snapped.position, snapped.routeOrder);
 				}}
 				onClick={(event) => {
 					if (!useFallback || disabled || coordinates.length === 0 || !containerRef.current) return;
@@ -481,52 +460,28 @@ export function TripWaypointLocationMap({
 				// biome-ignore lint/a11y/useSemanticElements: The map surface contains nested controls and cannot be a native button.
 				role="button"
 				tabIndex={disabled ? -1 : 0}
-				aria-label="Chọn điểm dừng trên bản đồ"
+				aria-labelledby={mapLabelId}
+				aria-describedby={mapHelpId}
+				aria-keyshortcuts="ArrowLeft ArrowRight"
 			>
 				{useFallback && coordinates.length > 1 && (
-					<svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full">
+					<svg
+						aria-hidden="true"
+						viewBox="0 0 100 100"
+						preserveAspectRatio="none"
+						className="pointer-events-none absolute inset-0 size-full"
+					>
 						<polyline
 							points={fallbackPolyline(coordinates, bounds)}
 							fill="none"
 							stroke="#ef6c35"
 							strokeWidth="5"
+							vectorEffect="non-scaling-stroke"
 							strokeLinecap="round"
 							strokeLinejoin="round"
 						/>
 					</svg>
 				)}
-				{useFallback &&
-					coordinates.map((coordinate, routeOrder) => {
-						const isEndpoint = routeOrder === 0 || routeOrder === coordinates.length - 1;
-						return (
-							<button
-								key={`${coordinate.join(",")}-${routeOrder}`}
-								type="button"
-								disabled={disabled || isEndpoint}
-								onClick={(event) => {
-									event.stopPropagation();
-									if (disabled || isEndpoint) return;
-									onRouteNodeSelect(
-										coordinate,
-										Number((routeOrder / (coordinates.length - 1)).toFixed(6))
-									);
-								}}
-								className={`-translate-x-1/2 -translate-y-1/2 absolute z-10 rounded-full border-2 border-white shadow ${
-									isEndpoint
-										? "size-7 cursor-not-allowed bg-[#164027]"
-										: "size-4 bg-white hover:bg-[#164027]"
-								}`}
-								style={fallbackPosition(coordinate, bounds)}
-								aria-label={
-									isEndpoint
-										? routeOrder === 0
-											? "Điểm bắt đầu cố định"
-											: "Điểm kết thúc cố định"
-										: `Chọn vị trí tuyến ${routeOrder + 1}`
-								}
-							/>
-						);
-					})}
 				{useFallback &&
 					checkpoints.map((checkpoint) => (
 						<button
@@ -534,7 +489,7 @@ export function TripWaypointLocationMap({
 							type="button"
 							onClick={(event) => {
 								event.stopPropagation();
-								if (disabled) return;
+								if (disabled || coordinates.length < 2) return;
 								const snapped = nearestRoutePoint(checkpoint.location.coordinates, coordinates);
 								onRouteNodeSelect(snapped.position, snapped.routeOrder);
 							}}
@@ -566,21 +521,13 @@ export function TripWaypointLocationMap({
 								aria-label={`Chọn điểm dừng ${index + 1}`}
 							>
 								{sortedIndex + 1}
-								{isFixedEndpoint(waypoint) && (
-									<span
-										aria-hidden="true"
-										className="absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-white text-[#164027] ring-1 ring-[#cbd9ce]"
-									>
-										<Lock className="size-2.5" />
-									</span>
-								)}
 							</button>
 						);
 					})}
 				{!route && (
 					<div className="absolute inset-0 flex items-center justify-center bg-white/70 p-6 text-center">
 						<p className="max-w-sm text-sm font-bold text-[#667a6d]">
-							Chưa tải được tuyến gốc. Bạn vẫn có thể chọn vị trí trên bản đồ dự phòng.
+							Chưa tải được tuyến gốc. Vui lòng tải lại tuyến để chọn vị trí.
 						</p>
 					</div>
 				)}
@@ -623,20 +570,6 @@ export function TripWaypointLocationMap({
 						</div>
 					</>
 				)}
-			</div>
-			<div className="mt-3 grid gap-2 text-xs font-bold text-[#667a6d] sm:grid-cols-3">
-				<p>Điểm bắt đầu: {start ? start.join(", ") : "Chưa có tuyến"}</p>
-				<p>Điểm kết thúc: {finish ? finish.join(", ") : "Chưa có tuyến"}</p>
-				<p>
-					Điểm đang chọn:{" "}
-					{activePosition
-						? `${activePosition[0].toFixed(6)}, ${activePosition[1].toFixed(6)}`
-						: startLocked
-							? "Điểm bắt đầu cố định"
-							: finishLocked
-								? "Điểm kết thúc cố định"
-								: "Chưa chọn"}
-				</p>
 			</div>
 		</section>
 	);

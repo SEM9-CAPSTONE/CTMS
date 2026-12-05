@@ -36,6 +36,13 @@ export class InAppNotificationsController {
 		return this.notifications.unreadCount(req.user.userId);
 	}
 
+	@Patch("read-all")
+	@HttpCode(204)
+	@ApiOperation({ summary: "Mark all notifications for the authenticated recipient as read" })
+	markAllRead(@Req() req: { user: AuthenticatedUser }) {
+		return this.notifications.markAllRead(req.user.userId);
+	}
+
 	@Patch(":id/read")
 	@HttpCode(204)
 	@ApiOperation({ summary: "Mark an owned notification as read" })

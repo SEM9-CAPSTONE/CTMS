@@ -1,10 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { InAppNotification } from "../types";
 import { InAppNotificationBell } from "./InAppNotificationBell";
 
 const state = vi.hoisted(() => ({
 	failed: false,
+	markAllRead: vi.fn().mockResolvedValue(undefined),
 	count: 23 as number | undefined,
 	items: [] as InAppNotification[],
 }));
@@ -19,6 +20,7 @@ vi.mock("../hooks/useInAppNotifications", () => ({
 		items: state.items,
 		refresh: vi.fn(),
 		markRead: vi.fn(),
+		markAllRead: state.markAllRead,
 	}),
 }));
 const props = {
@@ -60,13 +62,14 @@ it("does not turn an unknown count into zero", () => {
 	);
 });
 
-it("filters legacy notices using their actual unread state", () => {
+it("shows legacy notices in the same inbox and marks all unread notices in one request", async () => {
 	render(<InAppNotificationBell {...props} />);
 	fireEvent.click(screen.getByRole("button", { name: "Thông báo (24 chưa đọc)" }));
-	fireEvent.click(screen.getByRole("tab", { name: "Hoạt động khác" }));
-	fireEvent.click(screen.getByRole("tab", { name: "Chưa đọc" }));
 	expect(screen.getByText("Khám phá Sơn Trà")).toBeVisible();
-	expect(screen.getByRole("button", { name: "Đánh dấu đã đọc" })).toBeEnabled();
+	expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Đánh dấu đã đọc tất cả" }));
+	await waitFor(() => expect(state.markAllRead).toHaveBeenCalledExactlyOnceWith());
+	expect(props.onLegacyRead).not.toHaveBeenCalled();
 });
 
 it("links an approval notification to the Host's route details", () => {
@@ -86,9 +89,8 @@ it("links an approval notification to the Host's route details", () => {
 			},
 		},
 	];
-	render(<InAppNotificationBell {...props} primaryGroupLabel="Chuyến đi và tuyến đường" />);
+	render(<InAppNotificationBell {...props} />);
 	fireEvent.click(screen.getByRole("button", { name: "Thông báo (24 chưa đọc)" }));
-	expect(screen.getByRole("tab", { name: "Chuyến đi và tuyến đường" })).toBeVisible();
 	const link = screen.getByRole("link", { name: /Tuyến trekking đã được phê duyệt/ });
 	expect(link).toHaveTextContent("Khám phá bán đảo Sơn Trà");
 	expect(link).toHaveTextContent("Xem tuyến đường");

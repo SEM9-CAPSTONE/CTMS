@@ -19,10 +19,7 @@ export function NotificationPanel({
 	unreadCount,
 	unreadCountStale = false,
 	onOpenChange,
-	onUnreadChange,
-	groups,
-	activeGroup,
-	onGroupChange,
+	onMarkAllRead,
 	hasMore,
 	loadingMore,
 	onLoadMore,
@@ -30,30 +27,31 @@ export function NotificationPanel({
 }: NotificationPanelProps) {
 	const id = useId();
 	const [open, setOpen] = useState(false);
-	const [onlyUnread, setOnlyUnread] = useState(false);
 	const [reading, setReading] = useState(false);
 	const toggle = (next: boolean) => {
 		setOpen(next);
 		onOpenChange?.(next);
 	};
 	const { trigger, panel } = useNotificationPopover(open, () => toggle(false));
-	const unread = items.filter((item) => item.unread);
-	const count = unreadCount === undefined ? unread.length : unreadCount;
+	const loadedUnread = items.filter((item) => item.unread).length;
+	const count = unreadCount === undefined ? loadedUnread : unreadCount;
 	const badge = count !== null && count > 99 ? "99+" : count;
-	const visible = [...(onlyUnread ? unread : items)].sort(
-		(a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
-	);
+	const visible = [...items].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 	const read = (item: NotificationItem) => {
 		void onRead(item).catch(() =>
 			toast.error("Chưa đánh dấu đã đọc. Thông báo vẫn được giữ là chưa đọc.")
 		);
 	};
-	const markLoaded = async () => {
+	const markAll = async () => {
 		setReading(true);
-		const results = await Promise.allSettled(unread.map(onRead));
-		if (results.some((result) => result.status === "rejected"))
-			toast.error("Chưa đánh dấu được một số thông báo. Vui lòng thử lại.");
-		setReading(false);
+		try {
+			await onMarkAllRead();
+			toast.success("Đã đánh dấu tất cả thông báo là đã đọc.");
+		} catch {
+			toast.error("Chưa đánh dấu được tất cả thông báo. Vui lòng thử lại.");
+		} finally {
+			setReading(false);
+		}
 	};
 	return (
 		<>
@@ -103,16 +101,8 @@ export function NotificationPanel({
 						className="fixed z-[100] m-0 flex flex-col overflow-hidden rounded-2xl border border-[#dfe8df] bg-white text-brand-dark shadow-xl"
 					>
 						<NotificationPanelControls
-							groups={groups}
-							activeGroup={activeGroup}
-							onGroupChange={onGroupChange}
 							onRefresh={onRefresh}
 							refreshing={refreshing}
-							onlyUnread={onlyUnread}
-							onUnreadChange={(value) => {
-								setOnlyUnread(value);
-								onUnreadChange?.(value);
-							}}
 							onClose={() => {
 								toggle(false);
 								trigger.current?.focus();
@@ -120,7 +110,6 @@ export function NotificationPanel({
 						/>
 						<NotificationList
 							items={visible}
-							feedKey={`${activeGroup ?? "default"}:${onlyUnread}`}
 							loading={loading}
 							error={error}
 							onRefresh={onRefresh}
@@ -129,21 +118,16 @@ export function NotificationPanel({
 							hasMore={hasMore}
 							loadingMore={loadingMore}
 							onLoadMore={onLoadMore}
-							onlyUnread={onlyUnread}
 						/>
 						<div className="flex shrink-0 justify-end border-t border-[#dfe8df] px-3 py-2">
 							<Button
 								size="sm"
 								variant="ghost"
-								disabled={unread.length === 0 || reading}
-								onClick={() => void markLoaded()}
+								disabled={reading || (count === 0 && items.length === 0)}
+								onClick={() => void markAll()}
 							>
 								<CheckCheck aria-hidden="true" className="mr-1 size-4" />
-								{reading
-									? "Đang đánh dấu…"
-									: groups
-										? "Đọc các mục đã tải"
-										: "Đánh dấu đã đọc tất cả"}
+								{reading ? "Đang đánh dấu…" : "Đánh dấu đã đọc tất cả"}
 							</Button>
 						</div>
 					</dialog>,

@@ -21,10 +21,7 @@ export interface NotificationPanelProps {
 	unreadCount?: number | null;
 	unreadCountStale?: boolean;
 	onOpenChange?: (open: boolean) => void;
-	onUnreadChange?: (unread: boolean) => void;
-	groups?: readonly { id: string; label: string }[];
-	activeGroup?: string;
-	onGroupChange?: (id: string) => void;
+	onMarkAllRead: () => Promise<unknown>;
 	hasMore?: boolean;
 	loadingMore?: boolean;
 	onLoadMore?: () => void;

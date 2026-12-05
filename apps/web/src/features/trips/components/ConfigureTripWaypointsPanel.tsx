@@ -106,7 +106,7 @@ function formatPosition(longitude: string, latitude: string): string {
 	return `${parsedLongitude.toFixed(6)}, ${parsedLatitude.toFixed(6)}`;
 }
 
-function isFixedEndpoint(type: TripWaypointType): boolean {
+function isTripEndpoint(type: TripWaypointType): boolean {
 	return type === "start" || type === "finish";
 }
 
@@ -299,6 +299,7 @@ export function ConfigureTripWaypointsPanel({
 		setSaveError(null);
 		setActiveWaypointIndex(target);
 		setWaypointFormIndex(target);
+		return target;
 	};
 
 	const saveActiveWaypoint = async () => {
@@ -362,7 +363,7 @@ export function ConfigureTripWaypointsPanel({
 	const findRouteInsertIndex = (routeOrder: number) => {
 		const finishIndex = currentValues.waypoints.findIndex((waypoint) => waypoint.type === "finish");
 		const nextRouteWaypointIndex = currentValues.waypoints.findIndex((waypoint) => {
-			if (isFixedEndpoint(waypoint.type)) return false;
+			if (isTripEndpoint(waypoint.type)) return false;
 			const waypointRouteOrder = Number(waypoint.routeOrder);
 			return Number.isFinite(waypointRouteOrder) && waypointRouteOrder > routeOrder;
 		});
@@ -371,34 +372,11 @@ export function ConfigureTripWaypointsPanel({
 	};
 
 	const selectWaypointLocation = ([longitude, latitude]: Position, routeOrder: number) => {
-		const existingIndex = currentValues.waypoints.findIndex(
-			(waypoint) => !isFixedEndpoint(waypoint.type) && Number(waypoint.routeOrder) === routeOrder
-		);
-		if (existingIndex >= 0 && waypointFormIndex !== existingIndex) {
-			openWaypointForm(existingIndex);
-			return;
-		}
-
 		const activeWaypoint = currentValues.waypoints[activeWaypointIndex];
-		const shouldUpdateActive =
-			waypointFormIndex === activeWaypointIndex &&
-			Boolean(activeWaypoint) &&
-			!isFixedEndpoint(activeWaypoint.type);
+		const shouldUpdateActive = waypointFormIndex === activeWaypointIndex && Boolean(activeWaypoint);
 
 		if (shouldUpdateActive) {
-			setValue(`waypoints.${activeWaypointIndex}.checkpointId`, "", {
-				shouldValidate: true,
-			});
-			setValue(`waypoints.${activeWaypointIndex}.longitude`, String(longitude), {
-				shouldValidate: true,
-			});
-			setValue(`waypoints.${activeWaypointIndex}.latitude`, String(latitude), {
-				shouldValidate: true,
-			});
-			setValue(`waypoints.${activeWaypointIndex}.routeOrder`, String(routeOrder), {
-				shouldValidate: true,
-			});
-			setWaypointFormIndex(activeWaypointIndex);
+			moveWaypointLocation(activeWaypointIndex, [longitude, latitude], routeOrder);
 			return;
 		}
 
@@ -425,21 +403,20 @@ export function ConfigureTripWaypointsPanel({
 		routeOrder: number
 	) => {
 		const waypoint = currentValues.waypoints[index];
-		if (!waypoint || isFixedEndpoint(waypoint.type)) return;
-		setValue(`waypoints.${index}.checkpointId`, "", {
+		if (!waypoint || isBlocked || isSubmitting) return;
+		const targetIndex = openWaypointForm(index);
+		setValue(`waypoints.${targetIndex}.checkpointId`, "", {
 			shouldValidate: true,
 		});
-		setValue(`waypoints.${index}.longitude`, String(longitude), {
+		setValue(`waypoints.${targetIndex}.longitude`, String(longitude), {
 			shouldValidate: true,
 		});
-		setValue(`waypoints.${index}.latitude`, String(latitude), {
+		setValue(`waypoints.${targetIndex}.latitude`, String(latitude), {
 			shouldValidate: true,
 		});
-		setValue(`waypoints.${index}.routeOrder`, String(routeOrder), {
+		setValue(`waypoints.${targetIndex}.routeOrder`, String(routeOrder), {
 			shouldValidate: true,
 		});
-		setActiveWaypointIndex(index);
-		setWaypointFormIndex(index);
 	};
 
 	const activeEditorWaypoint =
@@ -458,8 +435,8 @@ export function ConfigureTripWaypointsPanel({
 			setValue(`waypoints.${waypointFormIndex}.type`, value as TripWaypointType, options);
 		else setValue(`waypoints.${waypointFormIndex}.${field}`, value, options);
 	};
-	const activeEditorLocked = activeEditorWaypoint
-		? isFixedEndpoint(activeEditorWaypoint.type)
+	const activeEditorIsEndpoint = activeEditorWaypoint
+		? isTripEndpoint(activeEditorWaypoint.type)
 		: false;
 	const activeWaypointEditor =
 		waypointFormIndex !== null && activeEditorWaypoint ? (
@@ -483,7 +460,7 @@ export function ConfigureTripWaypointsPanel({
 					</button>
 				</div>
 				<div className="mt-3 grid gap-3">
-					{activeEditorLocked ? (
+					{activeEditorIsEndpoint ? (
 						<div>
 							<p className="block text-sm font-bold text-[#34483b]">Điểm dừng</p>
 							<span className="mt-1 inline-flex min-h-11 w-full items-center rounded-xl bg-[#f8faf7] px-3 text-sm font-semibold text-[#164027] ring-1 ring-[#dce8dd]">
@@ -559,7 +536,7 @@ export function ConfigureTripWaypointsPanel({
 					<button
 						type="button"
 						onClick={() => void deleteActiveWaypoint()}
-						disabled={isSubmitting || fields.length <= 2 || activeEditorLocked}
+						disabled={isSubmitting || isBlocked || activeEditorIsEndpoint}
 						className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-sm font-bold text-red-700 disabled:opacity-50"
 					>
 						<Trash2 className="size-4" />
@@ -568,18 +545,16 @@ export function ConfigureTripWaypointsPanel({
 					<button
 						type="button"
 						onClick={() => void saveActiveWaypoint()}
-						disabled={isSubmitting || !isUnsaved(activeEditorWaypoint)}
+						disabled={isSubmitting || isBlocked || !isUnsaved(activeEditorWaypoint)}
 						className="inline-flex items-center gap-2 rounded-lg bg-[#164027] px-3 py-2 text-sm font-bold text-white disabled:opacity-50"
 					>
 						{isSubmitting && <Loader2 className="size-4 animate-spin" />}
 						{activeEditorWaypoint.id ? "Lưu thay đổi" : "Lưu điểm dừng"}
 					</button>
 				</div>
-				{!activeEditorLocked && (
-					<p className="mt-2 text-xs font-semibold text-[#667a6d]">
-						Bấm vị trí khác trên tuyến để di chuyển điểm này.
-					</p>
-				)}
+				<p className="mt-2 text-xs font-semibold text-[#667a6d]">
+					Bấm vị trí khác trên tuyến để di chuyển điểm này.
+				</p>
 			</div>
 		) : null;
 

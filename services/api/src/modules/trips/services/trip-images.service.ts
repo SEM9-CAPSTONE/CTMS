@@ -30,6 +30,7 @@ export interface PreparedPendingImage {
 interface LockedTrip {
 	host_id: string;
 	status: string;
+	starts_at: Date;
 }
 export const MAX_TRIP_IMAGES = 5;
 export const MAX_TRIP_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -188,7 +189,7 @@ export class TripImagesService {
 		allowPendingUpdate = false
 	): Promise<void> {
 		const [trip]: LockedTrip[] = await m.query(
-			`SELECT host_id,status FROM trips WHERE id=$1${lock ? " FOR UPDATE" : ""}`,
+			`SELECT host_id,status,starts_at FROM trips WHERE id=$1${lock ? " FOR UPDATE" : ""}`,
 			[tripId]
 		);
 		if (!trip) throw new NotFoundException("Trip not found");
@@ -200,6 +201,11 @@ export class TripImagesService {
 			);
 		if (["ongoing", "completed", "cancelled"].includes(trip.status))
 			throw new ConflictException("Trip images cannot be modified in this state");
+		if (
+			(trip.status === "published" || trip.status === "rejected") &&
+			trip.starts_at.getTime() <= Date.now()
+		)
+			throw new ConflictException("Đã đến giờ khởi hành. Bạn không thể chỉnh sửa ảnh chuyến đi.");
 	}
 	async add(hostId: string, tripId: string, file?: Express.Multer.File): Promise<TripImage[]> {
 		const signature = file && new IncidentMediaStorage().detectImage(file.buffer);

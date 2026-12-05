@@ -20,7 +20,7 @@ import { Button } from "../../../shared/components/Button";
 import { TripFormDraftList } from "../../trips/components/TripFormDraftList";
 import { useMyTrips } from "../../trips/hooks/useMyTrips";
 import { useHostTripReviewNotifications } from "../../trips/hooks/useTripReviewNotifications";
-import type { TripStatus } from "../../trips/types";
+import { type TripStatus, getPublishedTripBookingStatus } from "../../trips/types";
 
 export interface HostMyTripsPanelProps {
 	onCreateTrip?: () => void;
@@ -65,7 +65,7 @@ const filterTabs: Array<{ key: "all" | TripStatus; label: string }> = [
 	{ key: "all", label: "Tất cả" },
 	{ key: "draft", label: "Bản nháp" },
 	{ key: "pending_approval", label: "Chờ duyệt" },
-	{ key: "published", label: "Đang mở bán" },
+	{ key: "published", label: "Đã công bố" },
 	{ key: "ongoing", label: "Đang diễn ra" },
 	{ key: "completed", label: "Kết thúc" },
 	{ key: "cancelled", label: "Đã huỷ" },
@@ -330,7 +330,14 @@ export function HostMyTripsPanel({
 					<>
 						<div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
 							{paginatedTrips.map((trip) => {
-								const statusCfg = statusLabels[trip.displayStatus] ?? statusLabels.draft;
+								const publishedStatus =
+									trip.status === "published" ? getPublishedTripBookingStatus(trip) : null;
+								const statusCfg = publishedStatus?.bookingClosed
+									? {
+											label: publishedStatus.label,
+											className: "bg-slate-100 text-slate-700 ring-slate-200",
+										}
+									: statusLabels[trip.displayStatus];
 								const canViewDetails = trip.status !== "draft" && Boolean(onNavigateToTripDetail);
 								return (
 									<article

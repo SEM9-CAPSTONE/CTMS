@@ -26,7 +26,7 @@ export function PorterNotifications({ actor }: { actor: string }) {
 			id: `trip-req:${item.id}`,
 			tripId: item.tripId,
 			createdAt: item.createdAt,
-			unread: true,
+			unread: false,
 			kind: "trip",
 			title: `Yêu cầu phân công mới: ${item.trip?.title ?? "Chuyến đi"}`,
 			description: `Chủ chuyến mời bạn tham gia vai trò ${item.requestedRole === "lead" ? "Trưởng đoàn" : "Hỗ trợ"}.`,
@@ -39,10 +39,7 @@ export function PorterNotifications({ actor }: { actor: string }) {
 			legacyError={
 				levelQuery.isError || tripRequests.isError ? "Chưa tải được một số thông báo." : undefined
 			}
-			onLegacyRefresh={() => {
-				void levelQuery.refetch();
-				void tripRequests.refetch();
-			}}
+			onLegacyRefresh={() => Promise.all([levelQuery.refetch(), tripRequests.refetch()])}
 			onLegacyRead={async (item) => {
 				if (item.id.startsWith("level:")) {
 					await levelRead.mutateAsync(item.id.slice("level:".length));

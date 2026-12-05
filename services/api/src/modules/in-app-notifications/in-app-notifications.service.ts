@@ -195,6 +195,31 @@ export class InAppNotificationsService {
 		return { unreadCount: Number(rows[0].count) };
 	}
 
+	async markAllRead(userId: string): Promise<void> {
+		await this.dataSource.transaction(async (manager) => {
+			await manager.query(
+				"UPDATE in_app_notifications SET read_at = CURRENT_TIMESTAMP WHERE recipient_id = $1 AND read_at IS NULL",
+				[userId]
+			);
+			await manager.query(
+				"UPDATE booking_cancellation_notices SET read_at = CURRENT_TIMESTAMP WHERE recipient_id = $1 AND read_at IS NULL",
+				[userId]
+			);
+			await manager.query(
+				"UPDATE porter_level_notifications SET read_at = CURRENT_TIMESTAMP WHERE recipient_id = $1 AND read_at IS NULL",
+				[userId]
+			);
+			await manager.query(
+				`UPDATE offline_package_departure_notifications n SET read_at = CURRENT_TIMESTAMP
+				FROM trips t WHERE n.trip_id = t.id AND n.recipient_id = $1 AND n.read_at IS NULL
+				AND (t.host_id = $1 OR EXISTS (
+					SELECT 1 FROM trip_porters p WHERE p.trip_id = t.id AND p.porter_id = $1 AND p.status = 'assigned'
+				))`,
+				[userId]
+			);
+		});
+	}
+
 	async markRead(userId: string, notificationId: string): Promise<void> {
 		const rows: { id: string }[] = await this.dataSource.query(
 			`WITH updated AS (UPDATE in_app_notifications SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)

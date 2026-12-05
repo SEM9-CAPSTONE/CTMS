@@ -103,6 +103,10 @@ describe("CTMS-379 in-app notifications (real PostgreSQL)", () => {
 			]);
 			await db.query("DELETE FROM audit_logs WHERE target_id = ANY($1::uuid[])", [tripIds]);
 			await db.query("DELETE FROM trip_waypoints WHERE trip_id = ANY($1::uuid[])", [tripIds]);
+			await db.query(
+				"DELETE FROM offline_package_departure_notifications WHERE trip_id = ANY($1::uuid[])",
+				[tripIds]
+			);
 			await db.query("DELETE FROM trips WHERE id = ANY($1::uuid[])", [tripIds]);
 			await db.query("DELETE FROM trekking_routes WHERE id = $1", [route]);
 			await db.query("DELETE FROM users WHERE id = ANY($1::uuid[])", [
@@ -235,6 +239,39 @@ describe("CTMS-379 in-app notifications (real PostgreSQL)", () => {
 		const missing = await mark(camper, randomUUID()).expect(404);
 		expect(foreign.body).toEqual(missing.body);
 	});
+	it("marks unread notifications beyond the first page for just the current recipient", async () => {
+		for (let day = 1; day <= 21; day += 1) {
+			await enqueue(EventType.REVIEW_REQUESTED, new Date(Date.UTC(2026, 10, day)).toISOString());
+		}
+		const token = (user: string) => `Bearer ${jwt.sign({ sub: user, roles: [] })}`;
+		const markAll = (user: string) =>
+			request(app.getHttpServer())
+				.patch("/api/in-app-notifications/read-all")
+				.set("Authorization", token(user));
+
+		const departure = randomUUID();
+		await db.query(
+			"INSERT INTO offline_package_departure_notifications (id, episode_id, trip_id, recipient_id, reason_code) VALUES ($1, $2, $3, $4, 'SOURCE_FRESHNESS_UNAVAILABLE')",
+			[departure, randomUUID(), trip, host]
+		);
+
+		expect((await get("?limit=20").expect(200)).body.nextCursor).toBeTruthy();
+		await markAll(host).expect(204);
+		const [notice] = await db.query(
+			"SELECT read_at FROM offline_package_departure_notifications WHERE id = $1",
+			[departure]
+		);
+		expect(notice.read_at).toBeTruthy();
+		expect((await get("/unread-count").expect(200)).body.unreadCount).toBe(21);
+
+		await markAll(admin).expect(204);
+		const first = (await get("").expect(200)).body.items[0].readAt;
+		expect(first).toBeTruthy();
+		await markAll(admin).expect(204);
+		expect((await get("").expect(200)).body.items[0].readAt).toBe(first);
+		expect((await get("/unread-count").expect(200)).body.unreadCount).toBe(0);
+	});
+
 	it("redacts a target after Admin permission is revoked and suppresses realtime delivery", async () => {
 		await enqueue();
 		await db.query("UPDATE user_roles SET role = 'camper' WHERE user_id = $1", [admin]);
@@ -280,6 +317,11 @@ describe("CTMS-379 in-app notifications (real PostgreSQL)", () => {
 				(n: { eventType: string }) => n.eventType === EventType.REVIEW_REMINDER
 			)
 		).toHaveLength(1);
+		// The worker uses a simulated clock, while the database timestamps the audit row.
+		await db.query(
+			"UPDATE audit_logs SET created_at = $2 WHERE target_id = $1 AND action = 'trip.review.reminder_sent'",
+			[trip, now]
+		);
 		await db.query("UPDATE trips SET updated_at = $2 WHERE id = $1", [
 			trip,
 			"2026-11-19T00:00:00Z",
