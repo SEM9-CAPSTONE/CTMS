@@ -400,9 +400,7 @@ export function CreateTripSuggestionsPanel({
 								const weatherLabel = weatherBadgeLabel(activeWeather);
 								const weatherTone = activeWeather ? weatherBadgeTone(activeWeather) : "neutral";
 								const metricHighlights = buildMetricHighlights(item);
-								const hasAiNarrative = Boolean(
-									item.aiSeasonNote || (item.aiRisks && item.aiRisks.length > 0)
-								);
+								const hasAiNarrative = Boolean(item.aiSeasonNote);
 								const shortDate = activeStartsAt ? formatShortDateVi(activeStartsAt) : null;
 
 								return (
@@ -525,11 +523,6 @@ export function CreateTripSuggestionsPanel({
 													<div className="mt-1.5 space-y-1 border-l-2 border-[#164027]/35 pl-2.5 text-[#374151]">
 														{item.aiSeasonNote && (
 															<p className="leading-relaxed">{stripParens(item.aiSeasonNote)}</p>
-														)}
-														{item.aiRisks && item.aiRisks.length > 0 && (
-															<p className="text-[11px] text-[#667a6d]">
-																Lưu ý: {item.aiRisks.map((r) => stripParens(r.note)).join(" · ")}
-															</p>
 														)}
 													</div>
 												</details>
