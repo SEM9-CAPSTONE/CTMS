@@ -38,4 +38,6 @@ export const weatherChangeNoticesService = {
 	list: () => httpClient.get<WeatherChangeNoticeList>(API_ENDPOINTS.WEATHER.CHANGE_NOTICES),
 	markRead: (noticeId: string) =>
 		httpClient.patch<WeatherChangeNotice>(API_ENDPOINTS.WEATHER.READ_CHANGE_NOTICE(noticeId)),
+	markAllRead: () =>
+		httpClient.patch<{ updated: number }>(API_ENDPOINTS.WEATHER.READ_ALL_CHANGE_NOTICES),
 };

@@ -174,8 +174,68 @@ function decisionService(items = [reminder]) {
 			.fn()
 			.mockResolvedValue({ items, unreadCount: items.filter((i) => !i.readAt).length }),
 		markAlertRead: vi.fn().mockResolvedValue({ ...reminder, readAt: "2030-01-16T13:00:00Z" }),
+		markAllAlertsRead: vi.fn().mockResolvedValue({ updated: 1 }),
 	} as never;
 }
+
+it("marks every reminder and forecast change read with one click", async () => {
+	const list = vi
+		.spyOn(weatherChangeNoticesService, "list")
+		.mockResolvedValue({ items: [worse], unreadCount: 1 });
+	const markAll = vi
+		.spyOn(weatherChangeNoticesService, "markAllRead")
+		.mockResolvedValue({ updated: 1 });
+	const service = decisionService() as unknown as {
+		listAlerts: ReturnType<typeof vi.fn>;
+		markAllAlertsRead: ReturnType<typeof vi.fn>;
+	};
+	render(
+		<WeatherChangeNotices
+			includeDecisions
+			decisionService={service as never}
+			connection={createFakeConnection().connection}
+		/>
+	);
+	openInbox();
+	await screen.findByText(worse.message);
+	await screen.findByTestId("weather-decision-alert");
+	list.mockResolvedValue({ items: [{ ...worse, readAt: "2030-01-05T04:00:00Z" }], unreadCount: 0 });
+	service.listAlerts.mockResolvedValue({
+		items: [{ ...reminder, readAt: "2030-01-16T13:00:00Z" }],
+		unreadCount: 0,
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Đánh dấu đã đọc tất cả" }));
+	await waitFor(() => expect(markAll).toHaveBeenCalledTimes(1));
+	expect(service.markAllAlertsRead).toHaveBeenCalledTimes(1);
+	expect(await screen.findByText(/\(0 chưa đọc\)$/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Đánh dấu đã đọc" })).not.toBeInTheDocument();
+	expect(screen.getByRole("button", { name: "Đánh dấu đã đọc tất cả" })).toBeDisabled();
+});
+
+it("disables mark-all when nothing is unread", async () => {
+	vi.spyOn(weatherChangeNoticesService, "list").mockResolvedValue({
+		items: [better],
+		unreadCount: 0,
+	});
+	render(<WeatherChangeNotices connection={createFakeConnection().connection} />);
+	openInbox();
+	await screen.findByText(better.message);
+	expect(screen.getByRole("button", { name: "Đánh dấu đã đọc tất cả" })).toBeDisabled();
+});
+
+it("shows an error in the dialog when mark-all fails", async () => {
+	vi.spyOn(weatherChangeNoticesService, "list").mockResolvedValue({
+		items: [worse],
+		unreadCount: 1,
+	});
+	vi.spyOn(weatherChangeNoticesService, "markAllRead").mockRejectedValue(new Error("offline"));
+	render(<WeatherChangeNotices connection={createFakeConnection().connection} />);
+	openInbox();
+	await screen.findByText(worse.message);
+	fireEvent.click(screen.getByRole("button", { name: "Đánh dấu đã đọc tất cả" }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("Chưa đánh dấu được tất cả thông báo");
+	expect(screen.getByRole("button", { name: "Đánh dấu đã đọc tất cả" })).toBeEnabled();
+});
 
 it("adds the decision reminders above the forecast changes for a Host and counts both", async () => {
 	vi.spyOn(weatherChangeNoticesService, "list").mockResolvedValue({

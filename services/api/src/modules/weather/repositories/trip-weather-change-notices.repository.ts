@@ -120,4 +120,14 @@ export class TripWeatherChangeNoticesRepository {
 			: (rows as TripWeatherChangeNoticeRow[]);
 		return list[0] ?? null;
 	}
+
+	/** Marks every unread notice of the recipient read; returns how many changed. */
+	async markAllRead(recipientId: string): Promise<number> {
+		const rows = (await this.dataSource.query(
+			`UPDATE "trip_weather_change_notices" SET "read_at" = now()
+			 WHERE "recipient_id" = $1 AND "read_at" IS NULL RETURNING "id"`,
+			[recipientId]
+		)) as [Array<{ id: string }>, number] | Array<{ id: string }>;
+		return (Array.isArray(rows[0]) ? (rows[0] as Array<{ id: string }>) : rows).length;
+	}
 }

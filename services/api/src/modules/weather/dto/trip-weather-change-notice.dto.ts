@@ -75,3 +75,7 @@ export function toTripWeatherChangeNoticeDto(
 		createdAt: row.createdAt,
 	};
 }
+
+export class TripWeatherChangeNoticesReadAllDto {
+	@ApiProperty({ description: "How many unread notices were marked read" }) updated!: number;
+}

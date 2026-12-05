@@ -249,8 +249,10 @@ export const API_ENDPOINTS = {
 		RULES_ACTIVATE: (id: string) => `/weather/rules/${id}/activate`,
 		CHANGE_NOTICES: "/me/weather-notices",
 		READ_CHANGE_NOTICE: (noticeId: string) => `/me/weather-notices/${noticeId}/read`,
+		READ_ALL_CHANGE_NOTICES: "/me/weather-notices/read-all",
 		DECISION_ALERTS: "/me/weather-decision-alerts",
 		READ_DECISION_ALERT: (alertId: string) => `/me/weather-decision-alerts/${alertId}/read`,
+		READ_ALL_DECISION_ALERTS: "/me/weather-decision-alerts/read-all",
 		ADMIN_INTERVENTIONS: "/admin/weather-interventions",
 		ADMIN_AI_MISMATCHES: "/admin/weather/ai-mismatches",
 		ADMIN_AI_MISMATCH_ACKNOWLEDGE: (forecastId: string) =>

@@ -344,6 +344,18 @@ export class TripWeatherDecisionsRepository {
 		return rows[0] ?? null;
 	}
 
+	/** Marks every unread reminder of the recipient read; returns how many changed. */
+	async markAllAlertsRead(recipientId: string): Promise<number> {
+		const rows = returnedRows<{ id: string }>(
+			await this.dataSource.query(
+				`UPDATE "trip_weather_decision_alerts" SET "read_at" = now()
+				 WHERE "recipient_id" = $1 AND "read_at" IS NULL RETURNING "id"`,
+				[recipientId]
+			)
+		);
+		return rows.length;
+	}
+
 	/** Booking awaiting reconfirmation after a reschedule, locked with its Trip. */
 	async findBookingForRescheduleResponse(
 		manager: EntityManager,

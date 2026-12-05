@@ -24,6 +24,7 @@ import {
 	HostWeatherDecisionDto,
 	TripWeatherDecisionAlertDto,
 	TripWeatherDecisionAlertListDto,
+	TripWeatherDecisionAlertsReadAllDto,
 	TripWeatherDecisionDto,
 	TripWeatherDecisionLogDto,
 	WeatherInterventionDto,
@@ -121,6 +122,17 @@ export class TripWeatherDecisionsController {
 			ALERT_LIST_LIMIT
 		);
 		return { items: items.map(toTripWeatherDecisionAlertDto), unreadCount };
+	}
+
+	// Declared before ":id/read" so "read-all" is never parsed as a reminder id.
+	@Patch("me/weather-decision-alerts/read-all")
+	@Roles(UserRole.CAMPER, UserRole.PORTER, UserRole.HOST, UserRole.ADMIN)
+	@ApiOperation({ summary: "Mark all of my unread weather decision reminders as read" })
+	@ApiResponse({ status: 200, type: TripWeatherDecisionAlertsReadAllDto })
+	async markAllAlertsRead(
+		@Req() req: AuthenticatedRequest
+	): Promise<TripWeatherDecisionAlertsReadAllDto> {
+		return { updated: await this.repository.markAllAlertsRead(req.user.userId) };
 	}
 
 	@Patch("me/weather-decision-alerts/:id/read")

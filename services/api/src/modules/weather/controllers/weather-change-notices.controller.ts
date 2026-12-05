@@ -15,6 +15,7 @@ import type { AuthenticatedUser } from "../../auth/jwt.strategy";
 import {
 	TripWeatherChangeNoticeDto,
 	TripWeatherChangeNoticeListDto,
+	TripWeatherChangeNoticesReadAllDto,
 	toTripWeatherChangeNoticeDto,
 } from "../dto/trip-weather-change-notice.dto";
 // biome-ignore lint/style/useImportType: constructor-injected by NestJS DI, needs design:paramtypes metadata at runtime
@@ -43,6 +44,14 @@ export class WeatherChangeNoticesController {
 			NOTICE_LIST_LIMIT
 		);
 		return { items: items.map(toTripWeatherChangeNoticeDto), unreadCount };
+	}
+
+	// Declared before ":id/read" so "read-all" is never parsed as a notice id.
+	@Patch("read-all")
+	@ApiOperation({ summary: "Mark all of my unread weather notices as read (idempotent)" })
+	@ApiResponse({ status: 200, type: TripWeatherChangeNoticesReadAllDto })
+	async markAllRead(@Req() req: AuthenticatedRequest): Promise<TripWeatherChangeNoticesReadAllDto> {
+		return { updated: await this.notices.markAllRead(req.user.userId) };
 	}
 
 	@Patch(":id/read")
