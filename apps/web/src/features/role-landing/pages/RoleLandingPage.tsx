@@ -208,6 +208,7 @@ function DashboardMain({
 									key={`operations-${user.id}`}
 									hostId={user.id}
 									onNavigateToTripDetail={onNavigateToTripDetail}
+									showMonthNavigation
 									showMetrics={false}
 									showToolbar={false}
 								/>

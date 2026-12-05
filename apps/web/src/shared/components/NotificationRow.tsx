@@ -1,7 +1,6 @@
 import {
 	ArrowRight,
 	CalendarClock,
-	Check,
 	ClipboardCheck,
 	LockKeyhole,
 	ShieldCheck,
@@ -32,11 +31,6 @@ export function NotificationRow({ item, onRead, onNavigate }: Props) {
 			<div className="min-w-0 flex-1">
 				<div className="flex items-start justify-between gap-3">
 					<h3 className="text-sm font-semibold leading-snug">{item.title}</h3>
-					{item.unread && (
-						<span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900">
-							Chưa đọc
-						</span>
-					)}
 				</div>
 				<p className="mt-1 text-sm leading-relaxed text-[#53685a]">{item.description}</p>
 				{href && (
@@ -91,16 +85,6 @@ export function NotificationRow({ item, onRead, onNavigate }: Props) {
 				</a>
 			) : (
 				<div className={className}>{content}</div>
-			)}
-			{item.unread && (
-				<button
-					type="button"
-					onClick={() => onRead(item)}
-					className="mb-3 ml-12 inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2 py-1 text-xs font-semibold text-brand-primary hover:bg-brand-light"
-				>
-					<Check className="size-3" aria-hidden="true" />
-					Đánh dấu đã đọc
-				</button>
 			)}
 		</li>
 	);

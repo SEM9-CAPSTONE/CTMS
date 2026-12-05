@@ -327,7 +327,7 @@ export function Sidebar({
 									{showSosBadge ? (
 										<span
 											aria-label={`${activeSosCount} yêu cầu cứu trợ khẩn cấp`}
-											className={`sidebar-count-badge animate-pulse bg-red-600 text-white ${badgePosition}`}
+											className={`sidebar-count-badge bg-red-600 text-white ${badgePosition}`}
 										>
 											{activeSosCount}
 										</span>

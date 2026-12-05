@@ -143,6 +143,20 @@ describe("buildHostOperationalOverview", () => {
 		expect(result.operationalTrips).toEqual([]);
 	});
 
+	it("excludes published trips whose scheduled departure has already passed", () => {
+		const result = buildHostOperationalOverview(
+			[
+				trip({ id: "past", status: "published", endsAt: "2026-10-15T01:30:00+07:00" }),
+				trip({ id: "at-start", status: "published", startsAt: "2026-10-15T02:00:00+07:00" }),
+				trip({ id: "future", status: "published", startsAt: "2026-10-15T04:00:00+07:00" }),
+			],
+			[],
+			now
+		);
+		expect(result.operationalTrips.map((item) => item.id)).toEqual(["future"]);
+		expect(result.focusTrip?.id).toBe("future");
+	});
+
 	it("keeps every simultaneous trip selectable", () => {
 		const trips = Array.from({ length: 7 }, (_, index) => trip({ id: `trip-${index}` }));
 		const result = buildHostOperationalOverview(trips, [], now);

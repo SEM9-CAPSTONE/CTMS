@@ -1,6 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "../../../shared/components/Toast";
 import { TripImageEditor } from "./TripImageEditor";
+vi.mock("../../../shared/components/Toast", () => ({
+	toast: { success: vi.fn(), error: vi.fn() },
+}));
+
 const state = vi.hoisted(() => ({
 	images: [{ id: "first", url: "https://example.test/first.png" }],
 	add: vi.fn(),
@@ -57,7 +62,9 @@ describe("editing saved Trip images", () => {
 		fireEvent.change(screen.getByLabelText("Thêm ảnh"), {
 			target: { files: [new File(["png"], "one.png", { type: "image/png" })] },
 		});
-		expect(await screen.findByRole("alert")).toHaveTextContent("Không thể cập nhật ảnh");
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith("Không thể cập nhật ảnh. Vui lòng thử lại.")
+		);
 		expect(screen.getByRole("img", { name: "Ảnh chuyến đi 1" })).toBeVisible();
 	});
 });

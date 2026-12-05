@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from "react";
+import type { ReactNode } from "react";
 import { RouteSafetyPanel } from "../../route-safety/components/RouteSafetyPanel";
 import { RouteSafetySummary } from "../../route-safety/components/RouteSafetySummary";
 import { useRouteSafety } from "../../route-safety/hooks/useRouteSafety";
@@ -32,13 +32,6 @@ export function RouteSafetyPreview({
 	const safety = useRouteSafety(geometry, routeId, Boolean(review));
 	// The route's own danger zones (Host-marked or added from a confirmed safety hotspot).
 	const dangerZones = useRouteDangerZones(review ? undefined : routeId);
-	const waypoints = useMemo(() => {
-		const coordinates = geometry.coordinates;
-		return (
-			drawing?.waypoints ??
-			(coordinates.length > 1 ? [coordinates[0], coordinates[coordinates.length - 1]] : undefined)
-		);
-	}, [drawing, geometry.coordinates]);
 	const hasManualSegments =
 		drawing?.mode === "manual" ||
 		(drawing?.mode === "hybrid" && drawing.segments.some((segment) => segment.mode === "manual"));
@@ -49,7 +42,6 @@ export function RouteSafetyPreview({
 				safetyFeatures={safety.data?.features}
 				dangerZones={review?.dangerZones ?? dangerZones.items}
 				checkpoints={review?.checkpoints}
-				waypoints={waypoints}
 				variant={variant}
 				showTitle={showMapTitle}
 				heightClassName={mapHeightClassName}

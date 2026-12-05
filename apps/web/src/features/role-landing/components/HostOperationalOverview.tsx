@@ -1,13 +1,31 @@
-import { AlertTriangle, BriefcaseBusiness, CalendarDays, RefreshCw, Users } from "lucide-react";
+import {
+	AlertTriangle,
+	ArrowUpRight,
+	BriefcaseBusiness,
+	CalendarDays,
+	RefreshCw,
+	Users,
+} from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../../shared/components/Button";
-import { Card } from "../../../shared/components/Card";
 import { useHostOperationalOverview } from "../hooks/useHostOperationalOverview";
 import type { Metric } from "../types";
 import type { ParticipantSelection } from "../types/active-trip-map";
-import { getOperationalTripHeading } from "../utils/host-operational-overview";
+import {
+	getOperationalTripHeading,
+	overlapsOperationalMonth,
+	shiftOperationalMonth,
+} from "../utils/host-operational-overview";
 import { HostActiveTripMap } from "./HostActiveTripMap";
-import { HostOperationalTripSelector, type OperationalStatus } from "./HostOperationalTripSelector";
+import {
+	HostOperationalEmptyState,
+	HostOperationalPanelHeader,
+} from "./HostOperationalPanelContent";
+import {
+	HostOperationalStatusTabs,
+	HostOperationalTripSelector,
+	type OperationalStatus,
+} from "./HostOperationalTripSelector";
 import { HostTripMap } from "./HostTripMap";
 import { MetricCard } from "./MetricCard";
 
@@ -24,6 +42,7 @@ const formatDateTime = (value: string | number) =>
 export function HostOperationalOverview({
 	hostId,
 	onNavigateToTripDetail,
+	showMonthNavigation = false,
 	showMetrics = true,
 	showToolbar = true,
 	initialStatus,
@@ -31,6 +50,7 @@ export function HostOperationalOverview({
 }: {
 	hostId: string;
 	onNavigateToTripDetail?: (tripId: string) => void;
+	showMonthNavigation?: boolean;
 	showMetrics?: boolean;
 	showToolbar?: boolean;
 	initialStatus?: OperationalStatus;
@@ -41,6 +61,7 @@ export function HostOperationalOverview({
 	const [participantSelection, setParticipantSelection] = useState<ParticipantSelection>();
 	const [selectedTripId, setSelectedTripId] = useState<string>();
 	const [statusFilter, setStatusFilter] = useState<OperationalStatus | undefined>(initialStatus);
+	const [selectedMonth, setSelectedMonth] = useState<string>();
 	if (data.isLoading) return <output>Đang tải tổng quan vận hành...</output>;
 	if (data.isError)
 		return (
@@ -76,29 +97,37 @@ export function HostOperationalOverview({
 			icon: AlertTriangle,
 		},
 		{
-			label: "Porter được phân công hôm nay",
+			label: "Người hỗ trợ được phân công hôm nay",
 			value: data.portersUnavailable ? "—" : String(data.assignedPortersToday),
-			helper: data.portersUnavailable
-				? "Chưa tải được dữ liệu phân công"
-				: "Số porter riêng biệt có phân công hiệu lực",
+			helper: data.portersUnavailable ? "Chưa tải được dữ liệu phân công" : "Đang được phân công",
 			tone: "blue",
 			icon: BriefcaseBusiness,
 		},
 	];
-	// Default to the status of the selected/focus trip until the host picks a filter.
-	const defaultTrip =
-		data.operationalTrips.find((item) => item.id === selectedTripId) ?? data.focusTrip;
+	const month = showMonthNavigation ? (selectedMonth ?? data.currentMonth) : undefined;
+	const trips = month
+		? data.operationalTrips.filter((item) => overlapsOperationalMonth(item, month))
+		: data.operationalTrips;
+	const defaultTrip = trips.find((item) => item.id === selectedTripId) ?? trips[0];
 	const activeStatus: OperationalStatus = monitorParticipants
 		? "ongoing"
 		: (statusFilter ?? (defaultTrip?.displayStatus === "published" ? "published" : "ongoing"));
-	const filteredTrips = data.operationalTrips.filter((item) =>
-		monitorParticipants ? item.displayStatus === "ongoing" : item.displayStatus === activeStatus
-	);
+	const filteredTrips = trips.filter((item) => item.displayStatus === activeStatus);
 	const trip = filteredTrips.find((item) => item.id === selectedTripId) ?? filteredTrips[0];
-	const handleStatusChange = (status: OperationalStatus) => {
+	const panelTitle = monitorParticipants
+		? "Chuyến đi cần theo dõi"
+		: getOperationalTripHeading(trip ?? { displayStatus: activeStatus });
+	const handleTripSelect = (id?: string) => {
 		setParticipantSelection(undefined);
+		setSelectedTripId(id);
+	};
+	const handleStatusChange = (status: OperationalStatus) => {
 		setStatusFilter(status);
-		setSelectedTripId(data.operationalTrips.find((item) => item.displayStatus === status)?.id);
+		handleTripSelect(trips.find((item) => item.displayStatus === status)?.id);
+	};
+	const handleMonthChange = (next: string) => {
+		setSelectedMonth(next);
+		handleTripSelect(undefined);
 	};
 	return (
 		<>
@@ -124,65 +153,68 @@ export function HostOperationalOverview({
 					))}
 				</section>
 			)}
-			<section aria-label={monitorParticipants ? "Bản đồ giám sát chuyến đi" : undefined}>
-				<Card
-					className={`grid min-w-0 items-start gap-6 rounded-[28px] border-[#dfe8df] ${monitorParticipants ? "xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]" : "lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]"}`}
-				>
-					<div className={monitorParticipants ? "min-w-0 space-y-4 xl:sticky xl:top-4" : "min-w-0"}>
-						<div className="flex items-center justify-between gap-2">
-							<h2 className="text-xl font-extrabold">
-								{monitorParticipants ? "Chuyến đi cần theo dõi" : getOperationalTripHeading(trip)}
-							</h2>
-							{!showToolbar && !monitorParticipants && (
+			<section
+				aria-label={monitorParticipants ? "Bản đồ giám sát chuyến đi" : "Theo dõi chuyến đi"}
+				className="min-w-0 overflow-hidden rounded-[24px] border border-[#e4ebe3] bg-white shadow-sm"
+			>
+				<HostOperationalPanelHeader
+					title={panelTitle}
+					showRefresh={!showToolbar && !monitorParticipants}
+					refresh={data.refresh}
+					isRefreshing={data.isRefreshing}
+					updatedAt={showMonthNavigation ? data.updatedAt : undefined}
+					month={month}
+					onShiftMonth={(offset) =>
+						handleMonthChange(shiftOperationalMonth(month ?? data.currentMonth, offset))
+					}
+				/>
+				{!monitorParticipants && (
+					<div className="px-4 pt-2.5 sm:px-6">
+						<HostOperationalStatusTabs
+							trips={trips}
+							status={activeStatus}
+							onStatusChange={handleStatusChange}
+						/>
+					</div>
+				)}
+				{trip ? (
+					<div
+						className={`grid min-w-0 gap-5 p-4 sm:px-6 ${monitorParticipants ? "xl:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]" : "lg:grid-cols-[minmax(220px,280px)_minmax(0,1fr)]"}`}
+					>
+						<div
+							className={
+								monitorParticipants ? "min-w-0 space-y-4 xl:sticky xl:top-4" : "min-w-0 space-y-4"
+							}
+						>
+							<HostOperationalTripSelector
+								trips={filteredTrips}
+								selectedTripId={trip.id}
+								onSelect={handleTripSelect}
+							/>
+							{(trip.weatherRiskLevel === "yellow" || trip.weatherRiskLevel === "red") && (
+								<p className="flex items-center gap-2 text-xs font-semibold text-amber-900">
+									<AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+									{trip.weatherRiskLevel === "red"
+										? "Rủi ro thời tiết cao"
+										: "Thời tiết cần theo dõi"}
+								</p>
+							)}
+							{onNavigateToTripDetail && (
 								<Button
-									size="sm"
-									variant="ghost"
-									aria-label="Làm mới bản đồ"
-									onClick={data.refresh}
-									disabled={data.isRefreshing}
+									variant="outline"
+									className="gap-2 bg-white"
+									onClick={() => onNavigateToTripDetail(trip.id)}
 								>
-									<RefreshCw aria-hidden="true" className="size-3.5" />
+									Xem chi tiết chuyến đi
+									<ArrowUpRight aria-hidden="true" className="size-4" />
 								</Button>
 							)}
+							{monitorParticipants && (
+								<div ref={setRosterContainer} className="min-w-0 border-t border-[#dfe8df] pt-4" />
+							)}
 						</div>
-						{!showToolbar && !monitorParticipants && (
-							<p className="mt-1 text-[11px] text-[#829087]">
-								Cập nhật bản đồ: {formatDateTime(data.updatedAt)}
-							</p>
-						)}
-						{data.operationalTrips.length ? (
-							<>
-								<HostOperationalTripSelector
-									compact={false}
-									onlyOngoing={monitorParticipants}
-									trips={data.operationalTrips}
-									status={activeStatus}
-									onStatusChange={handleStatusChange}
-									selectedTripId={trip?.id}
-									onSelect={(id) => {
-										setParticipantSelection(undefined);
-										setSelectedTripId(id);
-									}}
-								/>
-								{trip && onNavigateToTripDetail && (
-									<Button
-										onClick={() => onNavigateToTripDetail(trip.id)}
-										className="mt-5 rounded-xl bg-[#164027] px-4 py-2 font-bold text-white"
-									>
-										Xem chi tiết chuyến đi
-									</Button>
-								)}
-							</>
-						) : (
-							<p className="mt-5 text-[#667a6d]">Chưa có chuyến sắp khởi hành hoặc đang diễn ra.</p>
-						)}
-						{monitorParticipants && trip?.displayStatus === "ongoing" && (
-							<div ref={setRosterContainer} className="min-w-0 border-t border-slate-200 pt-4" />
-						)}
-					</div>
-					{trip && (
 						<div className="min-w-0">
-							{monitorParticipants && trip.displayStatus === "ongoing" ? (
+							{monitorParticipants ? (
 								<HostActiveTripMap
 									key={hostId + trip.id}
 									hostId={hostId}
@@ -196,8 +228,10 @@ export function HostOperationalOverview({
 								<HostTripMap key={trip.id} hostId={hostId} trip={trip} />
 							)}
 						</div>
-					)}
-				</Card>
+					</div>
+				) : (
+					<HostOperationalEmptyState status={activeStatus} showLandscape={showMonthNavigation} />
+				)}
 			</section>
 		</>
 	);

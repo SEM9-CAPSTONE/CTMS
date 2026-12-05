@@ -7,7 +7,7 @@ import { useDepartureInbox } from "../hooks/useDepartureInbox";
 export function HostNotifications({ actor }: { actor: string }) {
 	const { inbox, read, forbidden } = useDepartureInbox(actor);
 	const { query, markRead } = useBookingCancellationNotices();
-	const departures: NotificationItem[] = (inbox.isError ? [] : (inbox.data ?? [])).map((item) => ({
+	const departures: NotificationItem[] = (forbidden ? [] : (inbox.data ?? [])).map((item) => ({
 		id: `departure:${item.id}`,
 		tripId: item.tripId,
 		createdAt: item.createdAt,
@@ -16,7 +16,7 @@ export function HostNotifications({ actor }: { actor: string }) {
 		title: item.tripTitle ?? "Chuyến đi",
 		description: `${item.resolved ? "Chuyến đã kết thúc." : `${item.active ? "" : "Trước đây: "}${departureReasonLabel(item.reasonCode)}`}${item.startsAt ? ` Khởi hành ${departureTime(item.startsAt)}.` : ""}`,
 	}));
-	const bookings: NotificationItem[] = (query.isError ? [] : (query.data ?? [])).map((item) => ({
+	const bookings: NotificationItem[] = (query.data ?? []).map((item) => ({
 		id: `booking:${item.id}`,
 		tripId: item.tripId,
 		createdAt: item.createdAt,
@@ -27,7 +27,6 @@ export function HostNotifications({ actor }: { actor: string }) {
 	}));
 	return (
 		<InAppNotificationBell
-			primaryGroupLabel="Chuyến đi và tuyến đường"
 			legacyItems={[...departures, ...bookings]}
 			legacyLoading={inbox.isPending || query.isLoading}
 			legacyError={
@@ -37,10 +36,7 @@ export function HostNotifications({ actor }: { actor: string }) {
 						: "Chưa tải được một số thông báo."
 					: undefined
 			}
-			onLegacyRefresh={() => {
-				void inbox.refetch();
-				void query.refetch();
-			}}
+			onLegacyRefresh={() => Promise.all([inbox.refetch(), query.refetch()])}
 			onLegacyRead={(item) =>
 				item.kind === "departure"
 					? read.mutateAsync(item.id.slice("departure:".length))

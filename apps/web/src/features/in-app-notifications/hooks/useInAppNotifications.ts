@@ -7,14 +7,14 @@ import { getStoredAuthUser } from "../../auth/utils/tokenStorage";
 import { NOTIFICATION_EVENTS } from "../constants";
 import { inAppNotificationsService } from "../services/in-app-notifications.service";
 
-export function useInAppNotifications(unread: boolean, open: boolean) {
+export function useInAppNotifications(open: boolean) {
 	const actor = getStoredAuthUser()?.id ?? "";
 	const enabled = Boolean(actor && localStorage.getItem("accessToken"));
 	const client = useQueryClient();
 	const list = useInfiniteQuery({
-		queryKey: queryKeys.inAppNotifications.list(actor, unread),
+		queryKey: queryKeys.inAppNotifications.list(actor, false),
 		initialPageParam: undefined as string | undefined,
-		queryFn: ({ pageParam }) => inAppNotificationsService.list(unread, pageParam),
+		queryFn: ({ pageParam }) => inAppNotificationsService.list(false, pageParam),
 		getNextPageParam: (last) => last.nextCursor ?? undefined,
 		enabled: enabled && open,
 		retry: false,
@@ -80,6 +80,11 @@ export function useInAppNotifications(unread: boolean, open: boolean) {
 		window.addEventListener("focus", onFocus);
 		return () => window.removeEventListener("focus", onFocus);
 	}, [enabled, refresh]);
+	const markAll = useMutation({
+		mutationFn: inAppNotificationsService.markAllRead,
+		onSuccess: () =>
+			client.invalidateQueries({ queryKey: queryKeys.inAppNotifications.actor(actor) }),
+	});
 	const inFlight = useRef(new Map<string, Promise<unknown>>());
 	const read = useMutation({
 		mutationFn: inAppNotificationsService.markRead,
@@ -95,5 +100,14 @@ export function useInAppNotifications(unread: boolean, open: boolean) {
 	const unique = new Map(
 		list.data?.pages.flatMap((page) => page.items).map((item) => [item.id, item]) ?? []
 	);
-	return { actor, list, count, items: [...unique.values()], refresh, markRead, connection };
+	return {
+		actor,
+		list,
+		count,
+		items: [...unique.values()],
+		refresh,
+		markRead,
+		markAllRead: markAll.mutateAsync,
+		connection,
+	};
 }

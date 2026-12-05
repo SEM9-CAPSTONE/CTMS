@@ -11,6 +11,7 @@ export const inAppNotificationsService = {
 		}),
 	count: (): Promise<{ unreadCount: number }> =>
 		httpClient.get(API_ENDPOINTS.IN_APP_NOTIFICATIONS.COUNT),
+	markAllRead: (): Promise<void> => httpClient.patch(API_ENDPOINTS.IN_APP_NOTIFICATIONS.READ_ALL),
 	markRead: (id: string): Promise<void> =>
 		httpClient.patch(API_ENDPOINTS.IN_APP_NOTIFICATIONS.READ(id)),
 };

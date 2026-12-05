@@ -1,5 +1,10 @@
 import { Calendar, ChevronDown, Filter, Search, Users } from "lucide-react";
-import { type TripDetails, type TripStatus, formatTripStatus } from "../types";
+import {
+	type TripDetails,
+	type TripStatus,
+	formatTripStatus,
+	getPublishedTripBookingStatus,
+} from "../types";
 import { formatDateRange } from "./TripCard";
 
 export type TripFilterStatus = "all" | TripStatus;
@@ -17,7 +22,7 @@ export interface HostCampersTripSelectorProps {
 
 const filterTabs: Array<{ key: TripFilterStatus; label: string }> = [
 	{ key: "all", label: "Tất cả" },
-	{ key: "published", label: "Đang mở bán" },
+	{ key: "published", label: "Đã công bố" },
 	{ key: "ongoing", label: "Đang diễn ra" },
 	{ key: "completed", label: "Kết thúc" },
 	{ key: "pending_approval", label: "Chờ duyệt" },
@@ -99,7 +104,11 @@ export function HostCampersTripSelector({
 				) : (
 					trips.map((trip) => {
 						const isSelected = selectedTripId === trip.id;
-						const badgeClass = statusBadgeClasses[trip.status] ?? "bg-slate-100 text-slate-700";
+						const publishedStatus =
+							trip.status === "published" ? getPublishedTripBookingStatus(trip) : null;
+						const badgeClass = publishedStatus?.bookingClosed
+							? "bg-slate-100 text-slate-700 ring-slate-200"
+							: statusBadgeClasses[trip.status];
 						return (
 							<button
 								key={trip.id}
@@ -119,7 +128,7 @@ export function HostCampersTripSelector({
 									<span
 										className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${badgeClass}`}
 									>
-										{formatTripStatus(trip.status)}
+										{publishedStatus?.label ?? formatTripStatus(trip.status)}
 									</span>
 								</div>
 

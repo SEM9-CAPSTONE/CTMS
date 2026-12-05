@@ -280,23 +280,10 @@ export function toCreateTripWaypointInput(
 	};
 }
 
-function toIsoString(localDateTime: string): string {
-	return new Date(localDateTime).toISOString();
-}
-
 export function toConfigureTripWaypointsInput(
 	values: ConfigureTripWaypointsFormValues
 ): ConfigureTripWaypointsInput {
 	return {
-		waypoints: normalizeEndpointWaypoints(values.waypoints).map((waypoint) => ({
-			...(waypoint.checkpointId ? { checkpointId: waypoint.checkpointId } : {}),
-			type: waypoint.type,
-			name: waypoint.name.trim(),
-			location: {
-				type: "Point",
-				coordinates: [Number(waypoint.longitude), Number(waypoint.latitude)],
-			},
-			plannedAt: toIsoString(waypoint.plannedAt),
-		})),
+		waypoints: normalizeEndpointWaypoints(values.waypoints).map(toCreateTripWaypointInput),
 	};
 }

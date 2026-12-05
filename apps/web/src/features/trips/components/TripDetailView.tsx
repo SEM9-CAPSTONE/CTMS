@@ -12,14 +12,7 @@ import {
 	Users,
 	X,
 } from "lucide-react";
-import {
-	type ComponentProps,
-	type ReactNode,
-	useCallback,
-	useEffect,
-	useMemo,
-	useState,
-} from "react";
+import { type ComponentProps, type ReactNode, useEffect, useMemo, useState } from "react";
 import type { BookingDetails } from "../../booking-details/types";
 import { InitializeBookingMembersPanel } from "../../booking-members/components/InitializeBookingMembersPanel";
 import type { InitializeBookingMembersResponse } from "../../booking-members/types";
@@ -27,7 +20,13 @@ import { PackingListModal } from "../../packing-list/components/PackingListModal
 import { ReputationSummary } from "../../review-reputation/ReputationSummary";
 import { HostWeatherDecisionCard } from "../../weather-decisions/components/HostWeatherDecisionCard";
 import { useTripDatesWeatherForecast } from "../hooks/useTripDatesWeatherForecast";
-import { type BookTripResponse, type TripDetails, formatTripStatus } from "../types";
+import { useTripImageList } from "../hooks/useTripImages";
+import {
+	type BookTripResponse,
+	type TripDetails,
+	formatTripStatus,
+	getPublishedTripBookingStatus,
+} from "../types";
 import { formatCamperCancellationTiers } from "../utils/cancellation-policy-tiers";
 import { FAR_RED_FORECAST_WARNING, isFarRedForecast } from "../utils/trip-forecast-reliability";
 import { type BookingAccess, BookingPanel } from "./BookingPanel";
@@ -42,8 +41,10 @@ import {
 	tripDatesWeatherLabel,
 } from "./TripCard";
 import { TripDatesWeatherCard } from "./TripDatesWeatherCard";
-import { TripImageGallery } from "./TripImageGallery";
 import { TripRentableEquipment } from "./TripRentableEquipment";
+
+const DEFAULT_TRIP_COVER =
+	"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1600&q=80";
 
 export interface TripDetailViewProps {
 	trip: TripDetails;
@@ -172,46 +173,26 @@ export function TripDetailView({
 		return selectedPreBookingEquipment.reduce((sum, sel) => sum + sel.quantity, 0);
 	}, [selectedPreBookingEquipment]);
 
-	const [managedImages, setManagedImages] = useState<{ tripId: string; urls: string[] } | null>(
-		null
-	);
-	const tripImages = useMemo<string[]>(() => {
-		if (managedImages?.tripId === trip.id)
-			return managedImages.urls.length
-				? managedImages.urls
-				: [
-						"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1600&q=80",
-					];
-		const result: string[] = [];
-		if (trip.coverImageUrl) {
-			result.push(trip.coverImageUrl);
-		}
-		if (result.length === 0) {
-			result.push(
-				"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1600&q=80"
-			);
-		}
-		return result;
-	}, [trip.coverImageUrl, trip.id, managedImages]);
-
-	const [activeImageIndex, setActiveImageIndex] = useState(0);
+	const images = useTripImageList(trip.id);
+	const tripImages = images.data?.length
+		? images.data.map((image) => image.url)
+		: [trip.coverImageUrl || DEFAULT_TRIP_COVER];
+	const [selection, setSelection] = useState({ tripId: trip.id, index: 0 });
 	const [isLightboxOpen, setIsLightboxOpen] = useState(false);
-	const handleImagesChange = useCallback(
-		(urls: string[]) => {
-			setManagedImages({ tripId: trip.id, urls });
-			setActiveImageIndex(0);
-		},
-		[trip.id]
-	);
+	const activeImageIndex =
+		selection.tripId === trip.id ? Math.min(selection.index, tripImages.length - 1) : 0;
 
 	const handlePrevImage = (e?: React.MouseEvent) => {
 		e?.stopPropagation();
-		setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : tripImages.length - 1));
+		setSelection({
+			tripId: trip.id,
+			index: (activeImageIndex + tripImages.length - 1) % tripImages.length,
+		});
 	};
 
 	const handleNextImage = (e?: React.MouseEvent) => {
 		e?.stopPropagation();
-		setActiveImageIndex((prev) => (prev < tripImages.length - 1 ? prev + 1 : 0));
+		setSelection({ tripId: trip.id, index: (activeImageIndex + 1) % tripImages.length });
 	};
 
 	useEffect(() => {
@@ -220,14 +201,17 @@ export function TripDetailView({
 			if (e.key === "Escape") {
 				setIsLightboxOpen(false);
 			} else if (e.key === "ArrowLeft") {
-				setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : tripImages.length - 1));
+				setSelection({
+					tripId: trip.id,
+					index: (activeImageIndex + tripImages.length - 1) % tripImages.length,
+				});
 			} else if (e.key === "ArrowRight") {
-				setActiveImageIndex((prev) => (prev < tripImages.length - 1 ? prev + 1 : 0));
+				setSelection({ tripId: trip.id, index: (activeImageIndex + 1) % tripImages.length });
 			}
 		};
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
-	}, [isLightboxOpen, tripImages.length]);
+	}, [activeImageIndex, isLightboxOpen, trip.id, tripImages.length]);
 
 	const handleConfirmEquipment = async (selected: SelectedEquipmentItem[]) => {
 		setSelectedPreBookingEquipment(selected);
@@ -338,11 +322,7 @@ export function TripDetailView({
 					/>
 
 					<img
-						src={
-							tripImages[activeImageIndex] ||
-							trip.coverImageUrl ||
-							"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1600&q=80"
-						}
+						src={tripImages[activeImageIndex]}
 						alt={trip.title}
 						className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-102"
 					/>
@@ -383,7 +363,7 @@ export function TripDetailView({
 										aria-label={`Chuyển đến hình ${idx + 1}`}
 										onClick={(e) => {
 											e.stopPropagation();
-											setActiveImageIndex(idx);
+											setSelection({ tripId: trip.id, index: idx });
 										}}
 										className={`h-2 rounded-full transition-all ${
 											idx === activeImageIndex
@@ -423,12 +403,21 @@ export function TripDetailView({
 					</div>
 				</div>
 
-				<TripImageGallery
-					tripId={trip.id}
-					status={trip.status}
-					canManage={canManageTrip}
-					onImagesChange={handleImagesChange}
-				/>
+				{images.isError && (
+					<div
+						role="alert"
+						className="flex flex-wrap items-center gap-2 border-t border-[#dfe8df] px-6 py-3 text-sm text-[#667a6d]"
+					>
+						Không tải được ảnh chuyến đi.
+						<button
+							type="button"
+							className="font-semibold text-brand-primary underline"
+							onClick={() => void images.refetch()}
+						>
+							Thử lại
+						</button>
+					</div>
+				)}
 				{/* Key Highlights Bar */}
 				<div className="grid gap-4 border-t border-[#dfe8df] p-6 sm:grid-cols-2 lg:grid-cols-4">
 					<div className="flex items-start gap-3">
@@ -691,7 +680,7 @@ export function TripDetailView({
 									<span className="block text-[11px] text-[#667a6d]">Trạng thái</span>
 									<span className="text-xs font-bold text-[#164027]">
 										{trip.status === "published"
-											? "Đang mở đăng ký"
+											? getPublishedTripBookingStatus(trip).label
 											: formatTripStatus(trip.status)}
 									</span>
 								</div>
@@ -897,7 +886,7 @@ export function TripDetailView({
 									<button
 										key={`thumb-${imgUrl}`}
 										type="button"
-										onClick={() => setActiveImageIndex(idx)}
+										onClick={() => setSelection({ tripId: trip.id, index: idx })}
 										aria-label={`Chọn ảnh ${idx + 1}`}
 										className={`relative size-16 shrink-0 overflow-hidden rounded-xl border-2 transition ${
 											idx === activeImageIndex
@@ -905,11 +894,7 @@ export function TripDetailView({
 												: "border-transparent opacity-60 hover:opacity-100"
 										}`}
 									>
-										<img
-											src={imgUrl}
-											alt={`Thumbnail ${idx + 1}`}
-											className="h-full w-full object-cover"
-										/>
+										<img src={imgUrl} alt="" className="h-full w-full object-cover" />
 									</button>
 								))}
 							</div>

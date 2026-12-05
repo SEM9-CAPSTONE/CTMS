@@ -105,6 +105,32 @@ describe("HostCampersPage", () => {
 		});
 	});
 
+	it.each([
+		{
+			startsAt: "2000-01-02T00:00:00Z",
+			endsAt: "2000-01-03T00:00:00Z",
+			label: "Quá giờ kết thúc dự kiến",
+		},
+		{
+			startsAt: "2099-01-02T00:00:00Z",
+			endsAt: "2099-01-03T00:00:00Z",
+			label: "Đã hết hạn đặt chỗ",
+		},
+	])(
+		"displays $label for a published trip in the selector and details",
+		({ startsAt, endsAt, label }) => {
+			vi.mocked(useMyTrips).mockReturnValue({
+				trips: [{ ...mockTrips[0], startsAt, endsAt, bookingDeadline: "2000-01-01T00:00:00Z" }],
+				isLoading: false,
+				error: "",
+				refetch: refetchMock,
+			});
+			render(<HostCampersPage />);
+			expect(screen.getAllByText(label)).toHaveLength(2);
+			expect(screen.getByRole("option", { name: "Đã công bố (1)" })).toBeInTheDocument();
+		}
+	);
+
 	it("uses the caller-provided accessible back label and callback", () => {
 		const back = vi.fn();
 		render(<HostCampersPage onBackHome={back} backLabel="Quay về Nhu cầu đặt chỗ" />);

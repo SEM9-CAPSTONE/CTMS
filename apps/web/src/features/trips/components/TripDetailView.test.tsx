@@ -19,26 +19,21 @@ vi.mock("../hooks/useTripDatesWeatherForecast", () => ({
 	useTripDatesWeatherForecast: vi.fn(() => tripDatesWeather.query),
 	tripDatesWeatherErrorMessage: () => "Không tải được dự báo thời tiết.",
 }));
+vi.mock("../hooks/useTripImages", () => ({
+	useTripImageList: (tripId: string) => ({
+		data:
+			tripId === "trip-with-gallery"
+				? ["cover1", "gallery1", "gallery2"].map((name, sortOrder) => ({
+						id: name,
+						url: `https://example.com/${name}.jpg`,
+						sortOrder,
+					}))
+				: [],
+	}),
+}));
 vi.mock("./TripDatesWeatherCard", () => ({
 	TripDatesWeatherCard: ({ enabled }: { enabled?: boolean }) =>
 		enabled ? <div data-testid="trip-dates-weather-card" /> : null,
-}));
-
-vi.mock("./TripImageGallery", () => ({
-	TripImageGallery: ({ onImagesChange }: { onImagesChange: (urls: string[]) => void }) => (
-		<button
-			type="button"
-			onClick={() =>
-				onImagesChange([
-					"https://example.com/cover1.jpg",
-					"https://example.com/gallery1.jpg",
-					"https://example.com/gallery2.jpg",
-				])
-			}
-		>
-			load-trip-gallery
-		</button>
-	),
 }));
 
 vi.mock("../../booking-equipment/components/BookingEquipmentPicker", () => ({
@@ -656,6 +651,7 @@ describe("TripDetailView", () => {
 	it("renders gallery controls and switches images when multiple images exist", () => {
 		const tripWithGallery: TripDetails = {
 			...mockTripDetails,
+			id: "trip-with-gallery",
 			coverImageUrl: "https://example.com/cover1.jpg",
 			itinerary: {
 				summary: "2 ngày 1 đêm",
@@ -664,8 +660,6 @@ describe("TripDetailView", () => {
 		};
 
 		render(<TripDetailView trip={tripWithGallery} />);
-
-		fireEvent.click(screen.getByRole("button", { name: "load-trip-gallery" }));
 		// Counter shows 1 / 3
 		expect(screen.getByText("1 / 3")).toBeInTheDocument();
 
@@ -685,6 +679,11 @@ describe("TripDetailView", () => {
 
 		const lightbox = screen.getByTestId("trip-image-lightbox");
 		expect(lightbox).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Chọn ảnh 3" }));
+		expect(screen.getByRole("img", { name: /Ảnh 3$/ })).toHaveAttribute(
+			"src",
+			"https://example.com/gallery2.jpg"
+		);
 
 		// Close lightbox via close button
 		const closeBtn = screen.getByRole("button", { name: "Đóng thư viện hình ảnh" });

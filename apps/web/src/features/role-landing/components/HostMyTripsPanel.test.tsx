@@ -93,7 +93,7 @@ describe("HostMyTripsPanel", () => {
 			refetch: vi.fn(),
 		});
 		render(<HostMyTripsPanel />);
-		fireEvent.click(screen.getByRole("button", { name: /Đang mở bán\s*1/ }));
+		fireEvent.click(screen.getByRole("button", { name: /Đã công bố\s*1/ }));
 		expect(screen.getByText("Future trip")).toBeInTheDocument();
 		expect(screen.queryByText("Past trip")).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /Đang diễn ra\s*1/ }));
@@ -104,7 +104,7 @@ describe("HostMyTripsPanel", () => {
 		expect(screen.queryByText("Already started")).not.toBeInTheDocument();
 	});
 
-	it("does not derive a new status from the clock before the backend updates it", () => {
+	it("keeps a past trip under published while showing that its scheduled end has passed", () => {
 		vi.setSystemTime(new Date("2030-01-01T00:00:00.000Z"));
 		mockUseMyTrips.mockReturnValue({
 			trips: [{ ...sampleTrip1, status: "published" }],
@@ -113,8 +113,9 @@ describe("HostMyTripsPanel", () => {
 			refetch: vi.fn(),
 		});
 		render(<HostMyTripsPanel />);
-		expect(screen.getByRole("button", { name: /Đang mở bán\s*1/ })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /Đã công bố\s*1/ })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /Kết thúc\s*0/ })).toBeInTheDocument();
+		expect(screen.getByText("Quá giờ kết thúc dự kiến")).toBeVisible();
 	});
 
 	it("renders loading state", () => {

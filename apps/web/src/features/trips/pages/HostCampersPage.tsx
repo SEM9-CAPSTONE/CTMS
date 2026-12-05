@@ -18,7 +18,7 @@ import {
 import { HostTripBookingsView } from "../components/HostTripBookingsView";
 import { formatDateRange, formatVND } from "../components/TripCard";
 import { useMyTrips } from "../hooks/useMyTrips";
-import { type TripStatus, formatTripStatus } from "../types";
+import { type TripStatus, formatTripStatus, getPublishedTripBookingStatus } from "../types";
 
 export interface HostCampersPageProps {
 	initialTripId?: string | null;
@@ -118,6 +118,8 @@ export function HostCampersPage({
 		() => trips.find((t) => t.id === selectedTripId) ?? null,
 		[trips, selectedTripId]
 	);
+	const selectedTripSales =
+		selectedTrip?.status === "published" ? getPublishedTripBookingStatus(selectedTrip) : null;
 
 	if (isLoading && trips.length === 0) {
 		return (
@@ -242,10 +244,12 @@ export function HostCampersPage({
 											<div className="flex flex-wrap items-center gap-2">
 												<span
 													className={`rounded-full px-2.5 py-0.5 text-xs font-bold ring-1 ${
-														statusBadgeClasses[selectedTrip.status] ?? "bg-slate-100 text-slate-700"
+														selectedTripSales?.bookingClosed
+															? "bg-slate-100 text-slate-700 ring-slate-200"
+															: statusBadgeClasses[selectedTrip.status]
 													}`}
 												>
-													{formatTripStatus(selectedTrip.status)}
+													{selectedTripSales?.label ?? formatTripStatus(selectedTrip.status)}
 												</span>
 												<span className="text-xs font-semibold text-[#667a6d]">
 													{new Date(selectedTrip.startsAt).toLocaleDateString("vi-VN")}

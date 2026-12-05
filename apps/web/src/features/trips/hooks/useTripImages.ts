@@ -2,13 +2,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../../../core/api";
 import { type TripImage, tripsService } from "../services/trips.service";
 
-export function useTripImages(tripId: string) {
-	const client = useQueryClient();
-	const query = useQuery({
+export function useTripImageList(tripId: string) {
+	return useQuery({
 		queryKey: queryKeys.trips.images(tripId),
 		queryFn: () => tripsService.getImages(tripId),
 		staleTime: 30_000,
 	});
+}
+
+export function useTripImages(tripId: string) {
+	const client = useQueryClient();
+	const query = useTripImageList(tripId);
 	const refresh = (images: TripImage[]) => {
 		client.setQueryData(queryKeys.trips.images(tripId), images);
 		void client.invalidateQueries({

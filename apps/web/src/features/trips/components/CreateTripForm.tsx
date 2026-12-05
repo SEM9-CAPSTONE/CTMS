@@ -169,10 +169,6 @@ function clearPersistedDraft(storageKey: string | undefined): void {
 	}
 }
 
-function isBlankOrDefault(value: string | undefined, defaultValue: string): boolean {
-	return !value || value === defaultValue;
-}
-
 function useCurrentDateTimeLocalValue(): string {
 	const [value, setValue] = useState(() => toDateTimeLocalInputValue(new Date()));
 
@@ -191,32 +187,32 @@ function useCurrentDateTimeLocalValue(): string {
 	return value;
 }
 
-function withRouteEndpointWaypoints(
+function withTripEndpointWaypoints(
 	values: CreateTripFormValues,
 	route: CreatedTrekkingRoute | null
 ): CreateTripFormValues {
 	const start = route?.geometry.coordinates[0];
 	const finish = route?.geometry.coordinates.at(-1);
 	if (!route || !start || !finish) return values;
-	const startWaypoint =
-		values.waypoints.find((waypoint) => waypoint.type === "start") ?? values.waypoints[0];
-	const finishWaypoint =
-		values.waypoints.find((waypoint) => waypoint.type === "finish") ?? values.waypoints[1];
+	const startWaypoint = values.waypoints.find((waypoint) => waypoint.type === "start");
+	const finishWaypoint = values.waypoints.find((waypoint) => waypoint.type === "finish");
 	return {
 		...values,
 		waypoints: [
 			{
 				type: "start",
 				name: startWaypoint?.name || `${route.name} - điểm bắt đầu`,
-				longitude: String(start[0]),
-				latitude: String(start[1]),
+				longitude: startWaypoint?.longitude || String(start[0]),
+				latitude: startWaypoint?.latitude || String(start[1]),
+				routeOrder: startWaypoint?.routeOrder,
 				plannedAt: values.startsAt,
 			},
 			{
 				type: "finish",
 				name: finishWaypoint?.name || `${route.name} - điểm kết thúc`,
-				longitude: String(finish[0]),
-				latitude: String(finish[1]),
+				longitude: finishWaypoint?.longitude || String(finish[0]),
+				latitude: finishWaypoint?.latitude || String(finish[1]),
+				routeOrder: finishWaypoint?.routeOrder,
 				plannedAt: values.endsAt,
 			},
 		],
@@ -365,68 +361,6 @@ export function CreateTripForm({
 	}, [draftStorageKey, watch]);
 
 	useEffect(() => {
-		if (!selectedRoute) return;
-		const currentValues = getValues();
-		const start = selectedRoute.geometry.coordinates[0];
-		const finish = selectedRoute.geometry.coordinates.at(-1);
-		if (!start || !finish) return;
-		setValue("waypoints.0.type", "start");
-		if (!currentValues.waypoints[0]?.name) {
-			setValue("waypoints.0.name", `${selectedRoute.name} - điểm bắt đầu`, {
-				shouldValidate: true,
-			});
-		}
-		if (
-			isBlankOrDefault(
-				currentValues.waypoints[0]?.longitude,
-				CREATE_TRIP_DEFAULT_VALUES.waypoints[0].longitude
-			) ||
-			isBlankOrDefault(
-				currentValues.waypoints[0]?.latitude,
-				CREATE_TRIP_DEFAULT_VALUES.waypoints[0].latitude
-			)
-		) {
-			setValue("waypoints.0.longitude", String(start[0]), {
-				shouldValidate: true,
-			});
-			setValue("waypoints.0.latitude", String(start[1]), {
-				shouldValidate: true,
-			});
-		}
-		setValue("waypoints.1.type", "finish");
-		if (!currentValues.waypoints[1]?.name) {
-			setValue("waypoints.1.name", `${selectedRoute.name} - điểm kết thúc`, {
-				shouldValidate: true,
-			});
-		}
-		if (
-			isBlankOrDefault(
-				currentValues.waypoints[1]?.longitude,
-				CREATE_TRIP_DEFAULT_VALUES.waypoints[1].longitude
-			) ||
-			isBlankOrDefault(
-				currentValues.waypoints[1]?.latitude,
-				CREATE_TRIP_DEFAULT_VALUES.waypoints[1].latitude
-			)
-		) {
-			setValue("waypoints.1.longitude", String(finish[0]), {
-				shouldValidate: true,
-			});
-			setValue("waypoints.1.latitude", String(finish[1]), {
-				shouldValidate: true,
-			});
-		}
-	}, [getValues, selectedRoute, setValue]);
-
-	useEffect(() => {
-		if (startsAt) setValue("waypoints.0.plannedAt", startsAt, { shouldValidate: true });
-	}, [setValue, startsAt]);
-
-	useEffect(() => {
-		if (endsAt) setValue("waypoints.1.plannedAt", endsAt, { shouldValidate: true });
-	}, [endsAt, setValue]);
-
-	useEffect(() => {
 		setValue("tripType", inferTripTypeFromSchedule(startsAt, endsAt), {
 			shouldValidate: true,
 		});
@@ -472,7 +406,7 @@ export function CreateTripForm({
 			setError("endsAt", { type: "routeDuration", message: durationError });
 			return Promise.resolve();
 		}
-		const payload = toCreateTripInput(withRouteEndpointWaypoints(values, selectedRoute));
+		const payload = toCreateTripInput(withTripEndpointWaypoints(values, selectedRoute));
 		return (images.length ? save(payload, images) : save(payload)).then((result) => {
 			if (result) clearPersistedDraft(draftStorageKey);
 			return result;
@@ -501,8 +435,8 @@ export function CreateTripForm({
 										Chọn tuyến đã duyệt để tạo trip
 									</h2>
 									<p className="mt-2 text-sm leading-6 text-[#667a6d]">
-										Chuyến đi dùng tuyến trekking có sẵn. Điểm bắt đầu và kết thúc sẽ tự lấy từ
-										tuyến bạn chọn.
+										Chọn đường đi cho chuyến. Bạn có thể đổi điểm bắt đầu và kết thúc ở bước lập
+										lịch trình.
 									</p>
 								</div>
 							</div>
@@ -527,7 +461,9 @@ export function CreateTripForm({
 										disabled={routeSelectDisabled}
 										className={inputClass}
 										aria-required="true"
-										{...register("routeId")}
+										{...register("routeId", {
+											onChange: () => setValue("waypoints", []),
+										})}
 										value={selectedRouteId ?? ""}
 									>
 										<option value="">
@@ -579,16 +515,6 @@ export function CreateTripForm({
 				<input type="hidden" {...register("meetingLongitude")} />
 				<input type="hidden" {...register("meetingLatitude")} />
 				<input type="hidden" {...register("tripType")} />
-				<input type="hidden" {...register("waypoints.0.type")} />
-				<input type="hidden" {...register("waypoints.0.name")} />
-				<input type="hidden" {...register("waypoints.0.longitude")} />
-				<input type="hidden" {...register("waypoints.0.latitude")} />
-				<input type="hidden" {...register("waypoints.0.plannedAt")} />
-				<input type="hidden" {...register("waypoints.1.type")} />
-				<input type="hidden" {...register("waypoints.1.name")} />
-				<input type="hidden" {...register("waypoints.1.longitude")} />
-				<input type="hidden" {...register("waypoints.1.latitude")} />
-				<input type="hidden" {...register("waypoints.1.plannedAt")} />
 
 				<section
 					aria-label={title}
