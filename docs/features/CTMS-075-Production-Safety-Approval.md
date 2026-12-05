@@ -4,7 +4,7 @@
 
 The full `ctms-075-safety-v1` policy is **PENDING**. It has no recorded reviewer, current approval window, approved bundle of localized protocols, or evaluation reference. The independently reviewable `ctms-075-baseline-v1` escalation path is also **PENDING**. References below are evidence for reviewers. They grant neither approval nor distribution rights.
 
-The production API and Dart product builds deliberately gate the full engine. Development and tests use an engineering preview. Before this change, disabling the full engine left the API without a pre-inference emergency gate. Mobile retained an earlier limited emergency check. The production API could send a recognized incident into ordinary retrieval.
+The production API and Dart product builds gate the full engine. The API engineering preview now requires explicit opt-in in an isolated development or test deployment. [DEV preview configuration and verification](CTMS-075-Chat-V2-Dev-Preview.md)
 
 The new deny-only path runs when the full artifact is pending, invalid, missing or expired. It returns the existing refusal or retains the pre-existing mobile legacy alert where applicable. It performs no retrieval, cache lookup, model inference, Health Profile read or SOS action. The draft baseline copy and its actions are gated separately. This preserves the pending state and prevents the existing fallback behavior from being used as evidence of approval.
 

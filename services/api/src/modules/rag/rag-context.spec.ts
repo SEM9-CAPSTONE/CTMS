@@ -76,4 +76,24 @@ describe("bounded semantic ranking", () => {
 			crossLingualRankingSignal("bản đồ và la bàn", "vi")(content, "en")
 		);
 	});
+	it.each([
+		["Cách giữ đủ nước khi đi bộ đường dài?", "vi"],
+		["Lam sao de phong mat nuoc khi leo nui?", "vi"],
+		["How can I avoid dehydration on a hike?", "en"],
+	])("ranks direct hydration evidence above unrelated first aid for %s", (question, locale) => {
+		const unrelated = passage("Check for a response before assessing the injured person.", 0.91);
+		const hydration = {
+			...passage("On the trail, stay hydrated and carry enough drinking water.", 0.83),
+			chunkId: "hydration",
+		};
+		expect(selectRagChunks({ question, locale }, [unrelated, hydration], settings)).toEqual([
+			hydration,
+			unrelated,
+		]);
+	});
+	it("recognizes extra water in a packing list without ranking water for burns", () => {
+		const signal = crossLingualRankingSignal("Chuẩn bị gì để tránh mất nước khi đi rừng?", "vi");
+		expect(signal("Check your essential gear and pack extra water.", "en")).toBeGreaterThan(0);
+		expect(signal("Cool the burn under running water.", "en")).toBe(0);
+	});
 });
