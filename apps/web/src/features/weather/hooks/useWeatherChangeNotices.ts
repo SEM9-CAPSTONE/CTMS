@@ -39,6 +39,10 @@ export function useWeatherChangeNotices(
 		mutationFn: service.markRead,
 		onSuccess: () => client.invalidateQueries({ queryKey: key }),
 	});
+	const markAllRead = useMutation({
+		mutationFn: () => service.markAllRead(),
+		onSuccess: () => client.invalidateQueries({ queryKey: key }),
+	});
 	useRealtimeConnection(enabled, connection);
 	useRealtimeEvent<TripWeatherChangedEvent>(
 		"trip.weather.changed",
@@ -53,5 +57,5 @@ export function useWeatherChangeNotices(
 		enabled,
 		connection
 	);
-	return { query, markRead, unread: query.data?.unreadCount ?? 0 };
+	return { query, markRead, markAllRead, unread: query.data?.unreadCount ?? 0 };
 }

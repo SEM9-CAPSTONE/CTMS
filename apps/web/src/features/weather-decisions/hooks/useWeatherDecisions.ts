@@ -77,6 +77,10 @@ export function useWeatherDecisionAlerts(
 		mutationFn: service.markAlertRead,
 		onSuccess: () => client.invalidateQueries({ queryKey: key }),
 	});
+	const markAllRead = useMutation({
+		mutationFn: () => service.markAllAlertsRead(),
+		onSuccess: () => client.invalidateQueries({ queryKey: key }),
+	});
 	useRealtimeConnection(enabled, connection);
 	useRealtimeEvent<{ tripId?: string }>(
 		"trip.weather.decision_required",
@@ -90,7 +94,7 @@ export function useWeatherDecisionAlerts(
 		enabled,
 		connection
 	);
-	return { query, markRead, unread: query.data?.unreadCount ?? 0, enabled };
+	return { query, markRead, markAllRead, unread: query.data?.unreadCount ?? 0, enabled };
 }
 
 export function useWeatherRescheduleResponse(

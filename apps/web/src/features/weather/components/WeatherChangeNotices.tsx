@@ -1,5 +1,5 @@
-import { CloudSun, X } from "lucide-react";
-import { useRef } from "react";
+import { CheckCheck, CloudSun, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { StatusBadge } from "../../../shared/components/StatusBadge";
 import { useWeatherDecisionAlerts } from "../../weather-decisions/hooks/useWeatherDecisions";
 import type { weatherDecisionsService } from "../../weather-decisions/services/weather-decisions.service";
@@ -29,9 +29,12 @@ export function WeatherChangeNotices({
 	...options
 }: Options = {}) {
 	const dialog = useRef<HTMLDialogElement>(null);
+	const [readingAll, setReadingAll] = useState(false);
+	const [readAllFailed, setReadAllFailed] = useState(false);
 	const {
 		query,
 		markRead,
+		markAllRead,
 		unread: changesUnread,
 	} = useWeatherChangeNotices({
 		...options,
@@ -44,6 +47,17 @@ export function WeatherChangeNotices({
 	});
 	const unread = (includeChanges ? changesUnread : 0) + (includeDecisions ? alerts.unread : 0);
 	const items = query.data?.items;
+	// One click clears both sections the user sees; each list refreshes on its own success.
+	const readAll = async () => {
+		setReadingAll(true);
+		setReadAllFailed(false);
+		const results = await Promise.allSettled([
+			includeChanges && changesUnread > 0 ? markAllRead.mutateAsync() : undefined,
+			includeDecisions && alerts.unread > 0 ? alerts.markAllRead.mutateAsync() : undefined,
+		]);
+		setReadAllFailed(results.some((result) => result.status === "rejected"));
+		setReadingAll(false);
+	};
 	const alertItems = alerts.query.data?.items;
 	// Admins handle reminders from the intervention page; Hosts from the Trip page.
 	const alertHref = (tripId: string) => (includeChanges ? `/trips/${tripId}` : "/admin/weather");
@@ -70,15 +84,32 @@ export function WeatherChangeNotices({
 			>
 				<div className="flex items-center justify-between gap-3">
 					<h2 className="font-bold">Thông báo thời tiết ({unread} chưa đọc)</h2>
-					<button
-						type="button"
-						aria-label="Đóng thông báo thời tiết"
-						onClick={() => dialog.current?.close()}
-						className="rounded-full p-2 hover:bg-emerald-50"
-					>
-						<X className="size-5" />
-					</button>
+					<div className="flex shrink-0 items-center gap-1">
+						<button
+							type="button"
+							disabled={unread === 0 || readingAll}
+							onClick={() => void readAll()}
+							className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold text-[#164027] hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
+						>
+							<CheckCheck aria-hidden="true" className="size-4" />
+							{readingAll ? "Đang đánh dấu…" : "Đánh dấu đã đọc tất cả"}
+						</button>
+						<button
+							type="button"
+							aria-label="Đóng thông báo thời tiết"
+							onClick={() => dialog.current?.close()}
+							className="rounded-full p-2 hover:bg-emerald-50"
+						>
+							<X className="size-5" />
+						</button>
+					</div>
 				</div>
+				{/* Toasts render under a modal dialog's top layer, so the error stays in the dialog. */}
+				{readAllFailed && (
+					<p role="alert" className="mt-2 text-rose-700">
+						Chưa đánh dấu được tất cả thông báo. Vui lòng thử lại.
+					</p>
+				)}
 				{includeDecisions && (
 					<section aria-label="Cần quyết định" className="mt-3">
 						<h3 className="text-xs font-extrabold uppercase text-rose-800">Cần quyết định</h3>

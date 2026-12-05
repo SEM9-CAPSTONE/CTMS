@@ -342,6 +342,20 @@ describe("Trip weather decisions near departure (integration, real Postgres)", (
 			.set("Authorization", `Bearer ${host.accessToken}`)
 			.expect(404);
 
+		// Read-all clears only the caller's reminders and is safe to repeat.
+		const readAll = (user: { accessToken: string }) =>
+			api()
+				.patch("/api/me/weather-decision-alerts/read-all")
+				.set("Authorization", `Bearer ${user.accessToken}`)
+				.expect(200);
+		const adminUnread = (await alertsFor(admin)).unreadCount;
+		expect(adminUnread).toBeGreaterThan(0);
+		const hostUnread = (await alertsFor(host)).unreadCount;
+		expect((await readAll(admin)).body).toEqual({ updated: adminUnread });
+		expect((await alertsFor(admin)).unreadCount).toBe(0);
+		expect((await alertsFor(host)).unreadCount).toBe(hostUnread);
+		expect((await readAll(admin)).body).toEqual({ updated: 0 });
+
 		// A late Host decision is accepted but flagged, and stops the reminders.
 		const late = await api()
 			.post(`/api/trips/${tripId}/weather-decision`)

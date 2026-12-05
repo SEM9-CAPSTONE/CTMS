@@ -300,6 +300,17 @@ describe("Trip weather monitoring (integration, real Postgres)", () => {
 			expect((await notices(other).expect(200)).body).toEqual({ items: [], unreadCount: 0 });
 		}
 
+		// Read-all touches only the caller's own notices.
+		const readAll = (user: { accessToken: string }) =>
+			request(app.getHttpServer())
+				.patch("/api/me/weather-notices/read-all")
+				.set("Authorization", `Bearer ${user.accessToken}`);
+		expect((await readAll(stranger).expect(200)).body).toEqual({ updated: 0 });
+		expect((await notices(confirmed).expect(200)).body.unreadCount).toBe(1);
+		expect((await readAll(confirmed).expect(200)).body).toEqual({ updated: 1 });
+		expect((await notices(confirmed).expect(200)).body.unreadCount).toBe(0);
+		expect((await readAll(confirmed).expect(200)).body).toEqual({ updated: 0 });
+
 		const noticeId = inbox.body.items[0].id as string;
 		await request(app.getHttpServer())
 			.patch(`/api/me/weather-notices/${noticeId}/read`)

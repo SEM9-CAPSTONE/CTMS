@@ -21,6 +21,8 @@ export const weatherDecisionsService = {
 	listAlerts: () => httpClient.get<WeatherDecisionAlertList>(API_ENDPOINTS.WEATHER.DECISION_ALERTS),
 	markAlertRead: (alertId: string) =>
 		httpClient.patch<WeatherDecisionAlert>(API_ENDPOINTS.WEATHER.READ_DECISION_ALERT(alertId)),
+	markAllAlertsRead: () =>
+		httpClient.patch<{ updated: number }>(API_ENDPOINTS.WEATHER.READ_ALL_DECISION_ALERTS),
 	respondToReschedule: (bookingId: string, accept: boolean) =>
 		httpClient.post<WeatherRescheduleResponseResult>(
 			API_ENDPOINTS.WEATHER.RESCHEDULE_RESPONSE(bookingId),

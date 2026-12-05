@@ -131,6 +131,10 @@ export class TripWeatherDecisionAlertListDto {
 	@ApiProperty() unreadCount!: number;
 }
 
+export class TripWeatherDecisionAlertsReadAllDto {
+	@ApiProperty({ description: "How many unread reminders were marked read" }) updated!: number;
+}
+
 export class WeatherRescheduleResponseResultDto {
 	@ApiProperty() bookingId!: string;
 	@ApiProperty({ enum: ["confirmed", "cancelled"] }) status!: string;
