@@ -624,7 +624,10 @@ class _CamperAiAssistantScreenState
           active: emergencyActive,
           onPressed: _openingSos ? null : () => _openSos(sosTrip),
         ),
-        if (emergencySafetyEnabled && turns.isNotEmpty)
+        if (turns.isNotEmpty &&
+            (emergencySafetyEnabled ||
+                ref.watch(survivalChatV2EnabledProvider) ||
+                turns.any((turn) => turn.failure?.assessment != null)))
           IconButton(
             tooltip: 'Bắt đầu cuộc trò chuyện mới',
             icon: const Icon(Icons.edit_square),

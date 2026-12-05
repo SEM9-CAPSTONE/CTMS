@@ -297,6 +297,61 @@ void main() {
     expect(find.text('Mình sẵn sàng lắng nghe.'), findsNothing);
   });
 
+  testWidgets('renders and continues a backend safety assessment in Chat V2', (
+    tester,
+  ) async {
+    await open(tester, conversationV2: true);
+    final controller = container.read(survivalChatControllerProvider.notifier);
+    const warning = {
+      'status': 'SAFETY_ASSESSMENT',
+      'severity': 'WARNING',
+      'completeness': 'AMBIGUOUS',
+      'policyVersion': 'ctms-075-safety-v1',
+      'protocol': null,
+      'clarificationId': 'incident_timing',
+      'emergencyContext': 'opaque-safety-context',
+      'sources': [],
+    };
+    expect(controller.send('T hơi buồn nôn'), isTrue);
+    await tester.pumpAndSettle();
+    expect(transport.requests.single.path, '/ai/chat/v2');
+    transport.reply(0, warning);
+    await tester.pumpAndSettle();
+    expect(find.text('Xác nhận tình huống'), findsOneWidget);
+    expect(controller.send('Đang xảy ra'), isTrue);
+    await tester.pumpAndSettle();
+    expect(
+      transport.requests[1].data,
+      containsPair('emergencyContext', 'opaque-safety-context'),
+    );
+    transport.reply(1, {
+      ...warning,
+      'completeness': 'INCOMPLETE',
+      'clarificationId': 'incident_details',
+      'emergencyContext': 'next-safety-context',
+    });
+    await tester.pumpAndSettle();
+    expect(
+      container
+          .read(survivalChatControllerProvider)
+          .last
+          .failure
+          ?.assessment
+          ?.clarificationId,
+      'incident_details',
+    );
+    controller.startNewConversation();
+    expect(controller.send('Xin chào'), isTrue);
+    await tester.pumpAndSettle();
+    expect(transport.requests[2].data, isNot(contains('emergencyContext')));
+    transport.reply(2, {
+      'status': 'CONVERSATION',
+      'answer': 'Chào bạn!',
+      'sources': [],
+    });
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('shows and updates ratings on an online conversation reply', (
     tester,
   ) async {
@@ -639,7 +694,8 @@ void main() {
   testWidgets('asks about changes when a colloquial symptom is current', (
     tester,
   ) async {
-    await open(tester, conversationV2: true);
+    await open(tester, model: _LocalModel(), conversationV2: true);
+    network.online = false;
     final controller = container.read(survivalChatControllerProvider.notifier);
     expect(
       controller.send('gio tinh di ngu ma hoi dau dau, co nen uong thuoc gi k'),
@@ -666,7 +722,8 @@ void main() {
   testWidgets('confirms uncertain symptom timing with a chat action', (
     tester,
   ) async {
-    await open(tester, conversationV2: true);
+    await open(tester, model: _LocalModel(), conversationV2: true);
+    network.online = false;
     final controller = container.read(survivalChatControllerProvider.notifier);
     expect(controller.send('hơi choáng b okiw'), isTrue);
     await tester.pumpAndSettle();
@@ -737,7 +794,18 @@ void main() {
 
     expect(controller.send('đang đi trekk mà hơi mệt giờ sao'), isTrue);
     await tester.pumpAndSettle();
-    expect(transport.requests, hasLength(1));
+    expect(transport.requests, hasLength(2));
+    transport.reply(1, {
+      'status': 'SAFETY_ASSESSMENT',
+      'severity': 'WARNING',
+      'completeness': 'INCOMPLETE',
+      'protocol': null,
+      'policyVersion': 'ctms-075-safety-v1',
+      'clarificationId': 'incident_details',
+      'emergencyContext': 'opaque-warning-context',
+      'sources': [],
+    });
+    await tester.pumpAndSettle();
     expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsOneWidget);
     expect(find.text('Cần làm rõ tình huống'), findsNothing);
     expect(find.text('Có dấu hiệu khẩn cấp'), findsNothing);

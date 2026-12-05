@@ -719,7 +719,7 @@ EmergencyAssessment reportedEmergencyAssessment({
               : policyVersion == _policy['version']) &&
           approvedEmergencyProtocol(protocolId)?.version == protocolVersion
       ? protocolId
-      : _routes[severity.code],
+      : null,
   clarificationId: severity == EmergencySeverity.warning
       ? clarificationId
       : null,

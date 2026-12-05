@@ -273,7 +273,8 @@ class SurvivalChatApi {
 
   final ApiClient _client;
 
-  Future<({SurvivalChatResult result, String? emergencyContext})> emergencyGuidance(
+  Future<({SurvivalChatResult result, String? emergencyContext})>
+  emergencyGuidance(
     String question,
     String requestId, {
     required String account,
@@ -291,8 +292,7 @@ class SurvivalChatApi {
         'requestId': requestId,
         'locale': 'vi',
         if (emergencyContext != null) 'emergencyContext': emergencyContext,
-        if (previousQuestion != null)
-          'previousQuestion': previousQuestion,
+        if (previousQuestion != null) 'previousQuestion': previousQuestion,
       },
     );
     final data = response.data;
@@ -334,10 +334,19 @@ class SurvivalChatApi {
     return SurvivalChatResult.fromJson(response.data);
   }
 
-  Future<({SurvivalChatResult result, String? conversationId})> askChat(
+  Future<
+    ({
+      SurvivalChatResult result,
+      String? conversationId,
+      String? emergencyContext,
+    })
+  >
+  askChat(
     String question,
     String requestId, {
     String? conversationId,
+    String? emergencyContext,
+    String? account,
     String? healthProfileAccount,
     CancelToken? cancelToken,
   }) async {
@@ -345,20 +354,25 @@ class SurvivalChatApi {
       '/ai/chat/v2',
       receiveTimeout: const Duration(seconds: 30),
       cancelToken: cancelToken,
-      expectedUserId: healthProfileAccount,
+      expectedUserId: account ?? healthProfileAccount,
       data: {
         'question': question,
         'locale': 'vi',
         'requestId': requestId,
         if (conversationId != null) 'conversationId': conversationId,
+        if (emergencyContext != null) 'emergencyContext': emergencyContext,
         'useHealthProfile': healthProfileAccount != null,
       },
     );
     final data = response.data;
     final id = data?['conversationId'];
+    final context = data?['emergencyContext'];
     return (
       result: SurvivalChatResult.fromJson(data),
       conversationId: id is String ? id : null,
+      emergencyContext: context is String && context.length <= 2048
+          ? context
+          : null,
     );
   }
 }
