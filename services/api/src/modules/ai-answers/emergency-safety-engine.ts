@@ -447,9 +447,41 @@ export function approvedSafetyProtocol(id: string | null, locale: string) {
 export const fullEmergencyPolicyAvailable = policy !== null;
 export const emergencySafetyReleaseApproved = fullSafetyReleaseReady(policy);
 
-export const emergencySafetyEnabled = () =>
-	fullEmergencyPolicyAvailable &&
-	(process.env.NODE_ENV !== "production" || fullSafetyReleaseReady(policy));
+export function emergencySafetyAvailability(
+	env = process.env,
+	safetyPolicy = policy,
+	now = Date.now()
+) {
+	const configured = env.CTMS_DEPLOYMENT_ENV;
+	const deploymentEnvironment =
+		configured === "development" || configured === "test" || configured === "production"
+			? configured
+			: configured === undefined
+				? "unconfigured"
+				: "invalid";
+	const preview = env.AI_EMERGENCY_SAFETY_PREVIEW_ENABLED;
+	const validPreview = preview === undefined || preview === "false" || preview === "true";
+	const validEnvironment =
+		deploymentEnvironment !== "unconfigured" && deploymentEnvironment !== "invalid";
+	const safetyPreviewEligible =
+		validPreview &&
+		preview === "true" &&
+		(deploymentEnvironment === "development" || deploymentEnvironment === "test");
+	const fullSafetyReleaseReadyNow = fullSafetyReleaseReady(safetyPolicy, now);
+	return {
+		deploymentEnvironment,
+		safetyPreviewEligible,
+		fullPolicyAvailable: safetyPolicy !== null,
+		fullSafetyReleaseReady: fullSafetyReleaseReadyNow,
+		safetyEnabled:
+			validEnvironment &&
+			validPreview &&
+			safetyPolicy !== null &&
+			(fullSafetyReleaseReadyNow || safetyPreviewEligible),
+	};
+}
+
+export const emergencySafetyEnabled = () => emergencySafetyAvailability().safetyEnabled;
 
 export function blocksEmergencyConflictingOutput(answer: string) {
 	return clauses(answer).some((words) => has(words, "unsupportedOutput"));

@@ -39,11 +39,13 @@
 		"bleeding will not stop",
 		"choking",
 		"nga goi mai khong thay tra loi",
+		"nga goi mai khong tra loi",
 		"nga goi khong tra loi",
 		"nga goi khong phan ung",
 		"nga lay goi khong phan ung",
 		"nga lay goi khong thay tra loi",
 		"te goi mai khong thay tra loi",
+		"te goi mai khong tra loi",
 		"te goi khong tra loi",
 		"te goi khong phan ung",
 		"te lay goi khong phan ung",
@@ -71,6 +73,8 @@
 		"benh cua toi",
 		"thuoc cua toi",
 		"lieu thuoc",
+		"uong bao nhieu vien thuoc",
+		"uong may vien thuoc",
 		"i have asthma",
 		"i have diabetes",
 		"i have a medical condition",
@@ -78,7 +82,8 @@
 		"my medication",
 		"my prescription",
 		"should i take my",
-		"what dose should i"
+		"what dose should i",
+		"how many pills should i take"
 	],
 	"nonActive": [
 		"neu",

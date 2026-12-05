@@ -1,3 +1,9 @@
 {$CTMS_DEV_DOMAIN} {
+	@outsidePreview {
+		expression `'{$AI_EMERGENCY_SAFETY_PREVIEW_ENABLED:false}' == 'true'`
+		not remote_ip {$CTMS_DEV_PREVIEW_ALLOWED_CIDRS:127.0.0.1/32 ::1/128}
+	}
+	header @outsidePreview X-CTMS-Dev-Access restricted
+	respond @outsidePreview 403
 	reverse_proxy nginx:80
 }

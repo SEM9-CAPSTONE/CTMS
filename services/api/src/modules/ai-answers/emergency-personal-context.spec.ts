@@ -129,7 +129,25 @@ it("the current API config uses no profile data, provider call, or health teleme
 		).toMatchObject({ status: "SAFETY_ASSESSMENT", severity: "EMERGENCY" });
 		expect(reader.authorizedForEmergencyAssessment).not.toHaveBeenCalled();
 		expect(model.generate).not.toHaveBeenCalled();
-		expect(logger).not.toHaveBeenCalled();
+		expect(logger.mock.calls).toEqual(
+			[
+				["WARNING", "incident_details"],
+				["EMERGENCY", undefined],
+			].map(([safetyAssessment, reason]) => [
+				{
+					requestId: "fixture",
+					deploymentEnvironment: "test",
+					safetyPreviewEligible: true,
+					fullPolicyAvailable: true,
+					fullSafetyReleaseReady: false,
+					safetyEnabled: true,
+					outcome: "SAFETY_ASSESSMENT",
+					safetyAssessment,
+					reason,
+					durationMs: expect.any(Number),
+				},
+			])
+		);
 	} finally {
 		logger.mockRestore();
 	}

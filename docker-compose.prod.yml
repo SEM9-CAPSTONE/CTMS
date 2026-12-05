@@ -38,6 +38,8 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
+      CTMS_DEPLOYMENT_ENV: production
+      AI_EMERGENCY_SAFETY_PREVIEW_ENABLED: "false"
       DATABASE_URL: ${DATABASE_URL:?Set the internal PostgreSQL URL in .env.production}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.production}
       API_PUBLIC_URL: https://ditrek.io.vn

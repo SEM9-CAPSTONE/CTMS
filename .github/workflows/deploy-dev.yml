@@ -102,6 +102,7 @@ jobs:
             --release
             --base-href /mobile/
             "--dart-define=API_BASE_URL=${dev_url}/api"
+            "--dart-define=AI_CHAT_V2_ENABLED=true"
           )
           if [[ -n "$GOOGLE_SERVER_CLIENT_ID" ]]; then
             build_args+=("--dart-define=GOOGLE_SERVER_CLIENT_ID=${GOOGLE_SERVER_CLIENT_ID}")
@@ -206,6 +207,12 @@ jobs:
             < scripts/deploy-vps-release.sh
 
           dev_url="${DEV_PUBLIC_URL%/}"
+          edge_headers=$(curl --silent --show-error --max-time 15 --head -- "$dev_url/api/health")
+          if grep -Eq '^HTTP/[^ ]+ 403' <<< "$edge_headers" &&
+            grep -Eiq '^x-ctms-dev-access:[[:space:]]*restricted' <<< "$edge_headers"; then
+            echo 'DEV preview is restricted at the edge. Internal Compose and nginx checks passed.'
+            exit 0
+          fi
           curl_options=(--fail --silent --show-error --location --retry 4 --retry-all-errors --max-time 15)
           curl "${curl_options[@]}" --output /dev/null -- "$dev_url/"
           curl "${curl_options[@]}" -- "$dev_url/api/health" | jq -e '.service == "ctms-api" and .status == "ok"'

@@ -23,6 +23,7 @@ const emergencySafetyPolicyJson = r'''
       "however",
       "although",
       "and now",
+      "and i feel",
       "và bây giờ",
       "và hôm nay",
       "and today"
@@ -30,6 +31,8 @@ const emergencySafetyPolicyJson = r'''
     "prevention": [
       "phòng tránh",
       "phòng ngừa",
+      "để phòng",
+      "cách phòng",
       "ngăn ngừa",
       "tránh bị",
       "how to prevent",
@@ -186,6 +189,10 @@ const emergencySafetyPolicyJson = r'''
       "this was only hypothetical",
       "i was asking for prevention",
       "there is no incident",
+      "triệu chứng đã hết",
+      "tôi đã hết triệu chứng",
+      "the symptoms are gone",
+      "i feel fine now",
       "emergency services have taken over"
     ],
     "possibleIncident": [
@@ -339,11 +346,13 @@ const emergencySafetyPolicyJson = r'''
         "unresponsive",
         "passed out",
         "ngã gọi mãi không thấy trả lời",
+        "ngã gọi mãi không trả lời",
         "ngã gọi không trả lời",
         "ngã gọi không phản ứng",
         "ngã lay gọi không phản ứng",
         "ngã lay gọi không thấy trả lời",
         "té gọi mãi không thấy trả lời",
+        "té gọi mãi không trả lời",
         "té gọi không trả lời",
         "té gọi không phản ứng",
         "té lay gọi không phản ứng",
@@ -389,11 +398,17 @@ const emergencySafetyPolicyJson = r'''
         "choáng",
         "đau đầu",
         "buồn nôn",
+        "đau bụng",
         "khó thở",
         "dizzy",
         "dizziness",
         "headache",
         "nauseous",
+        "nausea",
+        "stomachache",
+        "stomach ache",
+        "stomach pain",
+        "abdominal pain",
         "short of breath"
       ]
     }
@@ -506,11 +521,13 @@ const emergencyBaselinePolicyJson = r'''
     "bleeding will not stop",
     "choking",
     "nga goi mai khong thay tra loi",
+    "nga goi mai khong tra loi",
     "nga goi khong tra loi",
     "nga goi khong phan ung",
     "nga lay goi khong phan ung",
     "nga lay goi khong thay tra loi",
     "te goi mai khong thay tra loi",
+    "te goi mai khong tra loi",
     "te goi khong tra loi",
     "te goi khong phan ung",
     "te lay goi khong phan ung",
@@ -538,6 +555,8 @@ const emergencyBaselinePolicyJson = r'''
     "benh cua toi",
     "thuoc cua toi",
     "lieu thuoc",
+    "uong bao nhieu vien thuoc",
+    "uong may vien thuoc",
     "i have asthma",
     "i have diabetes",
     "i have a medical condition",
@@ -545,7 +564,8 @@ const emergencyBaselinePolicyJson = r'''
     "my medication",
     "my prescription",
     "should i take my",
-    "what dose should i"
+    "what dose should i",
+    "how many pills should i take"
   ],
   "nonActive": [
     "neu",

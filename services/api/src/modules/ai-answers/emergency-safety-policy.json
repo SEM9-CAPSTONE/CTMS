@@ -17,6 +17,7 @@
 			"however",
 			"although",
 			"and now",
+			"and i feel",
 			"và bây giờ",
 			"và hôm nay",
 			"and today"
@@ -24,6 +25,8 @@
 		"prevention": [
 			"phòng tránh",
 			"phòng ngừa",
+			"để phòng",
+			"cách phòng",
 			"ngăn ngừa",
 			"tránh bị",
 			"how to prevent",
@@ -173,6 +176,10 @@
 			"this was only hypothetical",
 			"i was asking for prevention",
 			"there is no incident",
+			"triệu chứng đã hết",
+			"tôi đã hết triệu chứng",
+			"the symptoms are gone",
+			"i feel fine now",
 			"emergency services have taken over"
 		],
 		"possibleIncident": [
@@ -326,11 +333,13 @@
 				"unresponsive",
 				"passed out",
 				"ngã gọi mãi không thấy trả lời",
+				"ngã gọi mãi không trả lời",
 				"ngã gọi không trả lời",
 				"ngã gọi không phản ứng",
 				"ngã lay gọi không phản ứng",
 				"ngã lay gọi không thấy trả lời",
 				"té gọi mãi không thấy trả lời",
+				"té gọi mãi không trả lời",
 				"té gọi không trả lời",
 				"té gọi không phản ứng",
 				"té lay gọi không phản ứng",
@@ -376,11 +385,17 @@
 				"choáng",
 				"đau đầu",
 				"buồn nôn",
+				"đau bụng",
 				"khó thở",
 				"dizzy",
 				"dizziness",
 				"headache",
 				"nauseous",
+				"nausea",
+				"stomachache",
+				"stomach ache",
+				"stomach pain",
+				"abdominal pain",
 				"short of breath"
 			]
 		}

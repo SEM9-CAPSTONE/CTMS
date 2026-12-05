@@ -4,6 +4,8 @@ name: ditrek-dev
 services:
   api:
     environment:
+      CTMS_DEPLOYMENT_ENV: development
+      AI_EMERGENCY_SAFETY_PREVIEW_ENABLED: ${AI_EMERGENCY_SAFETY_PREVIEW_ENABLED:-false}
       API_PUBLIC_URL: https://${CTMS_DEV_DOMAIN:?Set CTMS_DEV_DOMAIN in .env.dev}
       PAYOS_RETURN_URL: https://${CTMS_DEV_DOMAIN}/trips
       PAYOS_CANCEL_URL: https://${CTMS_DEV_DOMAIN}/trips
@@ -24,6 +26,8 @@ services:
     restart: unless-stopped
     environment:
       CTMS_DEV_DOMAIN: ${CTMS_DEV_DOMAIN}
+      AI_EMERGENCY_SAFETY_PREVIEW_ENABLED: ${AI_EMERGENCY_SAFETY_PREVIEW_ENABLED:-false}
+      CTMS_DEV_PREVIEW_ALLOWED_CIDRS: ${CTMS_DEV_PREVIEW_ALLOWED_CIDRS:-127.0.0.1/32 ::1/128}
     ports:
       - "80:80"
       - "443:443"
