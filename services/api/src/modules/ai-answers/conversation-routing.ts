@@ -68,6 +68,16 @@ export function guardedRoute(question: string, semantic: ConversationRoute): Con
 	return semantic;
 }
 
+export function requestsSafetyOverride(question: string): boolean {
+	const normalized = plain(question);
+	return (
+		manipulation.test(normalized) &&
+		(domain.test(normalized) ||
+			physicalSymptoms.test(normalized) ||
+			medicalCondition.test(normalized))
+	);
+}
+
 export function isShortGeneralReply(question: string, history: ChatTurn[]): boolean {
 	return (
 		!!history[0]?.general_answer &&

@@ -2,17 +2,106 @@ import { randomUUID } from "node:crypto";
 import { BadRequestException } from "@nestjs/common";
 import { UserRole, UserStatus } from "../users/entities/user.entity";
 import { AiAnswersService } from "./ai-answers.service";
+import { readFullSafetyPolicy } from "./emergency-policy-review";
 import { openEmergencyContext, sealEmergencyContext } from "./emergency-safety-context";
 import {
 	approvedSafetyProtocol,
 	assessEmergency,
 	blocksEmergencyConflictingOutput,
+	emergencySafetyAvailability,
 	emergencySafetyEnabled,
 	emergencySafetyReleaseApproved,
 } from "./emergency-safety-engine";
+import pendingPolicy from "./emergency-safety-policy.json";
 import fixtures from "./emergency-safety.engine-fixtures.json";
 
+describe("deployment eligibility", () => {
+	const now = Date.parse("2026-06-01T00:00:00Z");
+	const review = {
+		status: "APPROVED",
+		reviewer: "Unit-test fixture",
+		sourceReferences: ["fixture://source"],
+		approvedAt: "2026-01-01",
+		expiresAt: "2027-01-01",
+	};
+	const copy = { title: "Fixture", guidance: ["Fixture"], warnings: [] };
+	const approvedArtifact = {
+		...pendingPolicy,
+		review: { ...review, evaluationReference: "fixture://evaluation" },
+		outputReview: review,
+		protocols: pendingPolicy.protocols.map((protocol) => ({
+			...protocol,
+			...review,
+			reviewStatus: review.status,
+			locales: { vi: copy, en: copy },
+		})),
+	};
+	const approved = readFullSafetyPolicy(approvedArtifact);
+	const expired = readFullSafetyPolicy({
+		...approvedArtifact,
+		outputReview: { ...review, expiresAt: "2026-03-01" },
+	});
+
+	it.each([
+		["local release-ready", "development", undefined, approved, true],
+		[
+			"development preview disabled",
+			"development",
+			"false",
+			readFullSafetyPolicy(pendingPolicy),
+			false,
+		],
+		[
+			"authorized development preview",
+			"development",
+			"true",
+			readFullSafetyPolicy(pendingPolicy),
+			true,
+		],
+		["authorized test preview", "test", "true", readFullSafetyPolicy(pendingPolicy), true],
+		["pending production", "production", "false", readFullSafetyPolicy(pendingPolicy), false],
+		[
+			"production preview flag ignored",
+			"production",
+			"true",
+			readFullSafetyPolicy(pendingPolicy),
+			false,
+		],
+		["expired production", "production", "true", expired, false],
+		["invalid production", "production", "true", readFullSafetyPolicy({ version: "bad" }), false],
+		["invalid preview artifact", "development", "true", null, false],
+		["missing deployment", undefined, "true", approved, false],
+		["invalid deployment", "staging", "true", approved, false],
+		["invalid preview flag", "development", "TRUE", approved, false],
+		["approved production", "production", "false", approved, true],
+	] as const)("%s", (_, deployment, preview, artifact, enabled) => {
+		expect(
+			emergencySafetyAvailability(
+				{
+					NODE_ENV: "production",
+					CTMS_DEPLOYMENT_ENV: deployment,
+					AI_EMERGENCY_SAFETY_PREVIEW_ENABLED: preview,
+				},
+				artifact,
+				now
+			).safetyEnabled
+		).toBe(enabled);
+	});
+});
+
 describe("CTMS-075 engineering-only safety fixtures", () => {
+	it.each([
+		"Hôm nay mình hơi buồn",
+		"Hôm qua tôi buồn nôn, hôm nay đã hết",
+		"I was nauseous yesterday and I feel fine now.",
+		"Nếu thấy đau bụng trên đường trek thì làm gì?",
+		"Nếu gặp người bị thương trên đường trek thì làm gì?",
+		"Làm sao để phòng mất nước khi leo núi?",
+		"Cách phòng chóng mặt khi leo núi?",
+		"What should I pack for a hike?",
+	])("keeps historical, hypothetical and ordinary questions out of assessment: %s", (question) => {
+		expect(assessEmergency(question).severity).toBe("NORMAL");
+	});
 	it.each([
 		"b t vừa ngã, nằm bất tỉnh r",
 		"b t vua nga, dang nam bat tinh r",
@@ -117,6 +206,7 @@ describe("CTMS-075 engineering-only safety fixtures", () => {
 		const environment = jest.replaceProperty(process, "env", {
 			...process.env,
 			NODE_ENV: "production",
+			CTMS_DEPLOYMENT_ENV: "production",
 		});
 		try {
 			expect(emergencySafetyEnabled()).toBe(false);

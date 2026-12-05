@@ -20,6 +20,9 @@ String bookingErrorText(Object error, {String? fallback}) {
     if (error.kind != ApiExceptionKind.response) return message;
     if (_vietnamese.hasMatch(message)) return message;
     final lower = message.toLowerCase();
+    if (lower == 'booking has already been paid and confirmed') {
+      return 'Đơn đặt chỗ đã được xác nhận. Bạn có thể xem lại trong tab Chuyến đi.';
+    }
     if (lower.contains('not bookable') || lower.contains('seat') || lower.contains('capacity')) {
       return 'Chuyến đi đã hết chỗ hoặc đã đóng đăng ký.';
     }

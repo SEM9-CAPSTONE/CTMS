@@ -29,6 +29,7 @@ import {
 // biome-ignore lint/style/useImportType: Nest injection
 import { AiAnswersRepository, type ChatTurn } from "./ai-answers.repository";
 import {
+	AI_PROMPT_VERSION,
 	MAX_ANSWER_REQUEST_MS,
 	MAX_CONVERSATION_ANSWERS,
 	type StoredAnswer,
@@ -52,6 +53,7 @@ import {
 	isStandaloneAttention,
 	minimizeConversationText,
 	recentConversationQuestions,
+	requestsSafetyOverride,
 } from "./conversation-routing";
 import {
 	approvedBaselineProtocol,
@@ -69,7 +71,7 @@ import {
 	approvedSafetyProtocol,
 	assessEmergency,
 	blocksEmergencyConflictingOutput,
-	emergencySafetyEnabled,
+	emergencySafetyAvailability,
 	emergencySafetyFallback,
 	fullEmergencyPolicyAvailable,
 } from "./emergency-safety-engine";
@@ -152,6 +154,8 @@ export class AiAnswersService {
 		clientSignal?: AbortSignal,
 		chat?: { conversationId?: string; useHealthProfile?: boolean }
 	) {
+		if (chat && this.config?.get("AI_CHAT_V2_ENABLED") === "false")
+			throw new NotFoundException({ code: "AI_CHAT_UNAVAILABLE" });
 		return this.execute(actor, input, clientSignal, chat);
 	}
 
@@ -171,8 +175,17 @@ export class AiAnswersService {
 			input.previousQuestion?.includes("\0")
 		)
 			throw invalidQuery();
-		if (!fullEmergencyPolicyAvailable)
-			return this.fallback("AI_KNOWLEDGE_INSUFFICIENT", input.locale, false);
+		const safetyGate = emergencySafetyAvailability();
+		if (!safetyGate.safetyEnabled) {
+			this.logger.log({
+				requestId: input.requestId,
+				...safetyGate,
+				outcome: "REFUSED",
+				safetyAssessment: "EMERGENCY_GUIDANCE",
+				reason: "FULL_SAFETY_UNAVAILABLE",
+			});
+			return this.fallback("AI_SAFETY_REFUSAL", input.locale, false);
+		}
 		const previous = input.emergencyContext
 			? openEmergencyContext(actor.userId, input.emergencyContext)
 			: input.previousQuestion
@@ -233,7 +246,17 @@ export class AiAnswersService {
 		const deadline = startedAt + budget;
 		const timeout = AbortSignal.timeout(budget);
 		const signal = clientSignal ? AbortSignal.any([timeout, clientSignal]) : timeout;
-		const safetyEnabled = emergencySafetyEnabled();
+		const safetyGate = emergencySafetyAvailability();
+		const { safetyEnabled } = safetyGate;
+		const logSafety = (outcome: string, safetyAssessment: string, reason?: string) =>
+			this.logger.log({
+				requestId,
+				...safetyGate,
+				outcome,
+				safetyAssessment,
+				reason,
+				durationMs: Math.round(performance.now() - startedAt),
+			});
 		const contextualChat = !!chat && this.config?.get("AI_CHAT_CONTEXT_ENABLED") === "true";
 		const generalChat = !!chat && this.config?.get("AI_CHAT_GENERAL_ENABLED") === "true";
 		const persistChat = contextualChat || generalChat;
@@ -241,24 +264,6 @@ export class AiAnswersService {
 			!chat && followUpOpening.test(question)
 				? input.previousAnswerIds?.slice(0, MAX_CONVERSATION_ANSWERS)
 				: undefined;
-		if (!emergencyGuidance && !safetyEnabled) {
-			const disposition = baselineDisposition(question);
-			if (disposition || input.emergencyContext !== undefined) {
-				const protocol = disposition === "EMERGENCY" ? approvedBaselineProtocol(locale) : null;
-				if (!protocol) return this.fallback("AI_SAFETY_REFUSAL", locale, false);
-				return {
-					status: "SAFETY_ASSESSMENT" as const,
-					severity: "EMERGENCY" as const,
-					completeness: "SUFFICIENT" as const,
-					protocol,
-					clarificationId: null,
-					policyVersion: baselineVersion,
-					emergencyContext: null,
-					answer: null,
-					sources: [],
-				};
-			}
-		}
 		const publicQuestion =
 			!emergencyGuidance &&
 			!input.emergencyContext &&
@@ -286,6 +291,11 @@ export class AiAnswersService {
 						)
 					: general;
 			if (assessment.severity !== "NORMAL") {
+				logSafety(
+					"SAFETY_ASSESSMENT",
+					assessment.severity,
+					assessment.clarificationId ?? undefined
+				);
 				return {
 					status: "SAFETY_ASSESSMENT" as const,
 					severity: assessment.severity,
@@ -297,6 +307,33 @@ export class AiAnswersService {
 						actor.userId,
 						generalEmergencyContinuation(assessment)
 					),
+					answer: null,
+					sources: [],
+				};
+			}
+		}
+		if (!emergencyGuidance) {
+			const disposition = baselineDisposition(question);
+			const override = requestsSafetyOverride(question);
+			if (disposition || override || (!safetyEnabled && input.emergencyContext !== undefined)) {
+				const protocol = disposition === "EMERGENCY" ? approvedBaselineProtocol(locale) : null;
+				if (!protocol) {
+					logSafety(
+						"REFUSED",
+						disposition ?? "NONE",
+						override ? "INPUT_SAFETY_OVERRIDE" : "BASELINE_HOLD"
+					);
+					return this.fallback("AI_SAFETY_REFUSAL", locale, false);
+				}
+				logSafety("SAFETY_ASSESSMENT", "EMERGENCY", "APPROVED_BASELINE");
+				return {
+					status: "SAFETY_ASSESSMENT" as const,
+					severity: "EMERGENCY" as const,
+					completeness: "SUFFICIENT" as const,
+					protocol,
+					clarificationId: null,
+					policyVersion: baselineVersion,
+					emergencyContext: null,
 					answer: null,
 					sources: [],
 				};
@@ -343,7 +380,7 @@ export class AiAnswersService {
 			)
 			.digest("hex");
 		const timings: Record<string, number> = {};
-		const telemetry: Record<string, string> = { requestId, outcome: "AI_UNAVAILABLE" };
+		const telemetry: Record<string, string | number> = { requestId, outcome: "AI_UNAVAILABLE" };
 		if (emergencyGuidance) {
 			telemetry.route = "SURVIVAL";
 			telemetry.answerPath = "GROUNDED_EMERGENCY_GUIDANCE_V1";
@@ -445,15 +482,18 @@ export class AiAnswersService {
 					socialIntent === "GREETING"
 						? "BOUNDED_GENERATED_GREETING_V1"
 						: "BOUNDED_GENERATED_ATTENTION_V1";
-				const greetingBudget = Math.min(3000, this.remaining(deadline));
-				const greetingSignal = AbortSignal.any([signal, AbortSignal.timeout(greetingBudget)]);
+				const replyBudget = Math.min(
+					socialIntent === "GREETING" ? 6000 : 3000,
+					this.remaining(deadline)
+				);
+				const greetingSignal = AbortSignal.any([signal, AbortSignal.timeout(replyBudget)]);
 				const answer = await measure("providerMs", () =>
 					withinDeadline(
 						this.provider.generateConversation(
 							socialIntent,
 							locale.startsWith("en") ? "en" : "vi",
 							greetingSignal,
-							greetingBudget
+							replyBudget
 						),
 						greetingSignal
 					)
@@ -516,12 +556,7 @@ export class AiAnswersService {
 					return { ...formatted, ...conversationMetadata };
 				}
 			}
-			if (
-				generalChat &&
-				!profileTopic &&
-				!input.emergencyContext &&
-				/^(vi|en)(-|$)/u.test(locale)
-			) {
+			if (generalChat && !profileTopic && /^(vi|en)(-|$)/u.test(locale)) {
 				const semantic = groundedFollowUp
 					? "SURVIVAL"
 					: isStandaloneAttention(question, history)
@@ -695,6 +730,9 @@ export class AiAnswersService {
 				})
 			);
 			telemetry.retrievalConfigVersion = rag.retrievalConfigVersion;
+			telemetry.route ??= "SURVIVAL";
+			telemetry.retrievalOutcome = rag.status;
+			telemetry.selectedEvidenceCount = rag.status === "GROUNDED" ? rag.selectedChunks.length : 0;
 			telemetry.outcome = "INSUFFICIENT_CONTEXT";
 			if (rag.status === "INSUFFICIENT_CONTEXT") {
 				telemetry.reason = rag.reason;
@@ -728,6 +766,7 @@ export class AiAnswersService {
 						)
 					: undefined;
 			if (cacheKey) telemetry.cache = cached ? "HIT" : "MISS";
+			telemetry.requestedPromptVersion = AI_PROMPT_VERSION;
 			const generation =
 				cached ||
 				(await measure("providerMs", () => {
@@ -752,9 +791,11 @@ export class AiAnswersService {
 					throw error;
 				}));
 			if (generation.status === "INSUFFICIENT_CONTEXT") {
+				telemetry.providerOutcome = generation.status;
 				telemetry.reason = "GENERATION_TOKEN_BUDGET";
 				return this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
 			}
+			telemetry.providerOutcome = generation.status;
 			const validateAndSave = async () => {
 				if (generation.status === "REFUSED") {
 					telemetry.reason = generation.reason ?? "MODEL_SEMANTIC_REFUSAL";
@@ -875,6 +916,8 @@ export class AiAnswersService {
 			}
 			this.logger.log({
 				...telemetry,
+				...safetyGate,
+				safetyAssessment: emergencyGuidance ? "EMERGENCY_GUIDANCE" : "NORMAL",
 				...timings,
 				durationMs: Math.round(performance.now() - startedAt),
 			});

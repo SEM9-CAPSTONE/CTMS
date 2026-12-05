@@ -96,6 +96,9 @@ class SurvivalChatFailure {
         'Cuộc trò chuyện đã hết hạn. Hãy mở cuộc trò chuyện mới.',
       );
     }
+    if (data is Map && data['code'] == 'AI_CHAT_UNAVAILABLE') {
+      return const SurvivalChatFailure('Trợ lý trò chuyện hiện chưa khả dụng.');
+    }
     if (data is Map && data['code'] == 'AI_PROVIDER_RATE_LIMITED') {
       return SurvivalChatFailure(
         'Trợ lý đang tạm hết lượt xử lý. Vui lòng đợi một lát rồi thử lại.',
@@ -209,6 +212,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
   CancelToken? _onlineCancellation;
   CancelToken? _guidanceCancellation;
   String? _emergencyContext;
+  String? _chatSafetyContext;
   String? _previousIncidentQuestion;
   bool _offlineAccessDenied = false;
   EmergencyAssessment? _incident;
@@ -223,6 +227,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     _onlineCancellation?.cancel();
     _guidanceCancellation?.cancel();
     _emergencyContext = null;
+    _chatSafetyContext = null;
     _previousIncidentQuestion = null;
     _session = Object();
     ref.onDispose(() {
@@ -241,6 +246,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     _onlineCancellation?.cancel();
     _guidanceCancellation?.cancel();
     _emergencyContext = null;
+    _chatSafetyContext = null;
     _previousIncidentQuestion = null;
     state = const [];
   }
@@ -376,63 +382,18 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         identical(session, _session) &&
         account != null &&
         ref.read(survivalChatAccountProvider) == account;
-    final fullSafetyEnabled = emergencySafetyEnabled;
-    if (fullSafetyEnabled) {
-      var assessment = assessEmergency(pending.question, previous: _incident);
-      if (assessment.severity == EmergencySeverity.warning &&
-          assessment.affectedPerson == AffectedPerson.self &&
-          account != null &&
-          emergencyPersonalRiskRules.isNotEmpty) {
-        final source = ref.read(emergencyHealthSourceProvider);
-        if (source != null) {
-          assessment = await personalizeEmergencyAssessment(
-            assessment,
-            pending.question,
-            account,
-            source,
-          );
-          if (!current() || !state.contains(pending)) return;
-        }
-      }
-      _incident = assessment.requiresSafetyResponse ? assessment : null;
-      if (assessment.requiresSafetyResponse) {
-        _presentSafetyTurn(pending, assessment);
-        return;
-      }
-      _emergencyContext = null;
-      _previousIncidentQuestion = null;
-    } else {
-      final disposition = baselineDisposition(pending.question);
-      if (disposition != null || _incident?.requiresSafetyResponse == true) {
-        if (disposition == BaselineDisposition.emergency &&
-            approvedBaselineCopy('vi') != null) {
-          final assessment = reportedEmergencyAssessment(
-            severity: EmergencySeverity.emergency,
-            completeness: AssessmentCompleteness.sufficient,
-            policyVersion: baselinePolicyVersion,
-            protocolId: baselineProtocolId,
-            protocolVersion: 1,
-          );
-          _incident = assessment;
-          _presentSafetyTurn(pending, assessment);
-        } else {
-          final legacyEmergency =
-              disposition == BaselineDisposition.emergency &&
-              _legacyEmergency.hasMatch(pending.question);
-          _replace(
-            pending.withResult(
-              failure: SurvivalChatFailure(
-                legacyEmergency
-                    ? 'Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.'
-                    : 'Chưa thể đưa ra hướng dẫn an toàn cho câu hỏi này.',
-                emergency: legacyEmergency,
-              ),
-            ),
-          );
-        }
-        return;
-      }
+    final onlineV2 = ref.read(survivalChatV2EnabledProvider);
+    final localIncident =
+        _incident?.requiresSafetyResponse == true && _chatSafetyContext == null;
+    if (await _handleLocalSafety(
+      pending,
+      account,
+      current,
+      urgentOnly: onlineV2 && !localIncident,
+    )) {
+      return;
     }
+    if (!current()) return;
     final api = ref.read(survivalChatApiProvider);
     final model = ref.read(survivalLocalModelProvider);
     final connectivity = ref.read(connectivitySourceProvider);
@@ -455,8 +416,16 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           namesSavedPackage &&
           allowLocal &&
           !_offlineAccessDenied) {
+        if (onlineV2 && await _handleLocalSafety(pending, account, current)) {
+          return;
+        }
+        if (!current()) return;
         reply = await _localReply(model, pending.question, trip: pending.trip);
       } else if (!connected) {
+        if (onlineV2 && await _handleLocalSafety(pending, account, current)) {
+          return;
+        }
+        if (!current()) return;
         if (_offlineAccessDenied) {
           throw ApiException(
             '',
@@ -483,13 +452,15 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         reply = await _localReply(model, pending.question, trip: pending.trip);
       } else {
         try {
-          if (ref.read(survivalChatV2EnabledProvider)) {
+          if (onlineV2) {
             final cancellation = CancelToken();
             _onlineCancellation = cancellation;
             final conversation = await api
                 .askChat(
                   pending.question,
                   pending.id,
+                  account: account,
+                  emergencyContext: _chatSafetyContext,
                   conversationId: _turnConversationIds.putIfAbsent(
                     pending.id,
                     () => _conversationId,
@@ -513,6 +484,12 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
                 canRateConversation =
                     result is SurvivalChatAnswer && result.isConversation;
               }
+              _chatSafetyContext = conversation.emergencyContext;
+              if (conversation.result is! SurvivalChatSafety) {
+                _incident = null;
+                _emergencyContext = null;
+                _previousIncidentQuestion = null;
+              }
             }
             reply = conversation.result;
           } else {
@@ -527,6 +504,12 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           if (current() &&
               (error.statusCode == 401 || error.statusCode == 403)) {
             _offlineAccessDenied = true;
+          }
+          if (onlineV2 &&
+              current() &&
+              error.connectionNotEstablished &&
+              await _handleLocalSafety(pending, account, current)) {
+            return;
           }
           if (!allowLocal ||
               _offlineAccessDenied ||
@@ -597,6 +580,84 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     }
   }
 
+  Future<bool> _handleLocalSafety(
+    SurvivalChatTurn pending,
+    String? account,
+    bool Function() current, {
+    bool urgentOnly = false,
+  }) async {
+    final fullSafetyEnabled = emergencySafetyEnabled;
+    if (fullSafetyEnabled) {
+      var assessment = assessEmergency(
+        pending.question,
+        previous: urgentOnly ? null : _incident,
+      );
+      if (urgentOnly && assessment.severity != EmergencySeverity.emergency) {
+        return false;
+      }
+      if (assessment.severity == EmergencySeverity.warning &&
+          assessment.affectedPerson == AffectedPerson.self &&
+          account != null &&
+          emergencyPersonalRiskRules.isNotEmpty) {
+        final source = ref.read(emergencyHealthSourceProvider);
+        if (source != null) {
+          assessment = await personalizeEmergencyAssessment(
+            assessment,
+            pending.question,
+            account,
+            source,
+          );
+          if (!current() || !state.contains(pending)) return true;
+        }
+      }
+      _incident = assessment.requiresSafetyResponse ? assessment : null;
+      if (assessment.requiresSafetyResponse) {
+        if (urgentOnly) _chatSafetyContext = null;
+        _presentSafetyTurn(pending, assessment);
+        return true;
+      }
+      _emergencyContext = null;
+      _previousIncidentQuestion = null;
+    } else {
+      final disposition = baselineDisposition(pending.question);
+      final approvedEmergency =
+          disposition == BaselineDisposition.emergency &&
+          approvedBaselineCopy('vi') != null;
+      final legacyEmergency =
+          disposition == BaselineDisposition.emergency &&
+          _legacyEmergency.hasMatch(pending.question);
+      if (urgentOnly && !approvedEmergency && !legacyEmergency) {
+        return false;
+      }
+      if (disposition != null || _incident?.requiresSafetyResponse == true) {
+        if (approvedEmergency) {
+          final assessment = reportedEmergencyAssessment(
+            severity: EmergencySeverity.emergency,
+            completeness: AssessmentCompleteness.sufficient,
+            policyVersion: baselinePolicyVersion,
+            protocolId: baselineProtocolId,
+            protocolVersion: 1,
+          );
+          _incident = assessment;
+          _presentSafetyTurn(pending, assessment);
+        } else {
+          _replace(
+            pending.withResult(
+              failure: SurvivalChatFailure(
+                legacyEmergency
+                    ? 'Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.'
+                    : 'Chưa thể đưa ra hướng dẫn an toàn cho câu hỏi này.',
+                emergency: legacyEmergency,
+              ),
+            ),
+          );
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
   SurvivalChatTurn _safetyTurn(
     SurvivalChatTurn turn,
     EmergencyAssessment assessment,
@@ -663,7 +724,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               newClientUuid(),
               account: account!,
               previousQuestion: previousQuestion,
-              emergencyContext: _emergencyContext,
+              emergencyContext: _chatSafetyContext ?? _emergencyContext,
               cancelToken: cancellation,
             );
         if (!current()) return;

@@ -91,7 +91,7 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
     final booking = _booking!;
     final selected = _quantities.values.any((quantity) => quantity > 0);
     if (!selected && booking.equipment.isEmpty) {
-      setState(() => _step = _Step.payment);
+      _finishEquipment(booking);
       return;
     }
     setState(() {
@@ -103,12 +103,7 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
       await api.syncItems(booking.id, _quantities);
       // The details carry the equipment names for the confirmation step.
       final updated = await api.fetchBooking(booking.id);
-      if (mounted) {
-        setState(() {
-          _booking = updated;
-          _step = _Step.payment;
-        });
-      }
+      if (mounted) _finishEquipment(updated);
     } catch (error) {
       if (mounted) setState(() => _error = bookingErrorText(error));
     } finally {
@@ -116,7 +111,18 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
     }
   }
 
-  void _paid(CamperBooking booking) {
+  void _finishEquipment(CamperBooking booking) {
+    if (booking.isConfirmed) {
+      _completeBooking(booking);
+      return;
+    }
+    setState(() {
+      _booking = booking;
+      _step = _Step.payment;
+    });
+  }
+
+  void _completeBooking(CamperBooking booking) {
     ref.invalidate(reviewBookingsProvider);
     setState(() {
       _booking = booking;
@@ -261,7 +267,7 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
                 const CtmsEmptyState(
                   icon: Icons.backpack_outlined,
                   title: 'Host chưa có thiết bị cho thuê',
-                  message: 'Bạn có thể tiếp tục để thanh toán.',
+                  message: 'Bạn có thể tiếp tục mà không cần thuê thiết bị.',
                 )
               else ...[
                 Text(
@@ -315,7 +321,7 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
         const SizedBox(height: AppSpacing.lg),
         CtmsSectionCard(
           title: 'Thanh toán',
-          child: BookingPaymentSection(booking: booking, onPaid: _paid),
+          child: BookingPaymentSection(booking: booking, onPaid: _completeBooking),
         ),
       ],
     );
@@ -323,6 +329,9 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
 
   Widget _buildDone() {
     final booking = _booking;
+    final confirmation = booking?.paymentNotRequired == true
+        ? 'Chỗ của bạn đã được xác nhận.'
+        : 'Thanh toán đã được xác nhận.';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -330,8 +339,8 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
           icon: Icons.check_circle_outline_rounded,
           title: 'Đặt chỗ thành công',
           message: (booking?.numPeople ?? 1) > 1
-              ? 'Thanh toán đã được xác nhận. Bạn có thể mời các thành viên đi cùng ngay bên dưới hoặc bổ sung sau trong mục Đơn hàng.'
-              : 'Thanh toán đã được xác nhận. Bạn có thể xem chuyến đi trong tab Chuyến đi.',
+              ? '$confirmation Bạn có thể mời các thành viên đi cùng ngay bên dưới hoặc bổ sung sau trong mục Đơn đặt chỗ.'
+              : '$confirmation Bạn có thể xem chuyến đi trong tab Chuyến đi.',
           action: CtmsButton(
             label: 'Xem chuyến đi của tôi',
             onPressed: () {

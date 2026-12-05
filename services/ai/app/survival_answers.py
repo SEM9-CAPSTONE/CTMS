@@ -747,11 +747,12 @@ async def generate_answer(
         finished_at = asyncio.get_running_loop().time()
         # Operational metadata only: never log questions, evidence, answers or credentials.
         logger.warning(
-            "survival_generation_timing provider=%s model=%s stage=%s "
+            "survival_generation_timing provider=%s model=%s stage=%s prompt_version=%s "
+            "evidence_count=%s "
             "total_ms=%s stage_ms=%s draft_ms=%s stage_budget_ms=%s "
             "request_budget_ms=%s remaining_ms=%s",
             provider, retry.active_model if retry and retry.active_model else model,
-            stage, round((finished_at - started_at) * 1000),
+            stage, version, len(payload.evidence), round((finished_at - started_at) * 1000),
             round((finished_at - stage_started_at) * 1000), draft_ms,
             stage_budget_ms, round(timeout * 1000),
             max(0, round((deadline - finished_at) * 1000)),

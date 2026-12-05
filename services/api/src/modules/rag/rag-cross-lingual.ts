@@ -1,7 +1,9 @@
 type SupportedLanguage = "vi" | "en";
+type LanguageAliases = Record<SupportedLanguage, readonly string[]>;
+type Concept = LanguageAliases & { evidence?: LanguageAliases };
 
 // Concepts are corroborating signals. Only the original excerpt can support the answer.
-const CONCEPTS: ReadonlyArray<Record<SupportedLanguage, readonly string[]>> = [
+const CONCEPTS: readonly Concept[] = [
 	{
 		vi: ["thời tiết", "dự báo thời tiết", "trời mưa"],
 		en: ["weather", "weather forecast", "forecast", "rain", "raining", "rainy"],
@@ -84,7 +86,21 @@ const CONCEPTS: ReadonlyArray<Record<SupportedLanguage, readonly string[]>> = [
 		vi: ["nước uống", "nước sạch", "lọc nước", "nước an toàn"],
 		en: ["drinking water", "water purification", "potable water", "filter water", "safe water"],
 	},
-	{ vi: ["mất nước", "thiếu nước"], en: ["dehydration", "dehydrated"] },
+	{
+		vi: ["mất nước", "thiếu nước", "bù nước", "giữ đủ nước"],
+		en: ["dehydration", "dehydrated", "hydration", "stay hydrated"],
+		evidence: {
+			vi: ["mất nước", "thiếu nước", "bù nước", "giữ đủ nước", "uống đủ nước"],
+			en: [
+				"dehydration",
+				"dehydrated",
+				"hydration",
+				"stay hydrated",
+				"keep hydrated",
+				"extra water",
+			],
+		},
+	},
 	{ vi: ["hạ thân nhiệt"], en: ["hypothermia"] },
 	{ vi: ["kiệt sức do nóng", "kiệt sức vì nóng"], en: ["heat exhaustion"] },
 	{
@@ -255,6 +271,10 @@ function containsAlias(text: string, aliases: readonly string[]): boolean {
 	return aliases.some((alias) => text.includes(phraseText(alias)));
 }
 
+function matchesConceptEvidence(passage: string, concept: Concept, language: SupportedLanguage) {
+	return containsAlias(passage, (concept.evidence ?? concept)[language]);
+}
+
 /** Positive first-aid corroboration, including within the same language. */
 export function firstAidCorroboration(question: string, language: string) {
 	if (!supported(language)) return;
@@ -296,10 +316,10 @@ export function crossLingualCorroboration(question: string, questionLanguage: st
 		if (firstAid)
 			return (
 				firstAid(content, sourceLanguage) &&
-				concepts.every((concept) => containsAlias(passage, concept[sourceLanguage]))
+				concepts.every((concept) => matchesConceptEvidence(passage, concept, sourceLanguage))
 			);
 		if (concepts.length)
-			return concepts.every((concept) => containsAlias(passage, concept[sourceLanguage]));
+			return concepts.every((concept) => matchesConceptEvidence(passage, concept, sourceLanguage));
 		return (
 			preparation &&
 			passage.trim().split(/\s+/).length >= 6 &&
@@ -327,7 +347,8 @@ export function crossLingualRankingSignal(question: string, questionLanguage: st
 		if (concepts.length) {
 			return (
 				(0.2 *
-					concepts.filter((concept) => containsAlias(passage, concept[sourceLanguage])).length) /
+					concepts.filter((concept) => matchesConceptEvidence(passage, concept, sourceLanguage))
+						.length) /
 				concepts.length
 			);
 		}
