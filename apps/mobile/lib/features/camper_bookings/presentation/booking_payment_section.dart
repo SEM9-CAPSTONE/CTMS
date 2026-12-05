@@ -60,6 +60,7 @@ class _BookingPaymentSectionState extends ConsumerState<BookingPaymentSection>
   }
 
   Future<void> _start() async {
+    if (_busy || !widget.booking.awaitingPayment) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -123,6 +124,11 @@ class _BookingPaymentSectionState extends ConsumerState<BookingPaymentSection>
   @override
   Widget build(BuildContext context) {
     final booking = widget.booking;
+    if (!booking.awaitingPayment) {
+      return const Text(
+        'Đơn này hiện không thể thanh toán. Bạn có thể xem trạng thái trong tab Chuyến đi.',
+      );
+    }
     final hold = booking.holdExpiresAt;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

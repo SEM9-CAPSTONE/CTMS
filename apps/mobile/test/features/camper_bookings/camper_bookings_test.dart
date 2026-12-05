@@ -17,7 +17,7 @@ const bookingId = 'b7b7b7b7-7171-4717-8717-717171717171';
 const tentId = 'e1e1e1e1-7171-4717-8717-717171717171';
 final startsAt = DateTime.utc(2026, 12, 20, 1);
 
-PublishedTrip trip({int? seats = 5}) => PublishedTrip(
+PublishedTrip trip({int? seats = 5, int price = 1500000}) => PublishedTrip(
   id: tripId,
   title: 'Tà Năng – Phan Dũng',
   description: null,
@@ -26,7 +26,7 @@ PublishedTrip trip({int? seats = 5}) => PublishedTrip(
   endsAt: startsAt.add(const Duration(hours: 30)),
   bookingDeadline: startsAt.subtract(const Duration(days: 3)),
   durationNights: 1,
-  pricePerPerson: 1500000,
+  pricePerPerson: price,
   remainingSeats: seats,
   isBookable: true,
 );
@@ -34,6 +34,7 @@ PublishedTrip trip({int? seats = 5}) => PublishedTrip(
 CamperBooking booking({
   String status = 'pending_payment',
   String paymentStatus = 'unpaid',
+  double basePrice = 3000000,
   double total = 3000000,
   List<Map<String, Object?>> equipment = const [],
 }) => CamperBooking.fromJson({
@@ -43,7 +44,7 @@ CamperBooking booking({
   'status': status,
   'paymentStatus': paymentStatus,
   'holdExpiresAt': startsAt.subtract(const Duration(days: 20)).toIso8601String(),
-  'basePrice': '3000000.00',
+  'basePrice': basePrice.toStringAsFixed(2),
   'totalAmount': total.toStringAsFixed(2),
   'equipmentItems': equipment,
 });
@@ -89,6 +90,7 @@ class FakeApi implements CamperBookingsApi {
     }),
   ];
   CamperBooking current = booking();
+  CamperBooking? bookingAfterEquipment;
   PaymentStart payResult = PaymentStart.fromJson({
     'paymentStatus': 'pending',
     'bookingStatus': 'pending_payment',
@@ -121,7 +123,7 @@ class FakeApi implements CamperBookingsApi {
   @override
   Future<CamperBooking> syncItems(String bookingId, Map<String, int> quantities) async {
     syncedItems = Map.of(quantities);
-    current = booking(
+    current = bookingAfterEquipment ?? booking(
       total: 3300000,
       equipment: [
         {
@@ -269,6 +271,48 @@ void main() {
     expect(find.text('Thanh toán qua PayOS'), findsOneWidget);
   });
 
+  testWidgets('iOS completes a free booking without opening PayOS', (tester) async {
+    final api = FakeApi()
+      ..current = booking(
+        status: 'confirmed',
+        paymentStatus: 'not_required',
+        basePrice: 0,
+        total: 0,
+      );
+    final opened = await pumpApp(tester, api, BookTripScreen(trip: trip(price: 0)));
+    await tapText(tester, 'Tiếp tục');
+    expect(find.text('Lều 2 người'), findsOneWidget);
+    await tapText(tester, 'Tiếp tục');
+
+    expect(find.text('Đặt chỗ thành công'), findsOneWidget);
+    expect(find.textContaining('Chỗ của bạn đã được xác nhận.'), findsOneWidget);
+    expect(find.textContaining('Thanh toán đã được xác nhận'), findsNothing);
+    expect(find.text('Thanh toán qua PayOS'), findsNothing);
+    expect(api.calls, ['create:1:true']);
+    expect(opened, isEmpty);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
+  testWidgets('a free trip still requires payment when rented equipment adds a charge', (tester) async {
+    final api = FakeApi()
+      ..current = booking(
+        status: 'confirmed',
+        paymentStatus: 'not_required',
+        basePrice: 0,
+        total: 0,
+      )
+      ..bookingAfterEquipment = booking(basePrice: 0, total: 200000);
+    final opened = await pumpApp(tester, api, BookTripScreen(trip: trip(price: 0)));
+    await tapText(tester, 'Tiếp tục');
+    await tester.tap(find.byTooltip('Tăng Lều 2 người'));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Tiếp tục');
+
+    expect(api.syncedItems, {tentId: 1});
+    expect(find.text('200.000 đ'), findsOneWidget);
+    await tapText(tester, 'Thanh toán qua PayOS');
+    expect(opened, [Uri.parse('https://pay.payos.vn/web/abc')]);
+  });
+
   testWidgets('shows a Vietnamese error when the Trip is no longer bookable', (tester) async {
     final api = FakeApi()
       ..createError = ApiException('Trip is not bookable', statusCode: 409, kind: ApiExceptionKind.response);
@@ -392,6 +436,12 @@ void main() {
         ApiException('Tài khoản ngân hàng này đã được liên kết', statusCode: 409, kind: ApiExceptionKind.response),
       ),
       'Tài khoản ngân hàng này đã được liên kết',
+    );
+    expect(
+      bookingErrorText(
+        ApiException('Booking has already been paid and confirmed', statusCode: 409, kind: ApiExceptionKind.response),
+      ),
+      'Đơn đặt chỗ đã được xác nhận. Bạn có thể xem lại trong tab Chuyến đi.',
     );
     expect(newIdempotencyKey('pay:x'), matches(RegExp(r'^[A-Za-z0-9._:-]{1,128}$')));
   });

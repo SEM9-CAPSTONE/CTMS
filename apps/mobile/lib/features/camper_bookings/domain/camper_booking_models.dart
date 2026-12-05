@@ -113,6 +113,8 @@ class CamperBooking {
   bool get isCompanion => participationRole == 'member';
   bool get awaitingPayment => !isCompanion && status == 'pending_payment' && paymentStatus == 'unpaid';
   bool get isPaid => paymentStatus == 'paid';
+  bool get paymentNotRequired => paymentStatus == 'not_required';
+  bool get isConfirmed => status == 'confirmed' && (isPaid || paymentNotRequired);
 }
 
 class BookingMemberItem {
