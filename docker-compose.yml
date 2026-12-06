@@ -226,9 +226,9 @@ services:
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
       interval: 5s
-      timeout: 3s
-      retries: 6
-      start_period: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
 
   ingestion:
     build:
@@ -255,9 +255,9 @@ services:
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/health', timeout=2).close()"]
       interval: 5s
-      timeout: 3s
-      retries: 6
-      start_period: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
 
   web:
     build:
