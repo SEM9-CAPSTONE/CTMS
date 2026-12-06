@@ -3,6 +3,7 @@ import { currentSafetyReview } from "./emergency-policy-review";
 
 export const baselineVersion = policy.version;
 export const baselineProtocolId = "emergency-baseline-escalation";
+export const incidentReportClarificationId = "incident_report";
 
 /** Join only a physical fall and its immediate response description across a comma. */
 export function joinIncidentContinuation(question: string): string {
@@ -17,8 +18,11 @@ function plain(text: string) {
 }
 
 /** Pending rules may withhold inference. Only a current approval permits escalation copy. */
-export function baselineDisposition(question: string): "EMERGENCY" | "HOLD" | null {
-	const clauses = joinIncidentContinuation(plain(question)).split(
+export function baselineDisposition(
+	question: string
+): "EMERGENCY" | "INCIDENT_REPORT" | "HOLD" | null {
+	const text = plain(question);
+	const clauses = joinIncidentContinuation(text).split(
 		/[.!?;,\n。！？；，]+|\b(?:but|however|nhung|tuy nhien)\b|\b(?:and (?=now\b)|va (?=bay gio\b))/u
 	);
 	let hold = false;
@@ -49,6 +53,9 @@ export function baselineDisposition(question: string): "EMERGENCY" | "HOLD" | nu
 			hold = true;
 		}
 	}
+	// Match the whole message so the same phrase inside a hypothetical or a past report does not trigger.
+	const report = text.replace(/[^a-z0-9]+/gu, " ").trim();
+	if (policy.incidentReports.includes(report)) return "INCIDENT_REPORT";
 	return hold ? "HOLD" : null;
 }
 

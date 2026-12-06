@@ -113,13 +113,13 @@ class _TripTabs extends ConsumerWidget {
                     ),
                     for (
                       var index = 0;
-                      index < trip.checkpoints.length;
+                      index < trip.itinerary.length;
                       index++
                     ) ...[
                       const SizedBox(height: AppSpacing.sm),
                       _CheckpointCard(
                         index: index,
-                        checkpoint: trip.checkpoints[index],
+                        checkpoint: trip.itinerary[index],
                       ),
                     ],
                   ],
@@ -169,16 +169,16 @@ class _TripTabs extends ConsumerWidget {
                 ),
             ],
           ),
-          if (trip.checkpoints.isEmpty)
+          if (trip.itinerary.isEmpty)
             const CtmsEmptyState(title: 'Gói này chưa có điểm dừng')
           else
             ListView.separated(
               padding: const EdgeInsets.all(AppSpacing.lg),
-              itemCount: trip.checkpoints.length,
+              itemCount: trip.itinerary.length,
               separatorBuilder: (_, _) => const SizedBox(height: AppSpacing.md),
               itemBuilder: (_, index) => _CheckpointCard(
                 index: index,
-                checkpoint: trip.checkpoints[index],
+                checkpoint: trip.itinerary[index],
               ),
             ),
           if (trip.guides.isEmpty)
@@ -254,7 +254,7 @@ class _SavedRouteMap extends ConsumerWidget {
               )
             : OfflineMapCanvas(
                 route: map.context.route,
-                checkpoints: map.context.checkpoints,
+                checkpoints: map.context.itineraryMarkers,
                 mbtilesPath: map.basemapPath,
                 height: 360,
               ),
@@ -286,6 +286,8 @@ class _CheckpointCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (name.isNotEmpty) Text(type),
+          if (checkpoint.plannedAt case final plannedAt?)
+            Text(DateFormat('HH:mm · dd/MM').format(plannedAt.toLocal())),
           Text(
             '${point.latitude.toStringAsFixed(5)}, ${point.longitude.toStringAsFixed(5)}',
           ),

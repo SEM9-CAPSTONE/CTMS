@@ -548,6 +548,18 @@ const emergencyBaselinePolicyJson = r'''
     "khong ro co tho",
     "khong chac con tho"
   ],
+  "incidentReports": [
+    "toi gap nan",
+    "toi dang gap nan",
+    "toi vua gap nan",
+    "toi gap nan roi",
+    "toi bi tai nan",
+    "toi vua bi tai nan",
+    "minh gap nan",
+    "minh vua gap nan",
+    "minh bi tai nan",
+    "minh vua bi tai nan"
+  ],
   "personalized": [
     "toi bi hen",
     "toi co benh",

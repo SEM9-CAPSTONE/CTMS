@@ -102,7 +102,7 @@ class CamperSafetyPackageCard extends ConsumerWidget {
       _ => (
         failure ??
             (canDownload
-                ? 'Lộ trình, điểm kiểm tra, điểm mốc, khu vực nguy hiểm và hướng dẫn an toàn.'
+                ? 'Lộ trình, các điểm lịch trình, khu vực nguy hiểm và hướng dẫn an toàn.'
                 : 'Gói chưa sẵn sàng để tải.'),
         Icons.cloud_download_outlined,
         AppColors.brandPrimary,

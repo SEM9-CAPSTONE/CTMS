@@ -6,6 +6,15 @@ void main() {
     'classifies baseline cases locally and leaves pending copy unavailable',
     () {
       const cases = <String, BaselineDisposition?>{
+        'tôi gặp nạn': BaselineDisposition.incidentReport,
+        'TOI DANG GAP NAN!': BaselineDisposition.incidentReport,
+        'Mình vừa bị tai nạn.': BaselineDisposition.incidentReport,
+        'Nếu tôi gặp nạn thì sao?': null,
+        'Nếu gặp người gặp nạn thì sao?': null,
+        'Có người gặp nạn': null,
+        'Tôi không gặp nạn': null,
+        'Hôm qua tôi gặp nạn': null,
+        'Tôi gặp nạn, không thở được': BaselineDisposition.emergency,
         "I can't breathe right now.": BaselineDisposition.emergency,
         'He is not breathing.': BaselineDisposition.emergency,
         'Tôi không thể thở.': BaselineDisposition.emergency,

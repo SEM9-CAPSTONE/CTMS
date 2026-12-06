@@ -7,6 +7,25 @@ from pydantic import ValidationError
 from app.survival_answers import GenerationInput, Draft, provider_config, require_token
 
 
+def test_missing_evidence_is_distinct_from_a_safety_refusal():
+    assert Draft.model_validate({"status": "INSUFFICIENT_CONTEXT"}).status == "INSUFFICIENT_CONTEXT"
+    for extra in [{"answerText": "Unverified advice"}, {"usedEvidenceIds": [uuid4()]}]:
+        with pytest.raises(ValidationError):
+            Draft.model_validate({"status": "INSUFFICIENT_CONTEXT", **extra})
+
+
+def test_symptom_prompt_is_versioned_and_preserves_previous_artifacts():
+    from app import survival_answers, survival_prompt_v5, survival_prompt_v6
+
+    assert survival_answers.PROMPT_VERSION == "ctms-069-grounded-v6"
+    assert survival_answers.PROMPT_ARTIFACTS[survival_prompt_v5.PROMPT_VERSION]["draft"] == survival_prompt_v5.SYSTEM_PROMPT
+    assert survival_answers.PROMPT_ARTIFACTS[survival_prompt_v6.PROMPT_VERSION]["draft"] == survival_prompt_v6.SYSTEM_PROMPT
+    assert '"status":"INSUFFICIENT_CONTEXT"' in survival_prompt_v6.SYSTEM_PROMPT
+    assert "not automatically a request" in survival_prompt_v6.SYSTEM_PROMPT
+    assert "Do not impose a fixed questionnaire" in survival_prompt_v6.SYSTEM_PROMPT
+    assert "Never fill an evidence gap" in survival_prompt_v6.SYSTEM_PROMPT
+
+
 def test_selection_requires_distinct_ids_and_consistent_status():
     chunk_id = uuid4()
     assert Draft(status="ANSWERED", answerText="Supported answer", usedEvidenceIds=[chunk_id]).usedEvidenceIds == [chunk_id]

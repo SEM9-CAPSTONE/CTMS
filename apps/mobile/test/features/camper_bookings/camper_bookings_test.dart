@@ -245,7 +245,33 @@ Future<void> tapText(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> acceptBookingTerms(WidgetTester tester) async {
+  final checkbox = find.byKey(const ValueKey('booking-terms-checkbox'));
+  await tester.ensureVisible(checkbox);
+  await tester.tap(checkbox);
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('requires explicit terms agreement independently of optional health consent', (tester) async {
+    final api = FakeApi();
+    await pumpApp(tester, api, BookTripScreen(trip: trip()));
+    final continueButton = find.widgetWithText(ElevatedButton, 'Tiếp tục');
+    expect(tester.widget<ElevatedButton>(continueButton).onPressed, isNull);
+    expect(tester.widget<Checkbox>(find.byKey(const ValueKey('booking-terms-checkbox'))).value, isFalse);
+
+    await tester.tap(find.byKey(const ValueKey('booking-health-consent-checkbox')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ElevatedButton>(continueButton).onPressed, isNull);
+    expect(api.calls, isEmpty);
+
+    await acceptBookingTerms(tester);
+    expect(tester.widget<ElevatedButton>(continueButton).onPressed, isNotNull);
+    await acceptBookingTerms(tester);
+    expect(tester.widget<ElevatedButton>(continueButton).onPressed, isNull);
+    expect(api.calls, isEmpty);
+  });
+
   testWidgets('books a Trip with equipment, opens PayOS and confirms the payment', (tester) async {
     final api = FakeApi();
     final opened = await pumpApp(tester, api, BookTripScreen(trip: trip()));
@@ -254,6 +280,7 @@ void main() {
     await tester.tap(find.byTooltip('Tăng số người'));
     await tester.pumpAndSettle();
     expect(find.text('3.000.000 đ'), findsOneWidget);
+    await acceptBookingTerms(tester);
     await tapText(tester, 'Tiếp tục');
     expect(api.calls, contains('create:2:true'));
 
@@ -280,6 +307,7 @@ void main() {
   testWidgets('skips the equipment save when nothing is rented', (tester) async {
     final api = FakeApi();
     await pumpApp(tester, api, BookTripScreen(trip: trip()));
+    await acceptBookingTerms(tester);
     await tapText(tester, 'Tiếp tục');
     await tapText(tester, 'Tiếp tục');
     expect(api.syncedItems, isNull);
@@ -295,6 +323,7 @@ void main() {
         total: 0,
       );
     final opened = await pumpApp(tester, api, BookTripScreen(trip: trip(price: 0)));
+    await acceptBookingTerms(tester);
     await tapText(tester, 'Tiếp tục');
     expect(find.text('Lều 2 người'), findsOneWidget);
     await tapText(tester, 'Tiếp tục');
@@ -317,6 +346,7 @@ void main() {
       )
       ..bookingAfterEquipment = booking(basePrice: 0, total: 200000);
     final opened = await pumpApp(tester, api, BookTripScreen(trip: trip(price: 0)));
+    await acceptBookingTerms(tester);
     await tapText(tester, 'Tiếp tục');
     await tester.tap(find.byTooltip('Tăng Lều 2 người'));
     await tester.pumpAndSettle();
@@ -332,6 +362,7 @@ void main() {
     final api = FakeApi()
       ..createError = ApiException('Trip is not bookable', statusCode: 409, kind: ApiExceptionKind.response);
     await pumpApp(tester, api, BookTripScreen(trip: trip(seats: 1)));
+    await acceptBookingTerms(tester);
     expect(find.byTooltip('Tăng số người'), findsOneWidget);
     await tapText(tester, 'Tiếp tục');
     expect(find.text('Chuyến đi đã hết chỗ hoặc đã đóng đăng ký.'), findsOneWidget);

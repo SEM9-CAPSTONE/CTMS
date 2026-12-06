@@ -107,6 +107,13 @@ describe("Cross-language planning and safety corroboration", () => {
 		],
 		[
 			"vi",
+			"Có người gặp nạn\ntôi cần làm gì",
+			"en",
+			"Before helping a casualty, assess the situation and make the area safe.",
+			"On your way to the campsite, tell someone about your plans.",
+		],
+		[
+			"vi",
 			"Trước khi sơ cứu, cần kiểm tra những gì ở hiện trường?",
 			"en",
 			"Assess the situation before approaching the casualty.",

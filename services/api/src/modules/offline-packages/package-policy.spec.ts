@@ -86,6 +86,18 @@ describe("CTMS-052 eligibility gates (BR-229/365/428)", () => {
 	it("accepts a complete published Trip with an explicitly checked empty source", () => {
 		expect(validate).not.toThrow();
 	});
+	it("allows waypoint itineraries without Route checkpoints and preserves waypoint validation", () => {
+		if (!input.policy) throw new Error("Fixture policy missing");
+		input.policy = { ...input.policy, requireCheckpoints: false };
+		core.checkpoints = [];
+		expect(validate).not.toThrow();
+		core.waypoints[0].plannedAt = null;
+		rejects(PackageReason.CORE_INCOMPLETE);
+		core = fictionalPackageCore();
+		core.checkpoints = [];
+		core.waypoints = [];
+		rejects(PackageReason.CORE_INCOMPLETE);
+	});
 	it.each([TripStatus.DRAFT, TripStatus.PENDING_APPROVAL, TripStatus.ONGOING])(
 		"rejects %s",
 		(status) => {

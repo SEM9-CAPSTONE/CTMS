@@ -243,7 +243,7 @@ const FIRST_AID_TOPICS = [
 function asksHowToRespondToCasualty(normalized: string) {
 	const plain = normalized.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gu, "d");
 	const encounter =
-		/ (?:gap|thay|phat hien) (?:(?:mot|co) )?(?:nguoi (?:bi nan|gap nan|bi thuong|bi chan thuong)|nan nhan|ai do bi thuong) /u;
+		/ (?:gap|thay|phat hien|co) (?:(?:mot|co) )?(?:nguoi (?:bi nan|gap nan|bi thuong|bi chan thuong)|nan nhan|ai do bi thuong) /u;
 	const initialAction =
 		/ (?:dau tien|truoc tien|lam gi|lam sao|lam s|lam the nao|thi sao|xu ly the nao|xu ly sao) /u;
 	return encounter.test(plain) && initialAction.test(plain);

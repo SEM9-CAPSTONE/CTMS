@@ -16,6 +16,7 @@ import '../../gps_tracking/domain/gps_tracking_models.dart';
 import '../../offline_packages/application/offline_trip_providers.dart';
 import '../../sync/application/connectivity_source.dart';
 import '../application/survival_chat_controller.dart';
+import '../data/emergency_baseline.dart';
 import '../data/emergency_safety_engine.dart';
 import '../data/health_profile_consent.dart';
 import '../data/survival_chat_api.dart';
@@ -522,6 +523,10 @@ class _CamperAiAssistantScreenState
     required bool showActions,
   }) {
     void startNewChat() => _startNewConversation(draft: turn.question);
+    const incidentQuestion =
+        'Nếu có thể trả lời an toàn, bạn vừa gặp chuyện gì và có bị thương không?';
+    final reportedIncident =
+        assessment.clarificationId == incidentReportClarificationId;
 
     final card = SurvivalSafetyCard(
       assessment: assessment,
@@ -530,7 +535,9 @@ class _CamperAiAssistantScreenState
       showLocation: _showCurrentLocation,
       onStartNewConversation: startNewChat,
       guidance:
-          assessment.severity == EmergencySeverity.emergency && showActions
+          reportedIncident && assessment.severity == EmergencySeverity.emergency
+          ? const Text(incidentQuestion, style: AppTypography.body)
+          : assessment.severity == EmergencySeverity.emergency && showActions
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -555,23 +562,22 @@ class _CamperAiAssistantScreenState
     if (assessment.severity != EmergencySeverity.warning) return card;
 
     final field = switch (assessment.clarificationId) {
-      'incident_timing' => 'Xác nhận tình huống',
-      'incident_details' => 'Nặng hơn hoặc có dấu hiệu mới',
-      'incident_onset' => 'Thời điểm bắt đầu',
-      'incident_onset_recorded' => 'Đã ghi nhận thời điểm bắt đầu',
-      'incident_new_signs' => 'Dấu hiệu mới hoặc nặng hơn',
+      incidentReportClarificationId => incidentQuestion,
+      'incident_timing' =>
+        'Bạn đang gặp triệu chứng này, hay chỉ hỏi để chuẩn bị?',
+      'incident_details' =>
+        'Triệu chứng có đang nặng hơn hoặc có thêm dấu hiệu khác không?',
+      'incident_onset' => 'Triệu chứng bắt đầu từ khi nào?',
+      'incident_onset_recorded' =>
+        'Mình đã ghi nhận thời điểm bắt đầu. Bạn muốn hỏi thêm điều gì về tình trạng này?',
+      'incident_new_signs' =>
+        'Bạn có thể mô tả dấu hiệu mới hoặc điều gì đang nặng hơn không?',
       _ => null,
     };
     if (field == null) return card;
     final hasProtocol =
         approvedEmergencyProtocol(assessment.protocolId) != null;
 
-    final continuingWarning =
-        assessment.reasonCodes.length == 1 &&
-        assessment.reasonCodes.single == 'UNRESOLVED_INCIDENT';
-    final onsetRecorded =
-        assessment.clarificationId == 'incident_onset_recorded';
-    final newSigns = assessment.clarificationId == 'incident_new_signs';
     final clarification = Semantics(
       liveRegion: showActions,
       child: Padding(
@@ -597,26 +603,18 @@ class _CamperAiAssistantScreenState
                   time: turn.answeredAt,
                 ),
               ),
-            if (showActions && onsetRecorded) ...[
-              const SizedBox(height: AppSpacing.xs),
-              if (!hasProtocol)
-                const Text(
-                  'DiTrek chưa có hướng dẫn đã thẩm định cho tình huống này.',
-                ),
-              const Text('Bạn có thể nhắn thêm nếu tình trạng thay đổi.'),
-              const SizedBox(height: AppSpacing.xs),
-            ],
-            if (showActions && newSigns) ...[
-              const SizedBox(height: AppSpacing.xs),
-              const Text(
-                'Hãy mô tả dấu hiệu mới hoặc triệu chứng đang nặng hơn. Nếu tình trạng nghiêm trọng, hãy gọi trợ giúp ngay.',
-              ),
-              const SizedBox(height: AppSpacing.xs),
-            ],
             if (showActions)
               Wrap(
                 spacing: AppSpacing.sm,
                 children: [
+                  if (assessment.clarificationId ==
+                      incidentReportClarificationId) ...[
+                    const SurvivalEmergencyContacts(),
+                    TextButton(
+                      onPressed: _showCurrentLocation,
+                      child: const Text('Xem vị trí hiện tại'),
+                    ),
+                  ],
                   if (assessment.clarificationId == 'incident_timing') ...[
                     OutlinedButton(
                       onPressed: () =>
@@ -635,26 +633,6 @@ class _CamperAiAssistantScreenState
                             _sendMessage(choice, clearDraft: false),
                         child: Text(choice),
                       ),
-                  if (onsetRecorded || newSigns) ...[
-                    FilledButton.icon(
-                      onPressed: () => SurvivalEmergencyContacts.show(context),
-                      icon: const Icon(Icons.phone_outlined),
-                      label: const Text('Gọi trợ giúp'),
-                    ),
-                    TextButton.icon(
-                      onPressed: _showCurrentLocation,
-                      icon: const Icon(Icons.my_location_outlined),
-                      label: const Text('Xem vị trí hiện tại'),
-                    ),
-                    TextButton(
-                      onPressed: _startNewConversation,
-                      child: const Text('Bắt đầu cuộc trò chuyện mới'),
-                    ),
-                  ] else if (continuingWarning)
-                    TextButton(
-                      onPressed: startNewChat,
-                      child: const Text('Soạn lại trong cuộc trò chuyện mới'),
-                    ),
                 ],
               ),
           ],

@@ -8,6 +8,59 @@ import 'package:mobile/features/camper/data/emergency_sos_status.dart';
 import 'package:mobile/features/sos/domain/sos_alert.dart';
 
 void main() {
+  test('only urgent signals interrupt grounded symptom conversation', () {
+    expect(
+      assessEmergency('tôi đau đầu').requiresUrgentSafetyResponse,
+      isFalse,
+    );
+    expect(
+      assessEmergency('hơi buồn nôn').requiresUrgentSafetyResponse,
+      isFalse,
+    );
+    expect(
+      assessEmergency('bạn tôi bất tỉnh').requiresUrgentSafetyResponse,
+      isTrue,
+    );
+    expect(
+      assessEmergency('Tôi không thở được').requiresUrgentSafetyResponse,
+      isTrue,
+    );
+    expect(assessEmergency('bất tỉnh').requiresUrgentSafetyResponse, isTrue);
+  });
+  test(
+    'an independent planning question leaves a mild warning but not an emergency',
+    () {
+      final warning = assessEmergency('tôi đau đầu');
+      expect(
+        assessEmergency(
+          'mai trekking tôi cần làm gì',
+          previous: warning,
+        ).severity,
+        EmergencySeverity.normal,
+      );
+      final emergency = assessEmergency('bạn tôi bất tỉnh');
+      expect(
+        assessEmergency(
+          'mai trekking tôi cần làm gì',
+          previous: emergency,
+        ).severity,
+        EmergencySeverity.emergency,
+      );
+    },
+  );
+  test('repeating a symptom preserves the current clarification step', () {
+    final warning = assessEmergency('tôi đau đầu');
+    final onset = assessEmergency('không', previous: warning);
+    expect(
+      assessEmergency('tôi đau đầu', previous: onset).clarificationId,
+      'incident_onset',
+    );
+    final recorded = assessEmergency('vừa mới', previous: onset);
+    expect(
+      assessEmergency('tôi đau đầu', previous: recorded).clarificationId,
+      'incident_onset_recorded',
+    );
+  });
   for (final question in [
     'b t vừa ngã, nằm bất tỉnh r',
     'b t vua nga, dang nam bat tinh r',

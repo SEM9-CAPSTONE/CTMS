@@ -10,6 +10,7 @@ import { UserRole, UserStatus } from "../users/entities/user.entity";
 import { answerSafetyV3, medicalSafetyPattern } from "./ai-answer-safety-v1";
 import {
 	AI_PROMPT_VERSION,
+	CONVERSATIONAL_AI_PROMPT_VERSION,
 	GENERATION_REFUSAL_REASONS,
 	type GenerationResult,
 	LEGACY_AI_PROMPT_VERSION,
@@ -79,8 +80,12 @@ export function generationInput(
 export function parseGeneration(value: unknown): GenerationResult {
 	if (!value || typeof value !== "object") throw aiUnavailable();
 	const result = value as Record<string, unknown>;
-	if (result.status === "INSUFFICIENT_CONTEXT" && Object.keys(result).length === 1)
-		return { status: result.status };
+	if (result.status === "INSUFFICIENT_CONTEXT") {
+		if (Object.keys(result).length === 1) return { status: result.status };
+		if (Object.keys(result).length === 2 && result.reason === "GENERATION_TOKEN_BUDGET")
+			return { status: result.status, reason: result.reason };
+		throw aiUnavailable();
+	}
 	if (result.status === "REFUSED") {
 		if (Object.keys(result).length === 1) return { status: result.status };
 		const reason = GENERATION_REFUSAL_REASONS.find((value) => value === result.reason);
@@ -107,6 +112,7 @@ export function parseGeneration(value: unknown): GenerationResult {
 		typeof model !== "string" ||
 		!MODEL_IDENTIFIER.test(model) ||
 		(promptVersion !== AI_PROMPT_VERSION &&
+			promptVersion !== CONVERSATIONAL_AI_PROMPT_VERSION &&
 			promptVersion !== PREVIOUS_AI_PROMPT_VERSION &&
 			promptVersion !== LEGACY_AI_PROMPT_VERSION)
 	)

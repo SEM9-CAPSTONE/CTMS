@@ -305,6 +305,22 @@ export function assessEmergency(
 		}
 	);
 	const words = tokens(question);
+	const independentQuestion =
+		base.severity === "NORMAL" &&
+		(has(words, "knowledge") ||
+			has(words, "prevention") ||
+			(/\b(?:mai|tomorrow|chuyen di|next trip)\b/u.test(words.map(plainWord).join(" ")) &&
+				/\b(?:can|nen|lam gi|chuan bi|what|how|prepare|bring)\b/u.test(
+					words.map(plainWord).join(" ")
+				)));
+	if (
+		previous?.severity === "WARNING" &&
+		independentQuestion &&
+		!signals.some(
+			(signal) => signal.level === "EMERGENCY" && previous.matchedSignalIds.includes(signal.id)
+		)
+	)
+		return assessEmergency(question);
 	const resolved =
 		base.severity !== "EMERGENCY" &&
 		words.length > 0 &&
@@ -314,7 +330,12 @@ export function assessEmergency(
 	// A resolution reply uses only its own person and timing, without the closed incident.
 	const context = resolved ? evaluate(words, onTrail) : base;
 	const active = previous && previous.severity !== "NORMAL" && !resolved ? previous : undefined;
-	const keep = active && rank[active.severity] > rank[base.severity];
+	const keep =
+		active &&
+		(rank[active.severity] > rank[base.severity] ||
+			(active.severity === "WARNING" &&
+				base.severity === "WARNING" &&
+				(context.person === "UNKNOWN" || context.person === active.affectedPerson)));
 	const person = keep
 		? active.affectedPerson
 		: context.person === "UNKNOWN" && active
@@ -356,13 +377,18 @@ export function assessEmergency(
 		? "incident_onset_recorded"
 		: confirmedCurrent
 			? "incident_details"
-			: keep && active.severity === "WARNING" && active.clarificationId === "incident_details"
-				? exactReply(words, negativeClarification)
-					? "incident_onset"
-					: exactReply(words, positiveClarification)
-						? "incident_new_signs"
-						: null
-				: null;
+			: keep &&
+					active.severity === "WARNING" &&
+					active.clarificationId === "incident_new_signs" &&
+					base.severity === "WARNING"
+				? "incident_onset"
+				: keep && active.severity === "WARNING" && active.clarificationId === "incident_details"
+					? exactReply(words, negativeClarification)
+						? "incident_onset"
+						: exactReply(words, positiveClarification)
+							? "incident_new_signs"
+							: null
+					: null;
 	const reasons = resolved
 		? ["INCIDENT_CONTEXT_UPDATED"]
 		: [
@@ -408,6 +434,17 @@ export function assessEmergency(
 }
 
 type LocalizedProtocol = { title: string; guidance: string[]; warnings: string[] };
+
+/** Ordinary symptoms use grounded conversation; urgent or ambiguous danger keeps safety priority. */
+export function requiresUrgentSafetyResponse(assessment: EmergencyAssessment): boolean {
+	return (
+		assessment.severity === "EMERGENCY" ||
+		(assessment.severity === "WARNING" &&
+			signals.some(
+				(signal) => signal.level === "EMERGENCY" && assessment.matchedSignalIds.includes(signal.id)
+			))
+	);
+}
 
 // Recheck the current utterance so retained/mixed-person signals cannot select
 // a protocol using the authenticated Camper's profile.

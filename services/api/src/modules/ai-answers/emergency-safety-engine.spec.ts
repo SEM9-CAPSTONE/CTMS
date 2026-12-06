@@ -11,6 +11,7 @@ import {
 	emergencySafetyAvailability,
 	emergencySafetyEnabled,
 	emergencySafetyReleaseApproved,
+	requiresUrgentSafetyResponse,
 } from "./emergency-safety-engine";
 import pendingPolicy from "./emergency-safety-policy.json";
 import fixtures from "./emergency-safety.engine-fixtures.json";
@@ -90,6 +91,34 @@ describe("deployment eligibility", () => {
 });
 
 describe("CTMS-075 engineering-only safety fixtures", () => {
+	it("keeps urgent signals before conversation without intercepting ordinary symptoms", () => {
+		expect(requiresUrgentSafetyResponse(assessEmergency("tôi đau đầu"))).toBe(false);
+		expect(requiresUrgentSafetyResponse(assessEmergency("hơi buồn nôn"))).toBe(false);
+		expect(requiresUrgentSafetyResponse(assessEmergency("bạn tôi bất tỉnh"))).toBe(true);
+		expect(requiresUrgentSafetyResponse(assessEmergency("Tôi không thở được"))).toBe(true);
+		expect(requiresUrgentSafetyResponse(assessEmergency("bất tỉnh"))).toBe(true);
+	});
+	it("releases a mild warning for an independent planning question without marking the symptom resolved", () => {
+		const warning = assessEmergency("tôi đau đầu");
+		expect(assessEmergency("mai trekking tôi cần làm gì", warning)).toMatchObject({
+			severity: "NORMAL",
+			clarificationId: null,
+			reasonCodes: ["STANDARD_FLOW"],
+		});
+		const emergency = assessEmergency("bạn tôi bất tỉnh");
+		expect(assessEmergency("mai trekking tôi cần làm gì", emergency).severity).toBe("EMERGENCY");
+	});
+	it("retains clarification progress when the same symptom is repeated", () => {
+		const warning = assessEmergency("tôi đau đầu");
+		const onset = assessEmergency("không", warning);
+		expect(onset.clarificationId).toBe("incident_onset");
+		expect(assessEmergency("tôi đau đầu", onset).clarificationId).toBe("incident_onset");
+		const recorded = assessEmergency("vừa mới", onset);
+		expect(assessEmergency("tôi đau đầu", recorded).clarificationId).toBe(
+			"incident_onset_recorded"
+		);
+		expect(assessEmergency("không thở được", recorded).severity).toBe("EMERGENCY");
+	});
 	it.each([
 		"Hôm nay mình hơi buồn",
 		"Hôm qua tôi buồn nôn, hôm nay đã hết",
@@ -318,10 +347,10 @@ describe("CTMS-075 engineering-only safety fixtures", () => {
 			JWT_SECRET: "fixture-context-key",
 		});
 		try {
-			const warning = await ask("I feel dizzy");
+			const warning = await ask("Someone is unconscious");
 			expect(warning).toMatchObject({
 				status: "SAFETY_ASSESSMENT",
-				severity: "WARNING",
+				severity: "EMERGENCY",
 				protocol: null,
 			});
 			if (warning.status !== "SAFETY_ASSESSMENT" || !warning.emergencyContext)

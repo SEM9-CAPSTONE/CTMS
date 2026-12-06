@@ -93,6 +93,7 @@ export class AiGenerationProvider {
 					"Content-Type": "application/json",
 					"X-CTMS-Survival-Token": token,
 					"X-CTMS-Inference-Trace": "1",
+					"X-CTMS-Inference-Reasons": "1",
 					"X-CTMS-Answer-Policy": AI_PROMPT_VERSION,
 					"X-CTMS-Inference-Budget-Ms": String(requestTimeout - 50),
 				},

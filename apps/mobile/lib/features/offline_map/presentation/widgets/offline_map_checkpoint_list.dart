@@ -51,7 +51,9 @@ class OfflineMapCheckpointList extends StatelessWidget {
           runSpacing: AppSpacing.xs,
           children: [
             Text(
-              'Các trạm kiểm tra trên tuyến (${checkpoints.length})',
+              checkpoints.every((point) => point.radiusMeters <= 0)
+                  ? 'Lịch trình (${checkpoints.length})'
+                  : 'Các trạm kiểm tra trên tuyến (${checkpoints.length})',
               style: AppTypography.bodyStrong.copyWith(
                 color: AppColors.textPrimary,
                 fontWeight: FontWeight.w800,
@@ -82,6 +84,7 @@ class OfflineMapCheckpointList extends StatelessWidget {
                   )
                 : null;
             final isArrived =
+                checkpoints[i].radiusMeters > 0 &&
                 !isStale &&
                 !isPoor &&
                 distMeters != null &&

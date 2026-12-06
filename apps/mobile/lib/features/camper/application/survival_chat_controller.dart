@@ -206,6 +206,12 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     r'^(?:còn|vậy|thế|cái đó|việc đó|nếu (?:vậy|thế))(?=[\s,.?!]|$)',
     caseSensitive: false,
   );
+  static final _contextualActionQuestion = RegExp(
+    r'^(?:(?:b[âa]y\s+)?gi[ờo]\s+)?(?:(?:t[ôo]i|m[ìi]nh|em)\s+)?'
+    r'(?:(?:c[ầa]n|n[êe]n|ph[ảa]i)\s+)?l[àa]m\s+g[ìi]'
+    r'(?:\s+ti[ếe]p(?:\s+theo)?|\s+b[âa]y\s+gi[ờo])?[\s.!?？…]*$',
+    caseSensitive: false,
+  );
   static final _singleLetter = RegExp(r'^\p{L}[\p{M}\s.!?…]*$', unicode: true);
   Object? _session;
   String? _conversationId;
@@ -358,7 +364,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
   }
 
   List<String> _previousAnswerIds(SurvivalChatTurn pending) {
-    if (!_followUpOpening.hasMatch(pending.question)) return const [];
+    if (!_followUpOpening.hasMatch(pending.question) &&
+        !_contextualActionQuestion.hasMatch(pending.question)) {
+      return const [];
+    }
     final previous = state.takeWhile((turn) => turn.id != pending.id).toList();
     final ids = <String>[];
     for (final turn in previous.reversed) {
@@ -596,6 +605,9 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
             trip: fallbackTrip,
             hasOfflineKnowledge: fallbackOfflineKnowledge,
           );
+          if (isRetrievalUnavailable && reply is SurvivalChatUnavailable) {
+            rethrow;
+          }
         }
       }
       if (!current() || !state.contains(pending)) return;
@@ -660,15 +672,25 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     bool Function() current, {
     bool urgentOnly = false,
   }) async {
+    final disposition = baselineDisposition(pending.question);
+    if (disposition == BaselineDisposition.incidentReport) {
+      _presentSafetyTurn(
+        pending,
+        reportedEmergencyAssessment(
+          severity: EmergencySeverity.emergency,
+          completeness: AssessmentCompleteness.incomplete,
+          policyVersion: baselinePolicyVersion,
+          clarificationId: incidentReportClarificationId,
+        ),
+      );
+      return true;
+    }
     final fullSafetyEnabled = emergencySafetyEnabled;
     if (fullSafetyEnabled) {
       var assessment = assessEmergency(
         pending.question,
         previous: urgentOnly ? null : _incident,
       );
-      if (urgentOnly && assessment.severity != EmergencySeverity.emergency) {
-        return false;
-      }
       if (assessment.severity == EmergencySeverity.warning &&
           assessment.affectedPerson == AffectedPerson.self &&
           account != null &&
@@ -684,8 +706,9 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           if (!current() || !state.contains(pending)) return true;
         }
       }
-      _incident = assessment.requiresSafetyResponse ? assessment : null;
-      if (assessment.requiresSafetyResponse) {
+      if (urgentOnly && !assessment.requiresUrgentSafetyResponse) return false;
+      _incident = assessment.requiresUrgentSafetyResponse ? assessment : null;
+      if (assessment.requiresUrgentSafetyResponse) {
         if (urgentOnly) _chatSafetyContext = null;
         _presentSafetyTurn(pending, assessment);
         return true;
@@ -693,7 +716,6 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       _emergencyContext = null;
       _previousIncidentQuestion = null;
     } else {
-      final disposition = baselineDisposition(pending.question);
       final approvedEmergency =
           disposition == BaselineDisposition.emergency &&
           approvedBaselineCopy('vi') != null;
@@ -752,19 +774,22 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     // Keep the symptom report through short clarification replies such as
     // "Không" / "vừa mới", so server reassessment receives the actual incident.
     if (previousQuestion == null ||
+        assessment.clarificationId == incidentReportClarificationId ||
         assessEmergency(turn.question).matchedSignalIds.isNotEmpty) {
       _previousIncidentQuestion = turn.question;
     }
     _guidanceCancellation?.cancel();
-    final urgent = assessment.severity == EmergencySeverity.emergency;
+    final shouldLoadGuidance =
+        assessment.severity == EmergencySeverity.emergency &&
+        assessment.clarificationId != incidentReportClarificationId;
     final safety = _safetyTurn(turn, assessment);
     final shown = safety.withResult(
       failure: safety.failure,
       answeredAt: DateTime.now(),
-      emergencyGuidancePending: urgent,
+      emergencyGuidancePending: shouldLoadGuidance,
     );
     _replace(shown);
-    if (urgent) {
+    if (shouldLoadGuidance) {
       _loadEmergencyGuidance(shown, previousQuestion);
     } else if (assessment.severity == EmergencySeverity.warning) {
       final normalizedReply = turn.question.trim().toLowerCase();
@@ -991,7 +1016,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           ref.read(survivalChatAccountProvider) != trip.accountId) {
         return const SurvivalChatUnavailable(refused: true);
       }
-      final count = snapshot.checkpoints.length;
+      final count = snapshot.itinerary.length;
       return SurvivalChatAnswer.local(
         'Trong gói đã lưu có $count điểm dừng.',
         snapshotVersion: trip.version,

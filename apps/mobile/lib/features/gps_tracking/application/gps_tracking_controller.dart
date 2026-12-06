@@ -297,9 +297,13 @@ class GpsTrackingController extends ChangeNotifier {
   }
 }
 
+final gpsTrackingRemoteApiProvider = Provider<GpsTrackingApi>(
+  (ref) => HttpGpsTrackingApi(ref.watch(apiClientProvider)),
+);
+
 final gpsTrackingApiProvider = Provider<GpsTrackingApi>(
   (ref) => CachedGpsTrackingApi(
-    HttpGpsTrackingApi(ref.watch(apiClientProvider)),
+    ref.watch(gpsTrackingRemoteApiProvider),
     ref.watch(authControllerProvider).valueOrNull?.id ?? 'anonymous',
   ),
 );

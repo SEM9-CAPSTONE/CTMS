@@ -84,7 +84,7 @@ void main() {
       );
 
       expect(find.text('Bản đồ ngoại tuyến'), findsWidgets);
-      expect(find.text('Gói bản đồ v4 · 2 trạm kiểm tra'), findsOneWidget);
+      expect(find.text('Gói bản đồ v4 · 2 điểm lịch trình'), findsOneWidget);
       expect(find.text('Chưa cấp quyền vị trí'), findsOneWidget);
       expect(find.byType(OfflineMapCanvas), findsOneWidget);
       expect(find.byType(OfflineMapCheckpointList), findsOneWidget);

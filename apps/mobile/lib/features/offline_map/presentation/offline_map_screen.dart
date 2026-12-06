@@ -49,7 +49,7 @@ class _OfflineMapScreenState extends ConsumerState<OfflineMapScreen> {
     final isStale = state.location.isStale(now);
 
     final subtitle = state.hasUsableMap
-        ? 'Gói bản đồ v${state.context!.packageVersion} · ${state.context!.checkpoints.length} trạm kiểm tra'
+        ? 'Gói bản đồ v${state.context!.packageVersion} · ${state.context!.waypoints.length} điểm lịch trình'
         : 'Bản đồ ngoại tuyến';
 
     final gpsNotice = state.hasUsableMap
@@ -93,7 +93,7 @@ class _OfflineMapScreenState extends ConsumerState<OfflineMapScreen> {
                           mbtilesPath: controller.basemapPath ?? '',
                           key: _canvasKey,
                           route: state.context!.route,
-                          checkpoints: state.context!.checkpoints,
+                          checkpoints: state.context!.itineraryMarkers,
                           location: state.location,
                           clock: widget.clock,
                           height: constraints.maxHeight,
@@ -166,7 +166,7 @@ class _OfflineMapScreenState extends ConsumerState<OfflineMapScreen> {
                             },
                           )
                         : OfflineMapCheckpointList(
-                            checkpoints: state.context!.checkpoints,
+                            checkpoints: state.context!.itineraryMarkers,
                             currentLocation: state.location,
                             isStale: isStale,
                             onSelectCheckpoint: (cp) {

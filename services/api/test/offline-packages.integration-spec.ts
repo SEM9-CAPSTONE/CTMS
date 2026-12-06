@@ -195,6 +195,65 @@ describe("CTMS-052 PostgreSQL publication, fencing and immutable artifacts", () 
 	async function publish(): Promise<void> {
 		await db.query("UPDATE trips SET status='published' WHERE id=$1", [tripId]);
 	}
+	it("requeues a core-blocked itinerary once per revision and never retries unrelated blockers", async () => {
+		await publish();
+		await db.query("UPDATE trips SET ends_at=clock_timestamp()+interval '1 day' WHERE id=$1", [
+			tripId,
+		]);
+		const bookingId = randomUUID();
+		await db.query("INSERT INTO bookings VALUES($1,$2,'confirmed')", [bookingId, tripId]);
+		try {
+			await repo.request(tripId, "initial");
+			await db.query(
+				`UPDATE offline_package_jobs SET status='BLOCKED',reason_codes='["CORE_INCOMPLETE"]'::jsonb WHERE trip_id=$1`,
+				[tripId]
+			);
+			await db.query("DELETE FROM checkpoints WHERE route_id=$1", [routeId]);
+			await repo.queueInitialPackagesForConfirmedTrips();
+			let rows = await db.query(
+				"SELECT id FROM offline_package_jobs WHERE trip_id=$1 AND request_key LIKE 'waypoint-core-v1:%'",
+				[tripId]
+			);
+			expect(rows).toHaveLength(1);
+			await db.query(
+				`UPDATE offline_package_jobs SET status='BLOCKED',reason_codes='["CORE_INCOMPLETE"]'::jsonb WHERE id=$1`,
+				[rows[0].id]
+			);
+			await repo.queueInitialPackagesForConfirmedTrips();
+			rows = await db.query(
+				"SELECT id FROM offline_package_jobs WHERE trip_id=$1 AND request_key LIKE 'waypoint-core-v1:%'",
+				[tripId]
+			);
+			expect(rows).toHaveLength(1);
+			await db.query(
+				"UPDATE trip_waypoints SET planned_at=planned_at+interval '1 minute' WHERE trip_id=$1",
+				[tripId]
+			);
+			await repo.queueInitialPackagesForConfirmedTrips();
+			rows = await db.query(
+				"SELECT id FROM offline_package_jobs WHERE trip_id=$1 AND request_key LIKE 'waypoint-core-v1:%'",
+				[tripId]
+			);
+			expect(rows).toHaveLength(2);
+			await db.query(
+				`UPDATE offline_package_jobs SET status='BLOCKED',reason_codes='["GUIDANCE_COVERAGE_INCOMPLETE"]'::jsonb WHERE trip_id=$1`,
+				[tripId]
+			);
+			await db.query(
+				"UPDATE trip_waypoints SET planned_at=planned_at+interval '1 minute' WHERE trip_id=$1",
+				[tripId]
+			);
+			await repo.queueInitialPackagesForConfirmedTrips();
+			expect(
+				await db.query(
+					"SELECT id FROM offline_package_jobs WHERE trip_id=$1 AND request_key LIKE 'waypoint-core-v1:%'",
+					[tripId]
+				)
+			).toHaveLength(2);
+		} finally {
+			await db.query("DELETE FROM bookings WHERE id=$1", [bookingId]);
+		}
+	});
 	async function claim(): Promise<PackageJob> {
 		const job = await repo.claim();
 		if (!job) throw new Error("Expected durable request");

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -46,6 +47,11 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
   _Step _step = _Step.people;
   int _people = 1;
   bool _healthProfileConsent = false;
+  bool _termsAccepted = false;
+  late final TapGestureRecognizer _termsLinkRecognizer = TapGestureRecognizer()
+    ..onTap = () {
+      if (!_busy) context.push('/terms-and-policy');
+    };
   final Map<String, int> _quantities = {};
   CamperBooking? _booking;
   bool _busy = false;
@@ -59,7 +65,14 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
 
   int get _rentalDays => rentalDaysFor(widget.trip.startsAt, widget.trip.endsAt);
 
+  @override
+  void dispose() {
+    _termsLinkRecognizer.dispose();
+    super.dispose();
+  }
+
   Future<void> _createBooking() async {
+    if (!_termsAccepted || _busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -233,12 +246,48 @@ class _BookTripScreenState extends ConsumerState<BookTripScreen> {
               ),
             ],
           ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Checkbox(
+                key: const ValueKey('booking-terms-checkbox'),
+                semanticLabel: 'Tôi đã đọc và đồng ý với Chính sách & điều khoản dịch vụ',
+                value: _termsAccepted,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _termsAccepted = value ?? false),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.sm),
+                  child: Text.rich(
+                    TextSpan(
+                      style: AppTypography.body.copyWith(color: AppColors.textPrimary),
+                      children: [
+                        const TextSpan(text: 'Tôi đã đọc và đồng ý với '),
+                        TextSpan(
+                          text: 'Chính sách & điều khoản dịch vụ',
+                          style: const TextStyle(
+                            color: AppColors.brandPrimary,
+                            decoration: TextDecoration.underline,
+                          ),
+                          recognizer: _termsLinkRecognizer,
+                        ),
+                        const TextSpan(text: '.'),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: AppSpacing.lg),
           CtmsButton(
             label: 'Tiếp tục',
             size: CtmsButtonSize.lg,
             isLoading: _busy,
-            onPressed: _createBooking,
+            onPressed: _termsAccepted && !_busy ? _createBooking : null,
           ),
         ],
       ),

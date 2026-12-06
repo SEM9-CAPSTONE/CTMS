@@ -40,7 +40,8 @@ export const OFFLINE_COVERAGE_V1 = {
 		{ hazardType: "dangerous_animal", topic: "animal_bites_and_stings" },
 	],
 	requiredGovernmentSources: ["NCHMF", "VNDMS"],
-	requireCheckpoints: true,
+	// The published Trip itinerary is authoritative; Routes may contain only a line.
+	requireCheckpoints: false,
 	requireVerifiedDangerZones: true,
 	requiredWaypointTypes: [WaypointType.START, WaypointType.FINISH],
 	topicRules: [
@@ -169,7 +170,7 @@ export function loadOfflineCoveragePolicy(
 				(other) => other.hazardType === rule.hazardType && other.topic === rule.topic
 			)
 		) ||
-		definition.requireCheckpoints !== true ||
+		typeof definition.requireCheckpoints !== "boolean" ||
 		definition.requireVerifiedDangerZones !== true ||
 		!uniqueNonempty(definition.requiredWaypointTypes) ||
 		!definition.requiredWaypointTypes.every((type) => Object.values(WaypointType).includes(type)) ||

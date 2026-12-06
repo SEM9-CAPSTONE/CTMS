@@ -50,7 +50,30 @@ export function numberedAnswer(answer: string, locale: string): string | undefin
 	const text = answer.trim();
 	if (!text || !/^(vi|en)(-|$)/u.test(locale)) return;
 	// Existing lists already provide the requested presentation. Do not renumber embedded quantities.
-	if (/^\d+[.)]\s+/u.test(text)) return text;
+	if (/^\d+[.)]\s+/u.test(text)) {
+		if (/\n\s*\d+[.)]\s+/u.test(text)) return text;
+		const reformatted = numberedAnswer(text.replace(/^\d+[.)]\s+/u, ""), locale);
+		return reformatted && /\n\s*2\.\s+/u.test(reformatted) ? reformatted : text;
+	}
+	// A model may put an entire enumeration in one sentence. Keep its shared
+	// context above the list; never detach a condition from an individual action.
+	const colon = text.indexOf(":");
+	if (colon >= 0 && !text.slice(0, colon).includes("\n")) {
+		const introduction = text.slice(0, colon + 1);
+		const body = text.slice(colon + 1).trim();
+		const items = body.split(/(?<=,)\s+/u);
+		const action =
+			/^(?:(?:cùng với việc|và|sau đó|tiếp theo)\s+)?(?:đánh giá|kiểm tra|làm cho|ưu tiên|gọi|liên hệ|giữ|tránh|chuẩn bị|mang|check|assess|make|prioritize|call|contact|keep|avoid|prepare|bring)(?=\s|$)/iu;
+		if (
+			items.length >= 2 &&
+			items.length <= 20 &&
+			items.every((item) => action.test(item)) &&
+			items.join(" ") === body
+		) {
+			const result = `${introduction}\n\n${items.map((item, index) => `${index + 1}. ${item}`).join("\n\n")}`;
+			if (result.length <= 3000) return result;
+		}
+	}
 	const sentences = Array.from(
 		new Intl.Segmenter(locale, { granularity: "sentence" }).segment(text),
 		({ segment }) => segment.trim()

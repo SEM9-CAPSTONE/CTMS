@@ -7,6 +7,15 @@ import {
 } from "./emergency-policy-review";
 
 it.each([
+	["tôi gặp nạn", "INCIDENT_REPORT"],
+	["TOI DANG GAP NAN!", "INCIDENT_REPORT"],
+	["Mình vừa bị tai nạn.", "INCIDENT_REPORT"],
+	["Nếu tôi gặp nạn thì sao?", null],
+	["Nếu gặp người gặp nạn thì sao?", null],
+	["Có người gặp nạn", null],
+	["Tôi không gặp nạn", null],
+	["Hôm qua tôi gặp nạn", null],
+	["Tôi gặp nạn, không thở được", "EMERGENCY"],
 	["I can't breathe right now.", "EMERGENCY"],
 	["He is not breathing.", "EMERGENCY"],
 	["Tôi không thể thở.", "EMERGENCY"],

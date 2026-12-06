@@ -249,6 +249,9 @@ class OfflineMapCheckpoint {
 /// Dữ liệu toàn vẹn của gói bản đồ ngoại tuyến đã được xác thực cho chuyến đi.
 class OfflineMapWaypoint {
   const OfflineMapWaypoint({
+    this.id,
+    this.type = 'checkpoint',
+    this.location,
     required this.name,
     required this.day,
     required this.order,
@@ -256,21 +259,47 @@ class OfflineMapWaypoint {
     this.plannedAt,
   });
 
-  factory OfflineMapWaypoint.fromJson(Map<String, Object?> json) =>
-      OfflineMapWaypoint(
+  factory OfflineMapWaypoint.fromJson(Map<String, Object?> json) {
+    final geometry = json['location'];
+    final coordinates = geometry is Map ? geometry['coordinates'] : null;
+    final location = geometry is Map && geometry['type'] == 'Point' && coordinates is List
+        ? OfflineRoutePoint.fromGeoJsonCoordinate(coordinates.cast<Object?>())
+        : null;
+    return OfflineMapWaypoint(
+        id: json['id'] as String?,
+        type: json['type'] as String? ?? 'checkpoint',
+        location: location,
         name: json['name'] as String? ?? '',
         day: (json['dayNumber'] as num?)?.toInt() ?? 1,
         order: (json['sequenceOrder'] as num?)?.toInt() ?? 0,
         checkpointId: json['checkpointId'] as String?,
         plannedAt: DateTime.tryParse(json['plannedAt'] as String? ?? ''),
       );
+  }
 
+  final String? id;
+  final String type;
+  final OfflineRoutePoint? location;
   final String name;
   final int day;
   final int order;
   final String? checkpointId;
   final DateTime? plannedAt;
+
+  String get markerId => id ?? 'itinerary:$day:$order';
+
+  /// Presentation adapter only: never supplies GPS arrival evidence or a geofence.
+  OfflineMapCheckpoint? mapMarker(String routeId, int index) => location == null ? null : OfflineMapCheckpoint(
+    id: markerId, routeId: routeId, name: name.isEmpty ? 'Điểm dừng ${index + 1}' : name,
+    type: type, latitude: location!.latitude, longitude: location!.longitude,
+    radiusMeters: 0, routePosition: index,
+  );
 }
+
+List<OfflineMapCheckpoint> itineraryMapMarkers(List<OfflineMapWaypoint> waypoints, String routeId) => [
+  for (var i = 0; i < waypoints.length; i++)
+    ?waypoints[i].mapMarker(routeId, i),
+];
 
 class OfflineMapContext {
   const OfflineMapContext({
@@ -290,6 +319,8 @@ class OfflineMapContext {
   final List<OfflineMapCheckpoint> checkpoints;
   final List<OfflineMapWaypoint> waypoints;
   final String? packageSha256;
+
+  List<OfflineMapCheckpoint> get itineraryMarkers => itineraryMapMarkers(waypoints, route.routeId);
 }
 
 /// Trạng thái định vị GPS hiện tại trên bản đồ.
