@@ -592,9 +592,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         ),
         SurvivalChatUnavailable() => pending.withResult(
           failure: SurvivalChatFailure(
-            reply.refused
-                ? 'Chưa thể đưa ra hướng dẫn an toàn cho câu hỏi này. Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.'
-                : 'Chưa tìm thấy hướng dẫn phù hợp trong tài liệu hiện có. Bạn có thể hỏi cụ thể hơn.',
+            reply.message ??
+                (reply.refused
+                    ? 'Chưa thể đưa ra hướng dẫn an toàn cho câu hỏi này. Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.'
+                    : 'Chưa tìm thấy hướng dẫn phù hợp trong tài liệu hiện có. Bạn có thể hỏi cụ thể hơn.'),
             showSafetyFallback: emergencySafetyEnabled,
           ),
         ),
@@ -1011,6 +1012,15 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       }
     }
 
+    if (!isOfflineSurvivalDomainQuery(question) &&
+        !allowsLocalModelTextV1(question) &&
+        !isUnsafeLocalTextV1(question)) {
+      return const SurvivalChatUnavailable(
+        refused: false,
+        message:
+            'Chế độ ngoại tuyến chỉ hỗ trợ các câu hỏi liên quan đến trekking, chuẩn bị đồ đi rừng, sinh tồn và sơ cứu. Bạn hãy hỏi chủ đề liên quan đến trekking nhé.',
+      );
+    }
     if (!model.supported) {
       return SurvivalChatUnavailable(refused: !hasOfflineKnowledge);
     }

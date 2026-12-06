@@ -144,8 +144,63 @@ void main() {
       expect(lost!.answerText, contains('STOP'));
     });
 
-    test('returns null for completely unrelated queries', () {
-      expect(pack.search('giá cổ phiếu công nghệ hôm nay'), isNull);
+    test('returns null for completely unrelated queries even with broad PDF headings', () {
+      final noisyPack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'noisy-v1',
+        generatedAt: '2026-12-06T10:00:00Z',
+        documentCount: 2,
+        chunkCount: 6,
+        syncedAt: DateTime.utc(2026, 12, 6, 10, 0),
+        entries: [
+          ...pack.entries,
+          const OfflineKnowledgeChunk(
+            chunkId: '99999999-9999-4999-8999-999999999901',
+            chunkSetId: '88888888-8888-4888-8888-888888888801',
+            chunkIndex: 0,
+            documentId: '77777777-7777-4777-8777-777777777701',
+            documentVersionId: '66666666-6666-4666-8666-666666666601',
+            sourceVersion: 1,
+            title: 'PHÒNG NGỪA THẢM HỌA',
+            classification: 'TREKKING_SAFETY',
+            locale: 'vi',
+            headings: ['Tại trường học'],
+            content: 'Học sinh cần giữ bình tĩnh và nghe theo hướng dẫn của thầy cô khi có thiên tai.',
+            locations: [(page: 10, itemRef: '#/texts/10')],
+          ),
+          const OfflineKnowledgeChunk(
+            chunkId: '99999999-9999-4999-8999-999999999902',
+            chunkSetId: '88888888-8888-4888-8888-888888888801',
+            chunkIndex: 1,
+            documentId: '77777777-7777-4777-8777-777777777701',
+            documentVersionId: '66666666-6666-4666-8666-666666666601',
+            sourceVersion: 1,
+            title: 'PHÒNG NGỪA THẢM HỌA',
+            classification: 'TREKKING_SAFETY',
+            locale: 'vi',
+            headings: ['Khi đi chợ'],
+            content: 'Tránh khu vực đông người và không mua bán gần mái tôn lỏng lẻo.',
+            locations: [(page: 11, itemRef: '#/texts/11')],
+          ),
+        ],
+      );
+
+      for (final offTopic in [
+        'giá cổ phiếu công nghệ hôm nay',
+        'học lập trình python như thế nào',
+        'cách nấu phở bò ngon',
+        'đi chợ mua rau gì hôm nay',
+        'kết quả bóng đá ngoại hạng anh',
+        'mua điện thoại iphone nào tốt',
+        'trường học đóng cửa khi nào',
+        'mua giày đá bóng hãng nào',
+      ]) {
+        expect(
+          noisyPack.search(offTopic),
+          isNull,
+          reason: 'Off-topic query "$offTopic" must return null offline',
+        );
+      }
     });
 
     test('strips orphan PDF figure labels, bare page numbers, and broken bullet glyphs', () {
@@ -715,6 +770,33 @@ void main() {
       expect(last.emergencyGuidance, isNotNull);
       expect(last.emergencyGuidance!.text, contains('rắn cắn'));
       expect(last.emergencyGuidance!.text, isNot(contains('hạ thân nhiệt')));
+    });
+
+    test('explains trekking-only scope for unrelated queries offline', () async {
+      final storage = _InMemoryKnowledgeStorage();
+      final store = SurvivalOfflineKnowledgeStore(storage: storage);
+      await store.save(_samplePack());
+
+      final connectivity = _FakeConnectivity()..online = false;
+      final container = ProviderContainer(
+        overrides: [
+          survivalChatAccountProvider.overrideWithValue('camper-offline'),
+          connectivitySourceProvider.overrideWithValue(connectivity),
+          survivalLocalModelProvider.overrideWithValue(_DisabledLocalModel()),
+          survivalOfflineKnowledgeStoreProvider.overrideWithValue(store),
+          survivalChatV2EnabledProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(survivalChatControllerProvider.notifier);
+      expect(controller.send('cách nấu phở bò ngon'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final turn = container.read(survivalChatControllerProvider).single;
+      expect(turn.answer, isNull);
+      expect(turn.failure, isNotNull);
+      expect(turn.failure!.message, contains('chỉ hỗ trợ các câu hỏi liên quan đến trekking'));
     });
   });
 
