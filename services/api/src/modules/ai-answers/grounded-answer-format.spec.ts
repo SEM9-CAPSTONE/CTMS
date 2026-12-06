@@ -73,3 +73,25 @@ it("keeps an existing numbered answer unchanged", () => {
 	expect(numberedAnswer(answer, "en")).toBe(answer);
 	expect(numberedAnswer("", "vi")).toBeUndefined();
 });
+
+it("splits a single-sentence enumeration while retaining the shared context and all words", () => {
+	const introduction = "Khi gặp người bị nạn, các ưu tiên của bạn là:";
+	const items = [
+		"đánh giá tình hình và không tự đặt mình vào nguy hiểm,",
+		"làm cho khu vực xung quanh an toàn,",
+		"đánh giá tất cả người bị nạn và ưu tiên chăm sóc trước những người bị mất ý thức,",
+		"cùng với việc gọi trợ giúp ngay lập tức mà không trì hoãn.",
+	];
+	const text = `${introduction} ${items.join(" ")}`;
+	const result = numberedAnswer(text, "vi");
+	expect(result).toBe(
+		`${introduction}\n\n${items.map((item, i) => `${i + 1}. ${item}`).join("\n\n")}`
+	);
+	expect(numberedAnswer(`1. ${text}`, "vi")).toBe(result);
+	expect(result?.replace(/^\d+\. /gmu, "").replace(/\s+/gu, " ")).toBe(text);
+});
+
+it("does not detach a condition following a comma from its action", () => {
+	const text = "Bạn nên: kiểm tra đường đi, nếu không an toàn thì dừng lại, gọi người hỗ trợ.";
+	expect(numberedAnswer(text, "vi")).toBe(`1. ${text}`);
+});

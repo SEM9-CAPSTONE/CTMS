@@ -5,7 +5,8 @@ import { Classification } from "../survival-documents/survival-documents.types";
 import { answerSafetyV3 } from "./ai-answer-safety-v1";
 import { type ProviderInferenceTrace, TRACE_SCHEMA_VERSION } from "./ai-inference-trace";
 
-export const AI_PROMPT_VERSION = "ctms-069-grounded-v5";
+export const AI_PROMPT_VERSION = "ctms-069-grounded-v6";
+export const CONVERSATIONAL_AI_PROMPT_VERSION = "ctms-069-grounded-v5";
 export const PREVIOUS_AI_PROMPT_VERSION = "ctms-069-grounded-v4";
 export const LEGACY_AI_PROMPT_VERSION = "ctms-069-grounded-v3";
 
@@ -34,12 +35,13 @@ export type GenerationResult =
 			model: string;
 			promptVersion:
 				| typeof AI_PROMPT_VERSION
+				| typeof CONVERSATIONAL_AI_PROMPT_VERSION
 				| typeof PREVIOUS_AI_PROMPT_VERSION
 				| typeof LEGACY_AI_PROMPT_VERSION;
 			trace: ProviderInferenceTrace;
 	  }
 	| { status: "REFUSED"; reason?: GenerationRefusalReason }
-	| { status: "INSUFFICIENT_CONTEXT" };
+	| { status: "INSUFFICIENT_CONTEXT"; reason?: "GENERATION_TOKEN_BUDGET" };
 
 export type StoredGeneration = Pick<
 	Extract<GenerationResult, { status: "ANSWERED" }>,

@@ -35,9 +35,15 @@ assert(
 	nonempty(baseline.version) &&
 		validStatus(baseline.review.status) &&
 		refs(baseline.review.sourceReferences) &&
-		["critical", "contextual", "personalized", "nonActive", "negation", "current"].every((key) =>
-			phrases(baseline[key])
-		) &&
+		[
+			"critical",
+			"contextual",
+			"incidentReports",
+			"personalized",
+			"nonActive",
+			"negation",
+			"current",
+		].every((key) => phrases(baseline[key])) &&
 		["vi", "en"].every((lang) => {
 			const copy = baseline.locales[lang];
 			return copy && nonempty(copy.title) && lists(copy.guidance) && lists(copy.warnings);

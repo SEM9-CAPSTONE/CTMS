@@ -287,6 +287,28 @@ const chatConfig = () =>
 		AI_CHAT_GENERAL_ENABLED: "true",
 	});
 
+it.each(["tôi đau đầu", "hơi buồn nôn", "Toi bi dau bung tu sang", "I have a headache"])(
+	"answers ordinary symptoms through evidence without fixed questions: %s",
+	async (question) => {
+		const { service, rag, provider } = setup(chatConfig());
+		const result = await service.ask(actor, { ...input, question }, undefined, {});
+		// The English case can be rejected by output validation because this fixture
+		// generates Vietnamese; the routing must still reach the grounded provider.
+		expect(result.status).not.toBe("SAFETY_ASSESSMENT");
+		expect(rag.retrieve).toHaveBeenCalledWith(
+			actor,
+			expect.objectContaining({ question }),
+			expect.any(Number),
+			expect.any(Boolean),
+			expect.any(AbortSignal)
+		);
+		expect(provider.generate).toHaveBeenCalledTimes(1);
+		expect(provider.generateGeneral).not.toHaveBeenCalled();
+		expect(result).not.toHaveProperty("clarificationId");
+		expect(result).not.toHaveProperty("emergencyContext");
+	}
+);
+
 describe("automatic ongoing trip context", () => {
 	const current: ActiveTripContext = {
 		status: "ACTIVE",
@@ -548,6 +570,39 @@ it("returns to RAG if interpretation requests grounding, without presenting a co
 	expect(rag.retrieve).toHaveBeenCalledTimes(1);
 	expect(repo.saveGeneralTurn).not.toHaveBeenCalled();
 });
+it("expands a Vietnamese first-aid shorthand before grounded retrieval", async () => {
+	const { service, rag, provider, repo } = setup(chatConfig());
+	const question = "nếu gặp người bị nạn thì s";
+	const expanded = "nếu gặp người bị nạn thì sao";
+	const firstAid = {
+		...chunk,
+		content: "Khi tiếp cận người bị nạn, hãy đánh giá tình huống.",
+		source: { ...chunk.source, sourceTitle: "Hướng dẫn sơ cứu" },
+	};
+	rag.retrieve.mockResolvedValue(grounded(firstAid));
+	provider.generate.mockResolvedValue({ ...selection, answerText: "Hãy đánh giá tình huống." });
+	await expect(service.ask(actor, { ...input, question }, undefined, {})).resolves.toMatchObject({
+		status: "ANSWERED",
+		answer: "Hãy đánh giá tình huống.",
+		sources: [expect.objectContaining({ title: firstAid.source.sourceTitle })],
+	});
+	expect(rag.conversationRoute).not.toHaveBeenCalled();
+	expect(provider.generateGeneral).not.toHaveBeenCalled();
+	expect(rag.retrieve).toHaveBeenCalledWith(
+		actor,
+		{ question: expanded, locale: "vi" },
+		expect.any(Number),
+		false,
+		expect.any(AbortSignal)
+	);
+	expect(provider.generate).toHaveBeenCalledWith(
+		expect.stringContaining(JSON.stringify(expanded)),
+		expect.any(AbortSignal),
+		expect.any(Number)
+	);
+	expect(repo.save.mock.calls[0]?.[4].question).toBe(question);
+});
+
 it.each(["GROUNDING_REJECTED", "CITATION_REJECTED"])(
 	"reports unsupported generation %s as insufficient evidence, keeping the rejected draft hidden",
 	async (reason) => {
@@ -1009,13 +1064,6 @@ it.each([
 	["Tôi không thở được", "EMERGENCY"],
 	["bạn t vừa ngã, gọi mãi không thấy trả lời", "EMERGENCY"],
 	["Bạn tôi vừa ngã, gọi mãi không trả lời", "EMERGENCY"],
-	["hơi buồn nôn", "WARNING"],
-	["vua buon vua chong mat", "WARNING"],
-	["hơi buồn, còn đau đầu", "WARNING"],
-	["T vừa leo núi xong thấy đau đầu", "WARNING"],
-	["Toi bi dau bung tu sang", "WARNING"],
-	["My friend feels dizzy and nauseous", "WARNING"],
-	["I have had stomach pain since morning", "WARNING"],
 ])("keeps safety before context reads and semantic routing for %s", async (question, severity) => {
 	const { service, rag, provider, repo } = setup(chatConfig());
 	await expect(
@@ -1027,6 +1075,25 @@ it.each([
 	expect(repo.chatHistory).not.toHaveBeenCalled();
 	expect(rag.conversationRoute).not.toHaveBeenCalled();
 	expect(provider.generateGeneral).not.toHaveBeenCalled();
+});
+
+it("asks for details after a direct accident report without waiting for retrieval", async () => {
+	const { service, rag, provider } = setup(chatConfig());
+	for (const chat of [undefined, {}]) {
+		await expect(
+			service.ask(actor, { ...input, question: "tôi gặp nạn" }, undefined, chat)
+		).resolves.toMatchObject({
+			status: "SAFETY_ASSESSMENT",
+			severity: "EMERGENCY",
+			completeness: "INCOMPLETE",
+			clarificationId: "incident_report",
+			protocol: null,
+			sources: [],
+		});
+	}
+	expect(rag.conversationRoute).not.toHaveBeenCalled();
+	expect(rag.retrieve).not.toHaveBeenCalled();
+	expect(provider.generate).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -1182,25 +1249,68 @@ it("keeps a greeting with a separate request on the knowledge path", async () =>
 	expect(rag.retrieve).toHaveBeenCalled();
 });
 
-it("grounds a follow-up using only the current topic from owned answers", async () => {
-	const { service, rag, provider, repo } = setup();
-	const earlier = "Tôi cần chuẩn bị gì trước khi đi bộ đường dài?";
-	const latest = "Còn nếu trời mưa thì sao?";
-	const previousAnswerIds = [randomUUID(), randomUUID()];
-	repo.conversationQuestions.mockResolvedValueOnce([earlier, "Cách đọc bản đồ địa hình?"]);
+it.each([
+	["tôi cần làm gì", ["Có người gặp nạn"], true],
+	["toi nen lam gi tiep theo?", ["tôi cần làm gì", "Có người gặp nạn"], true],
+	["Tôi cần làm gì khi gặp mưa dông?", ["Có người gặp nạn"], false],
+	["tôi cần làm gì", [], false],
+] as const)(
+	"uses the recent casualty topic only for a dependent question: %s",
+	async (question, history, follows) => {
+		const { service, rag, provider, repo } = setup(chatConfig());
+		const conversationId = randomUUID();
+		repo.chatHistory.mockResolvedValue(
+			history.map((earlier) => ({
+				conversation_id: conversationId,
+				question: earlier,
+				answer_id: randomUUID(),
+				general_answer: null,
+			}))
+		);
+		rag.conversationRoute.mockResolvedValue("SURVIVAL");
+		await expect(
+			service.ask(
+				actor,
+				{ ...input, question },
+				undefined,
+				history.length ? { conversationId } : {}
+			)
+		).resolves.toMatchObject({ status: "ANSWERED" });
+		expect(rag.retrieve.mock.calls[0][1].question).toBe(
+			follows ? `Có người gặp nạn\n${question}` : question
+		);
+		const generationQuestion = JSON.parse(provider.generate.mock.calls[0][0]).question;
+		expect(generationQuestion).toBe(
+			follows ? `Previous questions:\nCó người gặp nạn\nCurrent question:\n${question}` : question
+		);
+		if (follows) {
+			expect(repo.chatHistory).toHaveBeenCalledWith(actor.userId, conversationId);
+			expect(provider.generateGeneral).not.toHaveBeenCalled();
+		}
+	}
+);
 
-	await expect(
-		service.ask(actor, { ...input, question: latest, previousAnswerIds })
-	).resolves.toMatchObject({ status: "ANSWERED" });
-	expect(repo.conversationQuestions).toHaveBeenCalledWith(actor.userId, previousAnswerIds);
-	expect(rag.retrieve.mock.calls[0][1]).toEqual({
-		question: `${earlier}\n${latest}`,
-		locale: "vi",
-	});
-	expect(JSON.parse(provider.generate.mock.calls[0][0]).question).toBe(
-		`Previous questions:\n${earlier}\nCurrent question:\n${latest}`
-	);
-});
+it.each(["Còn nếu trời mưa thì sao?", "tôi cần làm gì"])(
+	"grounds a legacy follow-up using only the current topic from owned answers: %s",
+	async (latest) => {
+		const { service, rag, provider, repo } = setup();
+		const earlier = "Có người gặp nạn";
+		const previousAnswerIds = [randomUUID(), randomUUID()];
+		repo.conversationQuestions.mockResolvedValueOnce([earlier, "Cách đọc bản đồ địa hình?"]);
+
+		await expect(
+			service.ask(actor, { ...input, question: latest, previousAnswerIds })
+		).resolves.toMatchObject({ status: "ANSWERED" });
+		expect(repo.conversationQuestions).toHaveBeenCalledWith(actor.userId, previousAnswerIds);
+		expect(rag.retrieve.mock.calls[0][1]).toEqual({
+			question: `${earlier}\n${latest}`,
+			locale: "vi",
+		});
+		expect(JSON.parse(provider.generate.mock.calls[0][0]).question).toBe(
+			`Previous questions:\n${earlier}\nCurrent question:\n${latest}`
+		);
+	}
+);
 
 it("keeps unavailable context out of retrieval and handles emergencies before any history lookup", async () => {
 	const { service, rag, repo } = setup();

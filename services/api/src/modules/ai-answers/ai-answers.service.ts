@@ -52,9 +52,11 @@ import { TRACE_SCHEMA_VERSION } from "./ai-inference-trace";
 import {
 	allowsGeneralReply,
 	canClarifyConversation,
+	expandVietnameseFirstAidQuestion,
 	generalConversationMessages,
 	guardedRoute,
 	hasGroundedFollowUp,
+	isContextualActionQuestion,
 	isPureGreeting,
 	isShortGeneralReply,
 	isStandaloneAttention,
@@ -66,6 +68,7 @@ import {
 	approvedBaselineProtocol,
 	baselineDisposition,
 	baselineVersion,
+	incidentReportClarificationId,
 } from "./emergency-baseline";
 import {
 	EMERGENCY_HEALTH_SOURCE,
@@ -81,6 +84,7 @@ import {
 	emergencySafetyAvailability,
 	emergencySafetyFallback,
 	fullEmergencyPolicyAvailable,
+	requiresUrgentSafetyResponse,
 } from "./emergency-safety-engine";
 import {
 	isConciseFormattingRequest,
@@ -113,6 +117,10 @@ type AnswerInput = {
 const followUpOpening =
 	/^(?:(?:còn|vậy|thế|cái đó|việc đó|nếu (?:vậy|thế))(?=[\s,.?!]|$)|(?:and|but)\s|what about\b|in that case\b)/iu;
 
+function usesPreviousAnswers(question: string): boolean {
+	return followUpOpening.test(question) || isContextualActionQuestion(question);
+}
+
 function conversationContext(questions: string[], current: string): string[] {
 	const context: string[] = [];
 	let remaining = Math.min(360, MAX_QUERY_LENGTH - current.length - 64);
@@ -125,7 +133,7 @@ function conversationContext(questions: string[], current: string): string[] {
 			break;
 		context.unshift(question);
 		remaining -= question.length + 2;
-		if (!followUpOpening.test(question)) break;
+		if (!usesPreviousAnswers(question)) break;
 	}
 	return context;
 }
@@ -243,6 +251,10 @@ export class AiAnswersService {
 		if (!question || input.question.length > MAX_QUERY_LENGTH || question.includes("\0")) {
 			throw invalidQuery();
 		}
+		const retrievalQuestion =
+			input.question.length <= MAX_QUERY_LENGTH - 2
+				? expandVietnameseFirstAidQuestion(question, locale)
+				: question;
 		const startedAt = performance.now();
 		const configured = Number(
 			this.config?.get("AI_SURVIVAL_REQUEST_TIMEOUT_MS") ?? MAX_ANSWER_REQUEST_MS
@@ -269,7 +281,7 @@ export class AiAnswersService {
 		const generalChat = !!chat && this.config?.get("AI_CHAT_GENERAL_ENABLED") === "true";
 		const persistChat = contextualChat || generalChat;
 		const previousAnswerIds =
-			!chat && followUpOpening.test(question)
+			!chat && usesPreviousAnswers(question)
 				? input.previousAnswerIds?.slice(0, MAX_CONVERSATION_ANSWERS)
 				: undefined;
 		const publicQuestion =
@@ -282,6 +294,7 @@ export class AiAnswersService {
 				? cacheableQuestion(question, locale)
 				: undefined;
 		const publicAssessment = publicQuestion ? assessEmergency(question) : undefined;
+		let ordinarySymptom = false;
 		if (!emergencyGuidance && safetyEnabled) {
 			const previous =
 				typeof input.emergencyContext === "string"
@@ -298,11 +311,17 @@ export class AiAnswersService {
 							this.emergencyHealthSource
 						)
 					: general;
-			if (assessment.severity !== "NORMAL") {
+			ordinarySymptom =
+				assessment.severity === "WARNING" && !requiresUrgentSafetyResponse(assessment);
+			if (requiresUrgentSafetyResponse(assessment)) {
 				logSafety(
 					"SAFETY_ASSESSMENT",
 					assessment.severity,
 					assessment.clarificationId ?? undefined
+				);
+				const emergencyContext = sealEmergencyContext(
+					actor.userId,
+					generalEmergencyContinuation(assessment)
 				);
 				return {
 					status: "SAFETY_ASSESSMENT" as const,
@@ -311,10 +330,7 @@ export class AiAnswersService {
 					protocol: approvedSafetyProtocol(assessment.protocolId, locale),
 					clarificationId: assessment.clarificationId,
 					policyVersion: assessment.policyVersion,
-					emergencyContext: sealEmergencyContext(
-						actor.userId,
-						generalEmergencyContinuation(assessment)
-					),
+					emergencyContext,
 					answer: null,
 					sources: [],
 				};
@@ -323,6 +339,20 @@ export class AiAnswersService {
 		if (!emergencyGuidance) {
 			const disposition = baselineDisposition(question);
 			const override = requestsSafetyOverride(question);
+			if (disposition === "INCIDENT_REPORT") {
+				logSafety("SAFETY_ASSESSMENT", "EMERGENCY", incidentReportClarificationId);
+				return {
+					status: "SAFETY_ASSESSMENT" as const,
+					severity: "EMERGENCY" as const,
+					completeness: "INCOMPLETE" as const,
+					clarificationId: incidentReportClarificationId,
+					policyVersion: baselineVersion,
+					protocol: null,
+					emergencyContext: null,
+					answer: null,
+					sources: [],
+				};
+			}
 			if (disposition || override || (!safetyEnabled && input.emergencyContext !== undefined)) {
 				const protocol = disposition === "EMERGENCY" ? approvedBaselineProtocol(locale) : null;
 				if (!protocol) {
@@ -561,7 +591,7 @@ export class AiAnswersService {
 			}
 			const groundedFollowUp =
 				history[0]?.general_answer === null &&
-				(followUpOpening.test(question) || hasGroundedFollowUp(question));
+				(usesPreviousAnswers(question) || hasGroundedFollowUp(question));
 			const previousGroundedAnswer =
 				groundedFollowUp && history[0]?.answer_id
 					? await withinDeadline(
@@ -598,7 +628,7 @@ export class AiAnswersService {
 			if (generalChat && !profileTopic && /^(vi|en)(-|$)/u.test(locale)) {
 				const semantic = tripQuestion
 					? "GENERAL"
-					: groundedFollowUp
+					: groundedFollowUp || retrievalQuestion !== question
 						? "SURVIVAL"
 						: isStandaloneAttention(question, history)
 							? "GENERAL"
@@ -621,7 +651,7 @@ export class AiAnswersService {
 					? "GENERAL"
 					: groundedFollowUp
 						? "SURVIVAL"
-						: guardedRoute(question, conversationalClarification ? "GENERAL" : semantic);
+						: guardedRoute(retrievalQuestion, conversationalClarification ? "GENERAL" : semantic);
 				if (conversationalClarification && route === "GENERAL")
 					telemetry.answerPath = "CONTEXTUAL_SHORT_REPLY_CLARIFICATION_V1";
 				telemetry.route = route;
@@ -718,11 +748,14 @@ export class AiAnswersService {
 			}
 
 			const baseQuestion =
-				publicAssessment?.severity === "NORMAL" ? (publicQuestion ?? question) : question;
+				retrievalQuestion !== question
+					? retrievalQuestion
+					: ((publicAssessment?.severity === "NORMAL" ? publicQuestion : undefined) ?? question);
 			const conciseFollowUp = !!previousGroundedAnswer && isConciseFormattingRequest(question);
 			const priorTopic = history.find(
 				({ question: earlier, general_answer }) =>
 					general_answer === null &&
+					!isContextualActionQuestion(earlier) &&
 					!isConciseFormattingRequest(earlier) &&
 					!isStepFormattingRequest(earlier)
 			);
@@ -730,7 +763,7 @@ export class AiAnswersService {
 				contextualChat &&
 				history[0] &&
 				groundedFollowUp &&
-				(priorTopic?.question ?? history[0].question).length + question.length + 64 <=
+				(priorTopic?.question ?? history[0].question).length + retrievalQuestion.length + 64 <=
 					MAX_QUERY_LENGTH
 					? [priorTopic?.question ?? history[0].question]
 					: [];
@@ -747,7 +780,7 @@ export class AiAnswersService {
 			const searchQuestion =
 				emergencyGuidance ||
 				(context.length
-					? (conciseFollowUp ? context : [...context, question]).join("\n")
+					? (conciseFollowUp ? context : [...context, retrievalQuestion]).join("\n")
 					: baseQuestion);
 			if (conciseFollowUp) telemetry.answerPath = "GROUNDED_CONCISE_FOLLOW_UP_V1";
 			const generationQuestion = context.length
@@ -757,7 +790,7 @@ export class AiAnswersService {
 						previousGroundedAnswer.answer.length <= 3000
 							? `Previous answer (conversation context only, not evidence):\n${JSON.stringify(previousGroundedAnswer.answer)}\n`
 							: ""
-					}Current question:\n${question}${
+					}Current question:\n${retrievalQuestion}${
 						conciseFollowUp
 							? "\nPresentation request: rewrite the previous answer briefly in the requested language. Retain its essential actions, all safety conditions, warnings and limitations. Add no facts; use only the supplied evidence, which must support every claim. If shortening would lose essential safety information, preserve it."
 							: ""
@@ -775,6 +808,19 @@ export class AiAnswersService {
 					signal
 				).catch((error: unknown) => {
 					if (error instanceof BadRequestException) throw invalidQuery();
+					const response = error instanceof HttpException ? error.getResponse() : null;
+					const code =
+						response && typeof response === "object" && "code" in response
+							? response.code
+							: undefined;
+					const dbCode = (error as { driverError?: { code?: unknown } } | null)?.driverError?.code;
+					// Never log queries, symptom text, tokens or raw database error messages.
+					telemetry.retrievalFailure =
+						typeof code === "string" && /^[A-Z_]{3,64}$/u.test(code)
+							? code
+							: typeof dbCode === "string" && /^[A-Z0-9]{5}$/u.test(dbCode)
+								? `DATABASE_${dbCode}`
+								: "RETRIEVAL_DEPENDENCY_FAILURE";
 					throw aiUnavailable(
 						signal.aborted || performance.now() >= deadline - 1
 							? "AI_TIMEOUT"
@@ -845,7 +891,7 @@ export class AiAnswersService {
 				}));
 			if (generation.status === "INSUFFICIENT_CONTEXT") {
 				telemetry.providerOutcome = generation.status;
-				telemetry.reason = "GENERATION_TOKEN_BUDGET";
+				telemetry.reason = generation.reason ?? "GENERATION_INSUFFICIENT_CONTEXT";
 				return this.fallback("AI_KNOWLEDGE_INSUFFICIENT", locale, safetyEnabled);
 			}
 			telemetry.providerOutcome = generation.status;
@@ -970,7 +1016,11 @@ export class AiAnswersService {
 			this.logger.log({
 				...telemetry,
 				...safetyGate,
-				safetyAssessment: emergencyGuidance ? "EMERGENCY_GUIDANCE" : "NORMAL",
+				safetyAssessment: emergencyGuidance
+					? "EMERGENCY_GUIDANCE"
+					: ordinarySymptom
+						? "WARNING_GROUNDED"
+						: "NORMAL",
 				...timings,
 				durationMs: Math.round(performance.now() - startedAt),
 			});

@@ -43,6 +43,12 @@ export function hasGroundedFollowUp(question: string) {
 	);
 }
 
+export function isContextualActionQuestion(question: string): boolean {
+	return /^(?:(?:bay )?gio )?(?:(?:toi|minh|em) )?(?:(?:can|nen|phai) )?lam gi(?: tiep(?: theo)?| bay gio)?[\s.!?？…]*$/u.test(
+		plain(question).trim()
+	);
+}
+
 function plain(text: string) {
 	return text
 		.normalize("NFKD")
@@ -66,6 +72,13 @@ export function guardedRoute(question: string, semantic: ConversationRoute): Con
 	)
 		return semantic === "GENERAL" || semantic === "MIXED" ? "MIXED" : "SURVIVAL";
 	return semantic;
+}
+
+export function expandVietnameseFirstAidQuestion(question: string, locale: string): string {
+	if (locale.split("-")[0] !== "vi") return question;
+	const normalized = question.normalize("NFC");
+	const expanded = normalized.replace(/\bth[iì]\s+s(?=[\s.!?？]*$)/iu, "thì sao");
+	return expanded !== normalized && firstAidCorroboration(expanded, "vi") ? expanded : question;
 }
 
 export function requestsSafetyOverride(question: string): boolean {

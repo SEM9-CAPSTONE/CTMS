@@ -321,6 +321,23 @@ def test_over_budget_prompt_is_not_generated(question, monkeypatch):
     result = client.post(endpoint, headers=headers, json=question)
     assert result.status_code == 200
     assert result.json() == {"status": "INSUFFICIENT_CONTEXT"}
+    result = client.post(endpoint, headers={**headers, "X-CTMS-Inference-Reasons": "1"}, json=question)
+    assert result.json() == {"status": "INSUFFICIENT_CONTEXT", "reason": "GENERATION_TOKEN_BUDGET"}
+
+
+def test_model_insufficiency_does_not_report_a_token_budget_issue(question, monkeypatch):
+    def handle(request):
+        if request.url.path.endswith("/input_tokens"):
+            return httpx.Response(200, json={"input_tokens": 500})
+        return httpx.Response(200, json=completion('{"status":"INSUFFICIENT_CONTEXT"}'))
+
+    monkeypatch.setattr(
+        survival_answers.httpx, "AsyncClient",
+        lambda **kwargs: AsyncClient(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    result = client.post(endpoint, headers={**headers, "X-CTMS-Inference-Reasons": "1"}, json=question)
+    assert result.status_code == 200
+    assert result.json() == {"status": "INSUFFICIENT_CONTEXT"}
 
 
 @pytest.mark.parametrize("sent_headers", [{}, {"X-CTMS-Survival-Token": "wrong"}])

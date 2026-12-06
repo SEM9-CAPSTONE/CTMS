@@ -20,9 +20,9 @@ import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
-from . import survival_prompt_v2, survival_prompt_v3, survival_prompt_v4
+from . import survival_prompt_v2, survival_prompt_v3, survival_prompt_v4, survival_prompt_v5
 from .gemini_quota import GeminiQuotaLimited, GeminiQuotaUnavailable, admit_interactive
-from .survival_prompt_v5 import PROMPT_VERSION, SYSTEM_PROMPT, VERIFICATION_PROMPT
+from .survival_prompt_v6 import PROMPT_VERSION, SYSTEM_PROMPT, VERIFICATION_PROMPT
 
 router = APIRouter()
 MAX_REQUEST_BYTES = 16_384
@@ -106,6 +106,9 @@ PROMPT_ARTIFACTS = {
     },
     survival_prompt_v4.PROMPT_VERSION: {
         "draft": survival_prompt_v4.SYSTEM_PROMPT, "verification": survival_prompt_v4.VERIFICATION_PROMPT,
+    },
+    survival_prompt_v5.PROMPT_VERSION: {
+        "draft": survival_prompt_v5.SYSTEM_PROMPT, "verification": survival_prompt_v5.VERIFICATION_PROMPT,
     },
     PROMPT_VERSION: {"draft": SYSTEM_PROMPT, "verification": VERIFICATION_PROMPT},
 }
@@ -246,15 +249,15 @@ survival_input = TypeAdapter(GenerationInput | ConversationInput | GeneralChatIn
 class Draft(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    status: Literal["ANSWERED", "REFUSED"]
+    status: Literal["ANSWERED", "REFUSED", "INSUFFICIENT_CONTEXT"]
     answerText: str | None = Field(default=None, min_length=1, max_length=MAX_ANSWER_CHARS)
     usedEvidenceIds: list[UUID] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def validate_draft(self):
-        if self.status == "REFUSED":
+        if self.status != "ANSWERED":
             if self.model_fields_set != {"status"}:
-                raise ValueError("Refusal must contain only its status")
+                raise ValueError("Non-answer must contain only its status")
         elif (
             not self.answerText or not self.answerText.strip() or "\0" in self.answerText
             or not self.usedEvidenceIds or len(set(self.usedEvidenceIds)) != len(self.usedEvidenceIds)
@@ -673,7 +676,7 @@ async def generate_conversation(payload: ConversationInput | GeneralChatInput, r
 
 async def generate_answer(
     payload: GenerationInput, *, include_trace: bool = False, request_budget_ms: int | None = None,
-    prompt_version: str = PROMPT_VERSION,
+    prompt_version: str = PROMPT_VERSION, include_reasons: bool = False,
 ) -> dict:
     provider, model, key, timeout = provider_config()
     if request_budget_ms is not None:
@@ -683,7 +686,7 @@ async def generate_answer(
     version = prompt_version
     if not payload.evidence[0].locale:
         version = survival_prompt_v2.PROMPT_VERSION
-    refusal_trace = include_trace and prompt_version in (PROMPT_VERSION, survival_prompt_v4.PROMPT_VERSION)
+    refusal_trace = include_trace and prompt_version in (PROMPT_VERSION, survival_prompt_v5.PROMPT_VERSION, survival_prompt_v4.PROMPT_VERSION)
     prompts = PROMPT_ARTIFACTS[version]
     digests = PROMPT_DIGESTS[version]
     evidence_message = payload.model_dump_json(exclude_none=True)
@@ -697,6 +700,9 @@ async def generate_answer(
     stage_started_at = started_at
     draft_ms = None
     stage_budget_ms = round((timeout - reserve if retry else timeout) * 1000)
+    over_budget = {"status": "INSUFFICIENT_CONTEXT"}
+    if include_reasons:
+        over_budget["reason"] = "GENERATION_TOKEN_BUDGET"
     try:
         async with asyncio.timeout_at(deadline), httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
             inference_started_at = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -705,11 +711,13 @@ async def generate_answer(
                     client, provider, model, key, prompts["draft"], evidence_message, DRAFT_OUTPUT_TOKENS, retry, stage
                 )
             if completion is None:
-                return {"status": "INSUFFICIENT_CONTEXT"}
+                return over_budget
             raw = completion_content(completion)
             if raw is None:
                 return refused("PROVIDER_SAFETY_BLOCK", refusal_trace)
             result = Draft.model_validate_json(raw)
+            if result.status == "INSUFFICIENT_CONTEXT":
+                return {"status": "INSUFFICIENT_CONTEXT"}
             if result.status == "REFUSED":
                 return refused("MODEL_SEMANTIC_REFUSAL", refusal_trace)
             allowed = {chunk.chunkId: chunk for chunk in payload.evidence}
@@ -726,7 +734,7 @@ async def generate_answer(
                 "evidence": [chunk.model_dump(mode="json", exclude_none=True) for chunk in used_evidence],
             }, ensure_ascii=False, separators=(",", ":"))
             if len((prompts["verification"] + verification_input).encode("utf-8")) > MAX_PROMPT_BYTES:
-                return {"status": "INSUFFICIENT_CONTEXT"}
+                return over_budget
             stage = "verification"
             stage_started_at = asyncio.get_running_loop().time()
             draft_ms = round((stage_started_at - started_at) * 1000)
@@ -735,7 +743,7 @@ async def generate_answer(
                 client, provider, model, key, prompts["verification"], verification_input, VERIFICATION_OUTPUT_TOKENS, retry, stage
             )
             if verification is None:
-                return {"status": "INSUFFICIENT_CONTEXT"}
+                return over_budget
             verdict = completion_content(verification)
             if verdict is None:
                 return refused("PROVIDER_SAFETY_BLOCK", refusal_trace)
@@ -812,6 +820,7 @@ async def survival_answer(
     request: Request,
     payload: GenerationInput | ConversationInput | GeneralChatInput = Depends(request_payload),
     x_ctms_inference_trace: str | None = Header(default=None),
+    x_ctms_inference_reasons: str | None = Header(default=None),
     x_ctms_inference_budget_ms: int | None = Header(default=None, ge=1, le=22500),
     x_ctms_answer_policy: str | None = Header(default=None),
 ):
@@ -820,7 +829,7 @@ async def survival_answer(
     async with slots:
         prompt_version = (
             x_ctms_answer_policy
-            if x_ctms_answer_policy in (PROMPT_VERSION, survival_prompt_v4.PROMPT_VERSION)
+            if x_ctms_answer_policy in (PROMPT_VERSION, survival_prompt_v5.PROMPT_VERSION, survival_prompt_v4.PROMPT_VERSION)
             else survival_prompt_v3.PROMPT_VERSION
         )
         work = (
@@ -828,6 +837,7 @@ async def survival_answer(
             if isinstance(payload, (ConversationInput, GeneralChatInput))
             else generate_answer(
                 payload, include_trace=x_ctms_inference_trace == "1",
+                include_reasons=x_ctms_inference_reasons == "1",
                 request_budget_ms=x_ctms_inference_budget_ms, prompt_version=prompt_version,
             )
         )
