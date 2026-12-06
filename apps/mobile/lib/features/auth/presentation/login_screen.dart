@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/api/api_exception.dart';
+import '../../../core/env/env.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
@@ -14,6 +16,7 @@ import '../data/auth_api.dart';
 import '../data/google_id_token_source.dart';
 import '../domain/user_role.dart';
 import 'login_strings.dart';
+import 'widgets/google_web_sign_in_button.dart';
 import 'widgets/login_remember_row.dart';
 import 'widgets/social_login_button.dart';
 
@@ -81,6 +84,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _signInWithGoogle() async {
     setState(() => _lastAttemptGoogle = true);
     await ref.read(authControllerProvider.notifier).loginWithGoogle();
+  }
+
+  Future<void> _signInWithGoogleIdToken(String idToken) async {
+    setState(() => _lastAttemptGoogle = true);
+    await ref
+        .read(authControllerProvider.notifier)
+        .loginWithGoogleIdToken(idToken);
   }
 
   /// A Google sign-in activates a pending account itself, so "not active" there
@@ -331,11 +341,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       ],
                     ),
                     const SizedBox(height: AppSpacing.lg),
-                    SocialLoginButton(
-                      label: LoginStrings.googleSignIn,
-                      icon: Icons.g_mobiledata_rounded,
-                      onPressed: authState.isLoading ? null : _signInWithGoogle,
-                    ),
+                    if (kIsWeb)
+                      GoogleWebSignInButton(
+                        clientId: Env.googleServerClientId,
+                        disabled: authState.isLoading,
+                        onCredential: _signInWithGoogleIdToken,
+                      )
+                    else
+                      SocialLoginButton(
+                        label: LoginStrings.googleSignIn,
+                        icon: Icons.g_mobiledata_rounded,
+                        onPressed: authState.isLoading ? null : _signInWithGoogle,
+                      ),
                   ],
                   const SizedBox(height: AppSpacing.xl),
 

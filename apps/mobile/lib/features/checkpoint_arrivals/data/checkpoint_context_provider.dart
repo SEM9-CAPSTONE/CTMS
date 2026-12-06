@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../core/api/api_client.dart';
@@ -153,6 +154,104 @@ class FileCheckpointContextCache implements CheckpointContextProvider {
   }
 }
 
+/// Bộ nhớ đệm cục bộ cho ngữ cảnh điểm kiểm tra trên Web PWA
+/// (sử dụng FlutterSecureStorage kèm cache trong RAM, cô lập theo tài khoản).
+class WebCheckpointContextCache implements CheckpointContextProvider {
+  WebCheckpointContextCache(this.userId, [FlutterSecureStorage? storage])
+      : _storage = storage ?? const FlutterSecureStorage();
+
+  final String userId;
+  final FlutterSecureStorage _storage;
+  final Map<String, Map<String, dynamic>> _memoryCache = {};
+
+  String _storageKey(String tripId) =>
+      'ctms_checkpoint_context_${userId}_$tripId';
+
+  Future<Map<String, dynamic>> _readAll(String tripId) async {
+    final cached = _memoryCache[tripId];
+    if (cached != null) return cached;
+    try {
+      final raw = await _storage.read(key: _storageKey(tripId));
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          _memoryCache[tripId] = decoded;
+          return decoded;
+        }
+      }
+    } catch (_) {}
+    final empty = <String, dynamic>{};
+    _memoryCache[tripId] = empty;
+    return empty;
+  }
+
+  @override
+  Future<CheckpointArrivalContext?> getContext(String tripId) =>
+      getCachedContext(tripId);
+
+  @override
+  Future<void> cacheContext(CheckpointArrivalContext context) async {
+    final currentMap = Map<String, dynamic>.from(await _readAll(context.tripId));
+    final key = FileCheckpointContextCache.compositeKey(
+      tripId: context.tripId,
+      routeVersion: context.routeVersion,
+      packageId: context.packageId,
+      packageVersion: context.packageVersion,
+    );
+    currentMap[key] = context.toJson();
+    currentMap['_latestKey'] = key;
+    _memoryCache[context.tripId] = currentMap;
+    try {
+      await _storage.write(
+        key: _storageKey(context.tripId),
+        value: jsonEncode(currentMap),
+      );
+    } catch (_) {}
+  }
+
+  @override
+  Future<CheckpointArrivalContext?> getCachedContext(
+    String tripId, {
+    String? routeVersion,
+    String? packageId,
+    String? packageVersion,
+  }) async {
+    final map = await _readAll(tripId);
+    if (map.isEmpty) return null;
+
+    if (routeVersion != null && packageId != null && packageVersion != null) {
+      final key = FileCheckpointContextCache.compositeKey(
+        tripId: tripId,
+        routeVersion: routeVersion,
+        packageId: packageId,
+        packageVersion: packageVersion,
+      );
+      final raw = map[key];
+      if (raw is Map<String, dynamic>) {
+        return CheckpointArrivalContext.fromJson(raw);
+      }
+      return null;
+    }
+
+    final latestKey = map['_latestKey'] as String?;
+    if (latestKey != null && map[latestKey] is Map<String, dynamic>) {
+      return CheckpointArrivalContext.fromJson(
+        map[latestKey] as Map<String, dynamic>,
+      );
+    }
+
+    for (final entry in map.entries) {
+      if (entry.key.startsWith('_')) continue;
+      if (entry.value is Map<String, dynamic>) {
+        return CheckpointArrivalContext.fromJson(
+          entry.value as Map<String, dynamic>,
+        );
+      }
+    }
+    return null;
+  }
+}
+
 /// Triển khai lấy dữ liệu ngữ cảnh từ Backend Server (CTMS-313),
 /// có tích hợp lưu bộ nhớ đệm cục bộ và hỗ trợ dự phòng khi offline.
 class HttpCheckpointContextProvider implements CheckpointContextProvider {
@@ -160,7 +259,10 @@ class HttpCheckpointContextProvider implements CheckpointContextProvider {
     required this.client,
     CheckpointContextProvider? cache,
     this.allowDevFallback = false,
-  }) : cache = cache ?? FileCheckpointContextCache();
+  }) : cache = cache ??
+            (kIsWeb
+                ? WebCheckpointContextCache('default')
+                : FileCheckpointContextCache());
 
   final ApiClient client;
   final CheckpointContextProvider cache;

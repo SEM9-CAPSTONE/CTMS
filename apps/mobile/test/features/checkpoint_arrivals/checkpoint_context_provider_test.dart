@@ -172,6 +172,67 @@ void main() {
     });
   });
 
+  group('WebCheckpointContextCache (Web PWA Persistent Fallback)', () {
+    setUp(() {
+      FlutterSecureStorage.setMockInitialValues({});
+    });
+
+    test('persists and restores context across instances and isolates accounts', () async {
+      final cache1 = WebCheckpointContextCache('user-a');
+      const ctxV1 = CheckpointArrivalContext(
+        tripId: 'trip-web-1',
+        routeId: 'route-web-1',
+        routeVersion: 'rv-1',
+        packageId: 'pkg-web-1',
+        packageVersion: 'pv-1',
+        checkpoints: [
+          RouteCheckpoint(
+            id: 'cp-web-1',
+            latitude: 16.1002,
+            longitude: 108.2754,
+            name: 'Bãi Bụt',
+          ),
+        ],
+      );
+      const ctxV2 = CheckpointArrivalContext(
+        tripId: 'trip-web-1',
+        routeId: 'route-web-1',
+        routeVersion: 'rv-2',
+        packageId: 'pkg-web-2',
+        packageVersion: 'pv-2',
+        checkpoints: [
+          RouteCheckpoint(
+            id: 'cp-web-2',
+            latitude: 16.1270,
+            longitude: 108.2425,
+            name: 'Đỉnh Bàn Cờ',
+          ),
+        ],
+      );
+
+      await cache1.cacheContext(ctxV1);
+      await cache1.cacheContext(ctxV2);
+
+      // New instance simulates browser reload
+      final cache2 = WebCheckpointContextCache('user-a');
+      final exactV1 = await cache2.getCachedContext(
+        'trip-web-1',
+        routeVersion: 'rv-1',
+        packageId: 'pkg-web-1',
+        packageVersion: 'pv-1',
+      );
+      final latest = await cache2.getContext('trip-web-1');
+
+      expect(exactV1?.checkpoints.first.name, equals('Bãi Bụt'));
+      expect(latest?.packageVersion, equals('pv-2'));
+      expect(latest?.checkpoints.first.name, equals('Đỉnh Bàn Cờ'));
+
+      // Different account must not read user-a cache
+      final otherUserCache = WebCheckpointContextCache('user-b');
+      expect(await otherUserCache.getContext('trip-web-1'), isNull);
+    });
+  });
+
   group('HttpCheckpointContextProvider (Network & Fallback Policies)', () {
     test('fetches from API and updates local cache on success', () async {
       final apiClient = ApiClient(_FakeTokenStorage());

@@ -42,6 +42,21 @@ class AuthController extends AsyncNotifier<AuthUser?> {
     _isLoggingIn = false;
   }
 
+  /// Web PWA "Đăng nhập bằng Google": Google Identity Services returns the ID
+  /// token directly from the rendered button callback, then `POST /auth/google`.
+  Future<void> loginWithGoogleIdToken(String idToken) async {
+    final trimmed = idToken.trim();
+    if (_isLoggingIn || trimmed.isEmpty) return;
+    _isLoggingIn = true;
+
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(
+      () => ref.read(authRepositoryProvider).loginWithGoogle(trimmed),
+    );
+
+    _isLoggingIn = false;
+  }
+
   /// CTMS-08: user-initiated logout -- calls the real `POST /auth/logout`
   /// API (optionally revoking every session via [allDevices]) and only
   /// clears local state after that call succeeds. On failure, surfaces the

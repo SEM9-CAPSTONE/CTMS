@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -585,11 +586,15 @@ class _CamperAiAssistantScreenState
           onPressed: pending || _downloadBytes != null
               ? null
               : () => _downloadModel(model),
-          child: const Text('Tải trợ lý để dùng khi mất mạng · 491 MB'),
+          child: const Text(
+            kIsWeb
+                ? 'Tải sổ tay chuẩn bị để dùng khi mất mạng'
+                : 'Tải trợ lý để dùng khi mất mạng · 491 MB',
+          ),
         ),
       if (_downloadBytes case final bytes?)
         LinearProgressIndicator(
-          value: bytes / survivalModelRelease.byteLength,
+          value: kIsWeb ? null : bytes / survivalModelRelease.byteLength,
           semanticsLabel: 'Đang tải trợ lý',
         ),
       if (_modelError case final message?)
