@@ -10601,7 +10601,7 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 			{
 				key: "departure",
 				title: "Đi bộ ven rừng Sơn Trà",
-				startHours: -0.25,
+				startHours: 0.65,
 				endHours: 6,
 				status: TripStatus.PUBLISHED,
 			},
@@ -10651,7 +10651,7 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 				 'day_trip',0,now()+$4*interval '1 hour',now()+$5*interval '1 hour',
 				 ST_StartPoint(r.route_geom::geometry)::geography,now()+($4-0.5)*interval '1 hour',
 				 now()+($4-2)*interval '1 hour',1,12,1,0,$6::trip_status,
-				 CASE WHEN $4<0 THEN now() ELSE NULL END,
+				 CASE WHEN $4<2 THEN now() ELSE NULL END,
 				 CASE WHEN $6='ongoing' THEN now()+$4*interval '1 hour' ELSE NULL END,
 				 CASE WHEN $6='ongoing' THEN $7::uuid ELSE NULL END
 				 FROM trekking_routes r WHERE r.id=$8
@@ -10722,16 +10722,6 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 				);
 			}
 			if (!trips[0]) {
-				// Keep the ready-to-depart fixture checked-in because starts_at is in the past
-				// (check-in window closes at starts_at while departure opens at starts_at).
-				if (scenario.key === "departure") {
-					await manager.query(
-						`UPDATE booking_members
-						 SET member_status = 'joined'::booking_member_status, checked_in_at = COALESCE(checked_in_at, now())
-						 WHERE id = $1::uuid AND member_status = 'registered'::booking_member_status`,
-						[porterLifecycleFixtureId(`${key}:member`)]
-					);
-				}
 				continue;
 			}
 			await manager.query(
@@ -10740,14 +10730,16 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 			);
 			await manager.query(
 				`INSERT INTO bookings(id,trip_id,user_id,num_people,status,payment_status,base_price,total_amount,
-				 trip_starts_at_snapshot,trip_ends_at_snapshot)
-				 SELECT $1::uuid,id,$2,1,'confirmed','not_required',0,0,starts_at,ends_at
+				 trip_starts_at_snapshot,trip_ends_at_snapshot,created_at,updated_at)
+				 SELECT $1::uuid,id,$2,1,'confirmed','not_required',0,0,starts_at,ends_at,
+				 LEAST(now() - interval '2 days', starts_at - interval '2 days'),
+				 LEAST(now() - interval '2 days', starts_at - interval '2 days')
 				 FROM trips WHERE id=$3`,
 				[porterLifecycleFixtureId(`${key}:booking`), camper.id, tripId]
 			);
-			// The upcoming (+24h) trip stays 'registered' so Porter can demo check-in while its
-			// check-in window is open; the departure (-15m) & ongoing trips are already 'joined'.
-			const initialMemberStatus = scenario.key === "upcoming" ? "registered" : "joined";
+			// Keep departure & upcoming trips 'registered' so Porter can manually check in
+			// campers before starting the trip; only the already-ongoing return trip is 'joined'.
+			const initialMemberStatus = scenario.key === "return" ? "joined" : "registered";
 			await manager.query(
 				`INSERT INTO booking_members(id,booking_id,user_id,is_primary,member_status,checked_in_at)
 				 VALUES($1::uuid,$2::uuid,$3,true,$4::booking_member_status,CASE WHEN $4::booking_member_status='joined' THEN now() ELSE NULL END)`,
@@ -13421,6 +13413,19 @@ async function ensureSeededBookingsCancellable(ds: DataSource): Promise<void> {
 			OR b.trip_ends_at_snapshot IS NULL
 		   )`,
 		[defaultPolicyJson]
+	);
+
+	// Keep seeded booking dates realistic: booking must always occur before departure.
+	await ds.query(
+		`UPDATE bookings b
+		 SET created_at = LEAST(b.created_at, t.starts_at - interval '2 days'),
+		     updated_at = GREATEST(
+				COALESCE(b.updated_at, t.starts_at - interval '2 days'),
+				LEAST(b.created_at, t.starts_at - interval '2 days')
+		     )
+		 FROM trips t
+		 WHERE t.id = b.trip_id
+		   AND b.created_at > t.starts_at - interval '1 hour'`
 	);
 
 	await ds.query(

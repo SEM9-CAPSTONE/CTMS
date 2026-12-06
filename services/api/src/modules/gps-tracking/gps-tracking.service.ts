@@ -40,6 +40,10 @@ export class GpsTrackingService {
 	): Promise<GpsTrackingContextResponseDto> {
 		const { trip, participant } = await resolveTripParticipant(this.participation, userId, tripId);
 		const reason = liveIneligibilityReason(trip, participant, now);
+		const effectiveStart =
+			trip.actualStartedAt && trip.actualStartedAt < trip.startsAt
+				? trip.actualStartedAt
+				: trip.startsAt;
 		return {
 			tripId,
 			eligible: reason === null,
@@ -48,7 +52,7 @@ export class GpsTrackingService {
 			samplingIntervalSeconds: GPS_SAMPLING_INTERVAL_SECONDS,
 			loggingIntervalSeconds: GPS_LOGGING_INTERVAL_SECONDS,
 			configVersion: GPS_TRACKING_CONFIG_VERSION,
-			startsAt: trip.startsAt.toISOString(),
+			startsAt: effectiveStart.toISOString(),
 			endsAt: trip.endsAt.toISOString(),
 		};
 	}

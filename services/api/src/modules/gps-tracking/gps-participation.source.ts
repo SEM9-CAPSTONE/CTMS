@@ -11,6 +11,7 @@ export interface TrackedTrip {
 	hostId?: string;
 	status: TripStatus;
 	startsAt: Date;
+	actualStartedAt?: Date | null;
 	endsAt: Date;
 	updatedAt?: Date;
 }
@@ -37,7 +38,7 @@ export class GpsParticipationSource {
 
 	async findTrip(tripId: string): Promise<TrackedTrip | null> {
 		const rows = (await this.dataSource.query(
-			`SELECT "id", "host_id" AS "hostId", "status", "starts_at" AS "startsAt", "ends_at" AS "endsAt", "updated_at" AS "updatedAt"
+			`SELECT "id", "host_id" AS "hostId", "status", "starts_at" AS "startsAt", "actual_started_at" AS "actualStartedAt", "ends_at" AS "endsAt", "updated_at" AS "updatedAt"
 			 FROM "trips" WHERE "id" = $1`,
 			[tripId]
 		)) as TrackedTrip[];

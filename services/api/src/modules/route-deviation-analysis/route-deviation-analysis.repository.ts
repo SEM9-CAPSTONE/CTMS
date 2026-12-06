@@ -13,6 +13,7 @@ export interface AnalysisTrip {
 	routeId: string;
 	routeVersion: string;
 	startsAt: Date;
+	actualStartedAt?: Date | null;
 	endsAt: Date;
 	updatedAt: Date;
 	/** Offline package version prepared for the Trip at departure, when one exists. */
@@ -151,7 +152,7 @@ export class RouteDeviationAnalysisRepository {
 		const rows = (await manager.query(
 			`SELECT trip."id", trip."status", trip."route_id" AS "routeId",
 			        md5(ST_AsBinary(route."route_geom")) AS "routeVersion",
-			        trip."starts_at" AS "startsAt", trip."ends_at" AS "endsAt", trip."updated_at" AS "updatedAt",
+			        trip."starts_at" AS "startsAt", trip."actual_started_at" AS "actualStartedAt", trip."ends_at" AS "endsAt", trip."updated_at" AS "updatedAt",
 			        (SELECT package."package_version"::text FROM "offline_packages" package
 			         WHERE package."trip_id" = trip."id" AND package."generated_at" <= trip."starts_at"
 			         ORDER BY package."package_version" DESC LIMIT 1) AS "offlinePackageVersion"
