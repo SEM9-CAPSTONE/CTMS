@@ -11,6 +11,7 @@ import 'package:mobile/features/camper_bookings/presentation/book_trip_screen.da
 import 'package:mobile/features/camper_bookings/presentation/booking_order_panel.dart';
 import 'package:mobile/features/camper_bookings/presentation/booking_payment_section.dart';
 import 'package:mobile/features/camper_bookings/presentation/camper_booking_format.dart';
+import 'package:mobile/features/camper_bookings/presentation/cancel_booking_dialog.dart';
 
 const tripId = '71717171-7171-4717-8717-717171717171';
 const bookingId = 'b7b7b7b7-7171-4717-8717-717171717171';
@@ -199,6 +200,20 @@ class FakeApi implements CamperBookingsApi {
     required String idempotencyKey,
   }) async {
     refundRequest = {'reason': reason, 'amount': amount, 'origin': origin, 'account': account.id};
+  }
+
+  @override
+  Future<CancelBookingResult> cancelBooking(
+    String bookingId, {
+    required String reason,
+  }) async {
+    calls.add('cancel:$bookingId:$reason');
+    return CancelBookingResult(
+      bookingId: bookingId,
+      status: 'cancelled',
+      cancelledAt: DateTime.utc(2026, 6, 1),
+      paymentStatus: 'paid',
+    );
   }
 }
 
@@ -424,6 +439,49 @@ void main() {
       'isDefault': true,
     });
     expect(find.text('Đã thêm tài khoản ngân hàng.'), findsOneWidget);
+  });
+
+  testWidgets('cancel dialog requires a bank account before allowing cancellation', (tester) async {
+    final api = FakeApi()..accounts = [];
+    await pumpApp(
+      tester,
+      api,
+      Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: ElevatedButton(
+              onPressed: () => showCancelBookingDialog(
+                context,
+                bookingId: bookingId,
+                tripTitle: 'Tà Năng – Phan Dũng',
+              ),
+              child: const Text('Mở hủy'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tapText(tester, 'Mở hủy');
+    expect(find.text('Chưa có tài khoản ngân hàng'), findsOneWidget);
+    expect(find.text('Thiết lập tài khoản ngân hàng'), findsOneWidget);
+
+    await tapText(tester, 'Xác nhận hủy');
+    expect(api.calls.where((c) => c.startsWith('cancel:')), isEmpty);
+
+    // Navigate to bank accounts, add one, and return to dialog.
+    await tapText(tester, 'Thiết lập tài khoản ngân hàng');
+    expect(find.text('Tài khoản ngân hàng'), findsOneWidget);
+    api.accounts = [account('1', isDefault: true)];
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Chưa có tài khoản ngân hàng'), findsNothing);
+    expect(find.textContaining('Vietcombank'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'Bận việc đột xuất');
+    await tapText(tester, 'Xác nhận hủy');
+    expect(api.calls, contains('cancel:$bookingId:Bận việc đột xuất'));
   });
 
   test('helpers', () {

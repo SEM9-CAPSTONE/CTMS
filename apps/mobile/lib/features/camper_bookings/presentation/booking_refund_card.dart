@@ -121,6 +121,18 @@ class BookingRefundCard extends ConsumerWidget {
                   : copy.description,
               style: AppTypography.body.copyWith(color: AppColors.textSecondary),
             ),
+            if (info.pending != null) ...[
+              const SizedBox(height: AppSpacing.md),
+              CtmsAlertBanner(
+                severity: CtmsAlertSeverity.warning,
+                title: info.pending!.reviewStatus == 'pending_review'
+                    ? 'Yêu cầu đang chờ quản trị viên xét duyệt'
+                    : 'Đang chờ chuyển tiền hoàn',
+                message: info.pending!.reviewStatus == 'pending_review'
+                    ? 'Quản trị viên sẽ xem xét lý do và thông tin tài khoản bạn cung cấp. Nếu được chấp thuận, tiền sẽ được chuyển về tài khoản ngân hàng của bạn.'
+                    : 'Tiền chưa được chuyển ngay khi hủy. Quản trị viên sẽ xác nhận và chuyển khoản về tài khoản ngân hàng của bạn; trạng thái sẽ cập nhật tại đây.',
+              ),
+            ],
             const SizedBox(height: AppSpacing.md),
             CtmsKeyValueRow(label: 'Đã hoàn', value: formatVnd(info.totalRefunded)),
             CtmsKeyValueRow(label: 'Còn có thể hoàn', value: formatVnd(info.remainingRefundable)),

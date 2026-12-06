@@ -81,6 +81,7 @@ class CamperBooking {
     required this.totalAmount,
     this.equipment = const [],
     this.participationRole = 'owner',
+    this.tripStartsAtSnapshot,
   });
 
   factory CamperBooking.fromJson(Map<String, Object?> json) => CamperBooking(
@@ -97,6 +98,7 @@ class CamperBooking {
         BookedEquipment.fromJson(item as Map<String, Object?>),
     ],
     participationRole: (json['participationRole'] as String?) ?? 'owner',
+    tripStartsAtSnapshot: _date(json['tripStartsAtSnapshot']),
   );
 
   final String id;
@@ -109,12 +111,18 @@ class CamperBooking {
   final double totalAmount;
   final List<BookedEquipment> equipment;
   final String participationRole;
+  final DateTime? tripStartsAtSnapshot;
 
   bool get isCompanion => participationRole == 'member';
   bool get awaitingPayment => !isCompanion && status == 'pending_payment' && paymentStatus == 'unpaid';
   bool get isPaid => paymentStatus == 'paid';
   bool get paymentNotRequired => paymentStatus == 'not_required';
   bool get isConfirmed => status == 'confirmed' && (isPaid || paymentNotRequired);
+  bool get hasStarted =>
+      tripStartsAtSnapshot != null &&
+      !tripStartsAtSnapshot!.isAfter(DateTime.now());
+  bool get isCancelEligibleStatus => !isCompanion && isConfirmed;
+  bool get isCancellable => isCancelEligibleStatus && !hasStarted;
 }
 
 class BookingMemberItem {
@@ -428,4 +436,35 @@ class RefundInfo {
   /// Same rule as the web RefundStatusCard.
   bool get canRequest => isEligible && pending == null && remainingRefundable > 0;
   bool get fullyRefunded => totalRefunded > 0 && remainingRefundable <= 0 && pending == null;
+}
+
+/// Result of `PATCH /bookings/:id/cancel`.
+class CancelBookingResult {
+  const CancelBookingResult({
+    required this.bookingId,
+    required this.status,
+    required this.cancelledAt,
+    required this.paymentStatus,
+    this.refundAmount,
+    this.refundStatus,
+  });
+
+  factory CancelBookingResult.fromJson(Map<String, Object?> json) {
+    final refund = json['refund'] as Map<String, Object?>?;
+    return CancelBookingResult(
+      bookingId: (json['bookingId'] as String?) ?? '',
+      status: (json['status'] as String?) ?? 'cancelled',
+      cancelledAt: _date(json['cancelledAt']),
+      paymentStatus: json['paymentStatus'] as String?,
+      refundAmount: refund == null ? null : parseMoney(refund['amount']),
+      refundStatus: refund?['status'] as String?,
+    );
+  }
+
+  final String bookingId;
+  final String status;
+  final DateTime? cancelledAt;
+  final String? paymentStatus;
+  final double? refundAmount;
+  final String? refundStatus;
 }

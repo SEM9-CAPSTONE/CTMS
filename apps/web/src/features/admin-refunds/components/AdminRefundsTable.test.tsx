@@ -28,45 +28,21 @@ const mockRefund: AdminRefundItem = {
 
 describe("AdminRefundsTable", () => {
 	it("renders loading state", () => {
-		render(
-			<AdminRefundsTable
-				refunds={[]}
-				isLoading={true}
-				onOpenConfirm={vi.fn()}
-				onOpenReject={vi.fn()}
-				onOpenDetail={vi.fn()}
-			/>
-		);
+		render(<AdminRefundsTable refunds={[]} isLoading={true} onOpenDetail={vi.fn()} />);
 		expect(screen.getByText("Đang tải danh sách yêu cầu hoàn tiền...")).toBeInTheDocument();
 	});
 
 	it("renders empty state", () => {
-		render(
-			<AdminRefundsTable
-				refunds={[]}
-				isLoading={false}
-				onOpenConfirm={vi.fn()}
-				onOpenReject={vi.fn()}
-				onOpenDetail={vi.fn()}
-			/>
-		);
+		render(<AdminRefundsTable refunds={[]} isLoading={false} onOpenDetail={vi.fn()} />);
 		expect(screen.getByText("Không tìm thấy yêu cầu hoàn tiền nào")).toBeInTheDocument();
 	});
 
-	it("renders refund items and triggers action modals", async () => {
+	it("renders refund items with only the detail eye button in the row", async () => {
 		const user = userEvent.setup();
-		const onOpenConfirm = vi.fn();
-		const onOpenReject = vi.fn();
 		const onOpenDetail = vi.fn();
 
 		render(
-			<AdminRefundsTable
-				refunds={[mockRefund]}
-				isLoading={false}
-				onOpenConfirm={onOpenConfirm}
-				onOpenReject={onOpenReject}
-				onOpenDetail={onOpenDetail}
-			/>
+			<AdminRefundsTable refunds={[mockRefund]} isLoading={false} onOpenDetail={onOpenDetail} />
 		);
 
 		expect(screen.getByText("Nguyen Van A")).toBeInTheDocument();
@@ -81,12 +57,8 @@ describe("AdminRefundsTable", () => {
 		await user.click(detailBtn);
 		expect(onOpenDetail).toHaveBeenCalledWith(mockRefund);
 
-		const confirmBtn = screen.getByRole("button", { name: "Xác nhận chuyển" });
-		await user.click(confirmBtn);
-		expect(onOpenConfirm).toHaveBeenCalledWith(mockRefund);
-
-		const rejectBtn = screen.getByRole("button", { name: "Từ chối" });
-		await user.click(rejectBtn);
-		expect(onOpenReject).toHaveBeenCalledWith(mockRefund);
+		expect(screen.queryByRole("button", { name: "Xác nhận chuyển" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Từ chối" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Duyệt hoàn tiền" })).not.toBeInTheDocument();
 	});
 });

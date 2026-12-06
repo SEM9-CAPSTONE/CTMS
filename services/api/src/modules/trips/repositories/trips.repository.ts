@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { type EntityManager, Repository } from "typeorm";
-import { moneyToMinor } from "../../bookings/cancellation-policy";
+import { DEFAULT_CANCELLATION_POLICY, moneyToMinor } from "../../bookings/cancellation-policy";
 import daNangDistricts from "../../geo-areas/data/da-nang-district-boundaries.json";
 import {
 	type TrekkingRouteDifficulty,
@@ -429,7 +429,8 @@ function toTripResponse(row: TripRow): TripResponseDto {
 		seatsTaken,
 		remainingSeats: computeRemainingSeats(capacityMax, seatsTaken),
 		pricePerPerson: Number(row.pricePerPerson),
-		cancellationPolicy: row.cancellationPolicy,
+		cancellationPolicy:
+			row.cancellationPolicy ?? (DEFAULT_CANCELLATION_POLICY as unknown as Record<string, unknown>),
 		status: row.status,
 		cancellationReason: row.cancellationReason,
 		cancelledAt: row.cancelledAt,
@@ -2011,7 +2012,9 @@ export class TripsRepository extends Repository<Trip> {
 			startsAt: row.startsAt,
 			endsAt: row.endsAt,
 			pricePerPerson: row.pricePerPerson,
-			cancellationPolicy: row.cancellationPolicy,
+			cancellationPolicy:
+				row.cancellationPolicy ??
+				(DEFAULT_CANCELLATION_POLICY as unknown as Record<string, unknown>),
 			weatherPausedAt: row.weatherPausedAt ?? null,
 		};
 	}

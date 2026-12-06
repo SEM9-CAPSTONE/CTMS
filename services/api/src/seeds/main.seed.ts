@@ -11075,6 +11075,9 @@ export async function runMasterSeed(): Promise<void> {
 		await seedOperationalOfflinePackages(dataSource);
 		// Terms and Conditions baseline version (CTMS-454) — idempotent upsert preserving acceptance history.
 		await seedTermsVersions(dataSource);
+		// Ensure every seeded booking has a valid cancellation policy & start snapshot (and charge row if paid)
+		// so eligible pre-departure bookings can be cancelled cleanly during testing.
+		await ensureSeededBookingsCancellable(dataSource);
 		console.log(
 			"[seed:da-nang-images] Số chuyến đã cập nhật ảnh:",
 			await refreshDaNangSeedImages(dataSource)
@@ -13251,6 +13254,93 @@ async function seedTermsVersions(ds: DataSource): Promise<void> {
 			DEFAULT_TERMS_EFFECTIVE_DATE,
 			JSON.stringify(DEFAULT_TERMS_V1_SECTIONS),
 		]
+	);
+}
+
+async function ensureSeededBookingsCancellable(ds: DataSource): Promise<void> {
+	const defaultPolicyJson = JSON.stringify(DEFAULT_CANCELLATION_POLICY);
+	await ds.query(
+		`UPDATE trips
+		 SET cancellation_policy = $1::jsonb
+		 WHERE cancellation_policy IS NULL
+		    OR (cancellation_policy->>'version') IS DISTINCT FROM '1'
+		    OR jsonb_typeof(cancellation_policy->'rules') IS DISTINCT FROM 'array'
+		    OR jsonb_array_length(cancellation_policy->'rules') = 0`,
+		[defaultPolicyJson]
+	);
+	await ds.query(
+		`UPDATE bookings b
+		 SET
+			cancellation_policy_snapshot = COALESCE(
+				CASE
+					WHEN b.cancellation_policy_snapshot IS NOT NULL
+					 AND (b.cancellation_policy_snapshot->>'version') = '1'
+					 AND jsonb_typeof(b.cancellation_policy_snapshot->'rules') = 'array'
+					 AND jsonb_array_length(b.cancellation_policy_snapshot->'rules') > 0
+					THEN b.cancellation_policy_snapshot
+					ELSE NULL
+				END,
+				CASE
+					WHEN t.cancellation_policy IS NOT NULL
+					 AND (t.cancellation_policy->>'version') = '1'
+					 AND jsonb_typeof(t.cancellation_policy->'rules') = 'array'
+					 AND jsonb_array_length(t.cancellation_policy->'rules') > 0
+					THEN t.cancellation_policy
+					ELSE NULL
+				END,
+				$1::jsonb
+			),
+			trip_starts_at_snapshot = COALESCE(b.trip_starts_at_snapshot, t.starts_at),
+			trip_ends_at_snapshot = COALESCE(b.trip_ends_at_snapshot, t.ends_at)
+		 FROM trips t
+		 WHERE t.id = b.trip_id
+		   AND (
+			b.cancellation_policy_snapshot IS NULL
+			OR b.trip_starts_at_snapshot IS NULL
+			OR b.trip_ends_at_snapshot IS NULL
+		   )`,
+		[defaultPolicyJson]
+	);
+
+	await ds.query(
+		`INSERT INTO payments (booking_id, amount, type, status, provider_reference, succeeded_at, created_at, updated_at)
+		 SELECT
+			b.id,
+			CASE
+				WHEN COALESCE(b.total_amount, 0) > 0 THEN b.total_amount
+				ELSE GREATEST(COALESCE(t.price_per_person, 100000) * GREATEST(COALESCE(b.num_people, 1), 1), 1000)
+			END,
+			'charge'::payment_type,
+			'succeeded'::payment_status,
+			'SEED-CHG-' || substr(b.id::text, 1, 8),
+			COALESCE(b.created_at, now()),
+			COALESCE(b.created_at, now()),
+			COALESCE(b.created_at, now())
+		 FROM bookings b
+		 JOIN trips t ON t.id = b.trip_id
+		 WHERE b.status = 'confirmed'
+		   AND b.payment_status = 'paid'
+		   AND t.status = 'published'
+		   AND NOT EXISTS (
+			SELECT 1 FROM payments p
+			WHERE p.booking_id = b.id
+			  AND p.type = 'charge'
+			  AND p.status = 'succeeded'
+		   )`
+	);
+
+	await ds.query(
+		`UPDATE trips t
+		 SET seats_taken = GREATEST(COALESCE(t.seats_taken, 0), sub.booked_seats)
+		 FROM (
+			SELECT trip_id, COALESCE(SUM(num_people), 0)::int AS booked_seats
+			FROM bookings
+			WHERE status IN ('confirmed', 'pending_payment', 'pending_reconfirmation')
+			GROUP BY trip_id
+		 ) sub
+		 WHERE t.id = sub.trip_id
+		   AND t.status = 'published'
+		   AND COALESCE(t.seats_taken, 0) < sub.booked_seats`
 	);
 }
 

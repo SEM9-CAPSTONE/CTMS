@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { RefundStatusCard } from "../../booking-refund/components/RefundStatusCard";
 import type { BookingRefundInfo } from "../../booking-refund/types";
 import type { AdminRefundItem } from "../types";
 import { AdminRefundsTable } from "./AdminRefundsTable";
 import { ApproveRefundModal } from "./ApproveRefundModal";
+import { RefundDetailsModal } from "./RefundDetailsModal";
 
 const request: AdminRefundItem = {
 	id: "refund",
@@ -21,37 +22,55 @@ const request: AdminRefundItem = {
 };
 
 describe("Refund approval workflow", () => {
-	it("requires review before exposing the transfer action", () => {
+	beforeAll(() => {
+		HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+			this.setAttribute("open", "");
+		});
+		HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
+			this.removeAttribute("open");
+		});
+	});
+
+	it("requires review before exposing the transfer action in the detail modal", () => {
 		const approve = vi.fn();
+		render(<AdminRefundsTable refunds={[request]} isLoading={false} onOpenDetail={vi.fn()} />);
+		expect(screen.getByText("Chờ duyệt")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Duyệt hoàn tiền" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Từ chối" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Xác nhận chuyển" })).not.toBeInTheDocument();
+
 		render(
-			<AdminRefundsTable
-				refunds={[request]}
-				isLoading={false}
+			<RefundDetailsModal
+				refund={request}
+				open={true}
+				onClose={vi.fn()}
 				onOpenApprove={approve}
 				onOpenConfirm={vi.fn()}
 				onOpenReject={vi.fn()}
-				onOpenDetail={vi.fn()}
 			/>
 		);
-		expect(screen.getByText("Chờ duyệt")).toBeVisible();
 		expect(screen.queryByText("Xác nhận chuyển tiền")).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Duyệt hoàn tiền" }));
 		expect(approve).toHaveBeenCalledWith(request);
 	});
-	it("allows transfer confirmation after approval and hides rejection", () => {
+	it("allows transfer confirmation after approval and hides rejection in the detail modal", () => {
+		const approved = { ...request, reviewStatus: "approved" as const };
+		render(<AdminRefundsTable refunds={[approved]} isLoading={false} onOpenDetail={vi.fn()} />);
+		expect(screen.getByText("Đã duyệt, chờ chuyển tiền")).toBeVisible();
+
 		render(
-			<AdminRefundsTable
-				refunds={[{ ...request, reviewStatus: "approved" }]}
-				isLoading={false}
+			<RefundDetailsModal
+				refund={approved}
+				open={true}
+				onClose={vi.fn()}
 				onOpenApprove={vi.fn()}
 				onOpenConfirm={vi.fn()}
 				onOpenReject={vi.fn()}
-				onOpenDetail={vi.fn()}
 			/>
 		);
-		expect(screen.getByText("Đã duyệt, chờ chuyển tiền")).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Từ chối" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Duyệt hoàn tiền" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Xác nhận chuyển tiền" })).toBeInTheDocument();
 	});
 	it("requires an explicit reason before approving an out-of-window request", async () => {
 		const approve = vi.fn().mockResolvedValue(undefined);

@@ -9,20 +9,10 @@ import type { AdminRefundItem } from "../types";
 export interface AdminRefundsTableProps {
 	refunds: AdminRefundItem[];
 	isLoading: boolean;
-	onOpenConfirm: (item: AdminRefundItem) => void;
-	onOpenReject: (item: AdminRefundItem) => void;
 	onOpenDetail: (item: AdminRefundItem) => void;
-	onOpenApprove?: (item: AdminRefundItem) => void;
 }
 
-export function AdminRefundsTable({
-	refunds,
-	isLoading,
-	onOpenConfirm,
-	onOpenReject,
-	onOpenDetail,
-	onOpenApprove,
-}: AdminRefundsTableProps) {
+export function AdminRefundsTable({ refunds, isLoading, onOpenDetail }: AdminRefundsTableProps) {
 	if (isLoading) {
 		return (
 			<div className="flex items-center justify-center gap-3 p-16 text-sm font-bold text-[#54655a]">
@@ -98,7 +88,7 @@ export function AdminRefundsTable({
 							</td>
 
 							<td className="px-4 py-3.5 text-right whitespace-nowrap">
-								<div className="flex items-center justify-end gap-2">
+								<div className="flex items-center justify-end">
 									<button
 										type="button"
 										onClick={() => onOpenDetail(refund)}
@@ -108,37 +98,6 @@ export function AdminRefundsTable({
 									>
 										<Eye className="size-4" />
 									</button>
-									{refund.status === "pending" && (
-										<>
-											{refund.reviewStatus !== "approved" && (
-												<button
-													type="button"
-													onClick={() => onOpenReject(refund)}
-													className="rounded-xl border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 transition"
-												>
-													Từ chối
-												</button>
-											)}
-											{refund.reviewStatus === "pending_review" && onOpenApprove && (
-												<button
-													type="button"
-													onClick={() => onOpenApprove(refund)}
-													className="rounded-xl bg-[#164027] px-3.5 py-1.5 text-xs font-bold text-white"
-												>
-													Duyệt hoàn tiền
-												</button>
-											)}
-											{refund.reviewStatus !== "pending_review" && (
-												<button
-													type="button"
-													onClick={() => onOpenConfirm(refund)}
-													className="rounded-xl bg-[#164027] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-[#11321f] transition"
-												>
-													Xác nhận chuyển
-												</button>
-											)}
-										</>
-									)}
 								</div>
 							</td>
 						</tr>
