@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../review_reputation/host_reputation_panel.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,23 +13,20 @@ import '../../../core/widgets/ctms_alert_banner.dart';
 import '../../../core/widgets/ctms_button.dart';
 import '../../../core/widgets/ctms_scaffold.dart';
 import '../../../core/widgets/ctms_status_badge.dart';
+import '../../camper_bookings/data/camper_bookings_api.dart';
 import '../../camper_bookings/domain/camper_booking_models.dart';
 import '../../camper_bookings/presentation/booking_order_panel.dart';
 import '../../checkpoint_arrivals/application/checkpoint_arrival_controller.dart';
 import '../../emergency_broadcasts/presentation/emergency_broadcasts_panel.dart';
-import '../../gps_tracking/presentation/gps_tracking_panel.dart';
+import '../../gps_tracking/application/gps_tracking_controller.dart';
 import '../../missed_alerts/missed_alerts_panel.dart';
-import '../../offline_map/application/offline_map_controller.dart';
-import '../../offline_map/presentation/offline_map_panel.dart';
 import '../../offline_packages/application/package_download_controller.dart';
-import '../../offline_packages/presentation/offline_package_screen.dart';
+import '../../offline_packages/presentation/camper_safety_package_card.dart';
 import '../../route_deviation/application/route_deviation_controller.dart';
-import '../../route_deviation/presentation/route_deviation_panel.dart';
 import '../../sync/application/device_sync_controller.dart';
 import '../../sync/domain/device_sync_models.dart';
 import '../../sync/presentation/device_sync_status_screen.dart';
 import '../../sos/presentation/sos_active_banner.dart';
-import '../../schedule_progress/presentation/schedule_progress_panels.dart';
 import '../../sos/presentation/trigger_sos_dialog.dart';
 import '../../trip_weather/application/trip_weather_controller.dart';
 import '../../trip_weather/presentation/trip_weather_panel.dart';
@@ -35,7 +34,10 @@ import '../../trip_weather/presentation/weather_reschedule_response_card.dart';
 import '../../trip_reviews/domain/review_models.dart';
 import '../../trip_reviews/presentation/trip_reviews_screen.dart';
 import '../data/camper_explore_api.dart';
+import '../data/camper_trip_route_data.dart';
 import 'trip_cancellation_policy_card.dart';
+import 'widgets/camper_trip_route_tab.dart';
+import 'widgets/trip_cover_image.dart';
 
 class CamperTripDetailScreen extends ConsumerStatefulWidget {
   const CamperTripDetailScreen({
@@ -56,9 +58,12 @@ class CamperTripDetailScreen extends ConsumerStatefulWidget {
 
 class _CamperTripDetailScreenState
     extends ConsumerState<CamperTripDetailScreen>
-    with SingleTickerProviderStateMixin {
-  static final _dateFormat = DateFormat('dd/MM/yyyy');
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  static final _dateFormat = DateFormat('HH:mm · dd/MM/yyyy');
   late final TabController _tabController;
+  Timer? _tripRefresh;
+  bool _live = false;
+  bool _refreshable = false;
 
   @override
   void initState() {
@@ -69,6 +74,10 @@ class _CamperTripDetailScreenState
       vsync: this,
     );
     _tabController.addListener(_onTabChanged);
+    WidgetsBinding.instance.addObserver(this);
+    _tripRefresh = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_refreshable) _refreshTrip();
+    });
   }
 
   void _onTabChanged() {
@@ -79,9 +88,23 @@ class _CamperTripDetailScreenState
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _tripRefresh?.cancel();
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !_refreshable) return;
+    _refreshTrip();
+    if (_live) unawaited(ref.read(gpsTrackingControllerProvider(effectiveTripId)).refreshEligibility());
+  }
+
+  void _refreshTrip() {
+    ref.invalidate(publishedTripDetailsProvider(effectiveTripId));
+    ref.invalidate(camperBookingProvider(widget.booking.id));
   }
 
   String get effectiveTripId => widget.booking.tripId!;
@@ -138,20 +161,6 @@ class _CamperTripDetailScreenState
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(
-      packageDownloadControllerProvider(effectiveTripId).select(
-        (value) => (value.active?.key, value.basemapReady, value.basemapPackageId),
-      ),
-      (previous, next) {
-        if (previous == next || next.$1 == null) return;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          ref.read(offlineMapControllerProvider(effectiveTripId)).reloadPackage(force: true);
-          ref.read(checkpointArrivalControllerProvider(effectiveTripId)).refreshContext();
-          ref.read(routeDeviationControllerProvider(effectiveTripId)).refreshContext();
-        });
-      },
-    );
     final syncController = ref.watch(
       deviceSyncControllerProvider(effectiveTripId),
     );
@@ -159,35 +168,58 @@ class _CamperTripDetailScreenState
     final (syncBadgeLabel, syncBadgeStatus) = _syncBadgeInfo(summary.state);
 
     final booking = widget.booking;
+    final bookingStatus = ref.watch(camperBookingProvider(booking.id)).valueOrNull?.status ?? booking.status;
     final tripDetails = ref.watch(
       publishedTripDetailsProvider(effectiveTripId),
     );
     final trip = tripDetails.valueOrNull;
+    final phase = camperTripPhase(trip?.status, bookingStatus);
+    final confirmed = const {'confirmed', 'ongoing'}.contains(bookingStatus);
+    final showPackage = confirmed &&
+        (phase == CamperTripPhase.upcoming || phase == CamperTripPhase.ongoing);
+    _live = confirmed && phase == CamperTripPhase.ongoing;
+    _refreshable = phase == CamperTripPhase.upcoming || phase == CamperTripPhase.ongoing;
+    if (_live) {
+      ref.watch(routeDeviationControllerProvider(effectiveTripId).select((_) => true));
+      ref.watch(checkpointArrivalControllerProvider(effectiveTripId).select((_) => true));
+    }
+    if (showPackage) {
+      ref.listen(
+        packageDownloadControllerProvider(effectiveTripId).select(
+          (value) => (value.active?.key, value.basemapReady, value.basemapPackageId),
+        ),
+        (previous, next) {
+          if (previous == next) return;
+          ref.invalidate(camperSavedRouteProvider(effectiveTripId));
+          if (!_live || next.$1 == null || previous?.$1 == next.$1) return;
+          unawaited(ref.read(checkpointArrivalControllerProvider(effectiveTripId)).refreshContext());
+          unawaited(ref.read(routeDeviationControllerProvider(effectiveTripId)).refreshContext());
+        },
+      );
+    }
     final tripName = trip?.title ?? booking.title;
-    final statusLabel = switch (booking.status) {
-      'completed' => 'Đã hoàn thành',
-      'confirmed' => 'Đã xác nhận',
-      'ongoing' => 'Đang diễn ra',
-      'cancelled' => 'Đã hủy',
-      'expired' => 'Đã hết hạn',
-      'pending_payment' => 'Chờ thanh toán',
-      'pending_reconfirmation' => 'Chờ xác nhận lại',
-      _ => 'Chưa có trạng thái',
+    final statusLabel = switch (phase) {
+      CamperTripPhase.ongoing when confirmed => 'Đang diễn ra',
+      CamperTripPhase.completed when confirmed => 'Đã hoàn thành',
+      CamperTripPhase.cancelled when bookingStatus != 'expired' => 'Đã hủy',
+      _ => switch (bookingStatus) {
+        'completed' => 'Đã hoàn thành',
+        'confirmed' => 'Đã xác nhận',
+        'ongoing' => 'Đang diễn ra',
+        'expired' => 'Đã hết hạn',
+        'pending_payment' => 'Chờ thanh toán',
+        'pending_reconfirmation' => 'Chờ xác nhận lại',
+        _ => 'Chưa có trạng thái',
+      },
     };
     final startsAt = (trip?.startsAt ?? booking.startsAt)?.toLocal();
-    final endsAt = booking.endsAt?.toLocal();
-    final duration = switch (trip?.durationNights) {
-      0 => 'Trong ngày',
-      final int nights => '${nights + 1} ngày $nights đêm',
-      null => null,
-    };
+    final endsAt = (trip?.endsAt ?? booking.endsAt)?.toLocal();
+    final meetingAt = trip?.meetingAt?.toLocal();
     final scheduleText = [
       if (startsAt != null) 'Khởi hành: ${_dateFormat.format(startsAt)}',
-      if (duration != null)
-        'Thời lượng: $duration'
-      else if (endsAt != null)
-        'Kết thúc: ${_dateFormat.format(endsAt)}',
-    ].join(' · ');
+      if (endsAt != null) 'Dự kiến kết thúc: ${_dateFormat.format(endsAt)}',
+      if (meetingAt != null) 'Tập trung: ${_dateFormat.format(meetingAt)}',
+    ].join('\n');
     final location = trip?.areaName ?? booking.routeName;
     final memberText = switch (booking.numPeople) {
       final int count => '$count người',
@@ -228,7 +260,7 @@ class _CamperTripDetailScreenState
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => DeviceSyncStatusScreen(tripId: effectiveTripId),
+                  builder: (_) => DeviceSyncStatusScreen(tripId: effectiveTripId, showPackageSummary: false),
                 ),
               );
             },
@@ -256,23 +288,13 @@ class _CamperTripDetailScreenState
               ),
               children: [
                 SosActiveBanner(tripId: effectiveTripId),
-                OfflinePackagePanel(
-                  tripId: effectiveTripId,
-                  tripTitle: tripName,
-                ),
-                const SizedBox(height: AppSpacing.lg),
                 // Emergency alerts broadcast by the Host (CTMS-081); empty until one arrives
                 EmergencyBroadcastsPanel(tripId: effectiveTripId),
                 MissedAlertsPanel(tripId: effectiveTripId),
-                // Weather for the Trip's own dates (CTMS-62): reschedule answer, then the forecast
-                WeatherRescheduleResponseCard(
-                  tripId: effectiveTripId,
-                  bookingId: booking.id,
-                ),
-                TripWeatherPanel(
-                  tripId: effectiveTripId,
-                  bookingId: booking.id,
-                ),
+                if (trip?.coverImageUrl case final image? when image.isNotEmpty) ...[
+                  TripCoverImage(imageUrl: image, tripTitle: tripName, aspectRatio: 2.4),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
                 // Trip Header Card
                 Container(
                   margin: const EdgeInsets.only(bottom: AppSpacing.lg),
@@ -347,7 +369,7 @@ class _CamperTripDetailScreenState
                                 color: Colors.black,
                                 fontWeight: FontWeight.w500,
                               ),
-                              maxLines: 2,
+                              maxLines: 3,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -385,6 +407,10 @@ class _CamperTripDetailScreenState
                   ),
                 ),
 
+                if (showPackage)
+                  CamperSafetyPackageCard(tripId: effectiveTripId, tripTitle: tripName),
+                WeatherRescheduleResponseCard(tripId: effectiveTripId, bookingId: booking.id),
+                TripWeatherPanel(tripId: effectiveTripId, bookingId: booking.id),
                 HostReputationPanel(tripId: effectiveTripId),
 
                 TripCancellationPolicyCard(
@@ -565,26 +591,14 @@ class _CamperTripDetailScreenState
               ],
             ),
 
-            // TAB 2: LỘ TRÌNH & GPS
-            ListView(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.lg,
-                vertical: AppSpacing.lg,
-              ),
-              children: [
-                OfflineMapPanel(
-                  tripId: effectiveTripId,
-                  tripTitle: tripName,
-                  integrateArrivals: true,
-                  enableRecovery: true,
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                GpsTrackingPanel(tripId: effectiveTripId),
-                const SizedBox(height: AppSpacing.lg),
-                RouteDeviationPanel(tripId: effectiveTripId),
-                const SizedBox(height: AppSpacing.lg),
-                CamperScheduleProgressPanel(tripId: effectiveTripId),
-              ],
+            CamperTripRouteTab(
+              tripId: effectiveTripId,
+              phase: phase,
+              canViewRoute: confirmed || const {'completed', 'pending_reconfirmation'}.contains(bookingStatus),
+              enableTracking: confirmed,
+              waypoints: trip?.waypoints ?? const [],
+              startsAt: startsAt,
+              endsAt: endsAt,
             ),
 
             // TAB 3: ĐỒNG BỘ NGOẠI TUYẾN
@@ -645,15 +659,6 @@ class _CamperTripDetailScreenState
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 const SizedBox(height: 2),
-                                Text(
-                                  'Gói bản đồ: ${summary.packageVersion ?? 'Chưa có'} · Cấu hình: ${summary.configVersion}',
-                                  style: AppTypography.caption.copyWith(
-                                    color: Colors.black,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
                               ],
                             ),
                           ),
@@ -748,7 +753,7 @@ class _CamperTripDetailScreenState
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) =>
-                                  DeviceSyncStatusScreen(tripId: effectiveTripId),
+                                  DeviceSyncStatusScreen(tripId: effectiveTripId, showPackageSummary: false),
                             ),
                           );
                         },

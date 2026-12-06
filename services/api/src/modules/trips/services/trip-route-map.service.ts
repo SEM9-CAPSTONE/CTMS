@@ -14,7 +14,14 @@ export class TripRouteMapService {
    FROM trips trip LEFT JOIN trekking_routes route ON route.id = trip.route_id
    WHERE trip.id = $2 AND trip.status IN ('published','ongoing','completed')
     AND EXISTS (SELECT 1 FROM bookings booking WHERE booking.trip_id = trip.id
-     AND booking.user_id = $1 AND booking.status IN ('confirmed','pending_reconfirmation','completed'))
+     AND booking.status IN ('confirmed','pending_reconfirmation','completed')
+     AND (booking.user_id = $1 OR EXISTS (
+      SELECT 1 FROM booking_members member WHERE member.booking_id = booking.id
+       AND member.user_id = $1 AND (
+        (member.member_status IN ('registered','joined') AND member.left_at IS NULL)
+        OR (trip.status = 'completed' AND member.member_status = 'left' AND member.checked_in_at IS NOT NULL)
+       )
+     )))
   `,
 			[userId, tripId]
 		);

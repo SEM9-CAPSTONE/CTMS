@@ -247,6 +247,31 @@ class OfflineMapCheckpoint {
 }
 
 /// Dữ liệu toàn vẹn của gói bản đồ ngoại tuyến đã được xác thực cho chuyến đi.
+class OfflineMapWaypoint {
+  const OfflineMapWaypoint({
+    required this.name,
+    required this.day,
+    required this.order,
+    this.checkpointId,
+    this.plannedAt,
+  });
+
+  factory OfflineMapWaypoint.fromJson(Map<String, Object?> json) =>
+      OfflineMapWaypoint(
+        name: json['name'] as String? ?? '',
+        day: (json['dayNumber'] as num?)?.toInt() ?? 1,
+        order: (json['sequenceOrder'] as num?)?.toInt() ?? 0,
+        checkpointId: json['checkpointId'] as String?,
+        plannedAt: DateTime.tryParse(json['plannedAt'] as String? ?? ''),
+      );
+
+  final String name;
+  final int day;
+  final int order;
+  final String? checkpointId;
+  final DateTime? plannedAt;
+}
+
 class OfflineMapContext {
   const OfflineMapContext({
     required this.tripId,
@@ -254,6 +279,7 @@ class OfflineMapContext {
     required this.packageId,
     required this.route,
     required this.checkpoints,
+    this.waypoints = const [],
     this.packageSha256,
   });
 
@@ -262,6 +288,7 @@ class OfflineMapContext {
   final String packageId;
   final OfflineRouteGeometry route;
   final List<OfflineMapCheckpoint> checkpoints;
+  final List<OfflineMapWaypoint> waypoints;
   final String? packageSha256;
 }
 

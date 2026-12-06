@@ -148,6 +148,11 @@ class OfflineMapCanvas extends StatefulWidget {
     this.selectedMemberId,
     this.onSelectSyncedMember,
     this.overviewLabel,
+    this.journey = const [],
+    this.fitToContents = false,
+    this.includeCurrentPositionInBounds = false,
+    this.showGpsDetails = true,
+    this.showPlannedRoute = true,
   });
 
   final OfflineRouteGeometry? route;
@@ -164,6 +169,11 @@ class OfflineMapCanvas extends StatefulWidget {
   final String? selectedMemberId;
   final ValueChanged<SyncedMapMember>? onSelectSyncedMember;
   final String? overviewLabel;
+  final List<OfflineRoutePoint> journey;
+  final bool fitToContents;
+  final bool includeCurrentPositionInBounds;
+  final bool showGpsDetails;
+  final bool showPlannedRoute;
 
   /// Local visual harness only. Production still opens verified MBTiles.
   @visibleForTesting
@@ -200,8 +210,16 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
   @visibleForTesting
   bool get autoFollowGps => _autoFollowGps;
 
-  bool get _hasBasemap => _mbtilesDb != null ||
-      (kDebugMode && widget.previewTileProvider != null && widget.previewTileBounds != null);
+  bool get _hasBasemap {
+    final bounds = _tileBounds ?? widget.previewTileBounds;
+    final sample = widget.location.sample;
+    if (widget.includeCurrentPositionInBounds && bounds != null && sample != null &&
+        !bounds.contains(ll.LatLng(sample.latitude, sample.longitude))) {
+      return false;
+    }
+    return _mbtilesDb != null ||
+        (kDebugMode && widget.previewTileProvider != null && widget.previewTileBounds != null);
+  }
 
   DateTime get _now => (widget.clock ?? DateTime.now)();
 
@@ -319,7 +337,14 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
       _initMbTiles();
     }
     // Lần đầu có GPS: Căn khung bao gồm cả vị trí người dùng và trạm kế tiếp
-    if (!_hasInitialFramed &&
+    if (widget.includeCurrentPositionInBounds &&
+        !oldWidget.includeCurrentPositionInBounds && widget.route != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.includeCurrentPositionInBounds) return;
+        _hasInitialFramed = true;
+        fitRoute();
+      });
+    } else if (!_hasInitialFramed &&
         widget.location.sample != null &&
         widget.location.status == OfflineMapGpsStatus.ready &&
         widget.route != null) {
@@ -354,9 +379,19 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
   }
 
   /// Reset view to show the entire route.
+  List<OfflineRoutePoint> get _contentPoints {
+    final sample = widget.location.sample;
+    return [
+      ...?widget.route?.points,
+      ...widget.journey,
+      if (widget.includeCurrentPositionInBounds && sample != null)
+        OfflineRoutePoint(latitude: sample.latitude, longitude: sample.longitude),
+    ];
+  }
+
   void fitRoute() {
     if (_hasBasemap && _mapController != null && widget.route != null) {
-      final points = widget.route!.points
+      final points = _contentPoints
           .map((p) => ll.LatLng(p.latitude, p.longitude))
           .toList();
       _mapController!.fitCamera(
@@ -785,10 +820,13 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
       child: LayoutBuilder(
         builder: (context, constraints) {
           final canvasSize = Size(constraints.maxWidth, widget.height);
+          final geometry = widget.route;
 
-          final viewport = widget.route != null
+          final viewport = geometry != null
               ? OfflineMapViewport.fromRoute(
-                  route: widget.route!,
+                  route: widget.fitToContents
+                      ? OfflineRouteGeometry(routeId: geometry.routeId, points: _contentPoints)
+                      : geometry,
                   size: canvasSize,
                 )
               : null;
@@ -822,6 +860,14 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                           viewport.centerLon,
                         ),
                         initialZoom: 13.8.clamp(_tileMinZoom, _tileMaxZoom),
+                        initialCameraFit: widget.fitToContents
+                            ? CameraFit.bounds(
+                                bounds: LatLngBounds.fromPoints(_contentPoints
+                                    .map((point) => ll.LatLng(point.latitude, point.longitude))
+                                    .toList()),
+                                padding: const EdgeInsets.all(36),
+                              )
+                            : null,
                         minZoom: _tileMinZoom,
                         maxZoom: _tileMaxZoom,
                         cameraConstraint: CameraConstraint.contain(
@@ -843,7 +889,7 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                         ),
                         PolylineLayer(
                           polylines: [
-                            Polyline(
+                            if (widget.showPlannedRoute) Polyline(
                               points: widget.route!.points
                                   .map(
                                     (p) => ll.LatLng(p.latitude, p.longitude),
@@ -852,6 +898,14 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                               strokeWidth: 4.5,
                               color: const Color(0xFF1B5E20),
                             ),
+                            if (widget.journey.length > 1)
+                              Polyline(
+                                points: widget.journey.map((point) => ll.LatLng(point.latitude, point.longitude)).toList(),
+                                strokeWidth: 4,
+                                color: const Color(0xFF1565C0),
+                                borderColor: Colors.white,
+                                borderStrokeWidth: 1,
+                              ),
                           ],
                         ),
                         if (widget.recoveryTarget != null)
@@ -1044,6 +1098,8 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                       painter: _OfflineRoutePainter(
                         viewport: viewport,
                         route: widget.route!,
+                        journey: widget.journey,
+                        showPlannedRoute: widget.showPlannedRoute,
                         checkpoints: widget.checkpoints,
                         panOffset: _panOffset,
                         zoomScale: _zoomScale,
@@ -1153,7 +1209,7 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                   ),
 
                 // 4. Compass Rose in top-left
-                if (viewport != null)
+                if (viewport != null && widget.showGpsDetails)
                   const Positioned(
                     top: AppSpacing.sm,
                     left: AppSpacing.sm,
@@ -1161,7 +1217,7 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                   ),
 
                 // 5. Next Checkpoint HUD card (centered at top, safe margin to clear compass and zoom controls)
-                if (viewport != null && nextCheckpoint != null && hasFix)
+                if (viewport != null && nextCheckpoint != null && hasFix && widget.showGpsDetails)
                   Positioned(
                     top: AppSpacing.sm,
                     left: 56,
@@ -1179,7 +1235,7 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                   ),
 
                 // Missing GPS does not imply that the offline basemap is missing.
-                if (viewport != null && !hasFix && !_hasBasemap)
+                if (viewport != null && !hasFix && !_hasBasemap && widget.showGpsDetails)
                   Positioned(
                     top: AppSpacing.sm,
                     left: 56,
@@ -1257,7 +1313,7 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                     ),
                   ),
                 // 9. GPS Signal Quality badge in bottom-left
-                if (hasFix)
+                if (hasFix && widget.showGpsDetails)
                   Positioned(
                     bottom: AppSpacing.sm,
                     left: AppSpacing.sm,
@@ -1285,6 +1341,8 @@ class _OfflineRoutePainter extends CustomPainter {
     required this.checkpoints,
     required this.panOffset,
     required this.zoomScale,
+    required this.journey,
+    required this.showPlannedRoute,
   }) : super(repaint: null);
 
   final OfflineMapViewport viewport;
@@ -1292,11 +1350,38 @@ class _OfflineRoutePainter extends CustomPainter {
   final List<OfflineMapCheckpoint> checkpoints;
   final Offset panOffset;
   final double zoomScale;
+  final List<OfflineRoutePoint> journey;
+  final bool showPlannedRoute;
 
   @override
   void paint(Canvas canvas, Size size) {
     _paintNeutralSurveyBackground(canvas, size);
-    _paintRoute(canvas, size);
+    if (showPlannedRoute) _paintRoute(canvas, size);
+    if (journey.length > 1) {
+      final track = Path();
+      for (var index = 0; index < journey.length; index++) {
+        final point = journey[index];
+        final offset = viewport.geoToScreen(point.latitude, point.longitude,
+            panOffset: panOffset, zoomScale: zoomScale);
+        if (index == 0) {
+          track.moveTo(offset.dx, offset.dy);
+        } else {
+          track.lineTo(offset.dx, offset.dy);
+        }
+      }
+      canvas.drawPath(track, Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 6);
+      canvas.drawPath(track, Paint()
+        ..color = const Color(0xFF1565C0)
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = 4);
+    }
     _paintCheckpointRadii(canvas, size);
   }
 
@@ -1503,6 +1588,8 @@ class _OfflineRoutePainter extends CustomPainter {
     return oldDelegate.viewport != viewport ||
         oldDelegate.route != route ||
         oldDelegate.checkpoints != checkpoints ||
+        oldDelegate.journey != journey ||
+        oldDelegate.showPlannedRoute != showPlannedRoute ||
         oldDelegate.panOffset != panOffset ||
         oldDelegate.zoomScale != zoomScale;
   }

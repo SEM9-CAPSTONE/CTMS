@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../review_reputation/host_reputation_panel.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../offline_packages/application/package_download_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -18,8 +19,6 @@ import '../../../core/widgets/ctms_status_badge.dart';
 import '../../camper_bookings/data/camper_bookings_api.dart';
 import '../../camper_bookings/presentation/book_trip_screen.dart';
 import '../../camper_bookings/presentation/cancel_booking_dialog.dart';
-import '../../offline_packages/application/package_download_controller.dart';
-import '../../offline_packages/presentation/offline_package_screen.dart';
 import '../data/camper_explore_api.dart';
 import '../data/trip_recommendations_api.dart';
 import '../domain/published_trip.dart';
@@ -509,7 +508,6 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final details = ref.watch(publishedTripDetailsProvider(tripId));
-    final accountId = ref.watch(offlinePackageAccountProvider);
     final existingBooking =
         ref.watch(myBookedTripsProvider).valueOrNull?[tripId];
     final viewer = ref.watch(
@@ -520,7 +518,7 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
     return CtmsScaffold(
       title: 'Chi tiết chuyến đi',
       body: retained != null
-          ? _buildDetails(context, ref, retained, accountId, existingBooking)
+          ? _buildDetails(context, ref, retained, existingBooking)
           : details.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (_, _) => CtmsEmptyState(
@@ -536,7 +534,6 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
                 context,
                 ref,
                 trip,
-                accountId,
                 existingBooking,
               ),
             ),
@@ -547,7 +544,6 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     PublishedTrip trip,
-    String? accountId,
     ReviewBooking? existingBooking,
   ) {
     final bookingStatus = existingBooking?.status;
@@ -725,19 +721,6 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.md),
         ],
-        if (accountId != null)
-          CtmsButton(
-            label: 'Dữ liệu ngoại tuyến',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => OfflinePackageScreen(
-                  tripId: trip.id,
-                  accountId: accountId,
-                  tripTitle: trip.title,
-                ),
-              ),
-            ),
-          ),
       ],
     );
   }

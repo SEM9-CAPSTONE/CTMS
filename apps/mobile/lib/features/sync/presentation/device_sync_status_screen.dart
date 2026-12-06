@@ -17,9 +17,11 @@ class DeviceSyncStatusScreen extends ConsumerStatefulWidget {
   const DeviceSyncStatusScreen({
     super.key,
     required this.tripId,
+    this.showPackageSummary = true,
   });
 
   final String tripId;
+  final bool showPackageSummary;
 
   @override
   ConsumerState<DeviceSyncStatusScreen> createState() =>
@@ -160,8 +162,10 @@ class _DeviceSyncStatusScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            OfflinePackagePanel(tripId: widget.tripId, summaryOnly: true),
-            const SizedBox(height: AppSpacing.lg),
+            if (widget.showPackageSummary) ...[
+              OfflinePackagePanel(tripId: widget.tripId, summaryOnly: true),
+              const SizedBox(height: AppSpacing.lg),
+            ],
             // Section Title: Trạng thái truyền dữ liệu (Protected from overflow)
             Row(
               children: [

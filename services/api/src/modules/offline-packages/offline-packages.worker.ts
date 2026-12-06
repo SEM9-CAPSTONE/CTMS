@@ -46,6 +46,7 @@ export class OfflinePackagesWorker implements OnModuleInit, OnModuleDestroy {
 		await this.active;
 	}
 	private async runTick(): Promise<void> {
+		await this.jobs.queueInitialPackagesForConfirmedTrips();
 		await this.processOne();
 		await this.packages.dispatchPendingImpacts();
 		await this.packages.cleanupOrphans();
