@@ -528,11 +528,8 @@ export function AdminSettlementsPage({ onLogout, initialTab }: AdminSettlementsP
 
 					{activeMainTab === "refunds" && (
 						<AdminRefundsTable
-							onOpenApprove={setRefundToApprove}
 							refunds={refundsData?.items || []}
 							isLoading={isRefundsLoading}
-							onOpenConfirm={(item) => setSelectedRefundForConfirm(item)}
-							onOpenReject={(item) => setSelectedRefundForReject(item)}
 							onOpenDetail={(item) => setSelectedRefundForDetail(item)}
 						/>
 					)}
