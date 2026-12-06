@@ -55,16 +55,33 @@ class _TripImageViewerState extends ConsumerState<TripImageViewer> {
       appBar: AppBar(
         backgroundColor: AppColors.brandDark,
         foregroundColor: Colors.white,
-        leading: IconButton(
-          tooltip: 'Đóng ảnh',
-          icon: const Icon(Icons.close),
-          onPressed: () => Navigator.of(context).pop(),
+        automaticallyImplyLeading: false,
+        iconTheme: const IconThemeData(color: Colors.white),
+        actionsIconTheme: const IconThemeData(color: Colors.white),
+        titleTextStyle: const TextStyle(
+          color: Colors.white,
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
         ),
         title: Text(
           widget.tripTitle,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.sm),
+            child: IconButton(
+              tooltip: 'Đóng ảnh',
+              style: IconButton.styleFrom(
+                backgroundColor: Colors.white.withValues(alpha: 0.18),
+                foregroundColor: Colors.white,
+              ),
+              icon: const Icon(Icons.close, color: Colors.white),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         child: Column(
