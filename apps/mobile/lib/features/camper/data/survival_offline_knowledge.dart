@@ -222,11 +222,9 @@ const List<List<String>> _survivalSynonymGroups = [
     'trat khop',
     'trat mat ca',
     'trat mat ca chan',
-    'mat ca chan',
     'dau mat ca',
     'trat chan',
     'lat co chan',
-    'co chan',
     'nguyen tac rice',
     'phong rop',
     'blister',
@@ -389,14 +387,14 @@ final _orphanPageNumberLine = RegExp(
 );
 
 final _pdfBrokenBulletAfterMarker = RegExp(
-  r'((?:^|\n)\s*(?:[-•*]|\d+[.)])\s*)[\uE000-\uF8FF■▪▫●○◆◇➢➣➤►▸]+\s*',
+  r'((?:^|\n)\s*(?:[-•*]|\d+[.)])\s*)[\u0080-\u009F\uE000-\uF8FF\uFFFD■▪▫●○◆◇➢➣➤►▸]+\s*',
 );
 
 final _pdfBrokenBulletLineStart = RegExp(
-  r'(^|\n)\s*[\uE000-\uF8FF■▪▫➢➣➤►▸]+\s*',
+  r'(^|\n)\s*[\u0080-\u009F\uE000-\uF8FF\uFFFD■▪▫➢➣➤►▸]+\s*',
 );
 
-final _pdfStrayPrivateUseGlyph = RegExp(r'[\uE000-\uF8FF]+');
+final _pdfStrayPrivateUseGlyph = RegExp(r'[\u0080-\u009F\uE000-\uF8FF\uFFFD]+');
 
 /// Cleans visual PDF extraction artifacts (broken Private-Use-Area bullet boxes,
 /// orphan "Hình a / Hình b / Hinhc" captions, and bare page numbers) without
@@ -794,7 +792,7 @@ class SurvivalOfflineKnowledgePack {
             (term) => _containsPhrase(paddedBody, term),
           );
           if (inHeading) {
-            score += 8.0;
+            score += 12.0;
             matchedGroup = true;
           } else if (inBody) {
             score += 3.5;

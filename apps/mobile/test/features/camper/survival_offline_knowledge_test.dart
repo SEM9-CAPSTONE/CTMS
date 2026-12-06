@@ -151,12 +151,13 @@ void main() {
     test('strips orphan PDF figure labels, bare page numbers, and broken bullet glyphs', () {
       const messy =
           '- \uF0D8 2 nẹp: chiều dài từ quá mắt cá chân\n'
-          '8. \uF0B7 2 dây: 1 dây ngang ngực\n'
+          '8. \u0083 2 dây: 1 dây ngang ngực\n'
           '- ■ apply direct pressure\n'
           'Hình a\n'
           'Hình b\n'
           'Hinhc\n'
           '36\n'
+          'Hinh c\n'
           'Hình 1\n'
           'Giữ nạn nhân nằm yên.';
 
@@ -168,10 +169,63 @@ void main() {
       expect(cleaned, isNot(contains('Hình a')));
       expect(cleaned, isNot(contains('Hình b')));
       expect(cleaned, isNot(contains('Hinhc')));
+      expect(cleaned, isNot(contains('Hinh c')));
       expect(cleaned, isNot(contains('\n36\n')));
       expect(cleaned, isNot(contains('\uF0D8')));
-      expect(cleaned, isNot(contains('\uF0B7')));
+      expect(cleaned, isNot(contains('\u0083')));
       expect(cleaned, isNot(contains('■')));
+    });
+
+    test('ranks ankle sprain RICE guide above femur fracture mentioning ankle', () {
+      final sprainPack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'sprain-v1',
+        generatedAt: '2026-12-06T10:00:00Z',
+        documentCount: 2,
+        chunkCount: 2,
+        syncedAt: DateTime.utc(2026, 12, 6, 10, 0),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb11',
+            chunkIndex: 0,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc11',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd11',
+            sourceVersion: 1,
+            title: 'PHÒNG NGỪA THẢM HỌA',
+            classification: 'TREKKING_SAFETY',
+            locale: 'vi',
+            headings: ['4. Gãy xương đùi'],
+            content:
+                '- 2 nẹp: nẹp ngoài từ hõm nách đến quá mắt cá ngoài, nẹp trong từ bẹn đến quá mắt cá chân trong\n'
+                '8. \u0083 2 dây: 1 dây ngang ngực\n'
+                'Hình a\nHình b\nHinhc\n36',
+            locations: [(page: 36, itemRef: '#/texts/1')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa12',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb12',
+            chunkIndex: 0,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc12',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd12',
+            sourceVersion: 1,
+            title: 'Sổ tay sơ cứu cơ bản',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['3. Xử lý bong gân cổ chân, chuột rút và phồng rộp chân'],
+            content:
+                'Khi bị bong gân cổ chân trên đường trek, áp dụng nguyên tắc RICE: nghỉ ngơi, chườm lạnh, băng ép, kê cao.',
+            locations: [(page: 3, itemRef: '#/texts/2')],
+          ),
+        ],
+      );
+
+      final result = sprainPack.search('bị trật mắt cá chân');
+      expect(result, isNotNull);
+      expect(result!.answerText, contains('bong gân cổ chân'));
+      expect(result.answerText, contains('RICE'));
+      expect(result.answerText, isNot(contains('Hình a')));
+      expect(result.answerText, isNot(contains('\u0083')));
     });
 
     test('bridges Vietnamese injury queries to English first-aid chunks offline', () {
