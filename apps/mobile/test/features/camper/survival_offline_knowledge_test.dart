@@ -314,6 +314,110 @@ void main() {
       expect(result.sources, hasLength(2));
     });
 
+    test('matches poisoning, drowning, choking, wildlife, shelter, and porter coordination queries', () {
+      final comprehensivePack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'camper-porter-v1',
+        generatedAt: '2026-12-06T10:00:00Z',
+        documentCount: 1,
+        chunkCount: 6,
+        syncedAt: DateTime.utc(2026, 12, 6, 10, 0),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000001',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 0,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Xử lý ngộ độc thực phẩm, nấm rừng và quả dại'],
+            content: 'Không ăn nấm rừng, giữ lại mẫu thức ăn nghi ngờ và gọi 115.',
+            locations: [(page: 1, itemRef: '#/texts/0')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000002',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 1,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Sơ cứu đuối nước và ngạt nước khi qua suối, thác'],
+            content: 'Ném dây hoặc gậy dài kéo lên bờ, thực hiện CPR nếu không thở.',
+            locations: [(page: 2, itemRef: '#/texts/1')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000003',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 2,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Xử lý hóc dị vật và nghẹt thở'],
+            content: 'Vỗ lưng 5 lần xen kẽ 5 lần ấn bụng Heimlich.',
+            locations: [(page: 3, itemRef: '#/texts/2')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000004',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 3,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Ứng phó khi gặp thú rừng và động vật hoang dã'],
+            content: 'Giữ khoảng cách, không quay lưng bỏ chạy, lùi chậm an toàn.',
+            locations: [(page: 4, itemRef: '#/texts/3')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000005',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 4,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Dựng trú ẩn khẩn cấp và nhóm lửa giữ ấm khi kẹt qua đêm'],
+            content: 'Dọn sạch lá khô quanh bếp, giữ lửa nhỏ và dập tắt hoàn toàn.',
+            locations: [(page: 5, itemRef: '#/texts/4')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000006',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 5,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Điều phối đoàn và hỗ trợ nạn nhân khi có sự cố cho Porter'],
+            content: 'Không để nạn nhân ở một mình, cử ít nhất 2 người khỏe đi báo cứu hộ.',
+            locations: [(page: 6, itemRef: '#/texts/5')],
+          ),
+        ],
+      );
+
+      expect(comprehensivePack.search('ăn nhầm nấm rừng bị đau bụng')?.answerText, contains('nấm rừng'));
+      expect(comprehensivePack.search('cứu người bị đuối nước ở suối')?.answerText, contains('CPR'));
+      expect(comprehensivePack.search('bị hóc dị vật nghẹt thở làm sao')?.answerText, contains('Heimlich'));
+      expect(comprehensivePack.search('gặp lợn rừng trong rừng xử lý sao')?.answerText, contains('quay lưng'));
+      expect(comprehensivePack.search('cách nhóm lửa giữ ấm khi kẹt qua đêm')?.answerText, contains('dập tắt'));
+      expect(comprehensivePack.search('porter điều phối đoàn tách nhóm cứu hộ')?.answerText, contains('2 người khỏe'));
+    });
+
     test('bridges Vietnamese injury queries to English first-aid chunks offline', () {
       final bilingualPack = SurvivalOfflineKnowledgePack(
         schemaVersion: 1,

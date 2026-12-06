@@ -13731,6 +13731,97 @@ const SURVIVAL_KNOWLEDGE_SEED_DOCUMENTS: SeedSurvivalDoc[] = [
 			},
 		],
 	},
+	{
+		filename: "huong-dan-xu-tri-su-co-khan-cap-va-dieu-phoi-doan-trekking.pdf",
+		metadata: {
+			sourceTitle: "Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking",
+			publisher: "Ban Hướng dẫn An toàn Dã ngoại DiTrek",
+			sourceUrl: "https://ditrek.vn/tai-lieu/huong-dan-xu-tri-su-co-va-dieu-phoi-doan.pdf",
+			classification: Classification.FIRST_AID,
+			locale: "vi",
+			sourcePublishedAt: "2026-02-10",
+			retrievedAt: "2026-06-01",
+			licenseType: "CC BY-SA 4.0",
+			licenseUrl: "https://creativecommons.org/licenses/by-sa/4.0/",
+			permissionEvidence:
+				"Tài liệu hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn dã ngoại phát hành theo giấy phép mở CC BY-SA 4.0 cho cả trực tuyến và ngoại tuyến.",
+			attribution: "Ban Hướng dẫn An toàn Dã ngoại DiTrek (CC BY-SA 4.0)",
+		},
+		chunks: [
+			{
+				headings: ["Xử lý ngộ độc thực phẩm, nấm rừng và quả dại"],
+				content:
+					"Tuyệt đối không ăn nấm rừng, quả dại hoặc lá cây lạ không chắc chắn nguồn gốc. Khi nghi ngờ ngộ độc thực phẩm hoặc ăn nhầm nấm, quả lạ:\n" +
+					"• Dừng ngay thức ăn, nước uống nghi ngờ và giữ lại một phần mẫu (hoặc chụp ảnh) để nhân viên y tế xác định độc tố.\n" +
+					"• Nếu nạn nhân tỉnh táo và chỉ đau bụng nhẹ, buồn nôn hoặc tiêu chảy: cho nghỉ ngơi, uống từng ngụm nhỏ nước sạch hoặc dung dịch bù điện giải để tránh mất nước.\n" +
+					"• Không tự ý gây nôn nếu nạn nhân lơ mơ, co giật hoặc nghi ngờ nuốt phải hóa chất ăn mòn.\n" +
+					"• Gọi cấp cứu (115) hoặc đưa đi cơ sở y tế khẩn cấp ngay nếu ăn nhầm nấm rừng, nôn ói liên tục không giữ được nước, đi ngoài ra máu, sốt cao, lú lẫn, nhìn mờ hoặc khó thở.",
+			},
+			{
+				headings: ["Sơ cứu đuối nước và ngạt nước khi qua suối, thác"],
+				content:
+					"Khi có người trượt chân đuối nước ở suối sâu hoặc thác:\n" +
+					"• Ưu tiên an toàn người cứu: đứng trên bờ hoặc vị trí vững, ném dây, phao, ba lô kín khí hoặc đưa gậy dài để kéo nạn nhân vào bờ; tránh nhảy xuống vùng nước xoáy nếu không có thiết bị hỗ trợ.\n" +
+					"• Đưa nạn nhân lên nơi khô phẳng, gọi cấp cứu (115) ngay và kiểm tra phản ứng cùng nhịp thở.\n" +
+					"• Nếu nạn nhân không thở bình thường: lập tức thực hiện hồi sinh tim phổi (CPR), bắt đầu ép tim giữa ngực kết hợp thổi ngạt nếu đã được tập huấn; không dốc ngược nạn nhân chạy lòng vòng vì làm chậm cấp cứu.\n" +
+					"• Nếu nạn nhân tự thở lại: đặt nằm nghiêng ở tư thế hồi phục, thay đồ ướt, ủ ấm chống hạ thân nhiệt và vẫn phải đưa đến cơ sở y tế kiểm tra vì nguy cơ biến chứng phổi muộn.",
+			},
+			{
+				headings: ["Xử lý hóc dị vật và nghẹt thở"],
+				content:
+					"Khi có người bị hóc thức ăn hoặc dị vật đường thở:\n" +
+					"• Nếu nạn nhân vẫn còn ho mạnh, nói hoặc thở được: động viên tiếp tục ho để tự đẩy dị vật ra ngoài, theo dõi sát và không dùng tay móc mù trong cổ họng.\n" +
+					"• Nếu nạn nhân không ho ra tiếng, không nói được hoặc ôm cổ tím tái: gọi cấp cứu (115), đứng chếch phía sau, đỡ ngực cho nạn nhân cúi nhẹ về trước rồi vỗ dứt khoát 5 lần vào giữa hai xương bả vai bằng gốc bàn tay.\n" +
+					"• Nếu dị vật chưa ra: thực hiện 5 lần ấn bụng (Heimlich) — vòng tay từ phía sau, đặt nắm tay ngay trên rốn dưới mũi ức, dùng tay kia bọc ngoài kéo mạnh hướng vào trong và lên trên; lặp lại luân phiên 5 lần vỗ lưng và 5 lần ấn bụng.\n" +
+					"• Nếu nạn nhân bất tỉnh: đặt nằm ngửa trên nền phẳng, gọi 115 ngay và bắt đầu ép tim ngoài lồng ngực (CPR).",
+			},
+			{
+				headings: ["Sơ cứu người bất tỉnh, ngừng thở và tư thế hồi phục"],
+				content:
+					"Khi phát hiện người gục ngã hoặc bất tỉnh trên đường đi:\n" +
+					"• Kiểm tra an toàn xung quanh trước khi tiếp cận, sau đó vỗ nhẹ vai và gọi lớn để đánh giá phản ứng.\n" +
+					"• Nếu không phản ứng: hô hoán người xung quanh hỗ trợ và gọi cấp cứu (115) ngay lập tức, đồng thời mở thông đường thở (ngửa nhẹ đầu, nâng cằm) và quan sát lồng ngực tối đa 10 giây để kiểm tra nhịp thở bình thường.\n" +
+					"• Nếu còn thở bình thường: đặt nạn nhân nằm nghiêng ở tư thế hồi phục (đầu hơi ngửa giữ đường thở thông thoáng), giữ ấm và theo dõi liên tục cho đến khi có hỗ trợ y tế.\n" +
+					"• Nếu không thở hoặc chỉ thở ngáp cá: đặt hai tay chồng lên giữa xương ức, ép tim sâu 5–6 cm với tốc độ 100–120 lần/phút, duy trì liên tục đến khi có nhân viên y tế hoặc nạn nhân có dấu hiệu sống rõ ràng; sử dụng máy khử rung tim tự động (AED) ngay nếu có.",
+			},
+			{
+				headings: ["Xử trí hạ đường huyết, lên cơn hen, co giật và dị ứng nặng"],
+				content:
+					"Hướng dẫn xử trí ban đầu các tình huống bệnh lý hay gặp khi đi bộ đường dài:\n" +
+					"• Hạ đường huyết (run tay, vã mồ hôi lạnh, đói lả, choáng váng): nếu nạn nhân tỉnh táo hoàn toàn, cho ngồi nghỉ và dùng ngay đồ ngọt hấp thu nhanh (kẹo ngọt, nước đường, nước trái cây), theo dõi 10–15 phút; nếu lơ mơ hoặc ngất, không đổ đồ ăn uống vào miệng và gọi 115 ngay.\n" +
+					"• Lên cơn hen suyễn: dừng di chuyển, giữ nạn nhân ngồi thẳng hơi cúi nhẹ, nới lỏng cổ áo và ba lô, hỗ trợ dùng bình xịt cắt cơn cá nhân của chính họ nếu có; gọi 115 nếu khó thở không giảm hoặc nói không trọn câu.\n" +
+					"• Co giật: giữ bình tĩnh, dọn vật cứng/sắc xung quanh, kê vật mềm dưới đầu và theo dõi thời gian cơn giật; tuyệt đối không giữ chặt tay chân hay nhét bất cứ vật gì vào miệng. Khi hết co giật, đặt nạn nhân nằm nghiêng an toàn và gọi cấp cứu nếu cơn kéo dài trên 5 phút hoặc tái diễn.\n" +
+					"• Sốc phản vệ / dị ứng nặng (khó thở, khò khè, sưng môi lưỡi, nổi mề đay lan nhanh, chóng mặt tụt huyết áp): gọi 115 khẩn cấp, đặt nạn nhân nằm ngửa nâng nhẹ chân (hoặc ngồi nửa nằm nếu khó thở) và hỗ trợ dùng bút tiêm cá nhân nếu họ mang theo.",
+			},
+			{
+				headings: ["Ứng phó khi gặp thú rừng và động vật hoang dã"],
+				content:
+					"Để giảm rủi ro khi gặp động vật hoang dã (lợn rừng, khỉ, chó hoang, rắn hoặc thú lớn) trong rừng:\n" +
+					"• Giữ khoảng cách an toàn, giữ bình tĩnh, không la hét hoảng loạn, không ném đá chọc phá và tuyệt đối không lại gần chụp ảnh hay cho thú ăn.\n" +
+					"• Không quay lưng bỏ chạy đột ngột vì dễ kích thích bản năng rượt đuổi; hãy đứng thẳng, giữ nhóm sát nhau và lùi chậm về hướng an toàn trong khi vẫn quan sát con vật.\n" +
+					"• Khi di chuyển qua khu vực rậm rạp, đi theo nhóm và tạo tiếng nói chuyện hoặc tiếng gậy đều nhẹ để động vật nhận biết từ xa và chủ động tránh.\n" +
+					"• Khi cắm trại qua đêm, bọc kín toàn bộ thức ăn, rác sinh hoạt và đồ có mùi mạnh trong túi kín để xa khu lều ngủ; không dựng lều cắt ngang đường mòn thú đi xuống suối.",
+			},
+			{
+				headings: ["Dựng trú ẩn khẩn cấp và nhóm lửa giữ ấm khi kẹt qua đêm"],
+				content:
+					"Nếu buộc phải dừng lại qua đêm ngoài kế hoạch do trời tối, thời tiết xấu hoặc chờ cứu hộ:\n" +
+					"• Chọn vị trí trú ẩn trước khi trời tối hẳn: nền đất cao ráo, kín gió, cách xa lòng suối ít nhất 50 m và tránh dưới cây mục, vách đá dễ sạt lở.\n" +
+					"• Ưu tiên giữ ấm và cách nhiệt mặt đất trước: trải tấm lót cách nhiệt, ba lô rỗng, áo mưa hoặc lớp lá khô dày dưới lưng; dùng áo mưa bộ/tấm bạt căng mái che gió và sương đêm.\n" +
+					"• Nếu cần nhóm lửa giữ ấm và điều kiện an toàn cho phép: dọn sạch lá khô, cỏ và rễ cây trong bán kính ít nhất 2 m quanh bếp, xếp vòng đá chắn gió, chỉ giữ lửa nhỏ có người trông coi và tuyệt đối không đốt lửa trong lều kín (nguy cơ ngộ độc khí CO).\n" +
+					"• Trước khi ngủ hoặc rời đi, đổ nước và trộn đất ẩm dập tắt hoàn toàn tàn lửa, kiểm tra bằng mu bàn tay không còn hơi nóng để phòng cháy rừng.",
+			},
+			{
+				headings: ["Điều phối đoàn và hỗ trợ nạn nhân khi có sự cố cho Porter"],
+				content:
+					"Quy trình điều phối an toàn dành cho Porter và trưởng đoàn khi có thành viên gặp chấn thương, kiệt sức hoặc thời tiết chuyển xấu:\n" +
+					"• Dừng toàn bộ đoàn tại vị trí an toàn, điểm danh đủ số lượng thành viên và đánh giá nhanh tình trạng nạn nhân cùng điều kiện thời tiết, ánh sáng còn lại.\n" +
+					"• Tuyệt đối không để nạn nhân ở lại một mình và không cử một người đi lẻ: phân công ít nhất 1–2 người (có bộ sơ cứu, nước, áo ấm, còi) ở lại chăm sóc nạn nhân, và ít nhất 2 người khỏe mạnh mang theo tọa độ GPS, thời điểm xảy ra, tình trạng thương tích cùng vị trí mốc đường mòn gần nhất đi tìm sóng hoặc liên hệ lực lượng cứu hộ.\n" +
+					"• Đánh dấu rõ vị trí dừng bằng áo mưa màu sáng, băng phản quang hoặc gậy xếp chữ X ở lối rẽ gần nhất để đội cứu hộ dễ nhận diện.\n" +
+					"• Khi gặp sương mù dày, mưa lớn hoặc trời sắp tối: thu gọn đội hình đi sát nhau trong tầm nhìn, đặt người dẫn đường đi đầu kiểm soát nhịp bước và người chốt đoàn đi cuối bảo đảm không ai bị tụt lại; chủ động quyết định quay đầu sớm khi rủi ro tăng cao.",
+			},
+		],
+	},
 ];
 
 function survivalConfigHash(configuration: ReturnType<typeof chunkConfiguration>): string {
