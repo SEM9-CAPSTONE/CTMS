@@ -10,11 +10,14 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../core/widgets/ctms_alert_banner.dart';
 import '../../../core/widgets/ctms_button.dart';
 import '../../../core/widgets/ctms_empty_state.dart';
 import '../../../core/widgets/ctms_scaffold.dart';
 import '../../../core/widgets/ctms_status_badge.dart';
+import '../../camper_bookings/data/camper_bookings_api.dart';
 import '../../camper_bookings/presentation/book_trip_screen.dart';
+import '../../camper_bookings/presentation/cancel_booking_dialog.dart';
 import '../../offline_packages/application/package_download_controller.dart';
 import '../../offline_packages/presentation/offline_package_screen.dart';
 import '../data/camper_explore_api.dart';
@@ -22,6 +25,7 @@ import '../data/trip_recommendations_api.dart';
 import '../domain/published_trip.dart';
 import '../../trip_reviews/data/reviews_api.dart';
 import '../../trip_reviews/domain/review_models.dart';
+import '../../trip_reviews/presentation/review_bookings_tab.dart';
 import 'camper_trip_detail_screen.dart';
 import 'trip_cancellation_policy_card.dart';
 import 'widgets/trip_image_gallery.dart';
@@ -602,20 +606,107 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
         TripCancellationPolicyCard(cancellationPolicy: trip.cancellationPolicy),
         // Leader follow-up: book the Trip, rent equipment and pay on mobile.
         if (existingBooking != null) ...[
-          CtmsButton(
-            label: 'Xem đơn đặt chỗ',
-            icon: Icons.receipt_long_outlined,
-            size: CtmsButtonSize.lg,
-            onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      CamperTripDetailScreen(booking: existingBooking),
-                ),
-              );
-              ref.invalidate(myBookedTripsProvider);
-            },
-          ),
+          if (!existingBooking.isCompanion &&
+              existingBooking.status == 'confirmed' &&
+              (existingBooking.paymentStatus == 'paid' ||
+                  existingBooking.paymentStatus == 'not_required')) ...[
+            if (!trip.startsAt.isAfter(DateTime.now()) ||
+                (existingBooking.startsAt != null &&
+                    !existingBooking.startsAt!.isAfter(DateTime.now()))) ...[
+              const CtmsAlertBanner(
+                severity: CtmsAlertSeverity.warning,
+                title: 'Chuyến đi đã bắt đầu',
+                message:
+                    'Đã qua giờ khởi hành nên bạn không thể hủy đặt chỗ cho chuyến đi này nữa.',
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              const CtmsButton(
+                label: 'Hủy đặt chỗ',
+                icon: Icons.cancel_outlined,
+                variant: CtmsButtonVariant.danger,
+                size: CtmsButtonSize.lg,
+                onPressed: null,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              CtmsButton(
+                label: 'Xem đơn đặt chỗ',
+                icon: Icons.receipt_long_outlined,
+                variant: CtmsButtonVariant.secondary,
+                size: CtmsButtonSize.lg,
+                onPressed: () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          CamperTripDetailScreen(booking: existingBooking),
+                    ),
+                  );
+                  ref.invalidate(myBookedTripsProvider);
+                },
+              ),
+            ] else
+              CtmsButton(
+                label: 'Hủy đặt chỗ',
+                icon: Icons.cancel_outlined,
+                variant: CtmsButtonVariant.danger,
+                size: CtmsButtonSize.lg,
+                onPressed: () async {
+                  final result = await showCancelBookingDialog(
+                    context,
+                    bookingId: existingBooking.id,
+                    tripTitle: trip.title,
+                  );
+                  if (result == null) return;
+                  ref.invalidate(myBookedTripsProvider);
+                  ref.invalidate(publishedTripDetailsProvider(trip.id));
+                  ref.invalidate(camperBookingProvider(existingBooking.id));
+                  ref.invalidate(refundInfoProvider(existingBooking.id));
+                  ref.invalidate(reviewBookingsProvider);
+                  if (context.mounted) {
+                    final cancelledBooking = ReviewBooking(
+                      id: existingBooking.id,
+                      title: existingBooking.title,
+                      hostName: existingBooking.hostName,
+                      status: result.status,
+                      createdAt: existingBooking.createdAt,
+                      startsAt: existingBooking.startsAt,
+                      tripId: existingBooking.tripId ?? trip.id,
+                      numPeople: existingBooking.numPeople,
+                      paymentStatus:
+                          result.paymentStatus ?? existingBooking.paymentStatus,
+                      totalAmount: existingBooking.totalAmount,
+                      endsAt: existingBooking.endsAt,
+                      routeName: existingBooking.routeName,
+                      participationRole: existingBooking.participationRole,
+                    );
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => CamperTripDetailScreen(
+                          booking: cancelledBooking,
+                          initialTabIndex: 3,
+                          initialCancellationResult: result,
+                        ),
+                      ),
+                    );
+                    ref.invalidate(myBookedTripsProvider);
+                    ref.invalidate(publishedTripDetailsProvider(trip.id));
+                  }
+                },
+              ),
+          ] else
+            CtmsButton(
+              label: 'Xem đơn đặt chỗ',
+              icon: Icons.receipt_long_outlined,
+              size: CtmsButtonSize.lg,
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        CamperTripDetailScreen(booking: existingBooking),
+                  ),
+                );
+                ref.invalidate(myBookedTripsProvider);
+              },
+            ),
           const SizedBox(height: AppSpacing.md),
         ] else if (trip.isBookable) ...[
           CtmsButton(

@@ -26,6 +26,10 @@ abstract interface class CamperBookingsApi {
   Future<CamperBooking> fetchBooking(String bookingId);
   Future<PaymentStart> pay(String bookingId, {required String idempotencyKey});
   Future<CamperBooking> syncPayment(String bookingId);
+  Future<CancelBookingResult> cancelBooking(
+    String bookingId, {
+    required String reason,
+  });
 
   Future<List<BankAccount>> bankAccounts();
   Future<BankAccount> addBankAccount({
@@ -116,6 +120,18 @@ class HttpCamperBookingsApi implements CamperBookingsApi {
   Future<CamperBooking> syncPayment(String bookingId) async {
     final response = await _client.post<Map<String, Object?>>(_endpoints.syncPayment(bookingId));
     return CamperBooking.fromJson(response.data!);
+  }
+
+  @override
+  Future<CancelBookingResult> cancelBooking(
+    String bookingId, {
+    required String reason,
+  }) async {
+    final response = await _client.patch<Map<String, Object?>>(
+      _endpoints.cancel(bookingId),
+      data: {'reason': reason.trim()},
+    );
+    return CancelBookingResult.fromJson(response.data!);
   }
 
   @override

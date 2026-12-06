@@ -200,6 +200,20 @@ class FakeApi implements CamperBookingsApi {
   }) async {
     refundRequest = {'reason': reason, 'amount': amount, 'origin': origin, 'account': account.id};
   }
+
+  @override
+  Future<CancelBookingResult> cancelBooking(
+    String bookingId, {
+    required String reason,
+  }) async {
+    calls.add('cancel:$bookingId:$reason');
+    return CancelBookingResult(
+      bookingId: bookingId,
+      status: 'cancelled',
+      cancelledAt: DateTime.utc(2026, 6, 1),
+      paymentStatus: 'paid',
+    );
+  }
 }
 
 Future<List<Uri>> pumpApp(WidgetTester tester, FakeApi api, Widget home) async {

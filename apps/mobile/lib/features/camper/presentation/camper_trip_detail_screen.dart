@@ -11,6 +11,7 @@ import '../../../core/widgets/ctms_alert_banner.dart';
 import '../../../core/widgets/ctms_button.dart';
 import '../../../core/widgets/ctms_scaffold.dart';
 import '../../../core/widgets/ctms_status_badge.dart';
+import '../../camper_bookings/domain/camper_booking_models.dart';
 import '../../camper_bookings/presentation/booking_order_panel.dart';
 import '../../checkpoint_arrivals/application/checkpoint_arrival_controller.dart';
 import '../../emergency_broadcasts/presentation/emergency_broadcasts_panel.dart';
@@ -37,9 +38,16 @@ import '../data/camper_explore_api.dart';
 import 'trip_cancellation_policy_card.dart';
 
 class CamperTripDetailScreen extends ConsumerStatefulWidget {
-  const CamperTripDetailScreen({super.key, required this.booking});
+  const CamperTripDetailScreen({
+    super.key,
+    required this.booking,
+    this.initialTabIndex = 0,
+    this.initialCancellationResult,
+  });
 
   final ReviewBooking booking;
+  final int initialTabIndex;
+  final CancelBookingResult? initialCancellationResult;
 
   @override
   ConsumerState<CamperTripDetailScreen> createState() =>
@@ -55,7 +63,11 @@ class _CamperTripDetailScreenState
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 4, vsync: this);
+    _tabController = TabController(
+      length: 4,
+      initialIndex: widget.initialTabIndex.clamp(0, 3),
+      vsync: this,
+    );
     _tabController.addListener(_onTabChanged);
   }
 
@@ -815,7 +827,10 @@ class _CamperTripDetailScreenState
                 ),
 
                 // Leader follow-up: pay an unpaid Booking and request a refund.
-                BookingOrderPanel(bookingId: booking.id),
+                BookingOrderPanel(
+                  bookingId: booking.id,
+                  initialCancellationResult: widget.initialCancellationResult,
+                ),
 
                 if (booking.status == 'completed') ...[
                   Container(
