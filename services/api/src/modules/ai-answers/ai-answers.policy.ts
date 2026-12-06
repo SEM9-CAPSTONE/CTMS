@@ -27,7 +27,8 @@ export function invalidQuery() {
 }
 
 export function ensureCamper(actor: AuthenticatedUser) {
-	if (actor.status !== UserStatus.ACTIVE || !actor.roles.includes(UserRole.CAMPER)) {
+	const allowed = actor.roles.includes(UserRole.CAMPER) || actor.roles.includes(UserRole.PORTER);
+	if (actor.status !== UserStatus.ACTIVE || !allowed) {
 		throw new ForbiddenException({ code: "AI_FORBIDDEN" });
 	}
 }
