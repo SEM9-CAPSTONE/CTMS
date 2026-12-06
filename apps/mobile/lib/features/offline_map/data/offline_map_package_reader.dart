@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:isolate';
-import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
 
 import '../../offline_packages/data/package_download_store.dart';
 import '../../offline_packages/data/package_integrity_service.dart';
@@ -158,6 +159,17 @@ class DefaultOfflineMapPackageReader implements OfflineMapPackageReader {
     // 6. Phân tích dữ liệu JSON & GeoJSON trong Isolate để không làm giật lag giao diện
     final routeRaw = utf8.decode(routeBytes);
     final checkpointsRaw = utf8.decode(checkpointsBytes);
+
+    if (kIsWeb) {
+      return _parsePackagePayloads(
+        tripId: tripId,
+        packageId: opened.package.id,
+        packageVersion: opened.package.packageVersion,
+        routeRaw: routeRaw,
+        checkpointsRaw: checkpointsRaw,
+        packageSha256: opened.package.sha256,
+      );
+    }
 
     return Isolate.run(() => _parsePackagePayloads(
           tripId: tripId,

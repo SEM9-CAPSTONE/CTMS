@@ -17,17 +17,17 @@ import '../domain/offline_map_models.dart';
 /// Provider cung cấp bộ đọc gói bản đồ ngoại tuyến đã xác thực.
 final offlineMapPackageReaderProvider =
     FutureProvider.autoDispose<OfflineMapPackageReader>((ref) async {
-      if (kIsWeb) {
-        throw UnsupportedError('Offline packages require device file storage.');
-      }
       final userId = ref.watch(authControllerProvider).valueOrNull?.id;
       if (userId == null) {
         throw StateError('Người dùng chưa đăng nhập.');
       }
-      final directory = await getApplicationSupportDirectory();
-      final store = PackageDownloadStore(
-        Directory('${directory.path}/offline-packages/$userId'),
-      );
+      final store = kIsWeb
+          ? PackageDownloadStore(Directory('idb:/offline-packages/$userId'))
+          : PackageDownloadStore(
+              Directory(
+                '${(await getApplicationSupportDirectory()).path}/offline-packages/$userId',
+              ),
+            );
       final integrity = PackageIntegrityService(store);
       return DefaultOfflineMapPackageReader(store: store, integrity: integrity);
     });
@@ -347,9 +347,17 @@ class OfflineMapController extends ChangeNotifier {
   /// Xin quyền truy cập vị trí từ hệ điều hành rồi lấy mẫu GPS hiện tại.
   Future<void> requestLocationPermission() async {
     if (_disposed) return;
-    if (gps != null && gps!.isTracking) {
-      await gps!.sampleNow();
-      return;
+    if (gps != null) {
+      if (gps!.isTracking) {
+        await gps!.sampleNow();
+        return;
+      }
+      if (gps!.status == GpsTrackingStatus.permissionDenied ||
+          gps!.status == GpsTrackingStatus.permissionDeniedForever ||
+          gps!.status == GpsTrackingStatus.serviceDisabled) {
+        await gps!.requestPermission();
+        return;
+      }
     }
     if (locationSource == null) return;
     final permission = await locationSource!.requestPermission();

@@ -1,8 +1,11 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import '../domain/offline_package.dart';
+import 'offline_fs.dart';
 import 'package_download_api.dart';
 import 'package_download_store.dart';
 import 'package_storage_capacity.dart';
@@ -33,7 +36,7 @@ class PackageDownloader {
     CancelToken cancel,
     void Function(LocalPackageDownload) onProgress,
   ) async {
-    final lockKey = '${store.root.absolute.path}/${package.key}';
+    final lockKey = '${normalizeOfflinePath(store.root.path)}/${package.key}';
     if (!_running.add(lockKey)) {
       throw StateError('Gói dữ liệu đang được tải.');
     }
@@ -72,7 +75,7 @@ class PackageDownloader {
     });
     var recovered = (await store.recover(package))!;
     if (recovered.status == PackageDownloadStatus.downloaded) return recovered;
-    var offset = recovered.downloadedBytes;
+    var offset = kIsWeb ? 0 : recovered.downloadedBytes;
     RandomAccessFile? output;
     ResponseBody? pendingBody;
     try {
@@ -105,10 +108,14 @@ class PackageDownloader {
         final isPartial = response.statusCode == 206;
         final start = isPartial ? offset : 0;
         final expectedLength = package.sizeBytes - start;
+        final contentLength = headers.value('content-length');
+        final validLength =
+            contentLength == '$expectedLength' ||
+            (kIsWeb && contentLength == null);
         if (!validIdentity ||
             headers.value('content-type')?.split(';').first !=
                 'application/zip' ||
-            headers.value('content-length') != '$expectedLength' ||
+            !validLength ||
             (isPartial &&
                 headers.value('content-range') !=
                     'bytes $offset-${package.sizeBytes - 1}/${package.sizeBytes}')) {
@@ -119,43 +126,70 @@ class PackageDownloader {
           if (offset > 0) await _checkStorage(package.sizeBytes);
           offset = 0;
         }
-        await store.root.create(recursive: true);
-        output = await store
-            .partial(package)
-            .open(mode: isPartial ? FileMode.append : FileMode.write);
-        var checkpoint = offset;
-        pendingBody = null;
-        await for (final chunk in body.stream) {
-          _checkCancelled(cancel);
-          if (offset + chunk.length > package.sizeBytes) {
-            throw const FormatException(
-              'Gói dữ liệu vượt quá dung lượng dự kiến.',
-            );
-          }
-          await output.writeFrom(chunk);
-          offset += chunk.length;
-          onProgress(
-            LocalPackageDownload(
-              package,
-              PackageDownloadStatus.downloading,
-              offset,
-            ),
-          );
-          if (offset - checkpoint >= 256 * 1024) {
-            await output.flush();
-            await store.save(
+        if (kIsWeb) {
+          final builder = BytesBuilder(copy: false);
+          pendingBody = null;
+          await for (final chunk in body.stream) {
+            _checkCancelled(cancel);
+            if (offset + chunk.length > package.sizeBytes) {
+              throw const FormatException(
+                'Gói dữ liệu vượt quá dung lượng dự kiến.',
+              );
+            }
+            builder.add(chunk);
+            offset += chunk.length;
+            onProgress(
               LocalPackageDownload(
                 package,
                 PackageDownloadStatus.downloading,
                 offset,
               ),
             );
-            checkpoint = offset;
           }
+          await offlineEnsureDir(store.root.path);
+          await offlineWriteBytes(
+            store.partial(package).path,
+            builder.takeBytes(),
+          );
+        } else {
+          await store.root.create(recursive: true);
+          output = await store
+              .partial(package)
+              .open(mode: isPartial ? FileMode.append : FileMode.write);
+          var checkpoint = offset;
+          pendingBody = null;
+          await for (final chunk in body.stream) {
+            _checkCancelled(cancel);
+            if (offset + chunk.length > package.sizeBytes) {
+              throw const FormatException(
+                'Gói dữ liệu vượt quá dung lượng dự kiến.',
+              );
+            }
+            await output.writeFrom(chunk);
+            offset += chunk.length;
+            onProgress(
+              LocalPackageDownload(
+                package,
+                PackageDownloadStatus.downloading,
+                offset,
+              ),
+            );
+            if (offset - checkpoint >= 256 * 1024) {
+              await output.flush();
+              await store.save(
+                LocalPackageDownload(
+                  package,
+                  PackageDownloadStatus.downloading,
+                  offset,
+                ),
+              );
+              checkpoint = offset;
+            }
+          }
+          await output.flush();
+          await output.close();
+          output = null;
         }
-        await output.flush();
-        await output.close();
-        output = null;
       }
       _checkCancelled(cancel);
       if (offset != package.sizeBytes) {
@@ -183,8 +217,10 @@ class PackageDownloader {
         await output.close();
         output = null;
       }
-      final partial = store.partial(package);
-      final saved = await partial.exists() ? await partial.length() : 0;
+      final partialPath = store.partial(package).path;
+      final saved = await offlineFileExists(partialPath)
+          ? await offlineFileLength(partialPath)
+          : 0;
       // Journaling failure (e.g. disk full) must not hide the original error; recovery uses file length.
       try {
         await store.save(

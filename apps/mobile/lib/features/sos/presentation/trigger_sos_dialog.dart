@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
+
+import '../../gps_tracking/application/gps_location_source.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_radius.dart';
@@ -60,7 +61,7 @@ class _TriggerSosDialogState extends ConsumerState<TriggerSosDialog> {
     double? lat;
     double? lng;
     try {
-      final pos = await Geolocator.getLastKnownPosition();
+      final pos = await GeolocatorLocationSource.lastKnownSample();
       if (pos != null) {
         lat = pos.latitude;
         lng = pos.longitude;

@@ -5,6 +5,7 @@ import 'dart:math';
 import '../../../core/api/api_client.dart';
 import '../domain/offline_package.dart';
 import '../domain/package_policy.dart';
+import 'offline_fs.dart';
 
 /// Account-scoped installation identity, durable report queue and exact-package cache.
 /// The enclosing provider is disposed on account changes; never share this root.
@@ -21,22 +22,23 @@ class PackagePolicyClient {
   Future<String>? _device;
   Future<String> get deviceId => _device ??= _readDevice();
   Future<String> _readDevice() async {
-    await root.create(recursive: true);
-    final file = File('${root.path}/policy-device');
-    if (await file.exists()) return file.readAsString();
+    await offlineEnsureDir(root.path);
+    final path = '${root.path}/policy-device';
+    final existing = await offlineReadString(path);
+    if (existing != null && existing.isNotEmpty) return existing;
     final bytes = List<int>.generate(16, (_) => Random.secure().nextInt(256));
     bytes[6] = (bytes[6] & 15) | 64;
     bytes[8] = (bytes[8] & 63) | 128;
     final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
     final id =
         '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
-    await file.writeAsString(id, flush: true);
+    await offlineWriteString(path, id);
     return id;
   }
 
   String base(String trip) => '/trips/$trip/offline-package-policy';
-  Future<File> _record(OfflinePackage package, String suffix) async =>
-      File('${root.path}/${await deviceId}-${package.key}.$suffix');
+  Future<String> _recordPath(OfflinePackage package, String suffix) async =>
+      '${root.path}/${await deviceId}-${package.key}.$suffix';
 
   Future<PackagePolicy> context(OfflinePackage package) async {
     final device = await deviceId;
@@ -52,19 +54,19 @@ class PackagePolicyClient {
         policy.json['tripId'] != package.tripId) {
       throw const FormatException('Dữ liệu gói không khớp.');
     }
-    await (await _record(
-      package,
-      'policy',
-    )).writeAsString(jsonEncode(policy.json), flush: true);
+    await offlineWriteString(
+      await _recordPath(package, 'policy'),
+      jsonEncode(policy.json),
+    );
     return policy;
   }
 
   Future<PackagePolicy?> cached(OfflinePackage package) async {
-    final file = await _record(package, 'policy');
-    if (!await file.exists()) return null;
+    final raw = await offlineReadString(await _recordPath(package, 'policy'));
+    if (raw == null) return null;
     try {
       return PackagePolicy(
-        Map<String, Object?>.from(jsonDecode(await file.readAsString()) as Map),
+        Map<String, Object?>.from(jsonDecode(raw) as Map),
       );
     } on FormatException {
       return null;
@@ -76,8 +78,8 @@ class PackagePolicyClient {
   Future<void> acceptActivation(OfflinePackage package) async {
     final device = await deviceId;
     _checkAccount();
-    final queue = await _record(package, 'activation-pending');
-    await queue.writeAsString(jsonEncode(package.toJson()), flush: true);
+    final queuePath = await _recordPath(package, 'activation-pending');
+    await offlineWriteString(queuePath, jsonEncode(package.toJson()));
     final policy = await context(package);
     if (!policy.replaceAllowed ||
         (policy.hasRequirement && policy.requiredId != package.id)) {
@@ -98,14 +100,15 @@ class PackagePolicyClient {
     final afterReport = await context(package);
     if (!afterReport.replaceAllowed ||
         (afterReport.hasRequirement && afterReport.requiredId != package.id)) {
-      throw const FormatException('Chính sách gói đã thay đổi. Vui lòng kiểm tra lại.');
+      throw const FormatException(
+        'Chính sách gói đã thay đổi. Vui lòng kiểm tra lại.',
+      );
     }
     // Keep the marker until the local activation has also committed.
   }
 
   Future<void> activationCommitted(OfflinePackage package) async {
-    final queue = await _record(package, 'activation-pending');
-    if (await queue.exists()) await queue.delete();
+    await offlineDeleteFile(await _recordPath(package, 'activation-pending'));
   }
 
   Future<void> confirm(OfflinePackage package) async {

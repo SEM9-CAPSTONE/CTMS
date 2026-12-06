@@ -3,8 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../domain/offline_package.dart';
+import 'offline_fs.dart';
 
-/// App-private, account-scoped files. Byte length is recovered from disk, never the journal.
+/// App-private, account-scoped files. Byte length is recovered from disk (or IndexedDB on Web), never the journal.
 class PackageDownloadStore {
   PackageDownloadStore(this.root);
   final Directory root;
@@ -21,7 +22,7 @@ class PackageDownloadStore {
   static final _integrityOperations = <String, Future<void>>{};
   static final _deniedTrips = <String>{};
 
-  String _tripKey(String tripId) => '${root.absolute.path}/$tripId';
+  String _tripKey(String tripId) => '${normalizeOfflinePath(root.path)}/$tripId';
 
   Future<T> withIntegrityLock<T>(
     String tripId,
@@ -44,8 +45,9 @@ class PackageDownloadStore {
 
   Future<Map<String, Object?>?> _readRecord(File file) async {
     try {
-      if (!await file.exists()) return null;
-      final json = jsonDecode(await file.readAsString());
+      final raw = await offlineReadString(file.path);
+      if (raw == null) return null;
+      final json = jsonDecode(raw);
       return json is Map<String, Object?> ? json : null;
     } on FormatException {
       return null;
@@ -88,11 +90,9 @@ class PackageDownloadStore {
   }
 
   Future<List<SavedOfflinePackage>> activePackages() async {
-    if (!await root.exists()) return [];
+    final names = await offlineListFileNames(root.path);
     final packages = <SavedOfflinePackage>[];
-    await for (final entry in root.list(followLinks: false)) {
-      if (entry is! File) continue;
-      final name = entry.uri.pathSegments.last;
+    for (final name in names) {
       if (!name.endsWith('.active')) continue;
       final tripId = name.substring(0, name.length - '.active'.length);
       final active = await _activeEntry(tripId);
@@ -112,7 +112,7 @@ class PackageDownloadStore {
   Future<bool> accessDenied(String tripId) async =>
       OfflinePackage.isTripId(tripId) &&
       (_deniedTrips.contains(_tripKey(tripId)) ||
-          await _denial(tripId).exists());
+          await offlineFileExists(_denial(tripId).path));
 
   Future<void> setAccessDenied(String tripId, bool denied) async {
     if (!OfflinePackage.isTripId(tripId)) return;
@@ -122,10 +122,10 @@ class PackageDownloadStore {
       // The download controller and offline viewer both fail closed even if
       // the denial marker cannot be written to disk.
       _deniedTrips.add(key);
-      await root.create(recursive: true);
-      await marker.create();
+      await offlineEnsureDir(root.path);
+      await offlineTouchFile(marker.path);
     } else {
-      if (await marker.exists()) await marker.delete();
+      await offlineDeleteFile(marker.path);
       _deniedTrips.remove(key);
     }
   }
@@ -156,50 +156,48 @@ class PackageDownloadStore {
     Map<String, Object?> record,
     void Function() checkCancelled,
   ) async {
-    await root.create(recursive: true);
-    final temporary = File('${target.path}.tmp');
-    await temporary.writeAsString(jsonEncode(record), flush: true);
-    // No asynchronous gap between the cancellation check and publication.
-    checkCancelled();
-    temporary.renameSync(target.path);
+    await offlineEnsureDir(root.path);
+    await offlineWriteStringAtomic(
+      target.path,
+      jsonEncode(record),
+      beforePublish: checkCancelled,
+    );
   }
 
   Future<bool> hasCompletedTransfer(OfflinePackage package) async =>
-      await archive(package).exists() ||
+      await offlineFileExists(archive(package).path) ||
       (await _readRecord(_journal(package)))?['status'] == 'downloaded';
 
   Future<void> resetFailed(OfflinePackage package) async {
     if (await verification(package) != PackageVerificationStatus.failed) return;
     for (final file in [archive(package), partial(package)]) {
-      if (await file.exists()) await file.delete();
+      await offlineDeleteFile(file.path);
     }
     // Leave the failure receipt until the old bytes and completion marker
     // are gone. A crash anywhere before then safely retries the reset.
     await save(
       LocalPackageDownload(package, PackageDownloadStatus.interrupted, 0),
     );
-    await _verification(package).delete();
+    await offlineDeleteFile(_verification(package).path);
   }
 
   Future<void> save(LocalPackageDownload download) async {
-    await root.create(recursive: true);
+    await offlineEnsureDir(root.path);
     final target = _journal(download.package);
-    final temporary = File('${target.path}.tmp');
-    await temporary.writeAsString(
+    await offlineWriteStringAtomic(
+      target.path,
       jsonEncode({
         'package': download.package.toJson(),
         'status': download.status.name,
         'downloadedBytes': download.downloadedBytes,
       }),
-      flush: true,
     );
-    await temporary.rename(target.path);
   }
 
   Future<LocalPackageDownload?> recover(OfflinePackage package) async {
     final completed = archive(package);
-    if (await completed.exists() &&
-        await completed.length() == package.sizeBytes) {
+    if (await offlineFileExists(completed.path) &&
+        await offlineFileLength(completed.path) == package.sizeBytes) {
       // Includes a crash between atomic .part -> .zip rename and journal commit.
       return LocalPackageDownload(
         package,
@@ -208,9 +206,11 @@ class PackageDownloadStore {
       );
     }
     final part = partial(package);
-    var size = await part.exists() ? await part.length() : 0;
+    var size = await offlineFileExists(part.path)
+        ? await offlineFileLength(part.path)
+        : 0;
     if (size > package.sizeBytes) {
-      await part.delete();
+      await offlineDeleteFile(part.path);
       size = 0;
     }
     return LocalPackageDownload(
@@ -221,17 +221,19 @@ class PackageDownloadStore {
   }
 
   Future<List<LocalPackageDownload>> forTrip(String tripId) async {
-    if (!await root.exists()) return [];
+    final names = await offlineListFileNames(root.path);
     final result = <LocalPackageDownload>[];
-    await for (final entry in root.list()) {
-      if (entry is! File || !entry.path.endsWith('.json')) continue;
+    for (final name in names) {
+      if (!name.endsWith('.json')) continue;
+      final filePath = '${root.path}/$name';
       try {
-        final json =
-            jsonDecode(await entry.readAsString()) as Map<String, Object?>;
+        final raw = await offlineReadString(filePath);
+        if (raw == null) continue;
+        final json = jsonDecode(raw) as Map<String, Object?>;
         final package = OfflinePackage.fromJson(
           json['package'] as Map<String, Object?>,
         );
-        if (package.tripId != tripId || entry.uri != _journal(package).uri) {
+        if (package.tripId != tripId || name != '${package.key}.json') {
           continue;
         }
         final recovered = await recover(package);
@@ -251,10 +253,10 @@ class PackageDownloadStore {
   }
 
   Future<void> complete(OfflinePackage package) async {
-    if (await partial(package).length() != package.sizeBytes) {
+    if (await offlineFileLength(partial(package).path) != package.sizeBytes) {
       throw const FormatException('Gói dữ liệu chưa được tải đầy đủ.');
     }
-    await partial(package).rename(archive(package).path);
+    await offlineRenameFile(partial(package).path, archive(package).path);
     await save(
       LocalPackageDownload(
         package,

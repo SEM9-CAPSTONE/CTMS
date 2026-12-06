@@ -264,13 +264,44 @@ class _ReviewFormState extends State<ReviewForm> {
                           child: InkWell(
                             onTap: () => showDialog<void>(
                               context: context,
-                              builder: (context) => Dialog(
-                                child: InteractiveViewer(
-                                  child: Image.network(
-                                    url,
-                                    errorBuilder: (_, _, _) =>
-                                        const Text('Không tải được ảnh.'),
-                                  ),
+                              builder: (dialogContext) => Dialog(
+                                backgroundColor: Colors.black,
+                                clipBehavior: Clip.antiAlias,
+                                child: Stack(
+                                  children: [
+                                    InteractiveViewer(
+                                      maxScale: 4,
+                                      child: Image.network(
+                                        url,
+                                        errorBuilder: (_, _, _) => const Padding(
+                                          padding: EdgeInsets.all(24),
+                                          child: Text(
+                                            'Không tải được ảnh.',
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      top: 8,
+                                      right: 8,
+                                      child: IconButton(
+                                        tooltip: 'Đóng ảnh',
+                                        style: IconButton.styleFrom(
+                                          backgroundColor: Colors.black54,
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.close,
+                                          color: Colors.white,
+                                        ),
+                                        onPressed: () =>
+                                            Navigator.of(dialogContext).pop(),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),

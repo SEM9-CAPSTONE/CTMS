@@ -20,10 +20,52 @@ import '../../offline_packages/presentation/offline_package_screen.dart';
 import '../data/camper_explore_api.dart';
 import '../data/trip_recommendations_api.dart';
 import '../domain/published_trip.dart';
+import '../../trip_reviews/data/reviews_api.dart';
+import '../../trip_reviews/domain/review_models.dart';
+import 'camper_trip_detail_screen.dart';
 import 'trip_cancellation_policy_card.dart';
 import 'widgets/trip_image_gallery.dart';
 import 'widgets/trip_recommendation_explanation_card.dart';
 import 'widgets/trip_recommendations_sheet.dart';
+
+final myBookedTripsProvider =
+    FutureProvider.autoDispose<Map<String, ReviewBooking>>((ref) async {
+      final userId = ref.watch(offlinePackageAccountProvider);
+      if (userId == null) return const {};
+      try {
+        final bookings = await ref.watch(reviewsApiProvider).bookings();
+        final byTrip = <String, ReviewBooking>{};
+        for (final booking in bookings) {
+          final tripId = booking.tripId;
+          final status = booking.status;
+          if (tripId == null || status == null) continue;
+          final rank = _bookingStatusPriority(status);
+          if (rank == 0) continue;
+          final current = byTrip[tripId];
+          if (current == null ||
+              rank > _bookingStatusPriority(current.status ?? '')) {
+            byTrip[tripId] = booking;
+          }
+        }
+        return byTrip;
+      } catch (_) {
+        return const {};
+      }
+    });
+
+int _bookingStatusPriority(String status) => switch (status) {
+  'confirmed' || 'ongoing' || 'completed' => 3,
+  'pending_reconfirmation' => 2,
+  'pending_payment' => 1,
+  _ => 0,
+};
+
+(String, CtmsStatus)? _bookedBadge(String? status) => switch (status) {
+  'confirmed' || 'ongoing' || 'completed' => ('Đã đặt chỗ', CtmsStatus.success),
+  'pending_reconfirmation' => ('Chờ xác nhận', CtmsStatus.warning),
+  'pending_payment' => ('Chờ thanh toán', CtmsStatus.warning),
+  _ => null,
+};
 
 enum _TripFilter {
   all('Tất cả'),
@@ -87,6 +129,7 @@ class _CamperExploreScreenState extends ConsumerState<CamperExploreScreen> {
   }
 
   Future<void> _refresh() async {
+    ref.invalidate(myBookedTripsProvider);
     final request = ref.refresh(exploreTripsProvider(_query).future);
     try {
       await request;
@@ -98,6 +141,8 @@ class _CamperExploreScreenState extends ConsumerState<CamperExploreScreen> {
   @override
   Widget build(BuildContext context) {
     final trips = ref.watch(exploreTripsProvider(_query));
+    final bookedTrips =
+        ref.watch(myBookedTripsProvider).valueOrNull ?? const {};
     final result = trips.valueOrNull;
 
     return CtmsScaffold(
@@ -124,10 +169,13 @@ class _CamperExploreScreenState extends ConsumerState<CamperExploreScreen> {
                 tripCardBuilder: (trip, healthBadge) => _ExploreTripCard(
                   trip: trip,
                   healthBadge: healthBadge,
+                  bookingStatus: bookedTrips[trip.id]?.status,
                   fromRecommendation: true,
                   // Back from the detail or booking flow: seats may have changed.
-                  onDetailsClosed: () =>
-                      ref.invalidate(tripRecommendationsProvider),
+                  onDetailsClosed: () {
+                    ref.invalidate(tripRecommendationsProvider);
+                    ref.invalidate(myBookedTripsProvider);
+                  },
                 ),
               ),
             ),
@@ -193,7 +241,13 @@ class _CamperExploreScreenState extends ConsumerState<CamperExploreScreen> {
                     title: 'Không tìm thấy chuyến đi nào',
                   ),
                 for (final trip in result.items)
-                  _ExploreTripCard(key: ValueKey(trip.id), trip: trip),
+                  _ExploreTripCard(
+                    key: ValueKey(trip.id),
+                    trip: trip,
+                    bookingStatus: bookedTrips[trip.id]?.status,
+                    onDetailsClosed: () =>
+                        ref.invalidate(myBookedTripsProvider),
+                  ),
                 if (_page > 1 || _page < result.totalPages)
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -234,9 +288,19 @@ String _priceLabel(PublishedTrip trip) =>
 String _durationLabel(PublishedTrip trip) =>
     trip.durationNights == 0 ? 'Trong ngày' : '${trip.durationNights} đêm';
 
+(String, CtmsStatus)? _nonBookableBadge(PublishedTrip trip) {
+  if (trip.isBookable) return null;
+  if (trip.remainingSeats == 0) return ('Hết chỗ', CtmsStatus.danger);
+  final now = DateTime.now();
+  if (!trip.endsAt.isAfter(now)) return ('Đã kết thúc', CtmsStatus.neutral);
+  if (!trip.bookingDeadline.isAfter(now)) {
+    return ('Hết hạn đặt chỗ', CtmsStatus.warning);
+  }
+  return ('Đã đóng đăng ký', CtmsStatus.warning);
+}
+
 String _availabilityLabel(PublishedTrip trip) {
-  if (trip.remainingSeats == 0) return 'Hết chỗ';
-  if (!trip.isBookable) return 'Đã đóng đăng ký';
+  if (_nonBookableBadge(trip) case (final label, _)) return label;
   final seats = trip.remainingSeats;
   return seats == null ? 'Đang nhận đăng ký' : 'Còn $seats chỗ';
 }
@@ -317,12 +381,14 @@ class _ExploreTripCard extends StatelessWidget {
     super.key,
     required this.trip,
     this.healthBadge,
+    this.bookingStatus,
     this.onDetailsClosed,
     this.fromRecommendation = false,
   });
 
   final PublishedTrip trip;
   final Widget? healthBadge;
+  final String? bookingStatus;
   final VoidCallback? onDetailsClosed;
 
   /// Opened from the suggestions: the detail explains why it was suggested.
@@ -365,7 +431,28 @@ class _ExploreTripCard extends StatelessWidget {
           Text(
             'Khởi hành ${_dateLabel(trip.startsAt)} · ${_durationLabel(trip)}',
           ),
-          Text(_availabilityLabel(trip), style: AppTypography.caption),
+          if (_nonBookableBadge(trip) == null)
+            Text(_availabilityLabel(trip), style: AppTypography.caption),
+          if (_bookedBadge(bookingStatus) != null ||
+              _nonBookableBadge(trip) != null) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.xs,
+              children: [
+                if (_bookedBadge(bookingStatus) case (
+                  final label,
+                  final status,
+                ))
+                  CtmsStatusBadge(label: label, status: status, showDot: true),
+                if (_nonBookableBadge(trip) case (
+                  final label,
+                  final status,
+                ))
+                  CtmsStatusBadge(label: label, status: status, showDot: true),
+              ],
+            ),
+          ],
           if (healthBadge != null) ...[
             const SizedBox(height: AppSpacing.sm),
             healthBadge!,
@@ -419,6 +506,8 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final details = ref.watch(publishedTripDetailsProvider(tripId));
     final accountId = ref.watch(offlinePackageAccountProvider);
+    final existingBooking =
+        ref.watch(myBookedTripsProvider).valueOrNull?[tripId];
     final viewer = ref.watch(
       authControllerProvider.select((state) => state.valueOrNull?.id),
     );
@@ -427,7 +516,7 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
     return CtmsScaffold(
       title: 'Chi tiết chuyến đi',
       body: retained != null
-          ? _buildDetails(context, retained, accountId)
+          ? _buildDetails(context, ref, retained, accountId, existingBooking)
           : details.when(
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (_, _) => CtmsEmptyState(
@@ -439,16 +528,25 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
                       ref.invalidate(publishedTripDetailsProvider(tripId)),
                 ),
               ),
-              data: (trip) => _buildDetails(context, trip, accountId),
+              data: (trip) => _buildDetails(
+                context,
+                ref,
+                trip,
+                accountId,
+                existingBooking,
+              ),
             ),
     );
   }
 
   Widget _buildDetails(
     BuildContext context,
+    WidgetRef ref,
     PublishedTrip trip,
     String? accountId,
+    ReviewBooking? existingBooking,
   ) {
+    final bookingStatus = existingBooking?.status;
     final description = trip.description?.trim();
     final rows = [
       ('Khởi hành', _dateTimeFormat.format(trip.startsAt.toLocal())),
@@ -472,6 +570,20 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
         ),
         const SizedBox(height: AppSpacing.md),
         Text(trip.title, style: AppTypography.h2),
+        if (_bookedBadge(bookingStatus) != null ||
+            _nonBookableBadge(trip) != null) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
+            children: [
+              if (_bookedBadge(bookingStatus) case (final label, final status))
+                CtmsStatusBadge(label: label, status: status, showDot: true),
+              if (_nonBookableBadge(trip) case (final label, final status))
+                CtmsStatusBadge(label: label, status: status, showDot: true),
+            ],
+          ),
+        ],
         const SizedBox(height: AppSpacing.md),
         HostReputationPanel(tripId: trip.id),
         if (showRecommendationReason)
@@ -489,16 +601,36 @@ class PublishedTripDetailsScreen extends ConsumerWidget {
         const SizedBox(height: AppSpacing.md),
         TripCancellationPolicyCard(cancellationPolicy: trip.cancellationPolicy),
         // Leader follow-up: book the Trip, rent equipment and pay on mobile.
-        if (trip.isBookable) ...[
+        if (existingBooking != null) ...[
+          CtmsButton(
+            label: 'Xem đơn đặt chỗ',
+            icon: Icons.receipt_long_outlined,
+            size: CtmsButtonSize.lg,
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) =>
+                      CamperTripDetailScreen(booking: existingBooking),
+                ),
+              );
+              ref.invalidate(myBookedTripsProvider);
+            },
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ] else if (trip.isBookable) ...[
           CtmsButton(
             label: 'Đặt chỗ',
             icon: Icons.event_seat_outlined,
             size: CtmsButtonSize.lg,
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => BookTripScreen(trip: trip),
-              ),
-            ),
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => BookTripScreen(trip: trip),
+                ),
+              );
+              ref.invalidate(myBookedTripsProvider);
+              ref.invalidate(publishedTripDetailsProvider(trip.id));
+            },
           ),
           const SizedBox(height: AppSpacing.md),
         ],

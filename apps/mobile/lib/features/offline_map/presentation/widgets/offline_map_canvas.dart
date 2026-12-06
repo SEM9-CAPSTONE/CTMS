@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -6,7 +5,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as ll;
-import 'package:sqflite/sqflite.dart';
 
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
@@ -15,6 +13,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../gps_tracking/domain/gps_tracking_models.dart';
 import '../../../route_recovery/domain/recovery_geometry.dart';
 import '../../../route_recovery/presentation/recovery_overlay.dart';
+import '../../data/offline_mbtiles_db.dart';
 import '../../data/offline_mbtiles_provider.dart';
 import '../../domain/offline_map_models.dart';
 import '../../domain/synced_map_member.dart';
@@ -185,7 +184,7 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
   bool _hasInitialFramed = false;
   AnimationController? _pulseController;
   Animation<double>? _pulseAnimation;
-  Database? _mbtilesDb;
+  OfflineMbTilesDatabase? _mbtilesDb;
   double _tileMinZoom = 12;
   double _tileMaxZoom = 16;
   LatLngBounds? _tileBounds;
@@ -226,20 +225,11 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
   void _initMbTiles() async {
     final generation = ++_tileLoadGeneration;
     final path = widget.mbtilesPath ?? '';
-    if (kIsWeb || path.isEmpty) return;
+    if (path.isEmpty) return;
     try {
-      final file = File(path);
-      if (await file.exists()) {
-        final db = await openDatabase(
-          path,
-          readOnly: true,
-          singleInstance: false,
-        );
-        final metadata = await db.rawQuery('SELECT name, value FROM metadata');
-        final values = {
-          for (final row in metadata)
-            row['name'].toString(): row['value'].toString(),
-        };
+      final db = await openOfflineMbTilesDatabase(path);
+      if (db != null) {
+        final values = await db.readMetadata();
         final bounds = values['bounds']
             ?.split(',')
             .map(double.tryParse)

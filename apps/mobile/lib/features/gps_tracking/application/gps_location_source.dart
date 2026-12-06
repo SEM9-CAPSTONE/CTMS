@@ -28,6 +28,32 @@ class GeolocatorLocationSource implements GpsLocationSource {
   static double? simulatedLat;
   static double? simulatedLon;
 
+  /// Reads the most recent cached GPS fix on both native and web without throwing
+  /// [UnsupportedError] on web (where `Geolocator.getLastKnownPosition` is unsupported).
+  static Future<GpsSample?> lastKnownSample() async {
+    if (kIsWeb) {
+      if (simulatedLat != null && simulatedLon != null) {
+        return GpsSample(
+          capturedAt: DateTime.now().toUtc(),
+          latitude: simulatedLat!,
+          longitude: simulatedLon!,
+          accuracyMeters: 5.0,
+        );
+      }
+      return lastKnownBrowserGeolocation() ??
+          await readBrowserGeolocation(timeLimit: const Duration(seconds: 6));
+    }
+    final last = await Geolocator.getLastKnownPosition();
+    if (last == null) return null;
+    return GpsSample(
+      capturedAt: last.timestamp,
+      latitude: last.latitude,
+      longitude: last.longitude,
+      accuracyMeters: last.accuracy,
+      altitudeMeters: last.altitude == 0 ? null : last.altitude,
+    );
+  }
+
   Future<GpsPermissionState> _state(LocationPermission permission) async {
     if (kIsWeb) return GpsPermissionState.granted;
     if (!await Geolocator.isLocationServiceEnabled()) return GpsPermissionState.serviceDisabled;
@@ -40,13 +66,13 @@ class GeolocatorLocationSource implements GpsLocationSource {
 
   @override
   Future<GpsPermissionState> checkPermission() async {
-    if (kIsWeb) return GpsPermissionState.granted;
+    if (kIsWeb) return checkBrowserGeolocationPermission();
     return _state(await Geolocator.checkPermission());
   }
 
   @override
   Future<GpsPermissionState> requestPermission() async {
-    if (kIsWeb) return GpsPermissionState.granted;
+    if (kIsWeb) return requestBrowserGeolocationPermission();
     return _state(await Geolocator.requestPermission());
   }
 
@@ -62,7 +88,7 @@ class GeolocatorLocationSource implements GpsLocationSource {
           accuracyMeters: 5.0,
         );
       }
-      final browserSample = await readBrowserGeolocation();
+      final browserSample = await readBrowserGeolocation(timeLimit: timeLimit);
       debugPrint('[GPS Source] browserSample returned: $browserSample');
       if (browserSample != null) {
         return browserSample;

@@ -36,6 +36,11 @@ final packageDownloadStoreProvider =
     FutureProvider.autoDispose<PackageDownloadStore?>((ref) async {
       final userId = ref.watch(offlinePackageAccountProvider);
       if (userId == null) return null;
+      if (kIsWeb) {
+        return PackageDownloadStore(
+          Directory('idb:/offline-packages/$userId'),
+        );
+      }
       final directory = await getApplicationSupportDirectory();
       return PackageDownloadStore(
         Directory('${directory.path}/offline-packages/$userId'),
