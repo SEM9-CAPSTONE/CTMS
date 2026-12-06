@@ -229,6 +229,63 @@ void main() {
       expect(result.answerText, isNot(contains('\u0083')));
     });
 
+    test('stitches adjacent continuation chunk when PDF splits a procedure across chunks', () {
+      final splitPack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'split-v1',
+        generatedAt: '2026-12-06T10:00:00Z',
+        documentCount: 1,
+        chunkCount: 2,
+        syncedAt: DateTime.utc(2026, 12, 6, 10, 0),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa84',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb84',
+            chunkIndex: 84,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc84',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd84',
+            sourceVersion: 1,
+            title: 'PHÒNG NGỪA THẢM HỌA',
+            classification: 'TREKKING_SAFETY',
+            locale: 'vi',
+            headings: ['II. Xử trí một số trường hợp gãy xương:'],
+            content:
+                '2. Gãy xương cánh tay\n'
+                '- a. Chuẩn bị:\n'
+                '- 2 nẹp, 4 dây, 2 băng tam giác\n'
+                '- Bông, vải…',
+            locations: [(page: 34, itemRef: '#/texts/84')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa85',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb84',
+            chunkIndex: 85,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc84',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd84',
+            sourceVersion: 1,
+            title: 'PHÒNG NGỪA THẢM HỌA',
+            classification: 'TREKKING_SAFETY',
+            locale: 'vi',
+            headings: ['b. Tiến hành:'],
+            content:
+                '- Nạn nhân ngồi\n'
+                '- Đặt 1 nẹp bên trong và 1 nẹp bên ngoài cánh tay và đệm lót\n'
+                '- Dùng 2 băng tam giác treo cẳng tay.\n'
+                'Hinh a\nHinh b',
+            locations: [(page: 35, itemRef: '#/texts/85')],
+          ),
+        ],
+      );
+
+      final result = splitPack.search('bị gãy xương cánh tay');
+      expect(result, isNotNull);
+      expect(result!.answerText, contains('a. Chuẩn bị:'));
+      expect(result.answerText, contains('b. Tiến hành:'));
+      expect(result.answerText, contains('Đặt 1 nẹp bên trong'));
+      expect(result.answerText, isNot(contains('Hinh a')));
+      expect(result.sources, hasLength(2));
+    });
+
     test('bridges Vietnamese injury queries to English first-aid chunks offline', () {
       final bilingualPack = SurvivalOfflineKnowledgePack(
         schemaVersion: 1,

@@ -9,7 +9,7 @@ import 'survival_offline_storage.dart';
 import 'survival_web_knowledge_pack.dart' show normalizeVietnameseText;
 
 const offlineKnowledgeRuntimeConfigV1 = 'ctms-069-local-knowledge-v1';
-const _maxAnswerChars = 2400;
+const _maxAnswerChars = 3400;
 
 final _offlineGreetingPattern = RegExp(
   r'^(?:hi+|hello+|hey+|helo+|alo+|a lo|yo+|chao|chao ban|chao cau|chao shop|'
@@ -395,6 +395,44 @@ final _pdfBrokenBulletLineStart = RegExp(
 );
 
 final _pdfStrayPrivateUseGlyph = RegExp(r'[\u0080-\u009F\uE000-\uF8FF\uFFFD]+');
+
+final _continuationHeadingPattern = RegExp(
+  r'^(?:[b-z][.)]\s*|ti[ếe]n h[àa]nh|c[áa]ch (?:l[àa]m|x[ửu] l[ýy]|th[ựuc]c hi[ệe]n)|l[ưu]u [ýy]|c[áa]c b[ưu][ớo]c)',
+  caseSensitive: false,
+);
+
+bool _shouldStitchNextChunk(
+  OfflineKnowledgeChunk current,
+  OfflineKnowledgeChunk next,
+) {
+  if (current.chunkSetId != next.chunkSetId ||
+      next.chunkIndex != current.chunkIndex + 1) {
+    return false;
+  }
+  final nextHeading = next.headings.isNotEmpty
+      ? cleanOfflineDisplayText(next.headings.join(' · '))
+      : '';
+  final currentHeading = current.headings.isNotEmpty
+      ? cleanOfflineDisplayText(current.headings.join(' · '))
+      : '';
+  if (nextHeading.isNotEmpty &&
+      currentHeading.isNotEmpty &&
+      nextHeading == currentHeading) {
+    return true;
+  }
+  if (nextHeading.isNotEmpty &&
+      _continuationHeadingPattern.hasMatch(nextHeading)) {
+    return true;
+  }
+  if (nextHeading.isEmpty) {
+    final cleanedCurrent = cleanOfflineDisplayText(current.content);
+    if (cleanedCurrent.isNotEmpty &&
+        RegExp(r'[:;,…]$|\.\.\.$').hasMatch(cleanedCurrent)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// Cleans visual PDF extraction artifacts (broken Private-Use-Area bullet boxes,
 /// orphan "Hình a / Hình b / Hinhc" captions, and bare page numbers) without
@@ -833,22 +871,67 @@ class SurvivalOfflineKnowledgePack {
       }
     }
 
+    final entriesBySetAndIndex = <String, OfflineKnowledgeChunk>{
+      for (final entry in entries) '${entry.chunkSetId}:${entry.chunkIndex}': entry,
+    };
+
     final sections = <String>[];
     final sources = <SurvivalChatSource>[];
+    final includedChunkIds = <String>{};
     var totalLength = 0;
 
     for (final item in selected) {
+      final source = item.source;
+      if (source != null && includedChunkIds.contains(source.chunkId)) {
+        continue;
+      }
       final heading = cleanOfflineDisplayText(item.headingLabel);
       final body = cleanOfflineDisplayText(item.content);
       if (body.isEmpty) continue;
-      final block = heading.isNotEmpty ? '$heading\n$body' : body;
+
+      final blockBuffer = StringBuffer(
+        heading.isNotEmpty ? '$heading\n$body' : body,
+      );
+      final itemSources = <SurvivalChatSource>[
+        if (source != null) source,
+      ];
+
+      // Stitch an adjacent continuation chunk when PDF splitting broke a
+      // procedure across consecutive chunks (e.g., "a. Chuẩn bị:" -> "b. Tiến hành:").
+      if (source != null) {
+        final currentChunk =
+            entriesBySetAndIndex['${source.chunkSetId}:${source.chunkIndex}'];
+        final nextChunk =
+            entriesBySetAndIndex['${source.chunkSetId}:${source.chunkIndex + 1}'];
+        if (currentChunk != null &&
+            nextChunk != null &&
+            !includedChunkIds.contains(nextChunk.chunkId) &&
+            _shouldStitchNextChunk(currentChunk, nextChunk)) {
+          final nextHeading = nextChunk.headings.isNotEmpty
+              ? cleanOfflineDisplayText(nextChunk.headings.join(' · '))
+              : '';
+          final nextBody = cleanOfflineDisplayText(nextChunk.content);
+          if (nextBody.isNotEmpty) {
+            final appendHeading =
+                nextHeading.isNotEmpty && nextHeading != heading;
+            blockBuffer.write(
+              appendHeading ? '\n$nextHeading\n$nextBody' : '\n$nextBody',
+            );
+            itemSources.add(nextChunk.toSurvivalChatSource());
+          }
+        }
+      }
+
+      final block = blockBuffer.toString();
       if (sections.isNotEmpty && totalLength + block.length + 2 > _maxAnswerChars) {
         break;
       }
       sections.add(block);
       totalLength += block.length + 2;
-      if (item.source != null) {
-        sources.add(item.source!);
+      for (final itemSource in itemSources) {
+        if (includedChunkIds.add(itemSource.chunkId)) {
+          sources.add(itemSource);
+        }
       }
     }
 
