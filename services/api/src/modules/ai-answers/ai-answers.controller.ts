@@ -93,7 +93,7 @@ class RateChatTurnDto {
 @ApiTags("AI Answers")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.CAMPER)
+@Roles(UserRole.CAMPER, UserRole.PORTER)
 @Controller("ai")
 export class AiAnswersController {
 	constructor(

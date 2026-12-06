@@ -191,6 +191,16 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               ),
             ],
           ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/porter/ai-assistant',
+                builder: (context, state) => const CamperAiAssistantScreen(
+                  tripsRoutePath: '/porter/trips',
+                ),
+              ),
+            ],
+          ),
         ],
       ),
       // Keep existing bookmarks pointing to the combined trip workspace.

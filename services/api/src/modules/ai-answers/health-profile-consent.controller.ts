@@ -19,7 +19,7 @@ class UpdateHealthConsentDto {
 
 @Controller("ai/health-profile-consent")
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.CAMPER)
+@Roles(UserRole.CAMPER, UserRole.PORTER)
 export class HealthProfileConsentController {
 	constructor(private readonly consent: HealthProfileConsent) {}
 

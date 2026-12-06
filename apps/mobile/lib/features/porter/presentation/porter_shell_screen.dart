@@ -31,6 +31,11 @@ class PorterShellScreen extends StatelessWidget {
       selectedIcon: Icon(Icons.notifications_active_rounded),
       label: 'Cảnh báo',
     ),
+    NavigationDestination(
+      icon: Icon(Icons.smart_toy_outlined),
+      selectedIcon: Icon(Icons.smart_toy_rounded),
+      label: 'Trợ lý AI',
+    ),
   ];
 
   static const _moreDestination = NavigationDestination(
@@ -124,10 +129,15 @@ class PorterShellScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hideChatNavigation =
+        navigationShell.currentIndex == 3 &&
+        MediaQuery.viewInsetsOf(context).bottom > 0;
     return TermsReconsentGate(
       child: Scaffold(
         body: navigationShell,
-      bottomNavigationBar: Container(
+        bottomNavigationBar: hideChatNavigation
+            ? null
+            : Container(
         decoration: const BoxDecoration(
           color: AppColors.brandPrimary,
           border: Border(top: BorderSide(color: Color(0xFF0F2E1C), width: 1)),

@@ -42,9 +42,14 @@ class _ChatMessage {
 }
 
 class CamperAiAssistantScreen extends ConsumerStatefulWidget {
-  const CamperAiAssistantScreen({super.key, this.trip});
+  const CamperAiAssistantScreen({
+    super.key,
+    this.trip,
+    this.tripsRoutePath = '/camper/trips',
+  });
 
   final OfflineTripSelection? trip;
+  final String tripsRoutePath;
 
   @override
   ConsumerState<CamperAiAssistantScreen> createState() =>
@@ -859,8 +864,9 @@ class _CamperAiAssistantScreenState
                                         if (failure.emergency &&
                                             GoRouter.maybeOf(context) != null)
                                           TextButton(
-                                            onPressed: () =>
-                                                context.go('/camper/trips'),
+                                            onPressed: () => context.go(
+                                              widget.tripsRoutePath,
+                                            ),
                                             child: const Text(
                                               'Mở chuyến đi để gửi SOS',
                                             ),
