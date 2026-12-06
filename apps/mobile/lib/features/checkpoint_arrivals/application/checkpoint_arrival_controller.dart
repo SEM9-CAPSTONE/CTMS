@@ -414,10 +414,13 @@ class CheckpointArrivalController extends ChangeNotifier {
 
 final checkpointContextProvider = Provider<CheckpointContextProvider>((ref) {
   final userId = ref.watch(authControllerProvider).valueOrNull?.id;
+  final accountKey = userId ?? 'anonymous';
   return PackageCheckpointContextProvider(
     client: ref.watch(apiClientProvider),
     reader: () => ref.read(offlineMapPackageReaderProvider.future),
-    cache: _AccountCheckpointCache(userId ?? 'anonymous'),
+    cache: kIsWeb
+        ? WebCheckpointContextCache(accountKey)
+        : _AccountCheckpointCache(accountKey),
   );
 });
 

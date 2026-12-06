@@ -187,4 +187,27 @@ void main() {
       findsOneWidget,
     );
   });
+
+  test('loginWithGoogleIdToken signs in directly with web GIS credential', () async {
+    final repository = FakeAuthRepository();
+    final container = ProviderContainer(
+      overrides: [
+        googleIdTokenSourceProvider.overrideWithValue(FakeGoogleSource()),
+        authRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container
+        .read(authControllerProvider.notifier)
+        .loginWithGoogleIdToken('   ');
+    expect(repository.tokens, isEmpty);
+
+    await container
+        .read(authControllerProvider.notifier)
+        .loginWithGoogleIdToken('  web-gis-jwt-token  ');
+
+    expect(repository.tokens, ['web-gis-jwt-token']);
+    expect(container.read(authControllerProvider).valueOrNull, camper);
+  });
 }
