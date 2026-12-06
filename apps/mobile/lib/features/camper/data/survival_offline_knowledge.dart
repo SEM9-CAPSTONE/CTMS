@@ -396,6 +396,22 @@ final _pdfBrokenBulletLineStart = RegExp(
 
 final _pdfStrayPrivateUseGlyph = RegExp(r'[\u0080-\u009F\uE000-\uF8FF\uFFFD]+');
 
+final _leadingSectionNumberPattern = RegExp(
+  r'^(?:(?:[IVXLCDM]+|\d+(?:\.\d+)*)\s*[.)]\s+)+',
+  caseSensitive: false,
+);
+
+final _inlineNumberedStepPattern = RegExp(r'(?:^|\s)(\d+)\)\s+');
+
+/// Cleans a chunk heading for display by removing PDF artifacts, leading
+/// chapter/section numbers (e.g. "7. ", "2.1. ", "II. "), and trailing colons.
+String cleanOfflineHeading(String raw) {
+  var heading = cleanOfflineDisplayText(raw);
+  heading = heading.replaceFirst(_leadingSectionNumberPattern, '').trim();
+  heading = heading.replaceFirst(RegExp(r':+$'), '').trim();
+  return heading;
+}
+
 final _continuationHeadingPattern = RegExp(
   r'^(?:[b-z][.)]\s*|ti[ếe]n h[àa]nh|c[áa]ch (?:l[àa]m|x[ửu] l[ýy]|th[ựuc]c hi[ệe]n)|l[ưu]u [ýy]|c[áa]c b[ưu][ớo]c)',
   caseSensitive: false,
@@ -460,10 +476,22 @@ String cleanOfflineDisplayText(String raw) {
     cleanedLines.add(rawLine.trimRight());
   }
 
-  return cleanedLines
+  var result = cleanedLines
       .join('\n')
       .replaceAll(RegExp(r'\n{3,}'), '\n\n')
       .trim();
+
+  // Convert inline numbered steps ("... 1) ... 2) ... 3) ...") into a clean
+  // multi-line bulleted list for readability on mobile screens.
+  if (RegExp(r'(?:^|\s)1\)\s+').hasMatch(result) &&
+      RegExp(r'(?:^|\s)2\)\s+').hasMatch(result)) {
+    result = result.replaceAllMapped(_inlineNumberedStepPattern, (match) {
+      return match.start == 0 ? '• ' : '\n• ';
+    });
+    result = result.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+  }
+
+  return result;
 }
 
 class OfflineKnowledgeChunk {
@@ -885,7 +913,7 @@ class SurvivalOfflineKnowledgePack {
       if (source != null && includedChunkIds.contains(source.chunkId)) {
         continue;
       }
-      final heading = cleanOfflineDisplayText(item.headingLabel);
+      final heading = cleanOfflineHeading(item.headingLabel);
       final body = cleanOfflineDisplayText(item.content);
       if (body.isEmpty) continue;
 

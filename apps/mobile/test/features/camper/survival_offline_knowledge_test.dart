@@ -176,6 +176,34 @@ void main() {
       expect(cleaned, isNot(contains('■')));
     });
 
+    test('strips leading section numbers from headings and formats inline 1) 2) steps as bullets', () {
+      expect(
+        cleanOfflineHeading(
+          '7. Xử lý khi bị té ngã, đập đầu, gãy xương và chấn thương cột sống',
+        ),
+        'Xử lý khi bị té ngã, đập đầu, gãy xương và chấn thương cột sống',
+      );
+      expect(
+        cleanOfflineHeading('II. Xử trí một số trường hợp gãy xương:'),
+        'Xử trí một số trường hợp gãy xương',
+      );
+      expect(
+        cleanOfflineHeading('2.1.2. Bão:'),
+        'Bão',
+      );
+
+      const inlineSteps =
+          'Các bước xử lý: 1) Đánh giá hiện trường an toàn. 2) Gọi cấp cứu (115) ngay. 3) Cố định chi bằng nẹp mềm.';
+      final formatted = cleanOfflineDisplayText(inlineSteps);
+      expect(
+        formatted,
+        'Các bước xử lý:\n'
+        '• Đánh giá hiện trường an toàn.\n'
+        '• Gọi cấp cứu (115) ngay.\n'
+        '• Cố định chi bằng nẹp mềm.',
+      );
+    });
+
     test('ranks ankle sprain RICE guide above femur fracture mentioning ankle', () {
       final sprainPack = SurvivalOfflineKnowledgePack(
         schemaVersion: 1,
