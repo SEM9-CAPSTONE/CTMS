@@ -10,6 +10,7 @@ import { ConfigService } from "@nestjs/config";
 import { DataSource, type EntityManager } from "typeorm";
 import {
 	AiInvestigationAnalyzer,
+	InvestigationAnalysisError,
 	citationMismatchIssue,
 	groupKey,
 	unavailableIssue,
@@ -103,8 +104,16 @@ export class AiInvestigationWorker implements OnModuleInit, OnModuleDestroy {
 		if (work?.snapshot && work.latest_job_id === job.id && job.attempts <= MAX_ATTEMPTS) {
 			try {
 				report = await this.analyzer.analyze(job, work.snapshot, work.report_reason);
-			} catch {
-				// A bounded technical retry is scheduled below. Evidence is kept in the case.
+			} catch (error) {
+				const reason =
+					error instanceof InvestigationAnalysisError
+						? error.message
+						: error instanceof Error && error.name === "TimeoutError"
+							? "AI_SERVICE_TIMEOUT"
+							: "ANALYSIS_ERROR";
+				this.logger.warn(
+					`AI_INVESTIGATION_ANALYSIS_FAILED job=${job.id} attempt=${job.attempts} reason=${reason}`
+				);
 			}
 		}
 		await this.finish(job, report);

@@ -45,7 +45,6 @@ import {
 	citedEvidence,
 	unavailableAnswer,
 } from "./ai-answers.types";
-import type { FeedbackRating } from "./ai-feedback.policy";
 // biome-ignore lint/style/useImportType: Nest injection
 import { AiGenerationProvider } from "./ai-generation.provider";
 import { TRACE_SCHEMA_VERSION } from "./ai-inference-trace";
@@ -155,14 +154,6 @@ export class AiAnswersService {
 		@Optional() private readonly profileAdvice?: HealthProfileAdvice,
 		@Optional() private readonly activeTrips?: ActiveTripContextSource
 	) {}
-
-	async rateGeneralTurn(actor: AuthenticatedUser, requestId: string, rating: FeedbackRating) {
-		ensureCamper(actor);
-		if (!(await this.repository.rateGeneralTurn(actor.userId, requestId, rating))) {
-			throw new NotFoundException({ code: "AI_CONVERSATION_NOT_FOUND" });
-		}
-		return { rating };
-	}
 
 	async ask(
 		actor: AuthenticatedUser,

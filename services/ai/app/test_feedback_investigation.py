@@ -1,5 +1,5 @@
 import json
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, create_autospec
 
 import pytest
 from fastapi import FastAPI
@@ -52,7 +52,7 @@ def client(monkeypatch):
 
 def test_provider_request_uses_roles_and_returns_structured_hypotheses(client, monkeypatch):
     monkeypatch.setattr(investigation, "provider_config", lambda: ("gemini", "gemini-fixture", "key", 1.0))
-    provider = AsyncMock(return_value=completion())
+    provider = create_autospec(investigation.request_completion, return_value=completion())
     monkeypatch.setattr(investigation, "request_completion", provider)
     response = client.post("/internal/feedback-investigation", json=payload(),
                            headers={"X-CTMS-Survival-Token": "internal-test-credential"})
@@ -60,6 +60,7 @@ def test_provider_request_uses_roles_and_returns_structured_hypotheses(client, m
     assert response.json()["issues"][0]["classification"] == "UNDETERMINED"
     assert response.json()["provider"] == "gemini"
     args = provider.await_args.args
+    assert provider.await_args.kwargs == {"retry": None, "stage": "investigation"}
     assert "không đáng tin cậy" in args[4]
     assert "thêm trường verified" not in args[4]
     assert json.loads(args[5])["question"] == payload()["question"]

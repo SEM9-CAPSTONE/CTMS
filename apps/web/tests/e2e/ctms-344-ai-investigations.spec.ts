@@ -202,11 +202,19 @@ test("Admin selects rows beside the list and filters the full queue by category"
 	await expect(panel.getByText("Phân tích thất bại", { exact: true })).toBeVisible();
 	await expect(panel.getByText("Đã bàn giao", { exact: true })).toBeVisible();
 	await expect(notUseful).toHaveAttribute("aria-expanded", "true");
+	const refresh = page.waitForResponse((response) =>
+		response.url().endsWith(`/ai-investigations/${notUsefulInvestigationFixture.id}`)
+	);
+	await panel.getByRole("button", { name: "Tải lại chi tiết hồ sơ" }).click();
+	expect((await refresh).status()).toBe(200);
 	await panel.getByRole("button", { name: "Đóng chi tiết hồ sơ" }).click();
 	await expect(panel).toHaveCount(0);
 	await expect(notUseful).toBeFocused();
 	expect(api.commands).toEqual([]);
-	expect(api.opened).toEqual([investigationFixture.id, notUsefulInvestigationFixture.id]);
+	expect([...new Set(api.opened)]).toEqual([
+		investigationFixture.id,
+		notUsefulInvestigationFixture.id,
+	]);
 	const tab = page.getByRole("tab", { name: "Chưa hữu ích" });
 	await tab.click();
 	await expect(tab).toHaveAttribute("aria-selected", "true");

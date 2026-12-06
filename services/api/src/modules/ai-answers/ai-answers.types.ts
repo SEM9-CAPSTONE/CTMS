@@ -76,7 +76,9 @@ export function recordedInferenceTrace(answer: Pick<StoredAnswer, "generation">)
 	return trace?.schemaVersion === TRACE_SCHEMA_VERSION ? trace : null;
 }
 
-export function citedEvidence(row: StoredAnswer): RagEvidenceRef[] {
+export function citedEvidence(
+	row: Pick<StoredAnswer, "retrieved_evidence" | "cited_chunk_ids">
+): RagEvidenceRef[] {
 	// Historical JSONB may lack fields that are required for newly verified evidence.
 	if (!Array.isArray(row.retrieved_evidence)) return [];
 	const byId = new Map<string, RagEvidenceRef>();

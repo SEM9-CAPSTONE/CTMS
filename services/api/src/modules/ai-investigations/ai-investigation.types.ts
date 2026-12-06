@@ -59,9 +59,8 @@ export type Snapshot = (
 	  }
 	| {
 			mode: "ONLINE";
-			online: Pick<
+			online: { locale?: string } & Pick<
 				StoredAnswer,
-				| "locale"
 				| "question"
 				| "answer"
 				| "generation"

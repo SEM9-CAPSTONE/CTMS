@@ -220,17 +220,30 @@ function CasePanel({
 					<FileText aria-hidden="true" className="size-5 text-[#2d5a27]" />
 					Chi tiết hồ sơ
 				</h2>
-				<Button
-					variant="ghost"
-					size="sm"
-					className={`size-9 p-0! ${focusRing}`}
-					aria-label="Đóng chi tiết hồ sơ"
-					title="Đóng chi tiết hồ sơ"
-					disabled={mutation.isPending}
-					onClick={onClose}
-				>
-					<X aria-hidden="true" className="size-5" />
-				</Button>
+				<div className="flex gap-1">
+					<Button
+						variant="ghost"
+						size="sm"
+						className={`size-9 p-0! ${focusRing}`}
+						aria-label="Tải lại chi tiết hồ sơ"
+						title="Tải lại chi tiết hồ sơ"
+						disabled={detailQuery.isFetching || mutation.isPending}
+						onClick={() => void refresh()}
+					>
+						<RefreshCw aria-hidden="true" className="size-5" />
+					</Button>
+					<Button
+						variant="ghost"
+						size="sm"
+						className={`size-9 p-0! ${focusRing}`}
+						aria-label="Đóng chi tiết hồ sơ"
+						title="Đóng chi tiết hồ sơ"
+						disabled={mutation.isPending}
+						onClick={onClose}
+					>
+						<X aria-hidden="true" className="size-5" />
+					</Button>
+				</div>
 			</header>
 			<div className="space-y-4 p-4">
 				{detailQuery.isPending && (

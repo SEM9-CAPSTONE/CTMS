@@ -23,20 +23,33 @@ export class AiAnswersRepository {
 	constructor(private readonly db: DataSource) {}
 
 	async rateGeneralTurn(
+		manager: EntityManager,
 		userId: string,
 		requestId: string,
 		rating: FeedbackRating
-	): Promise<boolean> {
-		const rows: Array<{ request_id: string }> = await this.db.query(
-			`WITH rated AS (
-				UPDATE ai_chat_turns SET general_rating=$3
+	) {
+		const [turn]: Array<{
+			id: string;
+			previous_id: string | null;
+			previous_rating: FeedbackRating | null;
+			question: string;
+			general_answer: string;
+		}> = await manager.query(
+			`WITH prior AS (
+				SELECT general_feedback_id, general_rating FROM ai_chat_turns
 				WHERE user_id=$1 AND request_id=$2 AND general_answer IS NOT NULL
 					AND expires_at>clock_timestamp()
-				RETURNING request_id
-			) SELECT request_id FROM rated`,
+				FOR UPDATE
+			), rated AS (
+				UPDATE ai_chat_turns AS t SET general_rating=$3,
+					general_feedback_id=COALESCE(prior.general_feedback_id,gen_random_uuid())
+				FROM prior WHERE t.user_id=$1 AND t.request_id=$2
+				RETURNING t.general_feedback_id AS id, prior.general_feedback_id AS previous_id,
+					prior.general_rating AS previous_rating, t.question, t.general_answer
+			) SELECT * FROM rated`,
 			[userId, requestId, rating]
 		);
-		return rows.length === 1;
+		return turn;
 	}
 
 	async findChatTurn(userId: string, requestId: string): Promise<ChatTurn | undefined> {
@@ -79,7 +92,8 @@ export class AiAnswersRepository {
 			 ON CONFLICT(user_id,request_id) DO UPDATE SET request_hash=excluded.request_hash,
 			   conversation_id=excluded.conversation_id, question=excluded.question,
 			   general_answer=excluded.general_answer, answer_id=excluded.answer_id,
-			   created_at=excluded.created_at, expires_at=excluded.expires_at, general_rating=NULL
+			   created_at=excluded.created_at, expires_at=excluded.expires_at,
+			   general_rating=NULL, general_feedback_id=NULL
 			 WHERE ai_chat_turns.expires_at<=clock_timestamp()
 			 RETURNING request_id`,
 			[

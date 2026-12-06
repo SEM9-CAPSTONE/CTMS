@@ -133,12 +133,23 @@ describe("CTMS-069 public HTTP contract", () => {
 			await rate(initial.requestId, "UNKNOWN").expect(422);
 			await rate(initial.requestId, "USEFUL").expect(200, { rating: "USEFUL" });
 			await rate(initial.requestId, "NOT_USEFUL").expect(200, { rating: "NOT_USEFUL" });
+			await rate(initial.requestId, "NOT_USEFUL").expect(200, { rating: "NOT_USEFUL" });
 			expect(
 				await db.query(
 					"SELECT general_rating FROM ai_chat_turns WHERE user_id=$1 AND request_id=$2",
 					[camperId, initial.requestId]
 				)
 			).toEqual([{ general_rating: "NOT_USEFUL" }]);
+			const cases = await db.query(
+				`SELECT c.mode, j.priority, j.status, c.snapshot->'online'->>'answer' AS answer,
+				 (SELECT count(*)::int FROM ai_investigation_jobs WHERE feedback_id=t.general_feedback_id AND priority=1) AS jobs
+				 FROM ai_chat_turns t JOIN ai_investigation_cases c ON c.feedback_id=t.general_feedback_id
+				 JOIN ai_investigation_jobs j ON j.id=c.latest_job_id WHERE t.user_id=$1 AND t.request_id=$2`,
+				[camperId, initial.requestId]
+			);
+			expect(cases).toEqual([
+				{ mode: "ONLINE", priority: 1, status: "PENDING", answer: first.body.answer, jobs: 1 },
+			]);
 			expect(generate).toHaveBeenCalledTimes(1);
 			await clearCooldown();
 			const followUp = {
@@ -176,6 +187,13 @@ describe("CTMS-069 public HTTP contract", () => {
 			generate.mockRestore();
 			config.set("AI_CHAT_CONTEXT_ENABLED", "false");
 			config.set("AI_CHAT_GENERAL_ENABLED", "false");
+			await db.query("DELETE FROM ai_investigation_cases WHERE answer_id=$1 AND mode='ONLINE'", [
+				initial.requestId,
+			]);
+			await db.query(
+				"DELETE FROM ai_investigation_jobs WHERE feedback_id IN (SELECT general_feedback_id FROM ai_chat_turns WHERE user_id=$1 AND request_id=$2)",
+				[camperId, initial.requestId]
+			);
 			await db.query("DELETE FROM ai_chat_turns WHERE user_id=$1", [camperId]);
 			await db.query("DELETE FROM ai_chat_turns WHERE conversation_id=$1", [foreignConversation]);
 			await clearCooldown();

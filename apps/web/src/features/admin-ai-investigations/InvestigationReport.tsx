@@ -2,6 +2,7 @@ import { Button } from "../../shared/components";
 import {
 	confidenceLabels,
 	formatInvestigationDate,
+	investigationCategory,
 	issueLabels,
 	technicalLabels,
 } from "./ai-investigations.display";
@@ -25,16 +26,16 @@ function EvidenceLinks({
 		<p className={muted}>
 			<span className="font-semibold">{label}</span>{" "}
 			{ids.map((id, index) => {
-				const recorded = sources.some((source) => source.evidenceId === id);
+				const source = sources.find((source) => source.evidenceId === id);
 				return (
 					<span key={id}>
 						{index > 0 && ", "}
-						{recorded ? (
+						{source?.status === "AVAILABLE" && source.reference ? (
 							<a
 								href={`#ai-investigation-source-${id}`}
 								className="font-medium text-[#164027] underline"
 							>
-								Nguồn {id}
+								{source.reference.title}
 							</a>
 						) : (
 							<span>Nguồn {id} không còn truy cập được</span>
@@ -46,61 +47,46 @@ function EvidenceLinks({
 	);
 }
 
-function IssueDetails({
+function IssueReasoning({
 	issue,
 	sources,
 }: { issue: InvestigationIssue; sources: InvestigationSource[] }) {
+	const reasoning = [
+		["Mức độ chắc chắn", confidenceLabels[issue.confidence]],
+		["Nguyên nhân có thể", issue.suspectedCause],
+		["Điều còn chưa rõ", issue.uncertainty],
+		["Thông tin cần bổ sung", issue.missingInformation.join(". ")],
+		["Đề xuất của AI", issue.proposedRemediation],
+	];
 	return (
-		<li className="space-y-2 rounded-xl border border-[#dfe8df] p-4">
-			<div className="flex flex-wrap items-baseline justify-between gap-2">
-				<h4 className="text-sm font-bold text-[#10221b]">{issueLabels[issue.classification]}</h4>
-				<span className={muted}>Độ tin cậy {confidenceLabels[issue.confidence].toLowerCase()}</span>
+		<div className="mt-3 space-y-3 text-sm">
+			<dl className="space-y-3">
+				{reasoning.map(
+					([label, value]) =>
+						value && (
+							<div key={label}>
+								<dt className="font-semibold">{label}</dt>
+								<dd className={readableText}>{value}</dd>
+							</div>
+						)
+				)}
+			</dl>
+			<div className="space-y-2 empty:hidden">
+				<EvidenceLinks
+					ids={issue.supportingEvidence}
+					label="Nguồn AI dùng để đối chiếu"
+					sources={sources}
+				/>
+				<EvidenceLinks
+					ids={issue.conflictingEvidence}
+					label="Nguồn có thông tin khác"
+					sources={sources}
+				/>
 			</div>
-			<p className={readableText}>
-				<strong className="font-semibold">Quan sát</strong>
-				{" · "}
-				{issue.observation}
-			</p>
-			{issue.suspectedCause && (
-				<p className={readableText}>
-					<strong className="font-semibold">Giả thuyết</strong>
-					{" · "}
-					{issue.suspectedCause}
-				</p>
-			)}
-			<EvidenceLinks ids={issue.supportingEvidence} label="Bằng chứng hỗ trợ" sources={sources} />
-			<EvidenceLinks
-				ids={issue.conflictingEvidence}
-				label="Bằng chứng mâu thuẫn"
-				sources={sources}
-			/>
-			{issue.uncertainty && (
-				<p className={readableText}>
-					<strong className="font-semibold">Điểm chưa chắc chắn</strong>
-					{" · "}
-					{issue.uncertainty}
-				</p>
-			)}
-			{issue.missingInformation.length > 0 && (
-				<p className={readableText}>
-					<strong className="font-semibold">Thông tin còn thiếu</strong>
-					{" · "}
-					{issue.missingInformation.join("; ")}
-				</p>
-			)}
-			{issue.proposedRemediation && (
-				<p className={readableText}>
-					<strong className="font-semibold">Hướng xử lý đề xuất</strong>
-					{" · "}
-					{issue.proposedRemediation}
-				</p>
-			)}
 			{issue.regressionCases.length > 0 && (
-				<details className="text-sm text-[#10221b]">
-					<summary className="cursor-pointer font-semibold text-[#164027]">
-						Kịch bản kiểm thử đề xuất
-					</summary>
-					<ul className="mt-2 space-y-2">
+				<div>
+					<h5 className="font-semibold">Cách kiểm tra lại do AI đề xuất</h5>
+					<ul className="space-y-2">
 						{issue.regressionCases.map((test) => (
 							<li key={`${test.scenario}:${test.expected}`} className={readableText}>
 								<p>{test.scenario}</p>
@@ -108,9 +94,9 @@ function IssueDetails({
 							</li>
 						))}
 					</ul>
-				</details>
+				</div>
 			)}
-		</li>
+		</div>
 	);
 }
 
@@ -118,44 +104,114 @@ export function InvestigationReport({
 	detail,
 	onGroupOpen,
 }: { detail: InvestigationDetail; onGroupOpen: (id: string) => void }) {
-	const issues = detail.reportRestricted ? [] : (detail.report?.issues ?? []);
+	const issues =
+		detail.reportRestricted || detail.processingStatus === "FAILED"
+			? []
+			: (detail.report?.issues ?? []);
+	const findings = issues.filter((issue) => issue.classification !== "UNDETERMINED");
+	const unconfirmed = issues.filter((issue) => issue.classification === "UNDETERMINED");
+	const unconfirmedNotes = [...new Set(unconfirmed.map(({ observation }) => observation.trim()))];
+	const unconfirmedSources = [
+		...new Set(
+			unconfirmed.flatMap(({ supportingEvidence, conflictingEvidence }) => [
+				...supportingEvidence,
+				...conflictingEvidence,
+			])
+		),
+	];
+	const unsafe = investigationCategory(detail) === "UNSAFE";
+	const needsReview = !detail.closedAt && detail.reviewStatus !== "actioned";
+	const relatedGroups = detail.reportRestricted
+		? []
+		: detail.groups.filter((group) => group.caseCount > 1);
 	const unavailableReason = detail.reportRestricted
 		? "Không thể hiển thị báo cáo vì nguồn dùng để phân tích không còn quyền truy cập."
 		: detail.evidenceRemovedAt
 			? "Báo cáo đã được dọn cùng bằng chứng theo chính sách lưu giữ."
 			: detail.processingStatus === "FAILED"
-				? "Phân tích tự động thất bại. Bạn vẫn có thể xem xét dựa trên bằng chứng còn lại."
-				: "Chưa có báo cáo phân tích.";
+				? "Phân tích tự động thất bại. Bạn vẫn có thể xem câu trả lời và phản hồi đã lưu."
+				: "Chưa có kết quả phân tích tự động.";
 	return (
 		<section className="space-y-3">
 			<h3 className={sectionTitle}>Kết quả phân tích AI</h3>
-			{issues.length > 0 ? (
-				<>
-					<p className={muted}>Các phát hiện dưới đây cần được xác minh trước khi ghi kết luận.</p>
-					<ul className="space-y-2">
-						{issues.map((issue, index) => (
-							<IssueDetails
-								key={`${issue.classification}:${index}`}
-								issue={issue}
-								sources={detail.sources}
-							/>
-						))}
-					</ul>
-				</>
-			) : (
-				<p className={muted}>{unavailableReason}</p>
+			<div className="space-y-1">
+				<p className={readableText}>
+					{unsafe
+						? "Người dùng báo rằng câu trả lời có thể không an toàn."
+						: "Người dùng đánh giá câu trả lời không hữu ích."}
+				</p>
+				{issues.length === 0 ? (
+					<p className={muted}>{unavailableReason}</p>
+				) : (
+					<p className="text-sm font-semibold text-foreground">
+						{findings.length === 0 ? "Chưa đủ căn cứ kết luận" : "Có điểm cần xác minh"}
+					</p>
+				)}
+			</div>
+			{needsReview && detail.evidence && (
+				<div className="space-y-1 border-l-2 border-primary/40 pl-3">
+					<h4 className="text-sm font-semibold text-foreground">Việc cần kiểm tra</h4>
+					<p className={readableText}>
+						{unsafe
+							? "Đọc lại câu trả lời và lý do báo cáo nếu có. Xác định đoạn nào có thể khiến người đọc làm theo lời khuyên không an toàn."
+							: "Đối chiếu câu hỏi với câu trả lời. Xác định thông tin người dùng cần mà câu trả lời còn thiếu hoặc chưa nói rõ."}
+					</p>
+					<a
+						href="#ai-investigation-feedback"
+						className="text-sm font-medium text-primary underline"
+					>
+						Xem câu hỏi và câu trả lời
+					</a>
+				</div>
 			)}
 			{detail.observations.unmatchedCitation && (
 				<p className={readableText}>
-					<strong className="font-semibold">Đối chiếu dấu vết</strong>
-					{" · "}Có trích dẫn nằm ngoài tập nguồn đã truy xuất.
+					Câu trả lời có trích dẫn một nguồn nằm ngoài danh sách nguồn hệ thống đã tìm cho câu hỏi
+					này.
 				</p>
 			)}
-			{!detail.reportRestricted && detail.groups.length > 0 && (
+			{findings.length > 0 && (
+				<ul className="divide-y divide-border border-y border-border">
+					{findings.map((issue, index) => (
+						<li key={`${issue.classification}:${index}`} className="space-y-2 py-3">
+							<h4 className="text-sm font-semibold text-foreground">
+								{issueLabels[issue.classification]}
+							</h4>
+							<p className={readableText}>{issue.observation}</p>
+							<details className="text-sm">
+								<summary className="cursor-pointer font-semibold text-primary">
+									Xem lập luận của AI
+								</summary>
+								<IssueReasoning issue={issue} sources={detail.sources} />
+							</details>
+						</li>
+					))}
+				</ul>
+			)}
+			{unconfirmedNotes.length > 0 && (
+				<details className="text-sm">
+					<summary className="cursor-pointer font-semibold text-primary">
+						Xem nhận định chưa đủ căn cứ
+					</summary>
+					<ul className="my-2 list-disc space-y-2 pl-5">
+						{unconfirmedNotes.map((note) => (
+							<li key={note} className={readableText}>
+								{note}
+							</li>
+						))}
+					</ul>
+					<EvidenceLinks
+						ids={unconfirmedSources}
+						label="Nguồn AI đã xem"
+						sources={detail.sources}
+					/>
+				</details>
+			)}
+			{relatedGroups.length > 0 && (
 				<div>
-					<h4 className="mb-2 text-sm font-semibold text-[#10221b]">Nhóm vấn đề</h4>
+					<h4 className="mb-2 text-sm font-semibold text-foreground">Hồ sơ có vấn đề tương tự</h4>
 					<div className="flex flex-wrap gap-2">
-						{detail.groups.map((group) => (
+						{relatedGroups.map((group) => (
 							<Button
 								key={`${group.id}:${group.issueIndex}`}
 								variant="secondary"
@@ -175,7 +231,7 @@ export function InvestigationReport({
 export function InvestigationFeedback({ detail }: { detail: InvestigationDetail }) {
 	const { evidence, evidenceRemovedAt, reason } = detail;
 	return (
-		<section className="space-y-3">
+		<section id="ai-investigation-feedback" className="scroll-mt-16 space-y-3">
 			<h3 className={sectionTitle}>Nội dung phản hồi</h3>
 			<dl className="space-y-3 rounded-xl bg-[#f4f7f2] p-3">
 				{evidence ? (
@@ -223,29 +279,13 @@ export function InvestigationFeedback({ detail }: { detail: InvestigationDetail 
 }
 
 export function InvestigationEvidence({ detail }: { detail: InvestigationDetail }) {
-	const { evidence, sources } = detail;
-	const traceAt = evidence?.trace?.inferenceStartedAt ?? evidence?.trace?.observedAt;
-	const technicalFields = [
-		["Mô hình trả lời", evidence?.modelId],
-		["Phiên bản mô hình", evidence?.modelVersion],
-		["Phiên bản gói dữ liệu", evidence?.packageVersion],
-		["Phiên bản chỉ dẫn mô hình", evidence?.promptVersion],
-		["Phiên bản cấu hình truy xuất", evidence?.retrievalConfigVersion],
-		["Phiên bản chính sách an toàn", evidence?.trace?.safetyPolicyVersion],
-		["Phiên bản cấu hình suy luận", evidence?.trace?.runtimeConfigVersion],
-		["Thời điểm suy luận", traceAt && formatInvestigationDate(traceAt)],
-		["Mô hình phân tích", detail.reportRestricted ? null : detail.report?.model],
-	].filter(([, value]) => value != null && value !== "");
+	const { sources } = detail;
 	return (
 		<section className="space-y-3">
 			<h3 className={sectionTitle}>Nguồn và bằng chứng</h3>
-			{!evidence && sources.length === 0 && (
-				<p className={muted}>Không có nguồn hoặc dấu vết suy luận để hiển thị.</p>
-			)}
-			{evidence && detail.mode === "ONLINE" && sources.length === 0 && (
+			{sources.length === 0 ? (
 				<p className={muted}>Không có thông tin nguồn trong hồ sơ.</p>
-			)}
-			{sources.length > 0 && (
+			) : (
 				<ul className="divide-y divide-[#e0ebe0]">
 					{sources.map(({ evidenceId, cited, status, reference }) => (
 						<li
@@ -266,24 +306,6 @@ export function InvestigationEvidence({ detail }: { detail: InvestigationDetail 
 						</li>
 					))}
 				</ul>
-			)}
-			{evidence && (
-				<details className="text-sm">
-					<summary className="cursor-pointer font-semibold text-[#164027]">
-						Dấu vết suy luận
-					</summary>
-					{!evidence.trace && (
-						<p className={`mt-2 ${muted}`}>Không có dấu vết suy luận trong bản ghi.</p>
-					)}
-					<dl className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-						{technicalFields.map(([label, value]) => (
-							<div key={label}>
-								<dt className={muted}>{label}</dt>
-								<dd className={readableText}>{value}</dd>
-							</div>
-						))}
-					</dl>
-				</details>
 			)}
 		</section>
 	);

@@ -55,9 +55,7 @@ export function recordedEvidence(snapshot: Snapshot) {
 	const cited = new Set(online.cited_chunk_ids ?? []);
 	const valid = new Map(
 		citedEvidence({
-			...online,
-			id: "",
-			request_hash: "",
+			retrieved_evidence: retrieved,
 			cited_chunk_ids: retrieved.flatMap((ref) => (ref?.chunkId ? [ref.chunkId] : [])),
 		})
 			.filter(usableReference)
