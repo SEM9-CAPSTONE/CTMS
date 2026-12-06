@@ -422,14 +422,16 @@ const List<List<String>> _survivalSynonymGroups = [
   ],
   ['ba lo', 'balo', 'dong goi', 'xep do', 'hanh ly', 'backpack', 'packing'],
   [
-    'giay',
-    'tat',
+    'giay trekking',
+    'giay leo nui',
+    'giay di rung',
+    'tat trekking',
     'ao mua',
     'ao khoac',
     '3 lop',
     'ba lop',
-    'trang phuc',
-    'quan ao',
+    'trang phuc trekking',
+    'trang phuc leo nui',
   ],
   ['leu', 'tui ngu', 'tam lot', 'cam trai', 'dung trai', 'ha trai', 'tent'],
   [
@@ -445,6 +447,33 @@ const List<List<String>> _survivalSynonymGroups = [
 
 bool _containsPhrase(String paddedNormalizedText, String term) =>
     paddedNormalizedText.contains(' $term ');
+
+/// Broad domain anchor for offline search when no curated survival synonym
+/// group matched. Prevents off-topic queries (finance, coding, recipes, sports)
+/// from matching stray common words in large PDF corpora.
+final _offlineDomainSignalPattern = RegExp(
+  r'\b(?:'
+  r'trek(?:king)?|hike|hiking|camp(?:ing)?|trail|outdoor|wilderness|survival|'
+  r'leo nui|di rung|di bo duong dai|cam trai|di da ngoai|do da ngoai|an toan da ngoai|sinh ton|tham hiem|'
+  r'rung|nui|suoi|thac|duong mon|dinh nui|song nui|ta luy|vach da|'
+  r'so cuu|cap cuu|cuu ho|sos|nan nhan|first aid|emergency|rescue|cpr|aed|'
+  r'chan thuong|bi thuong|vet thuong|chay mau|cam mau|bang bo|nep co dinh|nep mem|dat nep|sat khuan|'
+  r'gay xuong|gay tay|gay chan|bong gan|trat khop|trat mat ca|trat chan|bi trat|mat ca|co chan|chuot rut|phong rop|'
+  r'bi te|te nga|bi nga|dap dau|cot song|bi bong|bong lua|bong nuoc|di vat|'
+  r'ran can|ran doc|bi ran|vat can|vat rung|bi vat|dia can|ong dot|to ong|muoi|bo cap|ret can|ret run|con trung|noc doc|thu rung|lon rung|wildlife|'
+  r'ngo doc|nam rung|qua dai|dau bung|tieu chay|buon non|non oi|'
+  r'duoi nuoc|ngat nuoc|hoc di vat|bi hoc|hoc thuc an|hoc xuong|nghet tho|heimlich|'
+  r'bat tinh|ngat xiu|bi ngat|ngung tho|kho tho|dau nguc|co giat|hen suyen|di ung|soc phan ve|ha duong huyet|'
+  r'ha than nhiet|say nang|soc nhiet|kiet suc|choang|dau dau|mat nuoc|bu nuoc|dien giai|oresol|'
+  r'loc nuoc|dun soi|nuoc uong|nuoc suoi|khu trung|'
+  r'lac duong|bi lac|tach doan|ban do|la ban|dinh huong|phuong huong|gps|toa do|checkpoint|diem dung|'
+  r'lu quet|lu lut|lu ong|sat lo|lo dat|sam set|set danh|giong set|mua dong|con bao|mua bao|bao lon|bao lu|chong bao|thien tai|tham hoa|so tan|thoi tiet|'
+  r'ba lo|balo|dong goi|hanh ly|trang bi|checklist|leu|tui ngu|tam lot|den pin|thoi coi|coi bao hieu|coi cuu ho|ao mua|ao khoac|giay trekking|tat trekking|tat chan|gay trekking|'
+  r'nhom lua|dot lua|tru an|chay rung|porter|truong doan|chot doan|diem danh|cang nan nhan|cang cuu thuong|'
+  r'bleeding|burn|burns|fracture|broken|spinal|sprain|blister|hypothermia|heat|dehydration|'
+  r'flood|landslide|lightning|thunder|storm|shelter|compass|backpack|tent|water|lost|injury|injured|casualty'
+  r')\b',
+);
 
 final _orphanFigureLine = RegExp(
   r'^\s*(?:h[ìi]nh|fig(?:ure)?\.?)\s*(?:minh\s*h[ọo]a\s*)?[a-z0-9]{1,3}(?:\.[0-9]+)?\s*[:.\-–]?\s*$',
@@ -853,6 +882,11 @@ class SurvivalOfflineKnowledgePack {
         if (group.any((term) => _containsPhrase(paddedQuery, term))) group,
     ];
 
+    if (matchedSynonymGroups.isEmpty &&
+        !_offlineDomainSignalPattern.hasMatch(normalizedQuery)) {
+      return null;
+    }
+
     final candidates = <_IndexedDoc>[
       for (final entry in entries)
         _IndexedDoc.fromChunk(entry),
@@ -909,14 +943,18 @@ class SurvivalOfflineKnowledgePack {
       }
 
       // Exact phrase/bigram boost (strong Vietnamese compound word matching).
+      var matchedBigram = false;
       for (final bigram in queryBigrams) {
         if (doc.normalizedHeadings.contains(bigram)) {
           score += 7.5;
+          matchedBigram = true;
         } else if (doc.normalizedTitle.contains(bigram)) {
           score += 4.0;
+          matchedBigram = true;
         }
         if (doc.normalizedBody.contains(bigram)) {
           score += 3.5;
+          matchedBigram = true;
         }
       }
 
@@ -944,7 +982,17 @@ class SurvivalOfflineKnowledgePack {
         }
       }
 
-      if ((matchedTokens > 0 || matchedGroup) && score >= 3.0) {
+      final hasLexicalCoverage = effectiveTokens.length <= 1
+          ? matchedTokens == 1 && score >= 4.0
+          : matchedTokens >= 2 &&
+                (matchedBigram ||
+                    matchedTokens / effectiveTokens.length >= 0.5) &&
+                score >= 5.5;
+      final passesRelevance = matchedGroup
+          ? score >= 3.0
+          : hasLexicalCoverage;
+
+      if (passesRelevance) {
         scored.add((
           doc: doc,
           score: score,
