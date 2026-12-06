@@ -116,6 +116,7 @@ class PackageDownloadController extends ChangeNotifier {
   PackagePolicy? policy;
   bool policyOffline = false;
   bool awaitingActivation = false;
+  String? activationConflict;
   String? policyError;
   bool confirmingDeparture = false;
   String? departureMessage;
@@ -303,6 +304,10 @@ class PackageDownloadController extends ChangeNotifier {
     bool online = false,
   }) async {
     if (cancel.isCancelled) return;
+    if (candidate == null || package?.sameArtifact(candidate) != true) {
+      awaitingActivation = false;
+      activationConflict = null;
+    }
     package = candidate;
     verification = PackageVerificationStatus.pending;
     local = candidate == null
@@ -482,6 +487,7 @@ class PackageDownloadController extends ChangeNotifier {
       if (activated) {
         active = candidate;
         awaitingActivation = false;
+        activationConflict = null;
         if (_policy != null) {
           final client = await _policy();
           await client.activationCommitted(candidate);
@@ -503,8 +509,14 @@ class PackageDownloadController extends ChangeNotifier {
       if (!cancel.isCancelled) {
         verification = await downloader.store.verification(candidate);
         final network = isPackageDownloadNetworkFailure(failure);
-        awaitingActivation =
-            network && verification == PackageVerificationStatus.verified;
+        final verified = verification == PackageVerificationStatus.verified;
+        final conflict = verified && failure is ApiException && failure.statusCode == 409;
+        activationConflict = switch (failure) {
+          ApiException(statusCode: 409, errorData: {'code': final String code})
+              when verified => code,
+          _ => null,
+        };
+        awaitingActivation = verified && (network || conflict);
         _reloadWhenOnline = network;
         if (network && _policy != null) {
           policyOffline = true;
@@ -560,6 +572,7 @@ class PackageDownloadController extends ChangeNotifier {
       policyOffline = false;
       policyError = null;
       awaitingActivation = false;
+      activationConflict = null;
       departureMessage = null;
       basemapReady = false;
       basemapPackageId = null;

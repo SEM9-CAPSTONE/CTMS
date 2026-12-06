@@ -21,6 +21,32 @@ class CachedGpsTrackingApi implements GpsTrackingApi {
 
   String _key(String trip) => 'gps_eligibility_${userId}_$trip';
 
+  Future<GpsTrackingContext?> cachedContext(String tripId) async {
+    try {
+      final raw = await storage.read(key: _key(tripId));
+      if (raw == null) return null;
+      final cached = GpsTrackingContext.fromJson(
+        Map<String, Object?>.from(jsonDecode(raw) as Map),
+      );
+      final start = cached.startsAt;
+      final end = cached.endsAt;
+      final now = clock();
+      if (cached.tripId == tripId &&
+          cached.eligible &&
+          start != null &&
+          end != null &&
+          !now.isBefore(start) &&
+          now.isBefore(end) &&
+          cached.samplingIntervalSeconds > 0 &&
+          cached.loggingIntervalSeconds > 0) {
+        return cached;
+      }
+    } catch (_) {
+      // Missing/corrupt local data is never permission to record.
+    }
+    return null;
+  }
+
   @override
   Future<GpsTrackingContext> context(String tripId) async {
     try {
@@ -61,27 +87,8 @@ class CachedGpsTrackingApi implements GpsTrackingApi {
         } catch (_) {}
         rethrow;
       }
-      try {
-        final raw = await storage.read(key: _key(tripId));
-        if (raw != null) {
-          final cached = GpsTrackingContext.fromJson(
-            Map<String, Object?>.from(jsonDecode(raw) as Map),
-          );
-          final now = clock();
-          if (cached.tripId == tripId &&
-              cached.eligible &&
-              cached.startsAt != null &&
-              cached.endsAt != null &&
-              !now.isBefore(cached.startsAt!) &&
-              now.isBefore(cached.endsAt!) &&
-              cached.samplingIntervalSeconds > 0 &&
-              cached.loggingIntervalSeconds > 0) {
-            return cached;
-          }
-        }
-      } catch (_) {
-        // Missing/corrupt local data is never permission to record.
-      }
+      final cached = await cachedContext(tripId);
+      if (cached != null) return cached;
       rethrow;
     }
   }

@@ -28,7 +28,6 @@ import '../../sync/domain/device_sync_models.dart';
 import '../../sync/presentation/device_sync_status_screen.dart';
 import '../../sos/presentation/sos_active_banner.dart';
 import '../../sos/presentation/trigger_sos_dialog.dart';
-import '../../trip_weather/application/trip_weather_controller.dart';
 import '../../trip_weather/presentation/trip_weather_panel.dart';
 import '../../trip_weather/presentation/weather_reschedule_response_card.dart';
 import '../../trip_reviews/domain/review_models.dart';
@@ -232,16 +231,6 @@ class _CamperTripDetailScreenState
       'expert' => 'Rất khó',
       _ => 'Chưa có thông tin',
     };
-    // CTMS-62: real risk level of the forecast for the Trip's dates once it is loaded
-    final weatherRiskText = tripWeatherHighlightValue(
-      ref.watch(
-        tripWeatherControllerProvider((
-          tripId: effectiveTripId,
-          bookingId: booking.id,
-        )),
-      ),
-      'Đang tải dự báo',
-    );
 
     return CtmsScaffold(
         title: 'Chi tiết chuyến đi',
@@ -288,11 +277,13 @@ class _CamperTripDetailScreenState
               ),
               children: [
                 SosActiveBanner(tripId: effectiveTripId),
-                // Emergency alerts broadcast by the Host (CTMS-081); empty until one arrives
-                EmergencyBroadcastsPanel(tripId: effectiveTripId),
-                MissedAlertsPanel(tripId: effectiveTripId),
                 if (trip?.coverImageUrl case final image? when image.isNotEmpty) ...[
-                  TripCoverImage(imageUrl: image, tripTitle: tripName, aspectRatio: 2.4),
+                  TripCoverImage(
+                    imageUrl: image,
+                    tripTitle: tripName,
+                    aspectRatio: 2.4,
+                    showPlaceholder: false,
+                  ),
                   const SizedBox(height: AppSpacing.sm),
                 ],
                 // Trip Header Card
@@ -383,25 +374,19 @@ class _CamperTripDetailScreenState
                           Expanded(
                             child: _FeatureHighlightBox(
                               icon: Icons.terrain_outlined,
-                              label: 'ĐỘ KHÓ',
+                              label: 'Độ khó',
                               value: difficultyText,
                             ),
                           ),
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
                             child: _FeatureHighlightBox(
-                              icon: Icons.wb_sunny_outlined,
-                              label: 'THỜI TIẾT',
-                              value: weatherRiskText,
+                              icon: Icons.group_outlined,
+                              label: 'Số khách trong đơn',
+                              value: memberText,
                             ),
                           ),
                         ],
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      _FeatureHighlightBox(
-                        icon: Icons.group_outlined,
-                        label: 'SỐ KHÁCH TRONG ĐƠN',
-                        value: memberText,
                       ),
                     ],
                   ),
@@ -409,6 +394,7 @@ class _CamperTripDetailScreenState
 
                 if (showPackage)
                   CamperSafetyPackageCard(tripId: effectiveTripId, tripTitle: tripName),
+                EmergencyBroadcastsPanel(tripId: effectiveTripId),
                 WeatherRescheduleResponseCard(tripId: effectiveTripId, bookingId: booking.id),
                 TripWeatherPanel(tripId: effectiveTripId, bookingId: booking.id),
                 HostReputationPanel(tripId: effectiveTripId),
@@ -418,176 +404,7 @@ class _CamperTripDetailScreenState
                   isLoading: tripDetails.isLoading,
                 ),
 
-                // Safety and Emergency assistance
-                Text(
-                  'Hỗ trợ an toàn & Khẩn cấp',
-                  style: AppTypography.h3.copyWith(
-                    color: Colors.black,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.md),
-
-                Container(
-                  margin: const EdgeInsets.only(bottom: AppSpacing.md),
-                  padding: const EdgeInsets.all(AppSpacing.cardPadding),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: AppRadius.cardBorderRadius,
-                    border: Border.all(color: AppColors.statusDanger.withValues(alpha: 0.3)),
-                    boxShadow: AppColors.cardShadowSm,
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: AppColors.statusDangerBg,
-                          borderRadius: AppRadius.controlBorderRadius,
-                        ),
-                        child: const Icon(
-                          Icons.sos_rounded,
-                          color: AppColors.statusDanger,
-                          size: 24,
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Cứu hộ khẩn cấp SOS',
-                              style: AppTypography.bodyStrong.copyWith(
-                                color: AppColors.statusDanger,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            Text(
-                              'Hoạt động ngay cả khi ngoại tuyến/mất mạng',
-                              style: AppTypography.caption.copyWith(
-                                color: Colors.black54,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      CtmsButton(
-                        label: 'Phát SOS',
-                        variant: CtmsButtonVariant.danger,
-                        onPressed: () {
-                          TriggerSosDialog.show(context, tripId: effectiveTripId);
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-
-                Container(
-                  margin: const EdgeInsets.only(bottom: AppSpacing.xxl),
-                  padding: const EdgeInsets.all(AppSpacing.cardPadding),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: AppRadius.cardBorderRadius,
-                    border: Border.all(color: AppColors.border, width: 1.0),
-                    boxShadow: AppColors.cardShadowSm,
-                  ),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: AppColors.brandLight,
-                              borderRadius: AppRadius.controlBorderRadius,
-                            ),
-                            child: const Icon(
-                              Icons.support_agent_outlined,
-                              color: Colors.black,
-                              size: 22,
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.md),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Đội ngũ điều phối viên DiTrek',
-                                  style: AppTypography.bodyStrong.copyWith(
-                                    color: Colors.black,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Trực giám sát telemetry và GPS cứu hộ 24/7',
-                                  style: AppTypography.caption.copyWith(
-                                    color: Colors.black,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      const Divider(height: 1, thickness: 1, color: AppColors.border),
-                      const SizedBox(height: AppSpacing.md),
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: AppColors.statusDangerBg,
-                              borderRadius: AppRadius.controlBorderRadius,
-                            ),
-                            child: const Icon(
-                              Icons.phone_in_talk_outlined,
-                              color: AppColors.statusDanger,
-                              size: 22,
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.md),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Đường dây nóng cứu hộ',
-                                  style: AppTypography.bodyStrong.copyWith(
-                                    color: Colors.black,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '1900 6868 (Hỗ trợ khẩn cấp vệ tinh/offline)',
-                                  style: AppTypography.caption.copyWith(
-                                    color: Colors.black,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+                MissedAlertsPanel(tripId: effectiveTripId),
               ],
             ),
 

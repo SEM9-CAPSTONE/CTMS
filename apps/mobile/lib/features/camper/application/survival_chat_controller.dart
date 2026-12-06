@@ -16,6 +16,7 @@ import '../data/survival_chat_api.dart';
 import '../data/survival_local_model.dart';
 import '../data/survival_local_policy_v1.dart';
 import '../data/survival_offline_knowledge.dart';
+import 'survival_trip_context.dart';
 
 class SurvivalChatTurn {
   const SurvivalChatTurn(
@@ -403,6 +404,26 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     try {
       final isOnline = await connectivity.isConnected();
       if (!current()) return;
+      final checkpointQuestion = savedCheckpointQuestionV1.hasMatch(
+        pending.question,
+      );
+      final namesSavedPackage = RegExp(
+        r'gói (?:đã lưu|ngoại tuyến)',
+        caseSensitive: false,
+      ).hasMatch(pending.question);
+      final trip =
+          pending.trip ??
+          ((!isOnline ||
+                      (checkpointQuestion &&
+                          (!onlineV2 || namesSavedPackage))) &&
+                  allowLocal &&
+                  !_offlineAccessDenied
+              ? await ref.read(resolveSurvivalTripProvider)(
+                  account!,
+                  online: isOnline,
+                )
+              : null);
+      if (!current()) return;
       final hasOfflineKnowledge = isOnline
           ? offlineKnowledge.hasLoadedPack
           : await offlineKnowledge.hasPack();
@@ -418,27 +439,22 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           isOnline ||
           (!model.enabled &&
               !hasOfflineKnowledge &&
-              pending.trip == null &&
+              trip == null &&
               !hasOfflineSmallTalk);
       if (!current()) return;
       SurvivalChatResult reply;
       var canRateConversation = false;
-      final hasSnapshotQuestion =
-          pending.trip != null &&
-          savedCheckpointQuestionV1.hasMatch(pending.question);
-      final namesSavedPackage = RegExp(
-        r'gói (?:đã lưu|ngoại tuyến)',
-        caseSensitive: false,
-      ).hasMatch(pending.question);
+      final hasSnapshotQuestion = trip != null && checkpointQuestion;
       if (hasSnapshotQuestion &&
-          namesSavedPackage &&
+          (!isOnline || !onlineV2 || namesSavedPackage) &&
+          (namesSavedPackage || pending.trip == null) &&
           allowLocal &&
           !_offlineAccessDenied) {
         if (onlineV2 && await _handleLocalSafety(pending, account, current)) {
           return;
         }
         if (!current()) return;
-        reply = await _localReply(model, pending.question, trip: pending.trip);
+        reply = await _localReply(model, pending.question, trip: trip);
       } else if (!connected) {
         if (onlineV2 && await _handleLocalSafety(pending, account, current)) {
           return;
@@ -456,7 +472,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         }
         if ((!model.supported &&
                 !hasOfflineKnowledge &&
-                !hasSnapshotQuestion &&
+                trip == null &&
                 !hasOfflineSmallTalk) ||
             _singleLetter.hasMatch(pending.question.trim())) {
           _replace(
@@ -473,7 +489,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         reply = await _localReply(
           model,
           pending.question,
-          trip: pending.trip,
+          trip: trip,
           hasOfflineKnowledge: hasOfflineKnowledge,
         );
       } else {
@@ -548,13 +564,24 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
                 hasOfflineKnowledge: fallbackOfflineKnowledge,
               ) !=
               null;
+          final fallbackTrip =
+              trip ??
+              (allowLocal &&
+                      !_offlineAccessDenied &&
+                      current() &&
+                      error.connectionNotEstablished
+                  ? await ref.read(resolveSurvivalTripProvider)(
+                      account!,
+                      online: false,
+                    )
+                  : null);
           final canUseOfflineKnowledgeFallback =
               fallbackOfflineKnowledge &&
               (error.connectionNotEstablished || isRetrievalUnavailable);
           final canUseLocalFallback =
               canUseOfflineKnowledgeFallback ||
               ((model.supported ||
-                      hasSnapshotQuestion ||
+                      fallbackTrip != null ||
                       fallbackOfflineSmallTalk) &&
                   error.connectionNotEstablished);
           if (!allowLocal ||
@@ -566,7 +593,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           reply = await _localReply(
             model,
             pending.question,
-            trip: pending.trip,
+            trip: fallbackTrip,
             hasOfflineKnowledge: fallbackOfflineKnowledge,
           );
         }

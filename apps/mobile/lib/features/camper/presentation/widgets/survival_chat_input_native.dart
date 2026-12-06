@@ -23,6 +23,9 @@ class SurvivalChatInput extends StatefulWidget {
 }
 
 class _SurvivalChatInputState extends State<SurvivalChatInput> {
+  // Use the outline layout for vertical centering. The composer paints the border.
+  static const _border = OutlineInputBorder(borderSide: BorderSide.none);
+
   final _focus = FocusNode();
 
   @override
@@ -47,11 +50,14 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
     decoration: InputDecoration(
       constraints: const BoxConstraints(minHeight: 48),
       hintText: 'Hỏi trợ lý sinh tồn...',
+      hintMaxLines: 1,
       errorText: widget.errorText,
       hintStyle: AppTypography.body.copyWith(color: AppColors.textSecondary),
-      border: InputBorder.none,
-      enabledBorder: InputBorder.none,
-      focusedBorder: InputBorder.none,
+      border: _border,
+      enabledBorder: _border,
+      focusedBorder: _border,
+      errorBorder: _border,
+      focusedErrorBorder: _border,
       filled: false,
       contentPadding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm,

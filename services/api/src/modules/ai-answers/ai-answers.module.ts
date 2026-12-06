@@ -3,6 +3,7 @@ import { AiInvestigationModule } from "../ai-investigations/ai-investigation.mod
 import { AuthModule } from "../auth/auth.module";
 import { ProfilesModule } from "../profiles/profiles.module";
 import { RagModule } from "../rag/rag.module";
+import { ActiveTripContextSource } from "./active-trip-context";
 import { AiAnswersController } from "./ai-answers.controller";
 import { AiAnswersRepository } from "./ai-answers.repository";
 import { AiAnswersService } from "./ai-answers.service";
@@ -17,6 +18,7 @@ import { VerifiedAnswerCache } from "./verified-answer-cache";
 	imports: [AuthModule, RagModule, AiInvestigationModule, ProfilesModule],
 	controllers: [AiAnswersController, HealthProfileConsentController],
 	providers: [
+		ActiveTripContextSource,
 		AiAnswersService,
 		AiAnswersRepository,
 		AiGenerationProvider,

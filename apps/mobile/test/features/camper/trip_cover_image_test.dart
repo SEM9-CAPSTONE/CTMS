@@ -4,6 +4,31 @@ import 'package:mobile/core/env/env.dart';
 import 'package:mobile/features/camper/presentation/widgets/trip_cover_image.dart';
 
 void main() {
+  testWidgets('a failed optional cover leaves no space in the overview', (
+    tester,
+  ) async {
+    final cover = find.byType(TripCoverImage);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              TripCoverImage(
+                tripTitle: 'Khám phá bán đảo Sơn Trà',
+                imageUrl: '/uploads/trips/son-tra.jpg',
+                showPlaceholder: false,
+              ),
+              Text('Thông tin chuyến đi'),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getSize(cover).height, 0);
+    expect(find.text('Không tải được ảnh chuyến đi'), findsNothing);
+  });
+
   testWidgets('missing covers show a clear placeholder', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(

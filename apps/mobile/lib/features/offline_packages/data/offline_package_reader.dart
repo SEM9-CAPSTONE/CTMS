@@ -11,6 +11,13 @@ OfflineTrip decodeOfflineTrip(
   Object? decode(String path) => jsonDecode(utf8.decode(files[path]!));
 
   final manifest = _object(decode('manifest.json'));
+  final context = manifest['context'];
+  DateTime? tripTime(String key) {
+    final value = context is Map && context['tripId'] == manifest['tripId']
+        ? context[key]
+        : null;
+    return value is String ? DateTime.tryParse(value) : null;
+  }
   final route = _object(decode('route.geojson'));
   final geometry = _object(route['geometry']);
   final properties = _object(route['properties']);
@@ -49,6 +56,8 @@ OfflineTrip decodeOfflineTrip(
       : _list(warningFeatures).map(_warning).nonNulls;
   return OfflineTrip(
     packageId: packageId,
+    startsAt: tripTime('startsAt'),
+    endsAt: tripTime('endsAt'),
     route: List.unmodifiable(positions),
     checkpoints: List.unmodifiable(checkpoints),
     guides: List.unmodifiable(guides),

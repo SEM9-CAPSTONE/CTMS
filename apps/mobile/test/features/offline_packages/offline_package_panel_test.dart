@@ -42,16 +42,27 @@ void main() {
       ..package = package;
   });
 
-  testWidgets('Camper can download and update the applicable safety package', (tester) async {
-    await tester.pumpWidget(ProviderScope(
-      overrides: [
-        offlinePackageAccountProvider.overrideWithValue('camper'),
-        packageDownloadControllerProvider(testTripId).overrideWith((ref) => controller),
-      ],
-      child: const MaterialApp(home: Scaffold(body: CamperSafetyPackageCard(
-        tripId: testTripId, tripTitle: 'Khám phá bán đảo Sơn Trà',
-      ))),
-    ));
+  testWidgets('Camper can download and update the applicable safety package', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          offlinePackageAccountProvider.overrideWithValue('camper'),
+          packageDownloadControllerProvider(
+            testTripId,
+          ).overrideWith((ref) => controller),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: CamperSafetyPackageCard(
+              tripId: testTripId,
+              tripTitle: 'Khám phá bán đảo Sơn Trà',
+            ),
+          ),
+        ),
+      ),
+    );
     expect(find.textContaining('Tải gói'), findsOneWidget);
     await tester.tap(find.textContaining('Tải gói'));
     expect(controller.starts, 1);
@@ -66,7 +77,25 @@ void main() {
     expect(find.textContaining('Phiên bản'), findsNothing);
 
     controller
+      ..awaitingActivation = true
+      ..activationConflict = 'PACKAGE_SOURCE_EXPIRED'
+      ..error = 'Gói dữ liệu chưa sẵn sàng.';
+    controller.emit();
+    await tester.pump();
+    expect(
+      find.textContaining('Gói đã tải nhưng dữ liệu đã hết hiệu lực'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Cập nhật gói'), findsNothing);
+    await tester.tap(find.text('Thử lại'));
+    expect(controller.loads, 1);
+    expect(controller.starts, 1);
+
+    controller
       ..active = package
+      ..awaitingActivation = false
+      ..activationConflict = null
+      ..error = null
       ..basemapPackageId = package.id;
     controller.emit();
     await tester.pump();

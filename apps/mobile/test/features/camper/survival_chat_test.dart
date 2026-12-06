@@ -530,13 +530,25 @@ void main() {
       await tester.pumpAndSettle();
       final composer = find.byKey(const ValueKey('ai-chat-composer'));
       final health = find.byKey(const ValueKey('health-profile-toggle'));
+      final input = find.byType(TextField);
+      final hint = find.text('Hỏi trợ lý sinh tồn...');
       expect(tester.getSize(composer).height, lessThan(100));
       expect(tester.getSize(health).shortestSide, greaterThanOrEqualTo(48));
-      expect(tester.widget<TextField>(find.byType(TextField)).maxLines, 5);
+      expect(tester.widget<TextField>(input).maxLines, 5);
+      expect(
+        tester.getCenter(hint).dy,
+        closeTo(tester.getCenter(health).dy, 1),
+      );
       expect(find.byType(Switch), findsNothing);
       expect(
         find.byTooltip('Hồ sơ sức khỏe đang tắt. Nhấn để bật'),
         findsOneWidget,
+      );
+      await tester.enterText(input, 'Chào bạn');
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(find.byType(EditableText)).dy,
+        closeTo(tester.getCenter(health).dy, 1),
       );
       await tester.enterText(
         find.byType(TextField),
@@ -1485,51 +1497,77 @@ void main() {
     },
   );
 
-  testWidgets('does not ask timing questions for a reported unconscious friend', (tester) async {
-    await open(tester);
-    network.online = false;
-    final controller = container.read(survivalChatControllerProvider.notifier);
-    expect(controller.send('b t bị ngã, bất tỉnh r'), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.text('Có dấu hiệu khẩn cấp'), findsOneWidget);
-    expect(find.text('Gọi 115'), findsOneWidget);
-    expect(find.text('Xác nhận tình huống'), findsNothing);
-    expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsNothing);
-    expect(find.text('Thời điểm bắt đầu'), findsNothing);
-    expect(transport.requests, isEmpty);
-  });
+  testWidgets(
+    'does not ask timing questions for a reported unconscious friend',
+    (tester) async {
+      await open(tester);
+      network.online = false;
+      final controller = container.read(
+        survivalChatControllerProvider.notifier,
+      );
+      expect(controller.send('b t bị ngã, bất tỉnh r'), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('Có dấu hiệu khẩn cấp'), findsOneWidget);
+      expect(find.text('Gọi 115'), findsOneWidget);
+      expect(find.text('Xác nhận tình huống'), findsNothing);
+      expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsNothing);
+      expect(find.text('Thời điểm bắt đầu'), findsNothing);
+      expect(transport.requests, isEmpty);
+    },
+  );
 
-  testWidgets('shows escalation before document-backed emergency guidance finishes', (
+  testWidgets(
+    'shows escalation before document-backed emergency guidance finishes',
+    (tester) async {
+      final model = _LocalModel();
+      await open(tester, model: model);
+      final controller = container.read(
+        survivalChatControllerProvider.notifier,
+      );
+      expect(controller.send('Bạn tôi bất tỉnh.'), isTrue);
+      await tester.pumpAndSettle();
+      expect(transport.requests, hasLength(1));
+      expect(transport.requests.single.path, '/ai/chat/v2/emergency-guidance');
+      expect(
+        transport.requests.single.data,
+        isNot(contains('useHealthProfile')),
+      );
+      expect(model.requests, 0);
+      expect(find.text('Gọi 115'), findsOneWidget);
+      expect(find.text('Gọi 112'), findsOneWidget);
+      expect(find.text('Có dấu hiệu khẩn cấp'), findsOneWidget);
+      expect(find.text('Cần làm rõ tình huống'), findsNothing);
+      expect(find.text('Xem vị trí hiện tại'), findsOneWidget);
+      expect(
+        find.text('Đang tìm hướng dẫn phù hợp trong tài liệu…'),
+        findsOneWidget,
+      );
+      transport.reply(0, answered);
+      await tester.pumpAndSettle();
+      expect(
+        find.ancestor(
+          of: find.text(answerText),
+          matching: find.byType(SurvivalSafetyCard),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text(answerText), findsOneWidget);
+      expect(find.text('Gọi 115'), findsOneWidget);
+      expect(find.text('Nguồn tham khảo (1)'), findsOneWidget);
+      expect(
+        container
+            .read(survivalChatControllerProvider)
+            .last
+            .emergencyGuidance
+            ?.sources,
+        isNotEmpty,
+      );
+    },
+  );
+
+  testWidgets('keeps escalation available when emergency guidance fails', (
     tester,
   ) async {
-    final model = _LocalModel();
-    await open(tester, model: model);
-    final controller = container.read(survivalChatControllerProvider.notifier);
-    expect(controller.send('Bạn tôi bất tỉnh.'), isTrue);
-    await tester.pumpAndSettle();
-    expect(transport.requests, hasLength(1));
-    expect(transport.requests.single.path, '/ai/chat/v2/emergency-guidance');
-    expect(transport.requests.single.data, isNot(contains('useHealthProfile')));
-    expect(model.requests, 0);
-    expect(find.text('Gọi 115'), findsOneWidget);
-    expect(find.text('Gọi 112'), findsOneWidget);
-    expect(find.text('Có dấu hiệu khẩn cấp'), findsOneWidget);
-    expect(find.text('Cần làm rõ tình huống'), findsNothing);
-    expect(find.text('Xem vị trí hiện tại'), findsOneWidget);
-    expect(find.text('Đang tìm hướng dẫn phù hợp trong tài liệu…'), findsOneWidget);
-    transport.reply(0, answered);
-    await tester.pumpAndSettle();
-    expect(find.ancestor(
-      of: find.text(answerText),
-      matching: find.byType(SurvivalSafetyCard),
-    ), findsOneWidget);
-    expect(find.text(answerText), findsOneWidget);
-    expect(find.text('Gọi 115'), findsOneWidget);
-    expect(find.text('Nguồn tham khảo (1)'), findsOneWidget);
-    expect(container.read(survivalChatControllerProvider).last.emergencyGuidance?.sources, isNotEmpty);
-  });
-
-  testWidgets('keeps escalation available when emergency guidance fails', (tester) async {
     await open(tester);
     final controller = container.read(survivalChatControllerProvider.notifier);
     expect(controller.send('Bạn tôi bất tỉnh.'), isTrue);
@@ -1538,21 +1576,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Gọi 115'), findsOneWidget);
     expect(find.text('Gọi 112'), findsOneWidget);
-    expect(find.textContaining('Dịch vụ hướng dẫn đang gián đoạn'), findsOneWidget);
-    expect(container.read(survivalChatControllerProvider).last.emergencyGuidance, isNull);
+    expect(
+      find.textContaining('Dịch vụ hướng dẫn đang gián đoạn'),
+      findsOneWidget,
+    );
+    expect(
+      container.read(survivalChatControllerProvider).last.emergencyGuidance,
+      isNull,
+    );
   });
 
-  testWidgets('drops in-flight emergency guidance after starting a new conversation', (tester) async {
-    await open(tester);
-    final controller = container.read(survivalChatControllerProvider.notifier);
-    expect(controller.send('Bạn tôi bất tỉnh.'), isTrue);
-    await tester.pumpAndSettle();
-    controller.startNewConversation();
-    transport.reply(0, answered);
-    await tester.pumpAndSettle();
-    expect(container.read(survivalChatControllerProvider), isEmpty);
-    expect(find.text(answerText), findsNothing);
-  });
+  testWidgets(
+    'drops in-flight emergency guidance after starting a new conversation',
+    (tester) async {
+      await open(tester);
+      final controller = container.read(
+        survivalChatControllerProvider.notifier,
+      );
+      expect(controller.send('Bạn tôi bất tỉnh.'), isTrue);
+      await tester.pumpAndSettle();
+      controller.startNewConversation();
+      transport.reply(0, answered);
+      await tester.pumpAndSettle();
+      expect(container.read(survivalChatControllerProvider), isEmpty);
+      expect(find.text(answerText), findsNothing);
+    },
+  );
 
   testWidgets('calls emergency numbers from the message without sending SOS', (
     tester,
@@ -1580,7 +1629,10 @@ void main() {
     expect(calls, ['tel:115', 'tel:112']);
     expect(transport.requests, isEmpty);
     expect(
-      container.read(survivalChatControllerProvider).last.emergencyGuidanceUnavailable,
+      container
+          .read(survivalChatControllerProvider)
+          .last
+          .emergencyGuidanceUnavailable,
       isTrue,
     );
   });
@@ -1795,6 +1847,43 @@ void main() {
     expect(transport.requests, hasLength(1));
     expect(model.requests, 0);
   });
+
+  testWidgets(
+    'online trip questions use server facts without reading a package',
+    (tester) async {
+      var snapshotReads = 0;
+      await open(
+        tester,
+        conversationV2: true,
+        snapshot: (_) async {
+          snapshotReads++;
+          return null;
+        },
+      );
+      final controller = container.read(
+        survivalChatControllerProvider.notifier,
+      );
+      expect(controller.send('Chuyến này có bao nhiêu điểm dừng?'), isTrue);
+      await tester.pumpAndSettle();
+      expect(transport.requests.single.path, '/ai/chat/v2');
+      expect(
+        (transport.requests.single.data as Map).containsKey('tripId'),
+        isFalse,
+      );
+      transport.reply(0, {
+        'status': 'CONVERSATION',
+        'conversationId': '00000000-0000-4000-8000-000000000099',
+        'answer': 'Lịch trình hiện tại có 2 điểm.',
+        'sources': [],
+      });
+      await tester.pumpAndSettle();
+      expect(snapshotReads, 0);
+      expect(
+        container.read(survivalChatControllerProvider).single.answer?.text,
+        'Lịch trình hiện tại có 2 điểm.',
+      );
+    },
+  );
 
   testWidgets(
     'uses the selected snapshot only for its owner and exact version',

@@ -84,6 +84,8 @@ void main() {
       );
       expect(find.byType(TextField), findsNothing);
       expect(tester.getSize(find.byType(HtmlElementView)).height, 48);
+      expect(input.style.paddingTop, '12px');
+      expect(input.style.paddingBottom, '12px');
 
       // The DOM field remains the same across focus changes and validation.
       input.focus();

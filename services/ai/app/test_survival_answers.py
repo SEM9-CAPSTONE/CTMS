@@ -15,6 +15,26 @@ app = FastAPI()
 app.include_router(survival_answers.router)
 client = TestClient(app)
 AsyncClient = httpx.AsyncClient
+
+
+def test_trip_context_accepts_only_readable_current_facts():
+    from pydantic import ValidationError
+
+    facts = {
+        "title": "Khám phá bán đảo Sơn Trà", "startsAt": "2026-12-07T00:00:00Z",
+        "endsAt": "2026-12-07T10:00:00Z", "meetingAt": None,
+        "hostName": "Nguyễn Minh Anh", "routeName": "Đỉnh Bàn Cờ", "lengthMeters": 6500,
+        "waypointCount": 0, "waypoints": [],
+    }
+    payload = {"kind": "GENERAL", "locale": "vi", "question": "Chuyến này thế nào?", "history": []}
+    parsed = survival_answers.GeneralChatInput.model_validate({**payload, "tripContext": {"status": "ACTIVE", "trip": facts}})
+    assert parsed.tripContext.trip.title == facts["title"]
+    for context in [
+        {"status": "NONE", "trip": facts}, {"status": "AMBIGUOUS", "trip": facts},
+        {"status": "ACTIVE"}, {"status": "ACTIVE", "trip": {**facts, "id": str(uuid4())}},
+    ]:
+        with pytest.raises(ValidationError):
+            survival_answers.GeneralChatInput.model_validate({**payload, "tripContext": context})
 headers = {"X-CTMS-Survival-Token": "test-survival-token", "X-CTMS-Answer-Policy": survival_answers.PROMPT_VERSION}
 endpoint = "/internal/survival-answer"
 
