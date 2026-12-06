@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'emergency_safety_policy_data.dart';
 
-enum BaselineDisposition { emergency, hold }
+enum BaselineDisposition { emergency, incidentReport, hold }
 
 final _baseline =
     jsonDecode(emergencyBaselinePolicyJson) as Map<String, dynamic>;
@@ -11,6 +11,7 @@ final _unicode = (jsonDecode(emergencySafetyUnicodeJson) as Map)
 
 String get baselinePolicyVersion => _baseline['version'] as String;
 const baselineProtocolId = 'emergency-baseline-escalation';
+const incidentReportClarificationId = 'incident_report';
 
 String joinIncidentContinuation(String question) => question.replaceAllMapped(
   RegExp(
@@ -106,6 +107,10 @@ BaselineDisposition? baselineDisposition(String question) {
       if (contains('current')) return BaselineDisposition.emergency;
       hold = true;
     }
+  }
+  final report = text.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+  if (phrases('incidentReports').contains(report)) {
+    return BaselineDisposition.incidentReport;
   }
   return hold ? BaselineDisposition.hold : null;
 }

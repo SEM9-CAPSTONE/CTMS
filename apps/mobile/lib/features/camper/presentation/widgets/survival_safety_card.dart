@@ -6,6 +6,8 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
+import '../../../gps_tracking/application/gps_tracking_controller.dart';
+import '../../../gps_tracking/data/gps_tracking_api.dart';
 import '../../../offline_packages/application/offline_trip_providers.dart';
 import '../../../sos/data/sos_api.dart';
 import '../../../sos/data/sos_store.dart';
@@ -34,9 +36,9 @@ Future<void> openSurvivalSosFlow(
   OfflineTripSelection? trip,
 }) async {
   final account = ref.read(survivalChatAccountProvider);
+  if (account == null) return;
   bool current() =>
       context.mounted &&
-      account != null &&
       ref.read(survivalChatAccountProvider) == account;
   if (!current()) return;
   try {
@@ -56,10 +58,38 @@ Future<void> openSurvivalSosFlow(
       }
       tripId = trip.tripId;
     } else if (connected) {
-      tripId = await showDialog<String>(
-        context: context,
-        builder: (_) => const _SosTripSelector(),
-      );
+      final bookings = await ref.read(reviewsApiProvider).bookings();
+      if (!current()) return;
+      final trips = <String, ReviewBooking>{
+        for (final booking in bookings)
+          if (booking.tripId != null &&
+              (booking.status == 'confirmed' || booking.status == 'completed'))
+            booking.tripId!: booking,
+      };
+      if (trips.isEmpty) {
+        await SurvivalEmergencyContacts.show(
+          context,
+          message: 'Tín hiệu SOS trong ứng dụng được gửi đến người phụ trách chuyến đi. '
+              'Tài khoản của bạn hiện chưa có chuyến đi phù hợp để gửi SOS.',
+        );
+        return;
+      }
+      final verifiedTrip = trips.length == 1
+          ? trips.keys.single
+          : await _findOngoingTrip(
+              ref.read(gpsTrackingRemoteApiProvider),
+              trips.keys,
+            );
+      if (!current()) return;
+      if (verifiedTrip != null) {
+        tripId = verifiedTrip;
+        await ref.read(sosApiProvider).list(tripId);
+      } else {
+        tripId = await showDialog<String>(
+          context: context,
+          builder: (_) => _SosTripSelector(account: account, trips: trips),
+        );
+      }
     } else {
       throw StateError('No selected offline trip');
     }
@@ -75,6 +105,27 @@ Future<void> openSurvivalSosFlow(
         ),
       ),
     );
+  }
+}
+
+Future<String?> _findOngoingTrip(
+  GpsTrackingApi api,
+  Iterable<String> tripIds,
+) async {
+  try {
+    final matches = await Future.wait(
+      tripIds.map((tripId) async {
+        final participation = await api.context(tripId);
+        if (participation.tripId != tripId) {
+          throw StateError('Trip participation mismatch');
+        }
+        return participation.eligible ? tripId : null;
+      }),
+      eagerError: true,
+    ).timeout(const Duration(seconds: 3));
+    return matches.nonNulls.singleOrNull;
+  } catch (_) {
+    return null;
   }
 }
 
@@ -256,7 +307,7 @@ class SurvivalSafetyCard extends ConsumerWidget {
                       onPressed: () async {
                         await openSurvivalSosFlow(context, ref);
                       },
-                      child: const Text('Chọn chuyến đi để mở SOS'),
+                      child: const Text('Mở biểu mẫu SOS'),
                     )
                   else if (GoRouter.maybeOf(context) != null)
                     TextButton(
@@ -278,24 +329,18 @@ class SurvivalSafetyCard extends ConsumerWidget {
 }
 
 class _SosTripSelector extends ConsumerStatefulWidget {
-  const _SosTripSelector();
+  const _SosTripSelector({required this.account, required this.trips});
+
+  final String account;
+  final Map<String, ReviewBooking> trips;
 
   @override
   ConsumerState<_SosTripSelector> createState() => _SosTripSelectorState();
 }
 
 class _SosTripSelectorState extends ConsumerState<_SosTripSelector> {
-  late final Future<List<ReviewBooking>> _bookings;
-  late final String? _account;
   bool _checking = false;
   String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _account = ref.read(survivalChatAccountProvider);
-    _bookings = ref.read(reviewsApiProvider).bookings();
-  }
 
   Future<void> _choose(String tripId) async {
     setState(() {
@@ -305,7 +350,7 @@ class _SosTripSelectorState extends ConsumerState<_SosTripSelector> {
     try {
       // The existing list endpoint enforces the same participation check as create.
       await ref.read(sosApiProvider).list(tripId);
-      if (mounted && ref.read(survivalChatAccountProvider) == _account) {
+      if (mounted && ref.read(survivalChatAccountProvider) == widget.account) {
         Navigator.of(context).pop(tripId);
       }
     } catch (_) {
@@ -324,43 +369,23 @@ class _SosTripSelectorState extends ConsumerState<_SosTripSelector> {
       title: const Text('Chọn chuyến đi'),
       content: SizedBox(
         width: double.maxFinite,
-        child: FutureBuilder(
-          future: _bookings,
-          builder: (context, snapshot) {
-            if (account != _account) {
-              return const Text('Phiên đăng nhập đã thay đổi.');
-            }
-            if (snapshot.hasError) {
-              return const Text('Chưa tải được chuyến đi.');
-            }
-            if (!snapshot.hasData) return const LinearProgressIndicator();
-            final bookings = <String, ReviewBooking>{
-              for (final booking in snapshot.data!)
-                if (booking.tripId != null &&
-                    (booking.status == 'confirmed' ||
-                        booking.status == 'completed'))
-                  booking.tripId!: booking,
-            };
-            if (bookings.isEmpty) {
-              return const Text('Chưa có chuyến đi phù hợp.');
-            }
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_checking) const LinearProgressIndicator(),
-                  if (_error case final error?) Text(error),
-                  for (final entry in bookings.entries)
-                    ListTile(
-                      title: Text(entry.value.title),
-                      enabled: !_checking,
-                      onTap: _checking ? null : () => _choose(entry.key),
-                    ),
-                ],
+        child: account != widget.account
+            ? const Text('Phiên đăng nhập đã thay đổi.')
+            : SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_checking) const LinearProgressIndicator(),
+                    if (_error case final error?) Text(error),
+                    for (final entry in widget.trips.entries)
+                      ListTile(
+                        title: Text(entry.value.title),
+                        enabled: !_checking,
+                        onTap: _checking ? null : () => _choose(entry.key),
+                      ),
+                  ],
+                ),
               ),
-            );
-          },
-        ),
       ),
       actions: [
         TextButton(

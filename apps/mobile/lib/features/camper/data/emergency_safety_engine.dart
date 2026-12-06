@@ -78,6 +78,15 @@ class EmergencyAssessment {
   final String policyVersion;
 
   bool get requiresSafetyResponse => severity != EmergencySeverity.normal;
+
+  bool get requiresUrgentSafetyResponse =>
+      severity == EmergencySeverity.emergency ||
+      (severity == EmergencySeverity.warning &&
+          _signals.any(
+            (signal) =>
+                signal.level == 'EMERGENCY' &&
+                matchedSignalIds.contains(signal.id),
+          ));
 }
 
 class EmergencyProtocol {
@@ -532,6 +541,24 @@ EmergencyAssessment assessEmergency(
     }
   }
   final words = _tokens(question);
+  final plain = words.map(_plainWord).join(' ');
+  final independentQuestion =
+      base.severity == EmergencySeverity.normal &&
+      (_has(words, 'knowledge') ||
+          _has(words, 'prevention') ||
+          RegExp(r'\b(?:mai|tomorrow|chuyen di|next trip)\b').hasMatch(plain) &&
+              RegExp(
+                r'\b(?:can|nen|lam gi|chuan bi|what|how|prepare|bring)\b',
+              ).hasMatch(plain));
+  if (previous?.severity == EmergencySeverity.warning &&
+      independentQuestion &&
+      !_signals.any(
+        (signal) =>
+            signal.level == 'EMERGENCY' &&
+            previous!.matchedSignalIds.contains(signal.id),
+      )) {
+    return assessEmergency(question);
+  }
   final resolved =
       base.severity != EmergencySeverity.emergency &&
       words.isNotEmpty &&
@@ -545,7 +572,13 @@ EmergencyAssessment assessEmergency(
       previous != null && previous.requiresSafetyResponse && !resolved
       ? previous
       : null;
-  final retained = active != null && active.severity.index > base.severity.index
+  final retained =
+      active != null &&
+          (active.severity.index > base.severity.index ||
+              active.severity == EmergencySeverity.warning &&
+                  base.severity == EmergencySeverity.warning &&
+                  (context.person == AffectedPerson.unknown ||
+                      context.person == active.affectedPerson))
       ? active
       : null;
   final person =
@@ -581,6 +614,10 @@ EmergencyAssessment assessEmergency(
       ? 'incident_onset_recorded'
       : confirmedCurrent
       ? 'incident_details'
+      : retained?.severity == EmergencySeverity.warning &&
+            retained?.clarificationId == 'incident_new_signs' &&
+            base.severity == EmergencySeverity.warning
+      ? 'incident_onset'
       : retained?.severity == EmergencySeverity.warning &&
             retained?.clarificationId == 'incident_details'
       ? _exactReply(words, _negativeClarification)
@@ -720,7 +757,10 @@ EmergencyAssessment reportedEmergencyAssessment({
           approvedEmergencyProtocol(protocolId)?.version == protocolVersion
       ? protocolId
       : null,
-  clarificationId: severity == EmergencySeverity.warning
+  clarificationId: severity == EmergencySeverity.warning ||
+          (severity == EmergencySeverity.emergency &&
+              completeness == AssessmentCompleteness.incomplete &&
+              clarificationId == incidentReportClarificationId)
       ? clarificationId
       : null,
   policyVersion: policyVersion,

@@ -13,11 +13,24 @@ class SurvivalEmergencyContacts extends StatelessWidget {
       'Nếu có người đang gặp nguy hiểm, hãy gọi trợ giúp ngay. '
       'Nếu không gọi được, nhờ người gần đó gọi giúp.';
 
-  static Future<void> show(BuildContext context) => showDialog<void>(
+  static Future<void> show(BuildContext context, {String? message}) =>
+      showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('Gọi trợ giúp khẩn cấp'),
-      content: const SingleChildScrollView(child: SurvivalEmergencyContacts()),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (message != null) ...[
+              Text(message),
+              const SizedBox(height: AppSpacing.sm),
+            ],
+            const SurvivalEmergencyContacts(),
+          ],
+        ),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),

@@ -20,6 +20,7 @@ import 'package:mobile/features/camper/presentation/camper_ai_assistant_screen.d
 import 'package:mobile/features/camper/presentation/widgets/survival_safety_card.dart';
 import 'package:mobile/features/gps_tracking/application/gps_location_source.dart';
 import 'package:mobile/features/gps_tracking/application/gps_tracking_controller.dart';
+import 'package:mobile/features/gps_tracking/data/gps_tracking_api.dart';
 import 'package:mobile/features/gps_tracking/domain/gps_tracking_models.dart';
 import 'package:mobile/features/offline_packages/application/offline_trip_providers.dart';
 import 'package:mobile/features/offline_packages/domain/offline_trip.dart';
@@ -28,6 +29,8 @@ import 'package:mobile/features/sos/data/sos_store.dart';
 import 'package:mobile/features/sos/domain/sos_alert.dart';
 import 'package:mobile/features/sos/presentation/trigger_sos_dialog.dart';
 import 'package:mobile/features/sync/application/connectivity_source.dart';
+import 'package:mobile/features/trip_reviews/data/reviews_api.dart';
+import 'package:mobile/features/trip_reviews/domain/review_models.dart';
 
 class _Connection implements ConnectivitySource {
   bool online = true;
@@ -109,6 +112,32 @@ class _SafetySosApi extends Fake implements SosApi {
     submissions++;
     throw StateError('Fixture: offline');
   }
+}
+
+class _SosBookingsApi extends Fake implements ReviewsApi {
+  _SosBookingsApi(this.items);
+
+  final List<ReviewBooking> items;
+
+  @override
+  Future<List<ReviewBooking>> bookings() async => items;
+}
+
+class _SosParticipationApi extends Fake implements GpsTrackingApi {
+  _SosParticipationApi(this.activeTrips);
+
+  final Set<String> activeTrips;
+
+  @override
+  Future<GpsTrackingContext> context(String tripId) async => GpsTrackingContext(
+    tripId: tripId,
+    eligible: activeTrips.contains(tripId),
+    reason: null,
+    participantRole: 'camper',
+    samplingIntervalSeconds: 1,
+    loggingIntervalSeconds: 5,
+    configVersion: 'v3',
+  );
 }
 
 final _account = StateProvider<String?>((ref) => 'camper-a');
@@ -205,6 +234,19 @@ void main() {
   late ProviderContainer container;
   late _Connection network;
 
+  test('reads an incomplete emergency assessment from the API', () {
+    final result = SurvivalChatResult.fromJson({
+      'status': 'SAFETY_ASSESSMENT',
+      'severity': 'EMERGENCY',
+      'completeness': 'INCOMPLETE',
+      'clarificationId': 'incident_report',
+      'policyVersion': 'ctms-075-baseline-v1',
+    }) as SurvivalChatSafety;
+    expect(result.assessment.severity.code, 'EMERGENCY');
+    expect(result.assessment.completeness.code, 'INCOMPLETE');
+    expect(result.assessment.clarificationId, 'incident_report');
+  });
+
   Future<void> open(
     WidgetTester tester, {
     _LocalModel? model,
@@ -212,6 +254,8 @@ void main() {
     GpsLocationSource? gps,
     SosApi? sos,
     SosStore? sosStore,
+    ReviewsApi? bookings,
+    GpsTrackingApi? participation,
     bool conversationV2 = false,
   }) async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -228,6 +272,9 @@ void main() {
         if (gps != null) gpsLocationSourceProvider.overrideWithValue(gps),
         if (sos != null) sosApiProvider.overrideWithValue(sos),
         if (sosStore != null) sosStoreProvider.overrideWithValue(sosStore),
+        if (bookings != null) reviewsApiProvider.overrideWithValue(bookings),
+        if (participation != null)
+          gpsTrackingRemoteApiProvider.overrideWithValue(participation),
         if (snapshot != null)
           survivalChatSnapshotProvider.overrideWith(
             (ref, selection) => snapshot(selection),
@@ -338,7 +385,10 @@ void main() {
     expect(transport.requests.single.path, '/ai/chat/v2');
     transport.reply(0, warning);
     await tester.pumpAndSettle();
-    expect(find.text('Xác nhận tình huống'), findsOneWidget);
+    expect(
+      find.text('Bạn đang gặp triệu chứng này, hay chỉ hỏi để chuẩn bị?'),
+      findsOneWidget,
+    );
     expect(controller.send('Đang xảy ra'), isTrue);
     await tester.pumpAndSettle();
     expect(
@@ -724,88 +774,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('asks about changes when a colloquial symptom is current', (
+  testWidgets('ordinary symptoms reach the API without forced clarification', (
     tester,
   ) async {
-    await open(tester, model: _LocalModel(), conversationV2: true);
-    network.online = false;
+    await open(tester, conversationV2: true);
     final controller = container.read(survivalChatControllerProvider.notifier);
-    expect(
-      controller.send('gio tinh di ngu ma hoi dau dau, co nen uong thuoc gi k'),
-      isTrue,
-    );
+    expect(controller.send('tôi đau đầu'), isTrue);
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.smart_toy_rounded), findsOneWidget);
-    expect(find.text('Cần làm rõ tình huống'), findsNothing);
+    expect(transport.requests, hasLength(1));
+    transport.reply(0, answered);
+    await tester.pumpAndSettle();
+    expect(find.text(answerText), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Không'), findsNothing);
+    expect(find.textContaining('Bạn có thể trả lời'), findsNothing);
     expect(
-      find.text('Trợ lý cần thêm thông tin về tình trạng hiện tại.'),
-      findsNothing,
+      container.read(survivalChatControllerProvider).last.failure?.assessment,
+      isNull,
     );
-    expect(
-      find.text(
-        'Tình trạng có nặng lên hoặc xuất hiện dấu hiệu nào khác không?',
-      ),
-      findsNothing,
-    );
-    expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsOneWidget);
-    expect(find.text('Thời điểm xảy ra tình trạng'), findsNothing);
-    expect(transport.requests, isEmpty);
   });
 
-  testWidgets('confirms uncertain symptom timing with a chat action', (
+  testWidgets('offline symptoms do not start a fixed clarification script', (
     tester,
   ) async {
     await open(tester, model: _LocalModel(), conversationV2: true);
     network.online = false;
     final controller = container.read(survivalChatControllerProvider.notifier);
-    expect(controller.send('hơi choáng b okiw'), isTrue);
+    expect(controller.send('tôi đau đầu'), isTrue);
     await tester.pumpAndSettle();
-    expect(find.text('Thời điểm xảy ra tình trạng'), findsNothing);
-    final firstPrompt = find.text('Xác nhận tình huống');
-    expect(firstPrompt, findsOneWidget);
-    expect(find.byIcon(Icons.smart_toy_rounded), findsOneWidget);
-    expect(find.text('Chỉ hỏi để chuẩn bị'), findsOneWidget);
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Đang xảy ra'));
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(OutlinedButton, 'Đang xảy ra'), findsNothing);
-    expect(firstPrompt, findsOneWidget);
-    expect(find.text('Chỉ hỏi để chuẩn bị'), findsNothing);
-    final timingReply = find.text('Đang xảy ra');
-    expect(timingReply, findsOneWidget);
-    expect(
-      tester.getTopLeft(firstPrompt).dy,
-      lessThan(tester.getTopLeft(timingReply).dy),
-    );
-    expect(
-      tester.getTopLeft(firstPrompt).dx,
-      lessThan(tester.getTopLeft(timingReply).dx),
-    );
-    expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsOneWidget);
-    await tester.tap(find.widgetWithText(OutlinedButton, 'Không'));
-    await tester.pumpAndSettle();
-    expect(find.text('Thời điểm bắt đầu'), findsOneWidget);
-    expect(controller.send('5p trước'), isTrue);
-    await tester.pumpAndSettle();
-    expect(find.text('Đã ghi nhận thời điểm bắt đầu'), findsOneWidget);
-    expect(find.text('Thời điểm bắt đầu'), findsOneWidget);
-    expect(
-      find.text('DiTrek chưa có hướng dẫn đã thẩm định cho tình huống này.'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Bạn có thể nhắn thêm nếu tình trạng thay đổi.'),
-      findsOneWidget,
-    );
     expect(find.widgetWithText(OutlinedButton, 'Không'), findsNothing);
-    expect(find.text('Xem vị trí hiện tại'), findsOneWidget);
-    await tester.tap(find.text('Gọi trợ giúp'));
-    await tester.pumpAndSettle();
-    expect(find.text('Gọi cấp cứu y tế 115'), findsOneWidget);
-    Navigator.of(tester.element(find.text('Gọi cấp cứu y tế 115'))).pop();
-    await tester.pumpAndSettle();
-    await scrollToSource(tester, firstPrompt, delta: -160);
-    expect(firstPrompt.hitTestable(), findsOneWidget);
-    expect(find.widgetWithText(OutlinedButton, 'Đang xảy ra'), findsNothing);
+    expect(find.textContaining('Bạn có thể trả lời'), findsNothing);
+    expect(
+      container.read(survivalChatControllerProvider).last.failure?.assessment,
+      isNull,
+    );
     expect(transport.requests, isEmpty);
   });
 
@@ -839,7 +840,12 @@ void main() {
       'sources': [],
     });
     await tester.pumpAndSettle();
-    expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsOneWidget);
+    expect(
+      find.text(
+        'Triệu chứng có đang nặng hơn hoặc có thêm dấu hiệu khác không?',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Cần làm rõ tình huống'), findsNothing);
     expect(find.text('Có dấu hiệu khẩn cấp'), findsNothing);
   });
@@ -1311,7 +1317,7 @@ void main() {
       transport.reply(0, {...answered, 'answerId': previousId});
       await tester.pumpAndSettle();
 
-      const followUp = 'Còn nếu trời mưa thì sao?';
+      const followUp = 'tôi cần làm gì';
       expect(controller.send(followUp), isTrue);
       await tester.pumpAndSettle();
       expect(
@@ -1509,9 +1515,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Có dấu hiệu khẩn cấp'), findsOneWidget);
       expect(find.text('Gọi 115'), findsOneWidget);
-      expect(find.text('Xác nhận tình huống'), findsNothing);
-      expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsNothing);
-      expect(find.text('Thời điểm bắt đầu'), findsNothing);
+      expect(
+        find.text('Bạn đang gặp triệu chứng này, hay chỉ hỏi để chuẩn bị?'),
+        findsNothing,
+      );
+      expect(
+        find.text(
+          'Triệu chứng có đang nặng hơn hoặc có thêm dấu hiệu khác không?',
+        ),
+        findsNothing,
+      );
+      expect(find.text('Triệu chứng bắt đầu từ khi nào?'), findsNothing);
       expect(transport.requests, isEmpty);
     },
   );
@@ -1603,6 +1617,25 @@ void main() {
     },
   );
 
+  testWidgets('escalates a direct accident report and asks for details offline', (
+    tester,
+  ) async {
+    await open(tester, conversationV2: true);
+    network.online = false;
+    final controller = container.read(survivalChatControllerProvider.notifier);
+
+    expect(controller.send('tôi gặp nạn'), isTrue);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Có dấu hiệu khẩn cấp'), findsOneWidget);
+    expect(find.textContaining('bạn vừa gặp chuyện gì'), findsOneWidget);
+    expect(find.text('Gọi 112'), findsOneWidget);
+    expect(find.text('Gọi 115'), findsOneWidget);
+    expect(find.text('Xem vị trí hiện tại'), findsOneWidget);
+    expect(find.byTooltip('Gửi tín hiệu SOS'), findsOneWidget);
+    expect(transport.requests, isEmpty);
+  });
+
   testWidgets('calls emergency numbers from the message without sending SOS', (
     tester,
   ) async {
@@ -1640,7 +1673,7 @@ void main() {
   testWidgets('CTMS-075: retains an offline incident and isolates a new chat', (
     tester,
   ) async {
-    await open(tester);
+    await open(tester, model: _LocalModel());
     network.online = false;
     final controller = container.read(survivalChatControllerProvider.notifier);
     List<SurvivalChatTurn> turns() =>
@@ -1650,12 +1683,7 @@ void main() {
       isTrue,
     );
     await tester.pumpAndSettle();
-    expect(find.text('Cần làm rõ tình huống'), findsNothing);
-    expect(find.text('Nặng hơn hoặc có dấu hiệu mới'), findsOneWidget);
-    expect(
-      find.text('Chưa có hướng dẫn đã được thẩm định cho tình huống này.'),
-      findsNothing,
-    );
+    expect(turns().last.failure?.assessment, isNull);
     expect(controller.send('Tôi không thở được'), isTrue);
     expect(controller.send('Tôi phải làm gì tiếp?'), isTrue);
     await tester.pumpAndSettle();
@@ -1672,70 +1700,6 @@ void main() {
     expect(turns(), isEmpty);
     expect(find.text('Có dấu hiệu khẩn cấp'), findsNothing);
   });
-
-  testWidgets(
-    'uses the No choice to request the onset without a canned reply',
-    (tester) async {
-      await open(tester);
-      final controller = container.read(
-        survivalChatControllerProvider.notifier,
-      );
-      expect(controller.send('tôi bị choáng, tôi cần làm gì'), isTrue);
-      await tester.pumpAndSettle();
-      final noChoice = find.widgetWithText(OutlinedButton, 'Không');
-      expect(noChoice, findsOneWidget);
-      const draft = 'Mới đi được 10 phút';
-      await tester.enterText(find.byType(TextField), draft);
-      await tester.tap(noChoice);
-      await tester.pumpAndSettle();
-      expect(
-        container.read(survivalChatControllerProvider).last.question,
-        'Không',
-      );
-      expect(find.text('Thời điểm bắt đầu'), findsOneWidget);
-      expect(
-        tester.widget<TextField>(find.byType(TextField)).controller?.text,
-        draft,
-      );
-      expect(find.text('Soạn lại trong cuộc trò chuyện mới'), findsNothing);
-      expect(transport.requests, isEmpty);
-    },
-  );
-
-  for (final followUp in [
-    'tôi tìm thấy một con suối nhưng chưa biết đường ra. Tôi có nên đi theo không?',
-    'khát nước thì nên làm gì',
-  ]) {
-    testWidgets('moves a separate question into a new chat: $followUp', (
-      tester,
-    ) async {
-      await open(tester);
-      final controller = container.read(
-        survivalChatControllerProvider.notifier,
-      );
-      expect(controller.send('Tôi hơi choáng, đang ở ngoài nắng.'), isTrue);
-      await tester.pumpAndSettle();
-      expect(find.text('Soạn lại trong cuộc trò chuyện mới'), findsNothing);
-      expect(controller.send(followUp), isTrue);
-      await tester.pumpAndSettle();
-      expect(transport.requests, isEmpty);
-
-      await toggle(tester, find.text('Soạn lại trong cuộc trò chuyện mới'));
-      expect(container.read(survivalChatControllerProvider), isEmpty);
-      expect(
-        tester.widget<TextField>(find.byType(TextField)).controller?.text,
-        followUp,
-      );
-      expect(transport.requests, isEmpty);
-
-      await tester.tap(find.byTooltip('Gửi câu hỏi'));
-      await tester.pumpAndSettle();
-      expect(
-        transport.requests.single.data,
-        containsPair('question', followUp),
-      );
-    });
-  }
 
   testWidgets('CTMS-075: shows unavailable GPS and retains guidance', (
     tester,
@@ -1777,6 +1741,61 @@ void main() {
       findsOneWidget,
     );
   });
+
+  for (final (count, activeTrips) in <(int, Set<String>)>[
+    (0, {}),
+    (1, {}),
+    (2, {}),
+    (2, {'trip-b'}),
+    (2, {'trip-a', 'trip-b'}),
+  ]) {
+    testWidgets('SOS from global chat with $count bookings and ${activeTrips.length} ongoing trips', (tester) async {
+      final api = _SafetySosApi(online: true);
+      final bookings = _SosBookingsApi([
+        for (final (id, title) in [
+          ('trip-a', 'Khám phá bán đảo Sơn Trà'),
+          ('trip-b', 'Trekking Núi Chúa'),
+        ].take(count))
+          ReviewBooking(
+            id: 'booking-$id',
+            tripId: id,
+            title: title,
+            hostName: null,
+            status: 'confirmed',
+            createdAt: DateTime.utc(2026, 12, 1),
+          ),
+      ]);
+      await open(
+        tester,
+        sos: api,
+        bookings: bookings,
+        participation: _SosParticipationApi(activeTrips),
+      );
+      await tester.tap(find.byTooltip('Gửi tín hiệu SOS'));
+      await tester.pumpAndSettle();
+
+      if (count == 0) {
+        expect(find.text('Chọn chuyến đi'), findsNothing);
+        expect(find.text('Gọi trợ giúp khẩn cấp'), findsOneWidget);
+        expect(find.text('Gọi cấp cứu y tế 115'), findsOneWidget);
+        expect(find.byType(TriggerSosDialog), findsNothing);
+        expect(api.reads, 0);
+      } else {
+        if (count == 2 && activeTrips.length != 1) {
+          expect(find.text('Chọn chuyến đi'), findsOneWidget);
+          await tester.tap(find.text('Khám phá bán đảo Sơn Trà'));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('Chọn chuyến đi'), findsNothing);
+        expect(
+          tester.widget<TriggerSosDialog>(find.byType(TriggerSosDialog)).tripId,
+          activeTrips.singleOrNull ?? 'trip-a',
+        );
+        expect(api.reads, 1);
+      }
+      expect(api.submissions, 0);
+    });
+  }
 
   testWidgets('CTMS-075: offline SOS handoff uses existing confirmation only', (
     tester,
