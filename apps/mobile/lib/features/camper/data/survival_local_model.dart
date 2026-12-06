@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'survival_local_model_native.dart'
@@ -9,7 +10,10 @@ export 'survival_model_store.dart' show LocalModelFailure, SurvivalLocalReply, s
 
 final survivalLocalModelProvider = Provider<SurvivalLocalModel>(
   (ref) => SurvivalLocalModel(
-    enabled: const bool.fromEnvironment('CTMS_ENABLE_LOCAL_AI'),
+    enabled: const bool.fromEnvironment(
+      'CTMS_ENABLE_LOCAL_AI',
+      defaultValue: kIsWeb,
+    ),
   ),
 );
 
