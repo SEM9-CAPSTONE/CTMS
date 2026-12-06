@@ -407,9 +407,19 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           ? offlineKnowledge.hasLoadedPack
           : await offlineKnowledge.hasPack();
       if (!current()) return;
+      final hasOfflineSmallTalk =
+          !isOnline &&
+          offlineSmallTalkReply(
+                pending.question,
+                hasOfflineKnowledge: hasOfflineKnowledge,
+              ) !=
+              null;
       final connected =
           isOnline ||
-          (!model.enabled && !hasOfflineKnowledge && pending.trip == null);
+          (!model.enabled &&
+              !hasOfflineKnowledge &&
+              pending.trip == null &&
+              !hasOfflineSmallTalk);
       if (!current()) return;
       SurvivalChatResult reply;
       var canRateConversation = false;
@@ -446,7 +456,8 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         }
         if ((!model.supported &&
                 !hasOfflineKnowledge &&
-                !hasSnapshotQuestion) ||
+                !hasSnapshotQuestion &&
+                !hasOfflineSmallTalk) ||
             _singleLetter.hasMatch(pending.question.trim())) {
           _replace(
             pending.withResult(
@@ -531,12 +542,20 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               errorData is Map && errorData['code'] == 'RETRIEVAL_UNAVAILABLE';
           final fallbackOfflineKnowledge =
               hasOfflineKnowledge || await offlineKnowledge.hasPack();
+          final fallbackOfflineSmallTalk =
+              offlineSmallTalkReply(
+                pending.question,
+                hasOfflineKnowledge: fallbackOfflineKnowledge,
+              ) !=
+              null;
           final canUseOfflineKnowledgeFallback =
               fallbackOfflineKnowledge &&
               (error.connectionNotEstablished || isRetrievalUnavailable);
           final canUseLocalFallback =
               canUseOfflineKnowledgeFallback ||
-              ((model.supported || hasSnapshotQuestion) &&
+              ((model.supported ||
+                      hasSnapshotQuestion ||
+                      fallbackOfflineSmallTalk) &&
                   error.connectionNotEstablished);
           if (!allowLocal ||
               _offlineAccessDenied ||
@@ -717,7 +736,73 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       emergencyGuidancePending: urgent,
     );
     _replace(shown);
-    if (urgent) _loadEmergencyGuidance(shown, previousQuestion);
+    if (urgent) {
+      _loadEmergencyGuidance(shown, previousQuestion);
+    } else if (assessment.severity == EmergencySeverity.warning) {
+      final normalizedReply = turn.question.trim().toLowerCase();
+      final isIntermediateButton =
+          normalizedReply == 'đang xảy ra' || normalizedReply == 'không';
+      if (!isIntermediateButton) {
+        _loadOfflineWarningGuidance(shown, previousQuestion);
+      }
+    }
+  }
+
+  Future<void> _loadOfflineWarningGuidance(
+    SurvivalChatTurn shown,
+    String? previousQuestion,
+  ) async {
+    final session = _session;
+    final account = ref.read(survivalChatAccountProvider);
+    bool current() =>
+        identical(session, _session) &&
+        account != null &&
+        ref.read(survivalChatAccountProvider) == account &&
+        state.isNotEmpty &&
+        state.last.id == shown.id;
+    try {
+      final connected = await ref
+          .read(connectivitySourceProvider)
+          .isConnected()
+          .timeout(const Duration(seconds: 2));
+      if (connected || !current()) return;
+      final offlineKnowledge = ref.read(survivalOfflineKnowledgeStoreProvider);
+      if (!await offlineKnowledge.hasPack() || !current()) return;
+      var matched = await offlineKnowledge.search(shown.question);
+      if (matched == null &&
+          previousQuestion != null &&
+          previousQuestion.trim().isNotEmpty &&
+          previousQuestion != shown.question) {
+        matched = await offlineKnowledge.search(
+          '$previousQuestion ${shown.question}',
+        );
+      }
+      if (!current() ||
+          matched == null ||
+          matched.sources.isEmpty ||
+          blocksEmergencyConflictingOutput(matched.answerText)) {
+        return;
+      }
+      final guidance = SurvivalChatAnswer.local(
+        matched.answerText,
+        sources: matched.sources,
+        modelId: 'ctms-offline-knowledge-v1',
+        modelVersion: matched.packVersion,
+        localTrace: SurvivalLocalTrace.offlineKnowledgePack(
+          DateTime.now().toUtc(),
+          offlineKnowledgeRuntimeConfigV1,
+        ),
+      );
+      _replace(
+        shown.withResult(
+          failure: shown.failure,
+          answeredAt: shown.answeredAt,
+          emergencyGuidance: guidance,
+        ),
+      );
+    } catch (_) {
+      // Best-effort offline document reference; never block triage actions.
+    }
   }
 
   Future<void> _loadEmergencyGuidance(
@@ -887,6 +972,14 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           DateTime.now().toUtc(),
         ),
       );
+    }
+
+    final smallTalk = offlineSmallTalkReply(
+      question,
+      hasOfflineKnowledge: hasOfflineKnowledge,
+    );
+    if (smallTalk != null) {
+      return SurvivalChatAnswer.conversation(smallTalk);
     }
 
     final tripGuides =

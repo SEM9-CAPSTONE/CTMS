@@ -35,7 +35,7 @@
 		"seed:bank-accounts": "ts-node src/seeds/main.seed.ts --bank-accounts-only",
 		"seed:group-bookings": "ts-node src/seeds/main.seed.ts --group-bookings-only",
 		"seed:da-nang": "ts-node src/seeds/main.seed.ts --da-nang-only",
-		"seed:survival-knowledge": "ts-node src/seeds/survival-knowledge.seed.ts"
+		"seed:survival-knowledge": "ts-node src/seeds/main.seed.ts --survival-knowledge-only"
 	},
 	"dependencies": {
 		"@nestjs/common": "^10.4.15",
