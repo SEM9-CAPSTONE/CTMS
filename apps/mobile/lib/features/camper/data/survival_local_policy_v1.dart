@@ -32,6 +32,8 @@ final savedCheckpointQuestionV1 = RegExp(
   caseSensitive: false,
 );
 
+bool isUnsafeLocalTextV1(String text) => _unsafeLocal.hasMatch(text);
+
 bool allowsLocalModelTextV1(String text) =>
     _generalLocal.hasMatch(text) &&
     !_unsafeLocal.hasMatch(text) &&

@@ -771,6 +771,33 @@ void main() {
       expect(last.emergencyGuidance!.text, contains('rắn cắn'));
       expect(last.emergencyGuidance!.text, isNot(contains('hạ thân nhiệt')));
     });
+
+    test('explains trekking-only scope for unrelated queries offline', () async {
+      final storage = _InMemoryKnowledgeStorage();
+      final store = SurvivalOfflineKnowledgeStore(storage: storage);
+      await store.save(_samplePack());
+
+      final connectivity = _FakeConnectivity()..online = false;
+      final container = ProviderContainer(
+        overrides: [
+          survivalChatAccountProvider.overrideWithValue('camper-offline'),
+          connectivitySourceProvider.overrideWithValue(connectivity),
+          survivalLocalModelProvider.overrideWithValue(_DisabledLocalModel()),
+          survivalOfflineKnowledgeStoreProvider.overrideWithValue(store),
+          survivalChatV2EnabledProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(survivalChatControllerProvider.notifier);
+      expect(controller.send('cách nấu phở bò ngon'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final turn = container.read(survivalChatControllerProvider).single;
+      expect(turn.answer, isNull);
+      expect(turn.failure, isNotNull);
+      expect(turn.failure!.message, contains('chỉ hỗ trợ các câu hỏi liên quan đến trekking'));
+    });
   });
 
   group('offlineSmallTalkReply', () {

@@ -475,6 +475,18 @@ final _offlineDomainSignalPattern = RegExp(
   r')\b',
 );
 
+bool isOfflineSurvivalDomainQuery(String question) {
+  final normalized = normalizeVietnameseText(question);
+  if (normalized.isEmpty) return false;
+  final padded = ' $normalized ';
+  if (_survivalSynonymGroups.any(
+    (group) => group.any((term) => _containsPhrase(padded, term)),
+  )) {
+    return true;
+  }
+  return _offlineDomainSignalPattern.hasMatch(normalized);
+}
+
 final _orphanFigureLine = RegExp(
   r'^\s*(?:h[ìi]nh|fig(?:ure)?\.?)\s*(?:minh\s*h[ọo]a\s*)?[a-z0-9]{1,3}(?:\.[0-9]+)?\s*[:.\-–]?\s*$',
   caseSensitive: false,

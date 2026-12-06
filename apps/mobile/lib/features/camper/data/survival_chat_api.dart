@@ -175,9 +175,10 @@ class SurvivalLocalTrace {
 }
 
 class SurvivalChatUnavailable extends SurvivalChatResult {
-  const SurvivalChatUnavailable({required this.refused});
+  const SurvivalChatUnavailable({required this.refused, this.message});
 
   final bool refused;
+  final String? message;
 }
 
 class SurvivalChatSource {
