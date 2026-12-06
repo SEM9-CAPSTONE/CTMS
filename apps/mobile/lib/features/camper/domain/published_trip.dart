@@ -1,4 +1,5 @@
 import '../../review_reputation/review_reputation.dart';
+import '../../offline_map/domain/offline_map_models.dart';
 
 class PublishedTrip {
   const PublishedTrip({
@@ -20,6 +21,9 @@ class PublishedTrip {
     this.hostName,
     this.cancellationPolicy,
     this.loadedForAccount,
+    this.status,
+    this.meetingAt,
+    this.waypoints = const [],
   });
 
   factory PublishedTrip.fromJson(
@@ -54,6 +58,12 @@ class PublishedTrip {
       hostName: (json['host'] as Map?)?['fullName'] as String?,
       cancellationPolicy: json['cancellationPolicy'],
       loadedForAccount: loadedForAccount,
+      status: json['status'] as String?,
+      meetingAt: DateTime.tryParse(json['meetingAt'] as String? ?? ''),
+      waypoints: (json['waypoints'] as List<Object?>? ?? const [])
+          .whereType<Map<String, Object?>>()
+          .map(OfflineMapWaypoint.fromJson)
+          .toList(growable: false),
     );
   }
 
@@ -73,6 +83,9 @@ class PublishedTrip {
   final List<String> imageUrls;
   final ReviewReputation? hostReputation;
   final String? hostName;
+  final String? status;
+  final DateTime? meetingAt;
+  final List<OfflineMapWaypoint> waypoints;
 
   /// Raw `cancellationPolicy` from the Trip detail API; null in list results.
   final Object? cancellationPolicy;

@@ -133,6 +133,7 @@ class TripEndpoints {
 
   String get getAll => '/trips';
   String getById(String id) => '/trips/$id';
+  String routeMap(String id) => '/trips/$id/route-map';
   String images(String tripId) => '/trips/$tripId/images';
   String get recommendations => '/trip-recommendations';
   String get regenerateRecommendations => '/trip-recommendations/regenerate';

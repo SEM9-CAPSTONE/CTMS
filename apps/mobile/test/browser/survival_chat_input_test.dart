@@ -97,6 +97,26 @@ void main() {
   );
 
   testWidgets(
+    'tapping outside on mobile web blurs the textarea and preserves the draft',
+    (tester) async {
+      final input = await open(tester);
+      const draft = 'Câu hỏi chưa gửi';
+      type(input, draft);
+      input.focus();
+      await tester.pumpAndSettle();
+
+      expect(input.matches(':focus'), isTrue);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(input.matches(':focus'), isFalse);
+      expect(input.value, draft);
+      expect(controller.text, draft);
+      expect(submissions, isEmpty);
+    },
+    variant: mobileWeb,
+  );
+
+  testWidgets(
     'browser typing, send and clearing share the chat controller',
     (tester) async {
       final input = await open(tester);

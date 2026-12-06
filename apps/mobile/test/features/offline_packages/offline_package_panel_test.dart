@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/features/offline_packages/application/package_download_controller.dart';
 import 'package:mobile/features/offline_packages/domain/offline_package.dart';
 import 'package:mobile/features/offline_packages/presentation/offline_package_screen.dart';
+import 'package:mobile/features/offline_packages/presentation/camper_safety_package_card.dart';
 import 'package:mobile/features/offline_packages/presentation/departure_status_panel.dart';
 import 'package:mobile/features/offline_packages/domain/package_policy.dart';
 import 'package:mobile/core/api/api_exception.dart';
@@ -24,6 +25,8 @@ class _Controller extends PackageDownloadController {
 
   @override
   Future<void> load() async => loads++;
+
+  void emit() => notifyListeners();
 }
 
 void main() {
@@ -37,6 +40,38 @@ void main() {
     controller = _Controller()
       ..loading = false
       ..package = package;
+  });
+
+  testWidgets('Camper can download and update the applicable safety package', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        offlinePackageAccountProvider.overrideWithValue('camper'),
+        packageDownloadControllerProvider(testTripId).overrideWith((ref) => controller),
+      ],
+      child: const MaterialApp(home: Scaffold(body: CamperSafetyPackageCard(
+        tripId: testTripId, tripTitle: 'Khám phá bán đảo Sơn Trà',
+      ))),
+    ));
+    expect(find.textContaining('Tải gói'), findsOneWidget);
+    await tester.tap(find.textContaining('Tải gói'));
+    expect(controller.starts, 1);
+
+    controller
+      ..active = previous
+      ..basemapReady = true
+      ..basemapPackageId = previous.id;
+    controller.emit();
+    await tester.pump();
+    expect(find.textContaining('Cập nhật gói'), findsOneWidget);
+    expect(find.textContaining('Phiên bản'), findsNothing);
+
+    controller
+      ..active = package
+      ..basemapPackageId = package.id;
+    controller.emit();
+    await tester.pump();
+    expect(find.text('Sẵn sàng ngoại tuyến'), findsOneWidget);
+    expect(find.textContaining('Cập nhật gói'), findsNothing);
   });
 
   Future<void> render(

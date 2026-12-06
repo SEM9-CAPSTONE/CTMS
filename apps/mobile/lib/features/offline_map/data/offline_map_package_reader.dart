@@ -38,6 +38,7 @@ OfflineMapContext _parsePackagePayloads({
   required int packageVersion,
   required String routeRaw,
   required String checkpointsRaw,
+  required String? waypointsRaw,
   required String packageSha256,
 }) {
   final Object? routeJson;
@@ -80,12 +81,18 @@ OfflineMapContext _parsePackagePayloads({
     throw OfflineMapPackageInvalidException('Dữ liệu checkpoints.json không hợp lệ: ${e.message}');
   }
 
+  final waypoints = waypointsRaw == null
+      ? const <OfflineMapWaypoint>[]
+      : (jsonDecode(waypointsRaw) as List<Object?>)
+          .map((entry) => OfflineMapWaypoint.fromJson(entry as Map<String, Object?>))
+          .toList(growable: false);
   return OfflineMapContext(
     tripId: tripId,
     packageVersion: packageVersion,
     packageId: packageId,
     route: route,
     checkpoints: List.unmodifiable(checkpoints),
+    waypoints: List.unmodifiable(waypoints),
     packageSha256: packageSha256,
   );
 }
@@ -137,6 +144,7 @@ class DefaultOfflineMapPackageReader implements OfflineMapPackageReader {
     // 5. Kiểm tra sự tồn tại và giới hạn kích thước sau giải nén (Uncompressed Size <= 5MB)
     final routeBytes = files['route.geojson'];
     final checkpointsBytes = files['checkpoints.json'];
+    final waypointsBytes = files['waypoints.json'];
 
     if (routeBytes == null) {
       throw const OfflineMapPackageInvalidException('Gói dữ liệu thiếu file route.geojson.');
@@ -159,6 +167,10 @@ class DefaultOfflineMapPackageReader implements OfflineMapPackageReader {
     // 6. Phân tích dữ liệu JSON & GeoJSON trong Isolate để không làm giật lag giao diện
     final routeRaw = utf8.decode(routeBytes);
     final checkpointsRaw = utf8.decode(checkpointsBytes);
+    final waypointsRaw = waypointsBytes == null ||
+            waypointsBytes.length > kMaxPayloadSizeBytes
+        ? null
+        : utf8.decode(waypointsBytes);
 
     if (kIsWeb) {
       return _parsePackagePayloads(
@@ -167,6 +179,7 @@ class DefaultOfflineMapPackageReader implements OfflineMapPackageReader {
         packageVersion: opened.package.packageVersion,
         routeRaw: routeRaw,
         checkpointsRaw: checkpointsRaw,
+        waypointsRaw: waypointsRaw,
         packageSha256: opened.package.sha256,
       );
     }
@@ -177,6 +190,7 @@ class DefaultOfflineMapPackageReader implements OfflineMapPackageReader {
           packageVersion: opened.package.packageVersion,
           routeRaw: routeRaw,
           checkpointsRaw: checkpointsRaw,
+          waypointsRaw: waypointsRaw,
           packageSha256: opened.package.sha256,
         ));
   }

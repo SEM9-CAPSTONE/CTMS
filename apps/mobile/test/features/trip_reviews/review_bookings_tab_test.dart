@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/features/camper/data/camper_explore_api.dart';
 import 'package:mobile/features/camper/domain/published_trip.dart';
 import 'package:mobile/features/camper/presentation/camper_trip_detail_screen.dart';
-import 'package:mobile/features/offline_packages/presentation/offline_package_screen.dart';
+import 'package:mobile/features/offline_packages/presentation/camper_safety_package_card.dart';
 import 'package:mobile/features/trip_reviews/domain/review_models.dart';
 import 'package:mobile/features/trip_reviews/presentation/review_bookings_tab.dart';
 
@@ -199,12 +199,13 @@ void main() {
       find.byType(CamperTripDetailScreen),
     );
     expect(page.booking, same(newer));
-    final panel = tester.widget<OfflinePackagePanel>(
-      find.byType(OfflinePackagePanel),
+    final panel = tester.widget<CamperSafetyPackageCard>(
+      find.byType(CamperSafetyPackageCard),
     );
     expect(panel.tripId, newer.tripId);
     expect(find.text('Hòa Bắc, Đà Nẵng'), findsOneWidget);
-    expect(find.text('Khởi hành: 18/11/2026 · Thời lượng: Trong ngày'), findsOneWidget);
+    expect(find.textContaining('Khởi hành: 05:00 · 18/11/2026'), findsOneWidget);
+    expect(find.textContaining('Dự kiến kết thúc: 13:00 · 18/11/2026'), findsOneWidget);
     expect(find.text('1 người'), findsOneWidget);
     expect(find.text('Lâm Đồng – Bình Thuận'), findsNothing);
     expect(find.textContaining('3 ngày 2 đêm'), findsNothing);

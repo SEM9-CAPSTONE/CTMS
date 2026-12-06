@@ -256,6 +256,27 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets(
+    'tapping the conversation on iOS hides the keyboard and keeps the draft',
+    (tester) async {
+      await open(tester);
+      final input = find.byType(TextField);
+      final focus = tester.widget<TextField>(input).focusNode!;
+      const draft = 'Câu hỏi chưa gửi';
+      await tester.enterText(input, draft);
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+
+      await tester.tap(find.byType(CustomScrollView));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(tester.widget<TextField>(input).controller!.text, draft);
+      expect(transport.requests, isEmpty);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets('uses the owned online conversation until starting a new chat', (
     tester,
   ) async {

@@ -60,6 +60,24 @@ export class OfflinePackagesRepository {
 			 ORDER BY i.recorded_at,i.trip_id,i.source_reference LIMIT 50`
 		);
 	}
+	async queueInitialPackagesForConfirmedTrips(): Promise<void> {
+		await this.db.query(`
+			INSERT INTO offline_package_jobs (trip_id, request_key)
+			SELECT trip.id, 'initial'
+			FROM trips trip
+			WHERE trip.status = 'published' AND trip.ends_at > clock_timestamp()
+			  AND EXISTS (
+				SELECT 1 FROM bookings booking
+				WHERE booking.trip_id = trip.id AND booking.status = 'confirmed'
+			  )
+			  AND NOT EXISTS (
+				SELECT 1 FROM offline_package_jobs job WHERE job.trip_id = trip.id
+			  )
+			ORDER BY trip.starts_at, trip.id
+			LIMIT 8
+			ON CONFLICT (trip_id, request_key) DO NOTHING
+		`);
+	}
 
 	async claim(): Promise<PackageJob | null> {
 		return this.db.transaction(async (manager) => {

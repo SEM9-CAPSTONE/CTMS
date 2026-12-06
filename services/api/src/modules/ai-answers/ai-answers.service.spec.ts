@@ -621,10 +621,10 @@ describe("owned grounded answer presentation follow-ups", () => {
 		return { ...subject, previous };
 	}
 
-	it("returns lossless steps with current citations without any model or retrieval call", async () => {
+	it.each(["đưa tôi các bước đi", "Liệt kê"])("formats verified steps for %s", async (question) => {
 		const { service, repo, provider, rag, evidence } = fixture();
 		provider.generate.mockRejectedValue(new Error("Provider timed out"));
-		const request = { ...input, question: "đưa tôi các bước đi" };
+		const request = { ...input, question };
 		const result = await service.ask(actor, request, undefined, { conversationId });
 		expect(result).toMatchObject({
 			status: "ANSWERED",

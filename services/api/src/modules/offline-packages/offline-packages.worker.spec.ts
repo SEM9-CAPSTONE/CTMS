@@ -28,7 +28,12 @@ describe("CTMS-052 worker and dependency wiring", () => {
 		reason_codes: [],
 		package_id: null,
 	};
-	const jobs = { claim: jest.fn(), heartbeat: jest.fn().mockResolvedValue(true), fail: jest.fn() };
+	const jobs = {
+		queueInitialPackagesForConfirmedTrips: jest.fn().mockResolvedValue(undefined),
+		claim: jest.fn(),
+		heartbeat: jest.fn().mockResolvedValue(true),
+		fail: jest.fn(),
+	};
 	const packages = {
 		generate: jest.fn(),
 		dispatchPendingImpacts: jest.fn(),
@@ -80,6 +85,10 @@ describe("CTMS-052 worker and dependency wiring", () => {
 		const first = worker.tick();
 		await Promise.resolve();
 		await worker.tick();
+		expect(jobs.queueInitialPackagesForConfirmedTrips).toHaveBeenCalledTimes(1);
+		expect(jobs.queueInitialPackagesForConfirmedTrips.mock.invocationCallOrder[0]).toBeLessThan(
+			jobs.claim.mock.invocationCallOrder[0]
+		);
 		expect(packages.generate).toHaveBeenCalledTimes(1);
 		finish();
 		await first;

@@ -194,8 +194,10 @@ class PackageDownloadController extends ChangeNotifier {
   bool loading = true;
   bool downloading = false;
   bool storageBlocked = false;
+  bool preparing = false;
   bool _disposed = false;
   bool _accessDenied = false;
+  bool get accessDenied => _accessDenied;
   bool _resumeWhenOnline = false;
   bool _reloadWhenOnline = false;
   String? _tripTitle;
@@ -214,6 +216,7 @@ class PackageDownloadController extends ChangeNotifier {
     if (_disposed || _cancel != null) return;
     final cancel = _cancel = CancelToken();
     loading = true;
+    preparing = false;
     storageBlocked = false;
     _reloadWhenOnline = false;
     error = null;
@@ -540,6 +543,10 @@ class PackageDownloadController extends ChangeNotifier {
     Object failure,
   ) async {
     error = downloadErrorMessage(failure);
+    preparing = failure is ApiException &&
+        failure.statusCode == 409 &&
+        failure.errorData is Map &&
+        (failure.errorData as Map)['code'] == 'PACKAGE_NOT_READY';
     if (isPackageDownloadNetworkFailure(failure) && _policy != null) {
       final selected = package ?? active;
       policyOffline = true;
