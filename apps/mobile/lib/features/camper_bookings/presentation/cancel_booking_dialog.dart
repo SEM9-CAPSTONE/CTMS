@@ -3,12 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_radius.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/widgets/ctms_alert_banner.dart';
 import '../../../core/widgets/ctms_button.dart';
 import '../data/camper_bookings_api.dart';
 import '../domain/camper_booking_models.dart';
+import 'bank_accounts_screen.dart';
 import 'camper_booking_format.dart';
 
 /// Opens the camper pre-trip booking cancellation confirmation dialog.
@@ -101,7 +103,22 @@ class _CancelBookingDialogState extends ConsumerState<_CancelBookingDialog> {
     return 'Không thể gửi yêu cầu hủy đặt chỗ. Vui lòng thử lại.';
   }
 
-  Future<void> _submit() async {
+  Future<void> _openBankAccounts() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const BankAccountsScreen()),
+    );
+    if (!mounted) return;
+    ref.invalidate(bankAccountsProvider);
+  }
+
+  Future<void> _submit(List<BankAccount>? accounts) async {
+    if (accounts == null || accounts.isEmpty) {
+      setState(() {
+        _submitError =
+            'Bạn cần thiết lập tài khoản ngân hàng nhận tiền hoàn trước khi hủy đặt chỗ.';
+      });
+      return;
+    }
     final reason = _reasonController.text.trim();
     if (reason.isEmpty) {
       setState(() {
@@ -141,6 +158,15 @@ class _CancelBookingDialogState extends ConsumerState<_CancelBookingDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final accountsAsync = ref.watch(bankAccountsProvider);
+    final accounts = accountsAsync.valueOrNull;
+    final hasBankAccount = accounts != null && accounts.isNotEmpty;
+    final defaultAccount = hasBankAccount
+        ? (accounts.where((item) => item.isDefault).firstOrNull ??
+              accounts.first)
+        : null;
+    final canSubmit = !_submitting && hasBankAccount;
+
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.lg,
@@ -192,9 +218,102 @@ class _CancelBookingDialogState extends ConsumerState<_CancelBookingDialog> {
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
+              if (accountsAsync.isLoading)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                  child: Row(
+                    children: [
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Text(
+                          'Đang kiểm tra tài khoản ngân hàng nhận hoàn tiền…',
+                          style: AppTypography.caption.copyWith(
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (accountsAsync.hasError)
+                CtmsAlertBanner(
+                  severity: CtmsAlertSeverity.warning,
+                  title: 'Không kiểm tra được tài khoản ngân hàng',
+                  message:
+                      'Vui lòng thử lại để xác minh tài khoản nhận hoàn tiền trước khi hủy đặt chỗ.',
+                  actions: [
+                    CtmsButton(
+                      label: 'Thử lại',
+                      variant: CtmsButtonVariant.soft,
+                      onPressed: () => ref.invalidate(bankAccountsProvider),
+                    ),
+                  ],
+                )
+              else if (!hasBankAccount) ...[
+                CtmsAlertBanner(
+                  severity: CtmsAlertSeverity.warning,
+                  title: 'Chưa có tài khoản ngân hàng',
+                  message:
+                      'Bạn cần thiết lập ít nhất một tài khoản ngân hàng nhận tiền hoàn trước khi hủy đặt chỗ.',
+                  actions: [
+                    CtmsButton(
+                      label: 'Thiết lập tài khoản ngân hàng',
+                      icon: Icons.account_balance_outlined,
+                      variant: CtmsButtonVariant.primary,
+                      onPressed: _submitting ? null : _openBankAccounts,
+                    ),
+                  ],
+                ),
+              ] else ...[
+                Container(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  decoration: BoxDecoration(
+                    color: AppColors.brandLightSurface,
+                    borderRadius: AppRadius.cardBorderRadius,
+                    border: Border.all(color: AppColors.brandLightBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.account_balance_outlined,
+                        size: 20,
+                        color: AppColors.brandPrimary,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Tài khoản nhận hoàn tiền',
+                              style: AppTypography.caption.copyWith(
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              '${defaultAccount!.bankName} · ${defaultAccount.maskedNumber}',
+                              style: AppTypography.bodyStrong,
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _submitting ? null : _openBankAccounts,
+                        child: const Text('Quản lý'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.md),
               TextField(
                 controller: _reasonController,
-                enabled: !_submitting,
+                enabled: canSubmit,
                 maxLength: 255,
                 maxLines: 3,
                 textInputAction: TextInputAction.done,
@@ -236,7 +355,7 @@ class _CancelBookingDialogState extends ConsumerState<_CancelBookingDialog> {
                     label: 'Xác nhận hủy',
                     variant: CtmsButtonVariant.danger,
                     isLoading: _submitting,
-                    onPressed: _submitting ? null : _submit,
+                    onPressed: canSubmit ? () => _submit(accounts) : null,
                   ),
                 ],
               ),
