@@ -738,7 +738,12 @@ class SurvivalOfflineKnowledgePack {
     const k1 = 1.2;
     const b = 0.65;
 
-    final scored = <({ _IndexedDoc doc, double score })>[];
+    final scored = <({
+      _IndexedDoc doc,
+      double score,
+      bool matchedGroup,
+      bool matchedHeadingGroup,
+    })>[];
     for (final doc in candidates) {
       var score = 0.0;
       var matchedTokens = 0;
@@ -781,6 +786,7 @@ class SurvivalOfflineKnowledgePack {
 
       // Survival synonym group boost (word-boundary matched across Vietnamese/English).
       var matchedGroup = false;
+      var matchedHeadingGroup = false;
       if (matchedSynonymGroups.isNotEmpty) {
         final paddedHeadings = ' ${doc.normalizedHeadings} ';
         final paddedBody = ' ${doc.normalizedBody} ';
@@ -794,6 +800,7 @@ class SurvivalOfflineKnowledgePack {
           if (inHeading) {
             score += 12.0;
             matchedGroup = true;
+            matchedHeadingGroup = true;
           } else if (inBody) {
             score += 3.5;
             matchedGroup = true;
@@ -802,7 +809,12 @@ class SurvivalOfflineKnowledgePack {
       }
 
       if ((matchedTokens > 0 || matchedGroup) && score >= 3.0) {
-        scored.add((doc: doc, score: score));
+        scored.add((
+          doc: doc,
+          score: score,
+          matchedGroup: matchedGroup,
+          matchedHeadingGroup: matchedHeadingGroup,
+        ));
       }
     }
 
@@ -813,7 +825,10 @@ class SurvivalOfflineKnowledgePack {
     final selected = <_IndexedDoc>[best.doc];
     if (scored.length > 1) {
       final second = scored[1];
-      if (second.score >= 5.0 && second.score >= best.score * 0.62) {
+      final compatibleTopic = !best.matchedHeadingGroup || second.matchedGroup;
+      if (compatibleTopic &&
+          second.score >= 5.0 &&
+          second.score >= best.score * 0.78) {
         selected.add(second.doc);
       }
     }

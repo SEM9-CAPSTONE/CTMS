@@ -224,6 +224,7 @@ void main() {
       expect(result, isNotNull);
       expect(result!.answerText, contains('bong gân cổ chân'));
       expect(result.answerText, contains('RICE'));
+      expect(result.answerText, isNot(contains('Gãy xương đùi')));
       expect(result.answerText, isNot(contains('Hình a')));
       expect(result.answerText, isNot(contains('\u0083')));
     });
