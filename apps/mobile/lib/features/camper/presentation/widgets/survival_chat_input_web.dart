@@ -184,22 +184,25 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
         onSubmitted: widget.onSubmitted,
       );
     }
-    return InputDecorator(
-      isFocused: _focused,
-      isEmpty: widget.controller.text.isEmpty,
-      decoration: InputDecoration(
-        errorText: widget.errorText,
-        border: InputBorder.none,
-        enabledBorder: InputBorder.none,
-        focusedBorder: InputBorder.none,
-        filled: false,
-        contentPadding: EdgeInsets.zero,
-      ),
-      child: SizedBox(
-        height: _height,
-        child: HtmlElementView.fromTagName(
-          tagName: 'textarea',
-          onElementCreated: _createInput,
+    return TextFieldTapRegion(
+      onTapOutside: _focused ? (_) => _input?.blur() : null,
+      child: InputDecorator(
+        isFocused: _focused,
+        isEmpty: widget.controller.text.isEmpty,
+        decoration: InputDecoration(
+          errorText: widget.errorText,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          filled: false,
+          contentPadding: EdgeInsets.zero,
+        ),
+        child: SizedBox(
+          height: _height,
+          child: HtmlElementView.fromTagName(
+            tagName: 'textarea',
+            onElementCreated: _createInput,
+          ),
         ),
       ),
     );

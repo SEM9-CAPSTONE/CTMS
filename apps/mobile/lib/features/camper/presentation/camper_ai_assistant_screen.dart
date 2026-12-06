@@ -933,7 +933,9 @@ class _CamperAiAssistantScreenState
                               children: [
                                 if (account != null &&
                                     ref.watch(survivalChatV2EnabledProvider))
-                                  _healthProfileButton(account),
+                                  TextFieldTapRegion(
+                                    child: _healthProfileButton(account),
+                                  ),
                                 Expanded(
                                   child: SurvivalChatInput(
                                     controller: _inputController,

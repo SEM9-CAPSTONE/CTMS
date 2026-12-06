@@ -4,7 +4,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 
-class SurvivalChatInput extends StatelessWidget {
+class SurvivalChatInput extends StatefulWidget {
   const SurvivalChatInput({
     super.key,
     required this.controller,
@@ -19,20 +19,35 @@ class SurvivalChatInput extends StatelessWidget {
   final String? errorText;
 
   @override
+  State<SurvivalChatInput> createState() => _SurvivalChatInputState();
+}
+
+class _SurvivalChatInputState extends State<SurvivalChatInput> {
+  final _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => TextField(
-    controller: controller,
+    controller: widget.controller,
+    focusNode: _focus,
     minLines: 1,
     maxLines: 5,
     keyboardType: TextInputType.multiline,
     textAlignVertical: TextAlignVertical.center,
     textInputAction: TextInputAction.send,
-    onChanged: onChanged,
-    onSubmitted: onSubmitted,
+    onChanged: widget.onChanged,
+    onSubmitted: widget.onSubmitted,
+    onTapOutside: (_) => _focus.unfocus(),
     style: AppTypography.body.copyWith(color: AppColors.textPrimary),
     decoration: InputDecoration(
       constraints: const BoxConstraints(minHeight: 48),
       hintText: 'Hỏi trợ lý sinh tồn...',
-      errorText: errorText,
+      errorText: widget.errorText,
       hintStyle: AppTypography.body.copyWith(color: AppColors.textSecondary),
       border: InputBorder.none,
       enabledBorder: InputBorder.none,
