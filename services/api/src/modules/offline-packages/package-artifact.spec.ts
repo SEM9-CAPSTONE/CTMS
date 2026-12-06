@@ -67,6 +67,16 @@ describe("CTMS-052 immutable ZIP, privacy and integrity (BR-230/428)", () => {
 		expect(artifact.manifest.hazardSourceSummary[0].outcome).toBe("NO_ACTIVE_ALERT");
 		expect(artifact.manifest).not.toHaveProperty("sha256");
 	});
+	it("packages the Trip itinerary when the Route has no checkpoints", () => {
+		snapshot.core.checkpoints = [];
+		const artifact = build();
+		const entries = unzipSync(artifact.bytes);
+		expect(JSON.parse(Buffer.from(entries["checkpoints.json"]).toString("utf8"))).toEqual([]);
+		expect(JSON.parse(Buffer.from(entries["waypoints.json"]).toString("utf8"))).toEqual(
+			snapshot.core.waypoints
+		);
+		expect(() => builder.verify(artifact.bytes, artifact.manifest)).not.toThrow();
+	});
 	it("reads legacy schema 1 and writes repository policy provenance without an approval record", () => {
 		const legacy = build();
 		const policy = loadOfflineCoveragePolicy();

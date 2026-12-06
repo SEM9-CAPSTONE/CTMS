@@ -10,6 +10,7 @@ class OfflineTrip {
     this.packageId,
     this.startsAt,
     this.endsAt,
+    this.waypoints = const [],
   });
 
   final List<OfflinePosition> route;
@@ -20,6 +21,8 @@ class OfflineTrip {
   final String? packageId;
   final DateTime? startsAt;
   final DateTime? endsAt;
+  final List<OfflineCheckpoint> waypoints;
+  List<OfflineCheckpoint> get itinerary => waypoints;
 }
 
 class OfflineWarning {
@@ -44,12 +47,14 @@ class OfflineCheckpoint {
     required this.type,
     required this.position,
     required this.instructions,
+    this.plannedAt,
   });
 
   final String name;
   final String type;
   final OfflinePosition position;
   final String instructions;
+  final DateTime? plannedAt;
 }
 
 class OfflineGuide {

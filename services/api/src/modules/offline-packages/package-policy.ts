@@ -415,6 +415,7 @@ export class PackageEligibilityValidator {
 		now: number
 	): void {
 		const reasons = new Set(input.blockers);
+		const coreIssues: string[] = [];
 		const missingTopics: string[] = [];
 		const requiredFeeds: NonNullable<PackageFailure["diagnostics"]>["requiredFeeds"] = [];
 		if (core.status !== TripStatus.PUBLISHED) reasons.add(PackageReason.TRIP_NOT_PUBLISHED);
@@ -427,8 +428,10 @@ export class PackageEligibilityValidator {
 			!validTime(core.startsAt) ||
 			!validTime(core.endsAt) ||
 			Date.parse(core.endsAt) <= Date.parse(core.startsAt)
-		)
+		) {
+			coreIssues.push("INVALID_ROUTE_GEOMETRY_OR_TRIP_TIME");
 			reasons.add(PackageReason.CORE_INCOMPLETE);
+		}
 		if (
 			core.checkpoints.length > MAX_ITEMS ||
 			core.waypoints.length > MAX_ITEMS ||
@@ -470,14 +473,18 @@ export class PackageEligibilityValidator {
 						(!Number.isSafeInteger(point.durationMinutes) || point.durationMinutes < 0)) ||
 					(!!point.checkpointId && !checkpointIds.has(point.checkpointId))
 			)
-		)
+		) {
+			coreIssues.push("INVALID_CHECKPOINT_OR_WAYPOINT_DATA");
 			reasons.add(PackageReason.CORE_INCOMPLETE);
+		}
 		if (
 			[WaypointType.START, WaypointType.FINISH].some(
 				(type) => core.waypoints.filter((point) => point.type === type).length !== 1
 			)
-		)
+		) {
+			coreIssues.push("START_OR_FINISH_COUNT_INVALID");
 			reasons.add(PackageReason.CORE_INCOMPLETE);
+		}
 		const policy = input.policy;
 		if (
 			!policy ||
@@ -492,8 +499,17 @@ export class PackageEligibilityValidator {
 				policy.requiredWaypointTypes.some(
 					(type) => !core.waypoints.some((point) => point.type === type)
 				)
-			)
+			) {
+				if (policy.requireCheckpoints && !core.checkpoints.length)
+					coreIssues.push("ROUTE_CHECKPOINTS_REQUIRED");
+				if (
+					policy.requiredWaypointTypes.some(
+						(type) => !core.waypoints.some((point) => point.type === type)
+					)
+				)
+					coreIssues.push("REQUIRED_WAYPOINT_TYPE_MISSING");
 				reasons.add(PackageReason.CORE_INCOMPLETE);
+			}
 			if (
 				policy.requiredConditions.some(
 					(code) =>
@@ -562,6 +578,10 @@ export class PackageEligibilityValidator {
 		)
 			reasons.add(PackageReason.PERSONAL_DATA_FORBIDDEN);
 		if (reasons.size)
-			throw new PackageFailure([...reasons].sort(), false, { missingTopics, requiredFeeds });
+			throw new PackageFailure([...reasons].sort(), false, {
+				missingTopics,
+				requiredFeeds,
+				coreIssues,
+			});
 	}
 }

@@ -87,6 +87,12 @@ OfflineMapContext createTestContext({int version = 2}) {
         radiusMeters: 25.0,
       ),
     ],
+    waypoints: const [
+      OfflineMapWaypoint(id: 'wp-1', name: 'Trạm Cổng Bắc', day: 1, order: 0, type: 'start',
+        location: OfflineRoutePoint(latitude: 11.5, longitude: 108.5)),
+      OfflineMapWaypoint(id: 'wp-2', name: 'Suối Mơ', day: 1, order: 1, type: 'rest',
+        location: OfflineRoutePoint(latitude: 11.515, longitude: 108.515)),
+    ],
   );
 }
 

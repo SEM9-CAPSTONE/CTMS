@@ -9,6 +9,24 @@ import 'package:mobile/features/offline_map/domain/offline_map_models.dart';
 import 'package:mobile/features/offline_map/presentation/widgets/offline_map_canvas.dart';
 
 void main() {
+  test('waypoint markers retain itinerary coordinates without creating arrival radii', () {
+    final waypoint = OfflineMapWaypoint.fromJson({
+      'id': 'waypoint', 'name': 'Điểm nghỉ', 'type': 'rest',
+      'dayNumber': 1, 'sequenceOrder': 0,
+      'plannedAt': '2026-12-12T05:00:00Z',
+      'location': {'type': 'Point', 'coordinates': [108.2, 16.1]},
+    });
+    final marker = itineraryMapMarkers([waypoint], 'route').single;
+    expect(marker.latitude, 16.1);
+    expect(marker.longitude, 108.2);
+    expect(marker.id, 'waypoint');
+    expect(marker.radiusMeters, 0);
+    expect(waypoint.plannedAt, DateTime.utc(2026, 12, 12, 5));
+    expect(itineraryMapMarkers([
+      const OfflineMapWaypoint(name: 'Chưa có vị trí', day: 1, order: 1),
+    ], 'route'), isEmpty);
+  });
+
   const selection = (accountId: 'account', tripId: 'trip', version: 1);
   const checkpoint = OfflineCheckpoint(
     name: 'Điểm nghỉ',
@@ -22,6 +40,7 @@ void main() {
       (latitude: 16.11, longitude: 108.21),
     ],
     checkpoints: [checkpoint],
+    waypoints: [checkpoint],
     guides: [],
     hazardSources: [],
   );
@@ -46,6 +65,10 @@ void main() {
         longitude: 108.2,
         radiusMeters: 30,
       ),
+    ],
+    waypoints: const [
+      OfflineMapWaypoint(id: 'trip-stop', name: 'Điểm nghỉ', day: 1, order: 0, type: 'rest',
+        location: OfflineRoutePoint(latitude: 16.1, longitude: 108.2)),
     ],
   );
 
@@ -77,7 +100,8 @@ void main() {
         find.byType(OfflineMapCanvas),
       );
       expect(canvas.route, same(map.route));
-      expect(canvas.checkpoints.single.id, 'stop');
+      expect(canvas.checkpoints.single.id, 'trip-stop');
+      expect(canvas.checkpoints.single.radiusMeters, 0);
       expect(canvas.location.sample, isNull);
       expect(find.text('1. Điểm nghỉ'), findsOneWidget);
       expect(find.textContaining('Sơ đồ không có bản đồ nền'), findsNothing);

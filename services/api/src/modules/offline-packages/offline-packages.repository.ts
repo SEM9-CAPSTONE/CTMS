@@ -77,6 +77,34 @@ export class OfflinePackagesRepository {
 			LIMIT 8
 			ON CONFLICT (trip_id, request_key) DO NOTHING
 		`);
+		// Repair only unpublished artifacts blocked solely on core data. A content-derived
+		// key gives each changed core one attempt, including after the waypoint policy fix.
+		// Do not repeatedly requeue the same failure or replace a generated/locked package.
+		await this.db.query(`
+			WITH repair AS (
+			 SELECT t.id, t.starts_at,
+			   'waypoint-core-v1:' || md5(jsonb_build_object(
+			     'route', ST_AsGeoJSON(r.route_geom), 'startsAt', t.starts_at, 'endsAt', t.ends_at,
+			     'waypoints', (SELECT jsonb_agg(to_jsonb(w) ORDER BY w.id) FROM trip_waypoints w WHERE w.trip_id=t.id),
+			     'checkpoints', (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM checkpoints c WHERE c.route_id=t.route_id)
+			   )::text) AS request_key
+			 FROM trips t JOIN trekking_routes r ON r.id=t.route_id
+			 JOIN LATERAL (SELECT status,reason_codes FROM offline_package_jobs
+			   WHERE trip_id=t.id ORDER BY created_at DESC,id DESC LIMIT 1) latest ON true
+			 WHERE t.status='published' AND t.ends_at>clock_timestamp()
+			   AND latest.status='BLOCKED' AND latest.reason_codes='["CORE_INCOMPLETE"]'::jsonb
+			   AND NOT EXISTS (SELECT 1 FROM offline_packages p WHERE p.trip_id=t.id)
+			   AND NOT EXISTS (SELECT 1 FROM offline_package_jobs j WHERE j.trip_id=t.id AND j.status IN ('PENDING','GENERATING','RETRYABLE_FAILED'))
+			   AND EXISTS (SELECT 1 FROM bookings b WHERE b.trip_id=t.id AND b.status='confirmed')
+			   AND (SELECT count(*) FROM trip_waypoints w WHERE w.trip_id=t.id AND w.type='start')=1
+			   AND (SELECT count(*) FROM trip_waypoints w WHERE w.trip_id=t.id AND w.type='finish')=1
+			   AND NOT EXISTS (SELECT 1 FROM trip_waypoints w WHERE w.trip_id=t.id AND w.planned_at IS NULL)
+			)
+			INSERT INTO offline_package_jobs(trip_id,request_key)
+			SELECT id,request_key FROM repair WHERE NOT EXISTS (
+			 SELECT 1 FROM offline_package_jobs j WHERE j.trip_id=repair.id AND j.request_key=repair.request_key)
+			ORDER BY starts_at,id LIMIT 8 ON CONFLICT(trip_id,request_key) DO NOTHING
+		`);
 	}
 
 	async claim(): Promise<PackageJob | null> {

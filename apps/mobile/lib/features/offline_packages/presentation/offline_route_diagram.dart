@@ -65,7 +65,7 @@ class _RoutePainter extends CustomPainter {
     }).toList();
     final centerLongitude =
         anchor.longitude + points.last.dx / (2 * longitudeScale);
-    final checkpoints = trip.checkpoints
+    final checkpoints = trip.itinerary
         .map((checkpoint) => project(checkpoint.position, centerLongitude))
         .toList();
     var bounds = Rect.fromPoints(points.first, points.first);

@@ -14,6 +14,7 @@ describe("system coverage policy", () => {
 		expect(policy?.requiredConditions).toEqual(["overnight"]);
 		expect(policy?.hazardTopics).toHaveLength(7);
 		expect(policy?.approvalId).toBeUndefined();
+		expect(policy?.requireCheckpoints).toBe(false);
 		expect(policy?.guidanceRules).toBeUndefined();
 		expect(policy?.configurationSha256).toMatch(/^[a-f0-9]{64}$/);
 	});

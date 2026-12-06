@@ -156,9 +156,10 @@ class _CamperTripRouteTabState extends ConsumerState<CamperTripRouteTab> {
               ? a.order.compareTo(b.order)
               : a.day.compareTo(b.day),
         );
+    final itineraryMarkers = itineraryMapMarkers(itinerary, route?.routeId ?? tripId);
     final map = _TripJourneyMap(
       route: route,
-      checkpoints: checkpoints,
+      checkpoints: itineraryMarkers,
       trackedPoints: track,
       showPlannedRoute: planned != null,
       basemapPath: saved?.basemapPath,
@@ -189,7 +190,7 @@ class _CamperTripRouteTabState extends ConsumerState<CamperTripRouteTab> {
               builder: (context, constraints) {
                 final expandedMap = _TripJourneyMap(
                   route: route,
-                  checkpoints: checkpoints,
+                  checkpoints: itineraryMarkers,
                   trackedPoints: track,
                   showPlannedRoute: planned != null,
                   basemapPath: saved?.basemapPath,
@@ -313,7 +314,7 @@ class _CamperTripRouteTabState extends ConsumerState<CamperTripRouteTab> {
             title: 'Lịch trình',
             child: _Itinerary(
               waypoints: itinerary,
-              checkpoints: checkpoints,
+              checkpoints: itineraryMarkers,
               startsAt: startsAt,
               onSelect: (point) {
                 final size = _canvasKey.currentContext?.size;
@@ -527,25 +528,12 @@ class _Itinerary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final byId = {for (final point in checkpoints) point.id: point};
-    final rows = waypoints.isNotEmpty
-        ? [
+    final rows = [
             for (final point in waypoints)
               (
                 name: point.name,
                 time: point.plannedAt,
-                checkpoint: byId[point.checkpointId],
-              ),
-          ]
-        : [
-            for (final point in checkpoints)
-              (
-                name: point.name,
-                time: point.expectedArrivalOffset == null
-                    ? null
-                    : startsAt?.add(
-                        Duration(minutes: point.expectedArrivalOffset!),
-                      ),
-                checkpoint: point as OfflineMapCheckpoint?,
+                checkpoint: byId[point.markerId],
               ),
           ];
     if (rows.isEmpty) return const Text('Chưa có các mốc lịch trình.');

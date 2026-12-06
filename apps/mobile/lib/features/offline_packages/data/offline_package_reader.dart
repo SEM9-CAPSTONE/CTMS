@@ -48,6 +48,20 @@ OfflineTrip decodeOfflineTrip(
     );
   });
 
+  final waypoints = files.containsKey('waypoints.json')
+      ? _list(decode('waypoints.json')).map((entry) {
+          final waypoint = _object(entry);
+          final point = _object(waypoint['location']);
+          if (point['type'] != 'Point') throw _invalid;
+          return OfflineCheckpoint(
+            name: _string(waypoint['name'], allowEmpty: true),
+            type: _string(waypoint['type']),
+            position: _position(point['coordinates']),
+            instructions: '',
+            plannedAt: _date(waypoint['plannedAt']),
+          );
+        })
+      : const <OfflineCheckpoint>[];
   final guides = _list(decode('guidance.json')).map(_guide);
   final hazards = _object(decode('hazards.geojson'));
   final warningFeatures = hazards['features'];
@@ -60,6 +74,7 @@ OfflineTrip decodeOfflineTrip(
     endsAt: tripTime('endsAt'),
     route: List.unmodifiable(positions),
     checkpoints: List.unmodifiable(checkpoints),
+    waypoints: List.unmodifiable(waypoints),
     guides: List.unmodifiable(guides),
     warnings: List.unmodifiable(warnings),
     hazardSources: List.unmodifiable(

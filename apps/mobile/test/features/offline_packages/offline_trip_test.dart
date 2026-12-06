@@ -95,6 +95,13 @@ Uint8List _tripZip({String tripId = testTripId, bool malformed = false}) =>
             ],
           },
         ],
+        'waypoints.json': [
+          {
+            'id': 'trip-stop-1', 'name': 'Điểm nghỉ theo lịch trình', 'type': 'rest',
+            'location': {'type': 'Point', 'coordinates': [108.46, 11.13]},
+            'dayNumber': 1, 'sequenceOrder': 0, 'plannedAt': '2026-12-12T05:00:00Z',
+          },
+        ],
       },
     );
 
@@ -127,6 +134,8 @@ void main() {
     final trip = (await repository.read(testTripId, 1))!;
     expect(trip.route.last, (longitude: 108.48, latitude: 11.15));
     expect(trip.checkpoints.single.name, _checkpoint);
+    expect(trip.itinerary.single.name, 'Điểm nghỉ theo lịch trình');
+    expect(trip.itinerary.single.plannedAt, DateTime.utc(2026, 12, 12, 5));
     expect(trip.guides.single.content, _guideText);
     expect(trip.guides.single.documentVersionId, _versionId);
     expect(trip.hazardSources.single.outcome, OfflineHazardOutcome.unknown);
@@ -249,8 +258,8 @@ void main() {
 
       await tester.tap(find.text('Điểm dừng'));
       await tester.pumpAndSettle();
-      expect(find.text('1. $_checkpoint'), findsOneWidget);
-      expect(find.text('Nghỉ 10 phút tại đây.'), findsOneWidget);
+      expect(find.text('1. Điểm nghỉ theo lịch trình'), findsOneWidget);
+      expect(find.text('1. $_checkpoint'), findsNothing);
 
       await tester.tap(find.text('Hướng dẫn'));
       await tester.pumpAndSettle();

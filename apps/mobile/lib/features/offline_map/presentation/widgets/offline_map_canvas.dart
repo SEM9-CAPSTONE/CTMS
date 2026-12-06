@@ -669,7 +669,10 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
   }
 
   NextCheckpointInfo? _findNextCheckpoint(GpsSample? sample) {
-    if (sample == null || widget.checkpoints.isEmpty) return null;
+    if (sample == null || widget.checkpoints.isEmpty ||
+        widget.checkpoints.every((point) => point.radiusMeters <= 0)) {
+      return null;
+    }
     final currentPos = OfflineRoutePoint(
       latitude: sample.latitude,
       longitude: sample.longitude,

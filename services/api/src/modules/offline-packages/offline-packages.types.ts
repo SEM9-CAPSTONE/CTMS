@@ -50,6 +50,7 @@ export class PackageFailure extends Error {
 		readonly reasons: PackageReason[],
 		readonly retryable = false,
 		readonly diagnostics?: {
+			coreIssues?: string[];
 			missingTopics: string[];
 			requiredFeeds: Array<{ sourceId: string; status: HazardFeed["status"] | "MISSING" }>;
 		}
