@@ -9,6 +9,7 @@ export function isStepFormattingRequest(question: string): boolean {
 		.replace(/\s+/gu, " ")
 		.trim();
 	return (
+		text === "liet ke" ||
 		/^(?:(?:hay |vui long |ban co the |co the )?(?:dua|cho|liet ke|trinh bay|viet|tach|chia|chuyen|sap xep|huong dan|tra loi)(?: lai| ra)?(?: cho toi| cho minh| toi| minh)?(?: (?:cau tra loi|noi dung|phan huong dan)(?: tren| truoc| vua roi)| no)?(?: thanh| theo| duoi dang)? )?(?:cac buoc|tung buoc|danh sach cac buoc)(?: cu the| ro rang)?(?: tu cau tra loi (?:tren|truoc)| nhu tren| o tren)?(?: di| nhe| voi| duoc khong)?$/u.test(
 			text
 		) ||
