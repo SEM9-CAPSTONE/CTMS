@@ -148,6 +148,32 @@ void main() {
       expect(pack.search('giá cổ phiếu công nghệ hôm nay'), isNull);
     });
 
+    test('strips orphan PDF figure labels, bare page numbers, and broken bullet glyphs', () {
+      const messy =
+          '- \uF0D8 2 nẹp: chiều dài từ quá mắt cá chân\n'
+          '8. \uF0B7 2 dây: 1 dây ngang ngực\n'
+          '- ■ apply direct pressure\n'
+          'Hình a\n'
+          'Hình b\n'
+          'Hinhc\n'
+          '36\n'
+          'Hình 1\n'
+          'Giữ nạn nhân nằm yên.';
+
+      final cleaned = cleanOfflineDisplayText(messy);
+      expect(cleaned, contains('- 2 nẹp: chiều dài từ quá mắt cá chân'));
+      expect(cleaned, contains('8. 2 dây: 1 dây ngang ngực'));
+      expect(cleaned, contains('- apply direct pressure'));
+      expect(cleaned, contains('Giữ nạn nhân nằm yên.'));
+      expect(cleaned, isNot(contains('Hình a')));
+      expect(cleaned, isNot(contains('Hình b')));
+      expect(cleaned, isNot(contains('Hinhc')));
+      expect(cleaned, isNot(contains('\n36\n')));
+      expect(cleaned, isNot(contains('\uF0D8')));
+      expect(cleaned, isNot(contains('\uF0B7')));
+      expect(cleaned, isNot(contains('■')));
+    });
+
     test('bridges Vietnamese injury queries to English first-aid chunks offline', () {
       final bilingualPack = SurvivalOfflineKnowledgePack(
         schemaVersion: 1,

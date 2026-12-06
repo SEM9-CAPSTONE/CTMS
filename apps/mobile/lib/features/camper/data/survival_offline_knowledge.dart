@@ -218,13 +218,22 @@ const List<List<String>> _survivalSynonymGroups = [
   ],
   [
     'bong gan',
+    'bong gan co chan',
     'trat khop',
+    'trat mat ca',
+    'trat mat ca chan',
+    'mat ca chan',
+    'dau mat ca',
+    'trat chan',
     'lat co chan',
+    'co chan',
     'nguyen tac rice',
     'phong rop',
     'blister',
     'chuot rut',
     'muscle strain',
+    'sprain',
+    'ankle',
   ],
   [
     'dap dau',
@@ -368,6 +377,58 @@ const List<List<String>> _survivalSynonymGroups = [
 
 bool _containsPhrase(String paddedNormalizedText, String term) =>
     paddedNormalizedText.contains(' $term ');
+
+final _orphanFigureLine = RegExp(
+  r'^\s*(?:h[ìi]nh|fig(?:ure)?\.?)\s*(?:minh\s*h[ọo]a\s*)?[a-z0-9]{1,3}(?:\.[0-9]+)?\s*[:.\-–]?\s*$',
+  caseSensitive: false,
+);
+
+final _orphanPageNumberLine = RegExp(
+  r'^\s*(?:trang\s*)?\d{1,4}\s*$',
+  caseSensitive: false,
+);
+
+final _pdfBrokenBulletAfterMarker = RegExp(
+  r'((?:^|\n)\s*(?:[-•*]|\d+[.)])\s*)[\uE000-\uF8FF■▪▫●○◆◇➢➣➤►▸]+\s*',
+);
+
+final _pdfBrokenBulletLineStart = RegExp(
+  r'(^|\n)\s*[\uE000-\uF8FF■▪▫➢➣➤►▸]+\s*',
+);
+
+final _pdfStrayPrivateUseGlyph = RegExp(r'[\uE000-\uF8FF]+');
+
+/// Cleans visual PDF extraction artifacts (broken Private-Use-Area bullet boxes,
+/// orphan "Hình a / Hình b / Hinhc" captions, and bare page numbers) without
+/// modifying any actual survival or first-aid instructions.
+String cleanOfflineDisplayText(String raw) {
+  var text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  text = text.replaceAllMapped(
+    _pdfBrokenBulletAfterMarker,
+    (match) => match[1]!,
+  );
+  text = text.replaceAllMapped(
+    _pdfBrokenBulletLineStart,
+    (match) => '${match[1]}• ',
+  );
+  text = text.replaceAll(_pdfStrayPrivateUseGlyph, '');
+
+  final cleanedLines = <String>[];
+  for (final rawLine in text.split('\n')) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isNotEmpty &&
+        (_orphanFigureLine.hasMatch(trimmed) ||
+            _orphanPageNumberLine.hasMatch(trimmed))) {
+      continue;
+    }
+    cleanedLines.add(rawLine.trimRight());
+  }
+
+  return cleanedLines
+      .join('\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
 
 class OfflineKnowledgeChunk {
   const OfflineKnowledgeChunk({
@@ -764,10 +825,10 @@ class SurvivalOfflineKnowledgePack {
     var totalLength = 0;
 
     for (final item in selected) {
-      final heading = item.headingLabel;
-      final block = heading.isNotEmpty
-          ? '$heading\n${item.content}'
-          : item.content;
+      final heading = cleanOfflineDisplayText(item.headingLabel);
+      final body = cleanOfflineDisplayText(item.content);
+      if (body.isEmpty) continue;
+      final block = heading.isNotEmpty ? '$heading\n$body' : body;
       if (sections.isNotEmpty && totalLength + block.length + 2 > _maxAnswerChars) {
         break;
       }
