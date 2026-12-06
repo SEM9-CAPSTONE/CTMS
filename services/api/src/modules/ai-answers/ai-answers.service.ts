@@ -18,6 +18,13 @@ import { RagRetrievalService } from "../rag/rag-retrieval.service";
 // biome-ignore lint/style/useImportType: Nest injection
 import { RagRepository, evidenceRef } from "../rag/rag.repository";
 import { MAX_QUERY_LENGTH } from "../rag/rag.types";
+// biome-ignore lint/style/useImportType: Nest injection
+import {
+	ActiveTripContextSource,
+	activeTripAnswer,
+	asksAboutActiveTrip,
+	tripGenerationContext,
+} from "./active-trip-context";
 import { answerSafetyV3, stripLegacyGroundedNotice } from "./ai-answer-safety-v1";
 import {
 	aiUnavailable,
@@ -137,7 +144,8 @@ export class AiAnswersService {
 		private readonly emergencyHealthSource?: EmergencyHealthSource,
 		@Optional() private readonly config?: ConfigService,
 		@Optional() private readonly verifiedCache?: VerifiedAnswerCache,
-		@Optional() private readonly profileAdvice?: HealthProfileAdvice
+		@Optional() private readonly profileAdvice?: HealthProfileAdvice,
+		@Optional() private readonly activeTrips?: ActiveTripContextSource
 	) {}
 
 	async rateGeneralTurn(actor: AuthenticatedUser, requestId: string, rating: FeedbackRating) {
@@ -339,6 +347,19 @@ export class AiAnswersService {
 				};
 			}
 		}
+		// Refresh membership on every turn, before replay and before sending any facts to AI.
+		const tripContext =
+			chat && contextualChat && this.activeTrips
+				? await withinDeadline(this.activeTrips.resolve(actor.userId), signal).catch(() => {
+						throw aiUnavailable();
+					})
+				: undefined;
+		const tripQuestion =
+			!!tripContext &&
+			asksAboutActiveTrip(question) &&
+			guardedRoute(question, "GENERAL") === "GENERAL";
+		const tripAnswer =
+			tripQuestion && tripContext ? activeTripAnswer(tripContext, locale, question) : undefined;
 		const requestedProfileTopic =
 			chat && chat.useHealthProfile !== false && /^(vi|en)(-|$)/u.test(locale)
 				? preparationTopic(question)
@@ -376,6 +397,7 @@ export class AiAnswersService {
 					...(previousAnswerIds?.length ? { previousAnswerIds } : {}),
 					...(chat ? { chatV2: true, conversationId: chat.conversationId ?? null } : {}),
 					...(chat?.useHealthProfile === true ? { useHealthProfile: true } : {}),
+					...(tripContext ? { tripContext } : {}),
 				})
 			)
 			.digest("hex");
@@ -413,6 +435,13 @@ export class AiAnswersService {
 						...metadata,
 					};
 				if (turn?.general_answer) {
+					if (tripAnswer && generalChat)
+						return {
+							status: "CONVERSATION" as const,
+							answer: tripAnswer,
+							sources: [],
+							...metadata,
+						};
 					if (
 						!generalChat ||
 						!allowsGeneralReply(turn.general_answer) ||
@@ -465,6 +494,16 @@ export class AiAnswersService {
 				question: minimizeConversationText(question),
 				general_answer: generalAnswer,
 			});
+			if (tripAnswer && generalChat) {
+				const answer = tripAnswer;
+				await withinDeadline(
+					this.repository.saveGeneralTurn(actor.userId, acquired, requestId, turn(answer), signal),
+					signal
+				);
+				telemetry.outcome = "CONVERSATION";
+				telemetry.answerPath = "CURRENT_TRIP_FACTS_V1";
+				return { status: "CONVERSATION" as const, answer, sources: [], ...conversationMetadata };
+			}
 			const socialIntent = isPureGreeting(question)
 				? "GREETING"
 				: isStandaloneAttention(question, history)
@@ -557,41 +596,55 @@ export class AiAnswersService {
 				}
 			}
 			if (generalChat && !profileTopic && /^(vi|en)(-|$)/u.test(locale)) {
-				const semantic = groundedFollowUp
-					? "SURVIVAL"
-					: isStandaloneAttention(question, history)
-						? "GENERAL"
-						: await measure("conversationRouteMs", () =>
-								withinDeadline(
-									this.rag.conversationRoute(
-										question,
-										recentConversationQuestions(history),
-										deadline,
-										isShortGeneralReply(question, history)
-									),
-									signal
-								)
-							);
+				const semantic = tripQuestion
+					? "GENERAL"
+					: groundedFollowUp
+						? "SURVIVAL"
+						: isStandaloneAttention(question, history)
+							? "GENERAL"
+							: await measure("conversationRouteMs", () =>
+									withinDeadline(
+										this.rag.conversationRoute(
+											question,
+											recentConversationQuestions(history),
+											deadline,
+											isShortGeneralReply(question, history)
+										),
+										signal
+									)
+								);
 				// Unknown phrasing may be slang, including the first message. The general
 				// provider can clarify or request grounding; no safety guidance is trusted here.
 				const conversationalClarification =
 					semantic === "UNCERTAIN" && canClarifyConversation(question, history);
-				const route = groundedFollowUp
-					? "SURVIVAL"
-					: guardedRoute(question, conversationalClarification ? "GENERAL" : semantic);
+				const route = tripQuestion
+					? "GENERAL"
+					: groundedFollowUp
+						? "SURVIVAL"
+						: guardedRoute(question, conversationalClarification ? "GENERAL" : semantic);
 				if (conversationalClarification && route === "GENERAL")
 					telemetry.answerPath = "CONTEXTUAL_SHORT_REPLY_CLARIFICATION_V1";
 				telemetry.route = route;
 				if (route === "GENERAL") {
+					const generationOptions: [boolean?, ReturnType<typeof tripGenerationContext>?] =
+						tripContext
+							? [conversationalClarification, tripGenerationContext(tripContext)]
+							: conversationalClarification
+								? [true]
+								: [];
 					const answer = await measure("providerMs", () =>
 						withinDeadline(
 							this.provider.generateGeneral(
 								minimizeConversationText(question),
 								locale.startsWith("en") ? "en" : "vi",
-								generalConversationMessages(history),
+								generalConversationMessages(
+									tripContext
+										? history.filter((entry) => !asksAboutActiveTrip(entry.question))
+										: history
+								),
 								signal,
 								this.remaining(deadline),
-								...(conversationalClarification ? ([true] as const) : ([] as const))
+								...generationOptions
 							),
 							signal
 						)

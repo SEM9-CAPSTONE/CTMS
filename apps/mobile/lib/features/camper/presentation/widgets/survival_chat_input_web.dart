@@ -28,9 +28,13 @@ class SurvivalChatInput extends StatefulWidget {
 }
 
 class _SurvivalChatInputState extends State<SurvivalChatInput> {
+  static const _minimumHeight = 48.0;
+  static const _lineHeight = 24.0;
+  static const _minimumVerticalPadding = (_minimumHeight - _lineHeight) / 2;
+
   web.HTMLTextAreaElement? _input;
   web.ResizeObserver? _resizeObserver;
-  double _height = 48;
+  double _height = _minimumHeight;
   int? _lastWidth;
   final _listeners = <String, JSFunction>{};
   bool _focused = false;
@@ -78,14 +82,14 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
       ..boxSizing = 'border-box'
       ..border = '0'
       ..outline = 'none'
-      ..padding = '${AppSpacing.sm}px'
+      ..padding = '${_minimumVerticalPadding}px ${AppSpacing.sm}px'
       ..margin = '0'
       ..backgroundColor = 'transparent'
       ..color =
           '#${AppColors.textPrimary.toARGB32().toRadixString(16).substring(2)}'
       ..fontFamily = '-apple-system, BlinkMacSystemFont, sans-serif'
       ..fontSize = '16px'
-      ..lineHeight = '24px'
+      ..lineHeight = '${_lineHeight}px'
       ..resize = 'none'
       ..overflowY = 'auto';
     _syncInput();
@@ -127,12 +131,19 @@ class _SurvivalChatInputState extends State<SurvivalChatInput> {
     final input = _input;
     if (!mounted || input == null || !input.isConnected) return;
     // Measure intrinsic wrapped text, then let Flutter bound it to one through five lines.
-    input.style.height = '0px';
+    input.style
+      ..padding = '${AppSpacing.sm}px'
+      ..height = '0px';
     final nextHeight = input.scrollHeight.toDouble().clamp(
-      48.0,
-      5 * 24.0 + 2 * AppSpacing.sm,
+      _minimumHeight,
+      5 * _lineHeight + 2 * AppSpacing.sm,
     );
-    input.style.height = '100%';
+    final verticalPadding = nextHeight == _minimumHeight
+        ? _minimumVerticalPadding
+        : AppSpacing.sm;
+    input.style
+      ..padding = '${verticalPadding}px ${AppSpacing.sm}px'
+      ..height = '100%';
     if (nextHeight != _height) setState(() => _height = nextHeight);
   }
 

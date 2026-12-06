@@ -2,6 +2,7 @@ import { HttpException, Injectable, Logger } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection
 import { ConfigService } from "@nestjs/config";
 import type { ConversationIntent } from "../rag/rag-embedding.provider";
+import type { tripGenerationContext } from "./active-trip-context";
 import { aiUnavailable, parseGeneration } from "./ai-answers.policy";
 import { AI_PROMPT_VERSION } from "./ai-answers.types";
 import type { generalConversationMessages } from "./conversation-routing";
@@ -35,7 +36,8 @@ export class AiGenerationProvider {
 		history: ReturnType<typeof generalConversationMessages>,
 		signal: AbortSignal,
 		remainingMs: number,
-		clarify = false
+		clarify = false,
+		tripContext?: ReturnType<typeof tripGenerationContext>
 	) {
 		return this.request(
 			JSON.stringify({
@@ -43,6 +45,7 @@ export class AiGenerationProvider {
 				question,
 				locale,
 				history,
+				...(tripContext ? { tripContext } : {}),
 				...(clarify ? { clarify } : {}),
 			}),
 			signal,

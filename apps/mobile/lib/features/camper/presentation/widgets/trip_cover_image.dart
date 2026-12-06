@@ -12,16 +12,25 @@ class TripCoverImage extends StatelessWidget {
     this.imageUrl,
     this.fit = BoxFit.cover,
     this.aspectRatio = 16 / 9,
+    this.showPlaceholder = true,
   });
 
   final String tripTitle;
   final String? imageUrl;
   final BoxFit fit;
   final double? aspectRatio;
+  final bool showPlaceholder;
+
+  Widget _sized(Widget child) => aspectRatio == null
+      ? child
+      : AspectRatio(aspectRatio: aspectRatio!, child: child);
 
   @override
   Widget build(BuildContext context) {
     final source = imageUrl?.trim();
+    if (!showPlaceholder && (source == null || source.isEmpty)) {
+      return const SizedBox.shrink();
+    }
     final image = source == null || source.isEmpty
         ? _placeholder('Chưa có ảnh chuyến đi')
         : Image.network(
@@ -30,14 +39,17 @@ class TripCoverImage extends StatelessWidget {
             semanticLabel: 'Ảnh chuyến đi: $tripTitle',
             // External image hosts may not allow canvas image requests on web.
             webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
-            errorBuilder: (_, _, _) =>
-                _placeholder('Không tải được ảnh chuyến đi'),
+            frameBuilder: showPlaceholder
+                ? null
+                : (_, child, frame, _) =>
+                      frame == null ? const SizedBox.shrink() : _sized(child),
+            errorBuilder: (_, _, _) => showPlaceholder
+                ? _placeholder('Không tải được ảnh chuyến đi')
+                : const SizedBox.shrink(),
           );
     return ClipRRect(
       borderRadius: AppRadius.controlBorderRadius,
-      child: aspectRatio == null
-          ? image
-          : AspectRatio(aspectRatio: aspectRatio!, child: image),
+      child: showPlaceholder ? _sized(image) : image,
     );
   }
 

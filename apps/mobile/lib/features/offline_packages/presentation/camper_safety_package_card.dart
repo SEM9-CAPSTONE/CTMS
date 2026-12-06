@@ -45,6 +45,16 @@ class CamperSafetyPackageCard extends ConsumerWidget {
     final failure = download.basemapError != null || download.error != null
         ? 'Chưa tải được gói. Hãy thử lại.'
         : null;
+    final waitingForActivation = download.awaitingActivation;
+    final activationMessage = switch (download.activationConflict) {
+      'PACKAGE_SOURCE_EXPIRED' =>
+        'Gói đã tải nhưng dữ liệu đã hết hiệu lực. Đang chờ bản cập nhật.',
+      'PACKAGE_VERSION_LOCKED' =>
+        'Gói đã tải nhưng chuyến đã khóa phiên bản sử dụng.',
+      'PACKAGE_UPDATE_REQUIRED' =>
+        'Gói đã tải. Máy chủ yêu cầu bản cập nhật cho chuyến này.',
+      _ => 'Gói đã tải, đang chờ máy chủ cho phép dùng ngoại tuyến.',
+    };
     final canDownload =
         !download.loading &&
         !preparing &&
@@ -54,7 +64,7 @@ class CamperSafetyPackageCard extends ConsumerWidget {
         !download.replacementLocked &&
         candidate != null &&
         (candidate.activationAllowed != false || active != null) &&
-        !download.awaitingActivation;
+        !waitingForActivation;
     final (message, icon, color) = switch ((
       transferring,
       verifying,
@@ -79,6 +89,11 @@ class CamperSafetyPackageCard extends ConsumerWidget {
         Icons.cloud_outlined,
         AppColors.textSecondary,
       ),
+      _ when waitingForActivation => (
+        activationMessage,
+        Icons.cloud_sync_outlined,
+        AppColors.statusWarning,
+      ),
       (_, _, _, true, _) => (
         failure ?? 'Có bản cập nhật',
         Icons.refresh,
@@ -88,8 +103,6 @@ class CamperSafetyPackageCard extends ConsumerWidget {
         failure ??
             (canDownload
                 ? 'Lộ trình, điểm kiểm tra, điểm mốc, khu vực nguy hiểm và hướng dẫn an toàn.'
-                : download.awaitingActivation
-                ? 'Đang đồng bộ gói đã tải…'
                 : 'Gói chưa sẵn sàng để tải.'),
         Icons.cloud_download_outlined,
         AppColors.brandPrimary,
@@ -123,11 +136,13 @@ class CamperSafetyPackageCard extends ConsumerWidget {
                 icon: updating ? Icons.refresh : Icons.download_outlined,
                 onPressed: () => download.start(tripTitle: tripTitle),
               )
-            else if (failure != null &&
+            else if ((failure != null || waitingForActivation) &&
                 !ready &&
                 !preparing &&
                 !transferring &&
-                !verifying)
+                !verifying &&
+                !download.loading &&
+                !download.replacementLocked)
               CtmsButton(
                 label: 'Thử lại',
                 variant: CtmsButtonVariant.secondary,

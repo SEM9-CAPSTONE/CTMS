@@ -10,6 +10,7 @@ import { type RagRepository, evidenceRef } from "../rag/rag.repository";
 import type { RagChunk, RagResult } from "../rag/rag.types";
 import { Classification } from "../survival-documents/survival-documents.types";
 import { UserRole, UserStatus } from "../users/entities/user.entity";
+import type { ActiveTripContext, ActiveTripContextSource } from "./active-trip-context";
 import {
 	answerSafetyV1,
 	answerSafetyV2,
@@ -184,7 +185,8 @@ it("requests trace metadata over the authenticated internal generation contract"
 function setup(
 	config?: ConfigService,
 	cache?: VerifiedAnswerCache,
-	profileAdvice?: import("./health-profile-advice").HealthProfileAdvice
+	profileAdvice?: import("./health-profile-advice").HealthProfileAdvice,
+	activeTrips?: ActiveTripContextSource
 ) {
 	const rag = {
 		conversationIntent: jest.fn().mockResolvedValue(null),
@@ -236,7 +238,8 @@ function setup(
 		undefined,
 		config,
 		cache,
-		profileAdvice
+		profileAdvice,
+		activeTrips
 	);
 	return { service, repo, rag, evidence, provider };
 }
@@ -283,6 +286,111 @@ const chatConfig = () =>
 		AI_CHAT_CONTEXT_ENABLED: "true",
 		AI_CHAT_GENERAL_ENABLED: "true",
 	});
+
+describe("automatic ongoing trip context", () => {
+	const current: ActiveTripContext = {
+		status: "ACTIVE",
+		trip: {
+			id: randomUUID(),
+			title: "Khám phá bán đảo Sơn Trà",
+			startsAt: "2026-12-07T00:00:00Z",
+			endsAt: "2026-12-07T10:00:00Z",
+			meetingAt: null,
+			hostName: "Nguyễn Minh Anh",
+			routeName: "Đỉnh Bàn Cờ",
+			lengthMeters: 6500,
+			joined: true,
+			waypoints: [],
+			waypointCount: 0,
+		},
+	};
+	const source = (context: ActiveTripContext = current) => {
+		const resolve = jest.fn().mockResolvedValue(context);
+		return { resolve, dependency: { resolve } as unknown as ActiveTripContextSource };
+	};
+	it("answers the first question without a selected trip or offline package", async () => {
+		const { dependency, resolve } = source();
+		const { service, rag, provider, repo } = setup(chatConfig(), undefined, undefined, dependency);
+		await expect(
+			service.ask(actor, { ...input, question: "Tôi đang đi chuyến nào?" }, undefined, {})
+		).resolves.toMatchObject({
+			status: "CONVERSATION",
+			answer: expect.stringContaining("Sơn Trà"),
+			conversationId: expect.any(String),
+		});
+		expect(resolve).toHaveBeenCalledWith(actor.userId);
+		expect(rag.retrieve).not.toHaveBeenCalled();
+		expect(provider.generateGeneral).not.toHaveBeenCalled();
+		expect(repo.saveGeneralTurn).toHaveBeenCalled();
+	});
+	it.each(["NONE", "AMBIGUOUS"] as const)("does not guess a trip for %s", async (status) => {
+		const { dependency } = source({ status });
+		const { service } = setup(chatConfig(), undefined, undefined, dependency);
+		const result = await service.ask(
+			actor,
+			{ ...input, question: "Tôi đang đi chuyến nào?" },
+			undefined,
+			{}
+		);
+		expect(result).toMatchObject({
+			status: "CONVERSATION",
+			answer: expect.stringContaining("chuyến nào"),
+		});
+		expect(JSON.stringify(result)).not.toContain("Sơn Trà");
+	});
+	it("passes fresh readable context to general generation and removes old trip facts from history", async () => {
+		const { dependency } = source();
+		const { service, provider, repo } = setup(chatConfig(), undefined, undefined, dependency);
+		repo.chatHistory.mockResolvedValue([
+			{
+				question: "Tôi đang đi chuyến nào?",
+				general_answer: "Chuyến đã kết thúc",
+				conversation_id: "conversation",
+			},
+		]);
+		await service.ask(actor, { ...input, question: "Chuyến này bao gồm những gì?" }, undefined, {
+			conversationId: "conversation",
+		});
+		expect(provider.generateGeneral).toHaveBeenCalledWith(
+			"Chuyến này bao gồm những gì?",
+			"vi",
+			[],
+			expect.any(AbortSignal),
+			expect.any(Number),
+			expect.any(Boolean),
+			expect.objectContaining({
+				status: "ACTIVE",
+				trip: expect.objectContaining({ title: "Khám phá bán đảo Sơn Trà" }),
+			})
+		);
+		expect(JSON.stringify(provider.generateGeneral.mock.calls)).not.toContain(current.trip.id);
+	});
+	it("refreshes membership before replay and rejects a stale personalized answer", async () => {
+		const { dependency, resolve } = source();
+		const { service, repo } = setup(chatConfig(), undefined, undefined, dependency);
+		const question = "Tôi đang đi chuyến nào?";
+		await service.ask(actor, { ...input, question }, undefined, {});
+		const saved = repo.saveGeneralTurn.mock.calls[0][3];
+		repo.findChatTurn.mockResolvedValue(saved);
+		resolve.mockResolvedValue({ status: "NONE" });
+		await expect(service.ask(actor, { ...input, question }, undefined, {})).rejects.toMatchObject({
+			response: { code: "AI_REQUEST_ID_CONFLICT" },
+		});
+		expect(resolve).toHaveBeenCalledTimes(2);
+	});
+	it("never bypasses safety for a trip question containing an emergency", async () => {
+		const { dependency, resolve } = source();
+		const { service, provider } = setup(chatConfig(), undefined, undefined, dependency);
+		await service.ask(
+			actor,
+			{ ...input, question: "Tôi không thở được trong chuyến này" },
+			undefined,
+			{}
+		);
+		expect(resolve).not.toHaveBeenCalled();
+		expect(provider.generateGeneral).not.toHaveBeenCalled();
+	});
+});
 
 it.each(["ee", "eee!", "hmm", "hmmm?", "um"])(
 	"recognizes an isolated noisy attention call: %s",

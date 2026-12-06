@@ -8,6 +8,8 @@ class OfflineTrip {
     required this.hazardSources,
     this.warnings = const [],
     this.packageId,
+    this.startsAt,
+    this.endsAt,
   });
 
   final List<OfflinePosition> route;
@@ -16,6 +18,8 @@ class OfflineTrip {
   final List<OfflineHazardSource> hazardSources;
   final List<OfflineWarning> warnings;
   final String? packageId;
+  final DateTime? startsAt;
+  final DateTime? endsAt;
 }
 
 class OfflineWarning {
