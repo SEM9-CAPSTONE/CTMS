@@ -15,11 +15,14 @@ import {
 	MapPinned,
 	MessageSquareText,
 	MessageSquareWarning,
+	ReceiptText,
 	Route,
+	Scale,
 	Settings,
 	ShieldAlert,
 	ShieldCheck,
 	Users,
+	Wallet,
 } from "lucide-react";
 import { RoutePath } from "../../routes/routes.config";
 import type { AdminModerationCounts } from "./types";
@@ -75,7 +78,26 @@ const items = {
 		icon: BadgeCheck,
 		path: RoutePath.ADMIN_PORTER_LEVELS,
 	},
-	settlements: { label: "Quản lý tài chính", icon: Landmark, path: RoutePath.ADMIN_SETTLEMENTS },
+	settlements: {
+		label: "Quyết toán chuyến đi",
+		icon: Landmark,
+		path: RoutePath.ADMIN_SETTLEMENTS,
+	},
+	"host-payouts": {
+		label: "Yêu cầu rút tiền Ví Host",
+		icon: Wallet,
+		path: RoutePath.ADMIN_PAYOUTS,
+	},
+	"camper-refunds": {
+		label: "Hoàn tiền Camper",
+		icon: ReceiptText,
+		path: RoutePath.ADMIN_REFUNDS,
+	},
+	"financial-adjustments": {
+		label: "Hoàn tiền sau quyết toán",
+		icon: Scale,
+		path: RoutePath.ADMIN_FINANCIAL_ADJUSTMENTS,
+	},
 	"survival-documents": {
 		label: "Tài liệu sinh tồn",
 		icon: BookOpen,
@@ -140,7 +162,7 @@ export const ADMIN_NAV_GROUPS = [
 		key: "finance",
 		label: "Tài chính",
 		icon: Coins,
-		items: ["settlements"],
+		items: ["settlements", "host-payouts", "camper-refunds", "financial-adjustments"],
 	},
 	{
 		key: "system",

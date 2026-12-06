@@ -201,6 +201,37 @@ describe("AdminLayout", () => {
 		expect(screen.getByRole("link", { name: "Duyệt chuyến đi" })).toBeVisible();
 	});
 
+	it("lists all 4 finance child links under Tài chính and highlights the active item", () => {
+		render(
+			<AdminLayout activeItem="camper-refunds">
+				<div>Admin Content</div>
+			</AdminLayout>
+		);
+
+		const financeGroup = screen.getByRole("button", { name: "Tài chính" });
+		expect(financeGroup).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByRole("link", { name: "Quyết toán chuyến đi" })).toHaveAttribute(
+			"href",
+			"/admin/settlements"
+		);
+		expect(screen.getByRole("link", { name: "Yêu cầu rút tiền Ví Host" })).toHaveAttribute(
+			"href",
+			"/admin/payouts"
+		);
+		expect(screen.getByRole("link", { name: "Hoàn tiền Camper" })).toHaveAttribute(
+			"href",
+			"/admin/refunds"
+		);
+		expect(screen.getByRole("link", { name: "Hoàn tiền Camper" })).toHaveAttribute(
+			"aria-current",
+			"page"
+		);
+		expect(screen.getByRole("link", { name: "Hoàn tiền sau quyết toán" })).toHaveAttribute(
+			"href",
+			"/admin/financial-adjustments"
+		);
+	});
+
 	it("directs to /admin/reports/performance when clicking Quản trị CTMS branding", async () => {
 		render(
 			<AdminLayout activeItem="user-accounts">

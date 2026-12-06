@@ -10,10 +10,12 @@ import {
 	Wallet,
 } from "lucide-react";
 import type { FormEvent } from "react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { RoutePath } from "../../../routes/routes.config";
 import { Card } from "../../../shared/components";
 import { toast } from "../../../shared/components/Toast";
 import { AdminLayout } from "../../admin-layout/components/AdminLayout";
+import type { AdminNavigationItem } from "../../admin-layout/constants";
 import { AdminRefundsTable } from "../../admin-refunds/components/AdminRefundsTable";
 import { ApproveRefundModal } from "../../admin-refunds/components/ApproveRefundModal";
 import { ConfirmTransferModal } from "../../admin-refunds/components/ConfirmTransferModal";
@@ -45,30 +47,71 @@ import type { AdminPayoutItem, FinancialAdjustmentItem, TripSettlementEvaluation
 
 export type AdminSettlementTab = "settlements" | "payouts" | "refunds" | "adjustments";
 
+const FINANCE_SECTION_META: Record<
+	AdminSettlementTab,
+	{ title: string; navItem: AdminNavigationItem; path: RoutePath }
+> = {
+	settlements: {
+		title: "Quyết toán chuyến đi",
+		navItem: "settlements",
+		path: RoutePath.ADMIN_SETTLEMENTS,
+	},
+	payouts: {
+		title: "Yêu cầu rút tiền Ví Host",
+		navItem: "host-payouts",
+		path: RoutePath.ADMIN_PAYOUTS,
+	},
+	refunds: {
+		title: "Hoàn tiền Camper",
+		navItem: "camper-refunds",
+		path: RoutePath.ADMIN_REFUNDS,
+	},
+	adjustments: {
+		title: "Hoàn tiền sau quyết toán",
+		navItem: "financial-adjustments",
+		path: RoutePath.ADMIN_FINANCIAL_ADJUSTMENTS,
+	},
+};
+
+function resolveFinanceTab(explicitTab?: AdminSettlementTab): AdminSettlementTab {
+	if (explicitTab) return explicitTab;
+	if (typeof window !== "undefined") {
+		const searchParams = new URLSearchParams(window.location.search);
+		const tab = searchParams.get("tab");
+		if (tab === "refunds" || tab === "payouts" || tab === "settlements" || tab === "adjustments") {
+			return tab;
+		}
+	}
+	return "settlements";
+}
+
 export interface AdminSettlementsPageProps {
 	onLogout?: (allDevices: boolean) => Promise<void>;
 	initialTab?: AdminSettlementTab;
 }
 
 export function AdminSettlementsPage({ onLogout, initialTab }: AdminSettlementsPageProps) {
-	const getInitialTab = (): AdminSettlementTab => {
-		if (initialTab) return initialTab;
-		if (typeof window !== "undefined") {
-			const searchParams = new URLSearchParams(window.location.search);
-			const tab = searchParams.get("tab");
-			if (
-				tab === "refunds" ||
-				tab === "payouts" ||
-				tab === "settlements" ||
-				tab === "adjustments"
-			) {
-				return tab;
-			}
-		}
-		return "settlements";
-	};
+	const [activeMainTab, setActiveMainTab] = useState<AdminSettlementTab>(() =>
+		resolveFinanceTab(initialTab)
+	);
+	const activeTabRef = useRef<AdminSettlementTab>(activeMainTab);
+	activeTabRef.current = activeMainTab;
 
-	const [activeMainTab, setActiveMainTab] = useState<AdminSettlementTab>(getInitialTab);
+	useEffect(() => {
+		const syncTabFromRoute = () => {
+			const nextTab = resolveFinanceTab(initialTab);
+			if (nextTab === activeTabRef.current) return;
+			setActiveMainTab(nextTab);
+			setSearchInput("");
+			setAppliedSearch("");
+			setStatusFilter("all");
+			setPage(1);
+		};
+		syncTabFromRoute();
+		if (typeof window === "undefined") return;
+		window.addEventListener("popstate", syncTabFromRoute);
+		return () => window.removeEventListener("popstate", syncTabFromRoute);
+	}, [initialTab]);
 	const [statusFilter, setStatusFilter] = useState<string>("all");
 	const [searchInput, setSearchInput] = useState("");
 	const [appliedSearch, setAppliedSearch] = useState("");
@@ -189,13 +232,11 @@ export function AdminSettlementsPage({ onLogout, initialTab }: AdminSettlementsP
 		setStatusFilter("all");
 		setPage(1);
 		if (typeof window !== "undefined") {
-			const url = new URL(window.location.href);
-			if (tab === "settlements") {
-				url.searchParams.delete("tab");
-			} else {
-				url.searchParams.set("tab", tab);
+			const targetPath = FINANCE_SECTION_META[tab].path;
+			if (window.location.pathname !== targetPath || window.location.search) {
+				window.history.pushState({}, "", targetPath);
+				window.dispatchEvent(new PopStateEvent("popstate"));
 			}
-			window.history.replaceState({}, "", url.pathname + url.search);
 		}
 	};
 
@@ -326,14 +367,24 @@ export function AdminSettlementsPage({ onLogout, initialTab }: AdminSettlementsP
 					? (refundsData?.totalPages ?? 1)
 					: (adjustmentsData?.totalPages ?? 1);
 
+	const sectionMeta = FINANCE_SECTION_META[activeMainTab];
+	const HeaderIcon =
+		activeMainTab === "settlements"
+			? Landmark
+			: activeMainTab === "payouts"
+				? Wallet
+				: activeMainTab === "refunds"
+					? ReceiptText
+					: Scale;
+
 	return (
-		<AdminLayout activeItem="settlements" onLogout={onLogout}>
+		<AdminLayout activeItem={sectionMeta.navItem} onLogout={onLogout}>
 			<div className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6 lg:px-8">
 				{/* Page Header */}
 				<div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 					<div>
 						<h1 className="flex items-center gap-3 text-2xl font-extrabold text-[#10221b]">
-							<Landmark className="size-7 text-[#164027]" /> Quản lý tài chính
+							<HeaderIcon className="size-7 text-[#164027]" /> {sectionMeta.title}
 						</h1>
 					</div>
 
@@ -378,61 +429,6 @@ export function AdminSettlementsPage({ onLogout, initialTab }: AdminSettlementsP
 						</button>
 					</div>
 				)}
-
-				{/* Financial management tabs */}
-				<div className="flex border-b border-[#dfe8df] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-					<button
-						type="button"
-						onClick={() => handleTabChange("settlements")}
-						className={`inline-flex items-center gap-2 border-b-2 px-5 py-3 text-sm font-bold whitespace-nowrap transition ${
-							activeMainTab === "settlements"
-								? "border-[#164027] text-[#164027]"
-								: "border-transparent text-[#667a6d] hover:text-[#10221b]"
-						}`}
-					>
-						<Landmark className="size-4" />
-						<span>Quyết toán chuyến đi</span>
-					</button>
-
-					<button
-						type="button"
-						onClick={() => handleTabChange("payouts")}
-						className={`inline-flex items-center gap-2 border-b-2 px-5 py-3 text-sm font-bold whitespace-nowrap transition ${
-							activeMainTab === "payouts"
-								? "border-[#164027] text-[#164027]"
-								: "border-transparent text-[#667a6d] hover:text-[#10221b]"
-						}`}
-					>
-						<Wallet className="size-4" />
-						<span>Yêu cầu rút tiền Ví Host</span>
-					</button>
-
-					<button
-						type="button"
-						onClick={() => handleTabChange("refunds")}
-						className={`inline-flex items-center gap-2 border-b-2 px-5 py-3 text-sm font-bold whitespace-nowrap transition ${
-							activeMainTab === "refunds"
-								? "border-[#164027] text-[#164027]"
-								: "border-transparent text-[#667a6d] hover:text-[#10221b]"
-						}`}
-					>
-						<ReceiptText className="size-4" />
-						<span>Hoàn tiền Camper</span>
-					</button>
-
-					<button
-						type="button"
-						onClick={() => handleTabChange("adjustments")}
-						className={`inline-flex items-center gap-2 border-b-2 px-5 py-3 text-sm font-bold whitespace-nowrap transition ${
-							activeMainTab === "adjustments"
-								? "border-[#164027] text-[#164027]"
-								: "border-transparent text-[#667a6d] hover:text-[#10221b]"
-						}`}
-					>
-						<Scale className="size-4" />
-						<span>Hoàn tiền sau quyết toán</span>
-					</button>
-				</div>
 
 				{/* Unified Card Container */}
 				<Card className="overflow-hidden p-0 border border-[#dfe8df] bg-white rounded-2xl shadow-sm">

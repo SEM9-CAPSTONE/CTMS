@@ -1567,6 +1567,30 @@ function AppRouteContent() {
 				</AppRoleGuard>
 			);
 
+		case RoutePath.ADMIN_PAYOUTS:
+			return (
+				<AppRoleGuard
+					allowedRoles={["admin"]}
+					currentRoles={currentRoles}
+					fallback={unauthorizedFallback}
+					onNavigateHome={() => navigateTo(RoutePath.HOME)}
+				>
+					<AdminSettlementsPage onLogout={handleLogout} initialTab="payouts" />
+				</AppRoleGuard>
+			);
+
+		case RoutePath.ADMIN_FINANCIAL_ADJUSTMENTS:
+			return (
+				<AppRoleGuard
+					allowedRoles={["admin"]}
+					currentRoles={currentRoles}
+					fallback={unauthorizedFallback}
+					onNavigateHome={() => navigateTo(RoutePath.HOME)}
+				>
+					<AdminSettlementsPage onLogout={handleLogout} initialTab="adjustments" />
+				</AppRoleGuard>
+			);
+
 		case RoutePath.ADMIN_PERFORMANCE_REPORTS:
 			return (
 				<AppRoleGuard

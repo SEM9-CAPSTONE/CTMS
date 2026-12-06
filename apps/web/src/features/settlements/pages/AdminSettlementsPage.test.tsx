@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminSettlementsPage } from "./AdminSettlementsPage";
 
 vi.mock("../../../shared/components/Toast", () => ({
@@ -24,7 +24,13 @@ vi.mock("../../../shared/components", () => ({
 }));
 
 vi.mock("../../admin-layout/components/AdminLayout", () => ({
-	AdminLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+	AdminLayout: ({
+		children,
+		activeItem,
+	}: {
+		children: React.ReactNode;
+		activeItem?: string;
+	}) => <div data-active-item={activeItem}>{children}</div>,
 }));
 
 vi.mock("../components/AdminSettlementsTable", () => ({
@@ -141,49 +147,73 @@ vi.mock("../../admin-refunds/hooks/useAdminRefunds", () => ({
 }));
 
 describe("AdminSettlementsPage", () => {
-	it("renders page title and 4 tabs without the refund action on the settlement tab", () => {
-		render(<AdminSettlementsPage />);
+	beforeEach(() => {
+		window.history.replaceState({}, "", "/admin/settlements");
+	});
 
-		expect(screen.getByText("Quản lý tài chính")).toBeInTheDocument();
-		expect(screen.getByText("Quyết toán chuyến đi")).toBeInTheDocument();
-		expect(screen.getByText("Yêu cầu rút tiền Ví Host")).toBeInTheDocument();
-		expect(screen.getByText("Hoàn tiền Camper")).toBeInTheDocument();
-		expect(screen.getByText("Hoàn tiền sau quyết toán")).toBeInTheDocument();
+	it("renders Quyết toán chuyến đi section by default without the horizontal tab bar", () => {
+		const { container } = render(<AdminSettlementsPage />);
+
+		expect(screen.getByRole("heading", { name: "Quyết toán chuyến đi" })).toBeInTheDocument();
+		expect(container.querySelector("[data-active-item='settlements']")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Hoàn tiền Camper" })).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Yêu cầu rút tiền Ví Host" })
+		).not.toBeInTheDocument();
+		expect(
+			screen.queryByRole("button", { name: "Hoàn tiền sau quyết toán" })
+		).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Xem yêu cầu hoàn tiền" })).not.toBeInTheDocument();
 		expect(screen.getByTestId("settlements-table")).toBeInTheDocument();
 	});
 
-	it("switches to Hoàn tiền Camper tab when clicked and renders refunds table", () => {
-		render(<AdminSettlementsPage />);
+	it("renders Yêu cầu rút tiền Ví Host when initialTab='payouts'", () => {
+		const { container } = render(<AdminSettlementsPage initialTab="payouts" />);
 
-		fireEvent.click(screen.getByText("Hoàn tiền Camper"));
+		expect(screen.getByRole("heading", { name: "Yêu cầu rút tiền Ví Host" })).toBeInTheDocument();
+		expect(container.querySelector("[data-active-item='host-payouts']")).toBeInTheDocument();
+		expect(screen.getByTestId("payouts-table")).toBeInTheDocument();
+		expect(screen.queryByTestId("settlements-table")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Xem yêu cầu hoàn tiền" })).not.toBeInTheDocument();
+	});
+
+	it("renders Hoàn tiền Camper when initialTab='refunds'", () => {
+		const { container } = render(<AdminSettlementsPage initialTab="refunds" />);
+
+		expect(screen.getByRole("heading", { name: "Hoàn tiền Camper" })).toBeInTheDocument();
+		expect(container.querySelector("[data-active-item='camper-refunds']")).toBeInTheDocument();
+		expect(screen.getByTestId("refunds-table")).toBeInTheDocument();
+		expect(screen.queryByTestId("settlements-table")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Xem yêu cầu hoàn tiền" })).not.toBeInTheDocument();
+	});
+
+	it("renders Hoàn tiền sau quyết toán when initialTab='adjustments' and navigates to /admin/refunds", () => {
+		const { container } = render(<AdminSettlementsPage initialTab="adjustments" />);
+
+		expect(screen.getByRole("heading", { name: "Hoàn tiền sau quyết toán" })).toBeInTheDocument();
+		expect(
+			container.querySelector("[data-active-item='financial-adjustments']")
+		).toBeInTheDocument();
+		expect(screen.getByTestId("adjustments-table")).toBeInTheDocument();
+		expect(screen.queryByTestId("settlements-table")).not.toBeInTheDocument();
+
+		const viewRefundsButton = screen.getByRole("button", { name: "Xem yêu cầu hoàn tiền" });
+		expect(viewRefundsButton).toBeVisible();
+		fireEvent.click(viewRefundsButton);
+
+		expect(window.location.pathname).toBe("/admin/refunds");
+		expect(screen.getByTestId("refunds-table")).toBeInTheDocument();
+	});
+
+	it("supports legacy ?tab=refunds query param and resets on popstate to /admin/settlements", () => {
+		window.history.replaceState({}, "", "/admin/settlements?tab=refunds");
+		render(<AdminSettlementsPage />);
 
 		expect(screen.getByTestId("refunds-table")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Xem yêu cầu hoàn tiền" })).not.toBeInTheDocument();
-		expect(screen.queryByTestId("settlements-table")).not.toBeInTheDocument();
-	});
 
-	it("switches to Hoàn tiền sau quyết toán tab and renders the records", () => {
-		render(<AdminSettlementsPage />);
+		window.history.pushState({}, "", "/admin/settlements");
+		fireEvent(window, new PopStateEvent("popstate"));
 
-		fireEvent.click(screen.getByText("Hoàn tiền sau quyết toán"));
-
-		expect(screen.getByTestId("adjustments-table")).toBeInTheDocument();
-		expect(screen.queryByTestId("settlements-table")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Xem yêu cầu hoàn tiền" })).toBeVisible();
-		for (const tab of ["Quyết toán chuyến đi", "Yêu cầu rút tiền Ví Host", "Hoàn tiền Camper"]) {
-			fireEvent.click(screen.getByText(tab));
-			expect(
-				screen.queryByRole("button", { name: "Xem yêu cầu hoàn tiền" })
-			).not.toBeInTheDocument();
-		}
-	});
-
-	it("renders Hoàn tiền sau quyết toán directly when initialTab='adjustments'", () => {
-		render(<AdminSettlementsPage initialTab="adjustments" />);
-
-		expect(screen.getByTestId("adjustments-table")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Xem yêu cầu hoàn tiền" })).toBeVisible();
-		expect(screen.queryByTestId("settlements-table")).not.toBeInTheDocument();
+		expect(screen.getByTestId("settlements-table")).toBeInTheDocument();
 	});
 });

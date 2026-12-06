@@ -56,6 +56,8 @@ export enum RoutePath {
 	ADMIN_WEATHER_PENALTIES = "/admin/weather-penalties",
 	ADMIN_REFUNDS = "/admin/refunds",
 	ADMIN_SETTLEMENTS = "/admin/settlements",
+	ADMIN_PAYOUTS = "/admin/payouts",
+	ADMIN_FINANCIAL_ADJUSTMENTS = "/admin/financial-adjustments",
 	ADMIN_PERFORMANCE_REPORTS = "/admin/reports/performance",
 	HOST_PERFORMANCE_REPORTS = "/host/reports/performance",
 	ADMIN_REVENUE_ANALYTICS = "/admin/reports/revenue",
