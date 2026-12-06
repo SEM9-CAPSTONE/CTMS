@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/api/api_client.dart';
 import 'emergency_safety_engine.dart';
 import 'survival_local_policy_v1.dart';
+import 'survival_offline_knowledge.dart';
 
 const survivalQuestionLimit = 2000;
 
@@ -121,13 +122,13 @@ class SurvivalChatAnswer extends SurvivalChatResult {
 
   const SurvivalChatAnswer.local(
     this.text, {
+    this.sources = const [],
     this.snapshotVersion,
     this.packageId,
     this.modelId,
     this.modelVersion,
     this.localTrace,
   }) : id = null,
-       sources = const [],
        healthProfileAdvice = const [],
        isConversation = false;
 
@@ -154,6 +155,11 @@ class SurvivalLocalTrace {
   const SurvivalLocalTrace.savedCheckpointCount(this.observedAt)
     : path = 'SAVED_TRIP_CHECKPOINT_COUNT',
       runtimeConfigVersion = null;
+
+  const SurvivalLocalTrace.offlineKnowledgePack(
+    this.observedAt,
+    this.runtimeConfigVersion,
+  ) : path = 'OFFLINE_KNOWLEDGE_PACK';
 
   final DateTime observedAt;
   final String path;
@@ -332,6 +338,25 @@ class SurvivalChatApi {
       },
     );
     return SurvivalChatResult.fromJson(response.data);
+  }
+
+  Future<SurvivalOfflineKnowledgePack> fetchOfflineKnowledgePack({
+    required String account,
+    CancelToken? cancelToken,
+  }) async {
+    final response = await _client.get<Map<String, dynamic>>(
+      '/ai/offline-knowledge-pack',
+      expectedUserId: account,
+      cancelToken: cancelToken,
+    );
+    final pack = SurvivalOfflineKnowledgePack.tryParseMap(
+      response.data,
+      syncedAtOverride: DateTime.now().toUtc(),
+    );
+    if (pack == null) {
+      throw const FormatException('Invalid offline knowledge pack');
+    }
+    return pack;
   }
 
   Future<

@@ -15,6 +15,7 @@ import '../data/emergency_safety_engine.dart';
 import '../data/survival_chat_api.dart';
 import '../data/survival_local_model.dart';
 import '../data/survival_local_policy_v1.dart';
+import '../data/survival_offline_knowledge.dart';
 
 class SurvivalChatTurn {
   const SurvivalChatTurn(
@@ -396,12 +397,19 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     if (!current()) return;
     final api = ref.read(survivalChatApiProvider);
     final model = ref.read(survivalLocalModelProvider);
+    final offlineKnowledge = ref.read(survivalOfflineKnowledgeStoreProvider);
     final connectivity = ref.read(connectivitySourceProvider);
     SurvivalChatTurn result;
     try {
+      final isOnline = await connectivity.isConnected();
+      if (!current()) return;
+      final hasOfflineKnowledge = isOnline
+          ? offlineKnowledge.hasLoadedPack
+          : await offlineKnowledge.hasPack();
+      if (!current()) return;
       final connected =
-          (!model.enabled && pending.trip == null) ||
-          await connectivity.isConnected();
+          isOnline ||
+          (!model.enabled && !hasOfflineKnowledge && pending.trip == null);
       if (!current()) return;
       SurvivalChatResult reply;
       var canRateConversation = false;
@@ -436,7 +444,9 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         if (!allowLocal) {
           throw ApiException('', kind: ApiExceptionKind.timeout);
         }
-        if ((!model.supported && !hasSnapshotQuestion) ||
+        if ((!model.supported &&
+                !hasOfflineKnowledge &&
+                !hasSnapshotQuestion) ||
             _singleLetter.hasMatch(pending.question.trim())) {
           _replace(
             pending.withResult(
@@ -449,7 +459,12 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           );
           return;
         }
-        reply = await _localReply(model, pending.question, trip: pending.trip);
+        reply = await _localReply(
+          model,
+          pending.question,
+          trip: pending.trip,
+          hasOfflineKnowledge: hasOfflineKnowledge,
+        );
       } else {
         try {
           if (onlineV2) {
@@ -511,17 +526,29 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               await _handleLocalSafety(pending, account, current)) {
             return;
           }
+          final errorData = error.errorData;
+          final isRetrievalUnavailable =
+              errorData is Map && errorData['code'] == 'RETRIEVAL_UNAVAILABLE';
+          final fallbackOfflineKnowledge =
+              hasOfflineKnowledge || await offlineKnowledge.hasPack();
+          final canUseOfflineKnowledgeFallback =
+              fallbackOfflineKnowledge &&
+              (error.connectionNotEstablished || isRetrievalUnavailable);
+          final canUseLocalFallback =
+              canUseOfflineKnowledgeFallback ||
+              ((model.supported || hasSnapshotQuestion) &&
+                  error.connectionNotEstablished);
           if (!allowLocal ||
               _offlineAccessDenied ||
-              (!model.supported && !hasSnapshotQuestion) ||
-              !current() ||
-              !error.connectionNotEstablished) {
+              !canUseLocalFallback ||
+              !current()) {
             rethrow;
           }
           reply = await _localReply(
             model,
             pending.question,
             trip: pending.trip,
+            hasOfflineKnowledge: fallbackOfflineKnowledge,
           );
         }
       }
@@ -741,18 +768,73 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               : 'Tài liệu hiện có chưa đủ để đưa ra hướng dẫn phù hợp.';
         }
       } else {
-        unavailableMessage =
-            'Thiết bị đang ngoại tuyến, chưa tải được hướng dẫn.';
+        final offlineKnowledge = ref.read(
+          survivalOfflineKnowledgeStoreProvider,
+        );
+        final query =
+            previousQuestion != null &&
+                previousQuestion.trim().isNotEmpty &&
+                previousQuestion != shown.question
+            ? '$previousQuestion ${shown.question}'
+            : shown.question;
+        final matched = await offlineKnowledge.search(query);
+        if (!current()) return;
+        if (matched != null &&
+            matched.sources.isNotEmpty &&
+            !blocksEmergencyConflictingOutput(matched.answerText)) {
+          guidance = SurvivalChatAnswer.local(
+            matched.answerText,
+            sources: matched.sources,
+            modelId: 'ctms-offline-knowledge-v1',
+            modelVersion: matched.packVersion,
+            localTrace: SurvivalLocalTrace.offlineKnowledgePack(
+              DateTime.now().toUtc(),
+              offlineKnowledgeRuntimeConfigV1,
+            ),
+          );
+        } else {
+          unavailableMessage =
+              'Thiết bị đang ngoại tuyến, chưa tải được hướng dẫn.';
+        }
       }
     } on ApiException catch (error) {
       final data = error.errorData;
       final code = data is Map ? data['code'] : null;
-      unavailableMessage =
-          error.kind == ApiExceptionKind.timeout || code == 'AI_TIMEOUT'
-          ? 'Phần hướng dẫn phản hồi quá lâu.'
-          : code == 'AI_PROVIDER_RATE_LIMITED'
-          ? 'Trợ lý đang bận, chưa tải được hướng dẫn.'
-          : 'Dịch vụ hướng dẫn đang gián đoạn.';
+      if (error.connectionNotEstablished || code == 'RETRIEVAL_UNAVAILABLE') {
+        final offlineKnowledge = ref.read(
+          survivalOfflineKnowledgeStoreProvider,
+        );
+        final query =
+            previousQuestion != null &&
+                previousQuestion.trim().isNotEmpty &&
+                previousQuestion != shown.question
+            ? '$previousQuestion ${shown.question}'
+            : shown.question;
+        final matched = await offlineKnowledge.search(query);
+        if (!current()) return;
+        if (matched != null &&
+            matched.sources.isNotEmpty &&
+            !blocksEmergencyConflictingOutput(matched.answerText)) {
+          guidance = SurvivalChatAnswer.local(
+            matched.answerText,
+            sources: matched.sources,
+            modelId: 'ctms-offline-knowledge-v1',
+            modelVersion: matched.packVersion,
+            localTrace: SurvivalLocalTrace.offlineKnowledgePack(
+              DateTime.now().toUtc(),
+              offlineKnowledgeRuntimeConfigV1,
+            ),
+          );
+        }
+      }
+      if (guidance == null) {
+        unavailableMessage =
+            error.kind == ApiExceptionKind.timeout || code == 'AI_TIMEOUT'
+            ? 'Phần hướng dẫn phản hồi quá lâu.'
+            : code == 'AI_PROVIDER_RATE_LIMITED'
+            ? 'Trợ lý đang bận, chưa tải được hướng dẫn.'
+            : 'Dịch vụ hướng dẫn đang gián đoạn.';
+      }
     } catch (_) {
       // Escalation stays visible. Never generate an ungrounded local emergency answer.
     } finally {
@@ -777,11 +859,21 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     SurvivalLocalModel model,
     String question, {
     OfflineTripSelection? trip,
+    bool hasOfflineKnowledge = false,
   }) async {
-    if (trip != null && savedCheckpointQuestionV1.hasMatch(question)) {
+    OfflineTrip? snapshot;
+    if (trip != null) {
       final provider = survivalChatSnapshotProvider(trip);
-      ref.invalidate(offlineTripProvider(trip));
-      final snapshot = await ref.read(provider);
+      if (savedCheckpointQuestionV1.hasMatch(question)) {
+        ref.invalidate(offlineTripProvider(trip));
+      }
+      try {
+        snapshot = await ref.read(provider);
+      } catch (_) {
+        snapshot = null;
+      }
+    }
+    if (trip != null && savedCheckpointQuestionV1.hasMatch(question)) {
       if (snapshot == null ||
           ref.read(survivalChatAccountProvider) != trip.accountId) {
         return const SurvivalChatUnavailable(refused: true);
@@ -796,8 +888,41 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         ),
       );
     }
+
+    final tripGuides =
+        snapshot != null &&
+            ref.read(survivalChatAccountProvider) == trip?.accountId
+        ? snapshot.guides
+        : const <OfflineGuide>[];
+    if (hasOfflineKnowledge || tripGuides.isNotEmpty) {
+      final offlineKnowledge = ref.read(survivalOfflineKnowledgeStoreProvider);
+      final matched = await offlineKnowledge.search(
+        question,
+        tripGuides: tripGuides,
+      );
+      if (matched != null) {
+        if (emergencySafetyEnabled &&
+            blocksEmergencyConflictingOutput(matched.answerText)) {
+          return const SurvivalChatUnavailable(refused: true);
+        }
+        return SurvivalChatAnswer.local(
+          matched.answerText,
+          sources: matched.sources,
+          modelId: 'ctms-offline-knowledge-v1',
+          modelVersion: matched.packVersion,
+          localTrace: SurvivalLocalTrace.offlineKnowledgePack(
+            DateTime.now().toUtc(),
+            offlineKnowledgeRuntimeConfigV1,
+          ),
+        );
+      }
+    }
+
+    if (!model.supported) {
+      return SurvivalChatUnavailable(refused: !hasOfflineKnowledge);
+    }
     if (!allowsLocalModelTextV1(question)) {
-      return const SurvivalChatUnavailable(refused: true);
+      return SurvivalChatUnavailable(refused: !hasOfflineKnowledge);
     }
     final reply = await model.generate(question);
     final text = reply.text;

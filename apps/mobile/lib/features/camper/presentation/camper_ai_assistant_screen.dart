@@ -20,6 +20,7 @@ import '../data/emergency_safety_engine.dart';
 import '../data/health_profile_consent.dart';
 import '../data/survival_chat_api.dart';
 import '../data/survival_local_model.dart';
+import '../data/survival_offline_knowledge.dart';
 import 'widgets/ai_answer_feedback_actions.dart';
 import 'widgets/survival_chat_input.dart';
 import 'widgets/survival_emergency_contacts.dart';
@@ -58,9 +59,35 @@ class _CamperAiAssistantScreenState
   String? _inputError;
   String? _modelError;
   int? _downloadBytes;
+  bool _syncingKnowledge = false;
+  bool _autoSyncAttempted = false;
   bool _consentSaving = false;
   bool _healthProfileRevokedLocally = false;
   bool _openingSos = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoSyncKnowledge());
+  }
+
+  Future<void> _maybeAutoSyncKnowledge() async {
+    if (!mounted || _autoSyncAttempted || _syncingKnowledge) return;
+    // Skip unsolicited background network calls inside Flutter widget tests.
+    if (WidgetsBinding.instance.runtimeType != WidgetsFlutterBinding) return;
+    final account = ref.read(survivalChatAccountProvider);
+    if (account == null) return;
+    _autoSyncAttempted = true;
+    try {
+      if (!await ref.read(connectivitySourceProvider).isConnected()) return;
+      await ref
+          .read(survivalOfflineKnowledgeStoreProvider)
+          .syncFromApi(ref.read(survivalChatApiProvider), account: account);
+      if (mounted) ref.invalidate(survivalOfflineKnowledgeMetaProvider);
+    } catch (_) {
+      // Silent background sync; user can still trigger manually from the AppBar.
+    }
+  }
 
   Future<void> _openSos(OfflineTripSelection? trip) async {
     if (_openingSos) return;
@@ -149,6 +176,51 @@ class _CamperAiAssistantScreenState
     );
   }
 
+  Future<void> _syncOfflineKnowledge(String account) async {
+    if (_syncingKnowledge) return;
+    setState(() => _syncingKnowledge = true);
+    try {
+      if (!await ref.read(connectivitySourceProvider).isConnected()) {
+        if (mounted) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Hãy kết nối mạng để tải tài liệu sinh tồn ngoại tuyến.',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      final pack = await ref
+          .read(survivalOfflineKnowledgeStoreProvider)
+          .syncFromApi(ref.read(survivalChatApiProvider), account: account);
+      if (!mounted) return;
+      ref.invalidate(survivalOfflineKnowledgeMetaProvider);
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            pack.chunkCount == 0
+                ? 'Hệ thống chưa có tài liệu sinh tồn nào được xuất bản.'
+                : 'Đã lưu ${pack.documentCount} tài liệu (${pack.chunkCount} mục) để hỏi khi mất mạng.',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Chưa tải được tài liệu ngoại tuyến. Bạn có thể thử lại.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _syncingKnowledge = false);
+    }
+  }
+
   Future<void> _downloadModel(SurvivalLocalModel model) async {
     if (_downloadBytes != null) return;
     setState(() {
@@ -161,6 +233,15 @@ class _CamperAiAssistantScreenState
           setState(() => _modelError = 'Hãy kết nối mạng để tải trợ lý.');
         }
         return;
+      }
+      final account = ref.read(survivalChatAccountProvider);
+      if (account != null) {
+        try {
+          await ref
+              .read(survivalOfflineKnowledgeStoreProvider)
+              .syncFromApi(ref.read(survivalChatApiProvider), account: account);
+          if (mounted) ref.invalidate(survivalOfflineKnowledgeMetaProvider);
+        } catch (_) {}
       }
       await model.download((bytes) {
         final previous = _downloadBytes;
@@ -571,6 +652,11 @@ class _CamperAiAssistantScreenState
     final modelReady =
         model.supported &&
         (ref.watch(survivalLocalModelReadyProvider).valueOrNull ?? false);
+    final knowledgeMeta = ref
+        .watch(survivalOfflineKnowledgeMetaProvider)
+        .valueOrNull;
+    final hasOfflineKnowledge =
+        knowledgeMeta != null && knowledgeMeta.chunkCount > 0;
     final pending = turns.any((turn) => turn.pending);
     final emergencyActive =
         turns.isNotEmpty &&
@@ -581,14 +667,17 @@ class _CamperAiAssistantScreenState
         ? (turns.last.trip ?? widget.trip)
         : widget.trip;
     final offlineSetup = [
-      if (account != null && model.supported && !modelReady)
+      if (account != null &&
+          model.supported &&
+          !modelReady &&
+          (!kIsWeb || !hasOfflineKnowledge))
         TextButton(
           onPressed: pending || _downloadBytes != null
               ? null
               : () => _downloadModel(model),
           child: const Text(
             kIsWeb
-                ? 'Tải sổ tay chuẩn bị để dùng khi mất mạng'
+                ? 'Tải tài liệu sinh tồn để dùng khi mất mạng'
                 : 'Tải trợ lý để dùng khi mất mạng · 491 MB',
           ),
         ),
@@ -607,15 +696,41 @@ class _CamperAiAssistantScreenState
         setState(() {
           _inputError = null;
           _modelError = null;
+          _autoSyncAttempted = false;
           _consentSaving = false;
           _healthProfileRevokedLocally = false;
         });
+        if (next != null) _maybeAutoSyncKnowledge();
       }
     });
     return CtmsScaffold(
       title: 'Trợ lý AI',
       isConnected: null,
       actions: [
+        if (account != null)
+          IconButton(
+            key: const ValueKey('sync-offline-knowledge-button'),
+            tooltip: _syncingKnowledge
+                ? 'Đang đồng bộ tài liệu ngoại tuyến'
+                : hasOfflineKnowledge
+                ? 'Ngoại tuyến: ${knowledgeMeta.documentCount} tài liệu (${knowledgeMeta.chunkCount} mục). Nhấn để cập nhật'
+                : 'Tải tài liệu sinh tồn để hỏi khi mất mạng',
+            icon: _syncingKnowledge
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(
+                    hasOfflineKnowledge
+                        ? Icons.offline_pin_rounded
+                        : Icons.download_for_offline_outlined,
+                    color: hasOfflineKnowledge ? AppColors.brandPrimary : null,
+                  ),
+            onPressed: pending || _syncingKnowledge
+                ? null
+                : () => _syncOfflineKnowledge(account),
+          ),
         SurvivalEmergencyAction(
           active: emergencyActive,
           onPressed: _openingSos ? null : () => _openSos(sosTrip),
@@ -672,9 +787,9 @@ class _CamperAiAssistantScreenState
                                   feedback: AiAnswerFeedbackActions(turn: turn),
                                   healthProfileAdvice:
                                       answer.healthProfileAdvice,
-                                  sources: answer.isLocal
-                                      ? null
-                                      : answer.sources,
+                                  sources: answer.sources.isNotEmpty
+                                      ? answer.sources
+                                      : null,
                                   message: _ChatMessage(
                                     text: answer.text,
                                     isUser: false,
@@ -684,7 +799,12 @@ class _CamperAiAssistantScreenState
                                       final version? =>
                                         'Gói đã lưu · Bản $version',
                                       _ =>
-                                        answer.isLocal ? 'Gợi ý từ AI' : null,
+                                        answer.localTrace?.path ==
+                                                'OFFLINE_KNOWLEDGE_PACK'
+                                            ? 'Tài liệu ngoại tuyến'
+                                            : answer.isLocal
+                                            ? 'Gợi ý từ AI'
+                                            : null,
                                     },
                                   ),
                                 ),

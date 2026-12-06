@@ -75,3 +75,29 @@ export type RagResult = {
 			sources: [];
 	  }
 );
+
+export interface OfflineKnowledgePackEntry {
+	chunkId: string;
+	chunkSetId: string;
+	chunkIndex: number;
+	documentId: string;
+	documentVersionId: string;
+	sourceVersion: number;
+	title: string;
+	classification: Classification;
+	locale: string;
+	headings: string[];
+	content: string;
+	attribution?: string;
+	licenseUrl?: string;
+	locations: Array<{ page: number; itemRef: string }>;
+}
+
+export interface OfflineKnowledgePack {
+	schemaVersion: number;
+	packVersion: string;
+	generatedAt: string;
+	documentCount: number;
+	chunkCount: number;
+	entries: OfflineKnowledgePackEntry[];
+}
