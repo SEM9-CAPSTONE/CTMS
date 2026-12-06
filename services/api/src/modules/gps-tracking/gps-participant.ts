@@ -91,7 +91,9 @@ export function participationRejection(
 		return GpsLogRejectionReason.TRIP_NOT_TRACKABLE;
 	}
 
-	let windowStart = trip.startsAt.getTime();
+	let windowStart = trip.actualStartedAt
+		? Math.min(trip.startsAt.getTime(), trip.actualStartedAt.getTime())
+		: trip.startsAt.getTime();
 	let windowEnd =
 		trip.status === TripStatus.COMPLETED
 			? (trip.updatedAt?.getTime() ?? trip.endsAt.getTime())

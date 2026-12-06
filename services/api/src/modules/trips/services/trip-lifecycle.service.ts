@@ -15,6 +15,8 @@ import {
 	TripLifecycleRepository,
 } from "../repositories/trip-lifecycle.repository";
 
+const PRE_DEPARTURE_START_WINDOW_MS = 45 * 60 * 1000;
+
 @Injectable()
 export class TripLifecycleService {
 	constructor(
@@ -63,7 +65,9 @@ export class TripLifecycleService {
 	private async startBlock(manager: EntityManager, trip: OperationalTrip): Promise<string | null> {
 		if (trip.status !== TripStatus.PUBLISHED) return TripLifecycleBlock.INVALID_STATE;
 		const [clock]: Array<{ now: Date }> = await manager.query("SELECT clock_timestamp() AS now");
-		if (clock.now < trip.startsAt) return TripLifecycleBlock.TOO_EARLY;
+		if (clock.now.getTime() < trip.startsAt.getTime() - PRE_DEPARTURE_START_WINDOW_MS) {
+			return TripLifecycleBlock.TOO_EARLY;
+		}
 		if (clock.now >= trip.endsAt) return TripLifecycleBlock.SCHEDULE_ENDED;
 		if (trip.weatherPausedAt) return TripLifecycleBlock.WEATHER_PAUSED;
 		if (trip.routeStatus !== TrekkingRouteStatus.ACTIVE)

@@ -37,7 +37,7 @@ const QUERIES: Record<Source, string> = {
 		jsonb_build_object('eventType',n.event_type) AS details
 		FROM in_app_notifications n WHERE n.recipient_id=$1 AND n.occurred_at BETWEEN $2 AND $3`,
 	sos: `SELECT a.id AS "sourceId", a.created_at AS "occurredAt",
-		jsonb_build_object('sosId',s.id,'transition',a.action) AS details
+		jsonb_build_object('tripId',s.trip_id,'sosId',s.id,'transition',a.action) AS details
 		FROM sos_alerts s JOIN audit_logs a ON a.target_id=s.id AND a.target_type='sos_alert'
 		WHERE s.sender_id=$1 AND a.created_at BETWEEN $2 AND $3
 		AND a.action IN ('SOS_CANCELLED','SOS_ACKNOWLEDGED','SOS_CLOSED')`,

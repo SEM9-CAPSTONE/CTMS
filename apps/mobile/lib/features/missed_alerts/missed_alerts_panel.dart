@@ -22,9 +22,14 @@ class MissedAlertsPanel extends ConsumerWidget {
         .broadcasts
         .map((item) => 'broadcast:${item.id}')
         .toSet();
-    final items = controller.items
-        .where((item) => !displayedBroadcasts.contains(item.key))
-        .toList();
+    final items = controller.items.where((item) {
+      if (displayedBroadcasts.contains(item.key)) return false;
+      final alertTripId = item.details['tripId'];
+      if (alertTripId is String && alertTripId.isNotEmpty) {
+        return alertTripId == tripId;
+      }
+      return true;
+    }).toList();
     if (items.isEmpty &&
         displayedBroadcasts.isNotEmpty &&
         !controller.loading &&

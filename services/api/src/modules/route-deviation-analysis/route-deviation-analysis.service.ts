@@ -262,6 +262,7 @@ export class RouteDeviationAnalysisService {
 				id: trip.id,
 				status: trip.status,
 				startsAt: new Date(trip.startsAt),
+				actualStartedAt: trip.actualStartedAt ? new Date(trip.actualStartedAt) : null,
 				endsAt: new Date(trip.endsAt),
 				updatedAt: new Date(trip.updatedAt),
 			},
