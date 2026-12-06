@@ -18,6 +18,10 @@ import {
 
 const RESPONSE_MAX = 8192;
 const INPUT_MAX = 16384;
+// The AI service allows up to 20 seconds. Leave time for the HTTP response inside the 30-second lease.
+const REQUEST_TIMEOUT_MS = 22_000;
+
+export class InvestigationAnalysisError extends Error {}
 
 function object(value: unknown, keys: string[]): Record<string, unknown> {
 	if (
@@ -179,7 +183,7 @@ export class AiInvestigationAnalyzer {
 	async analyze(job: Job, snapshot: Snapshot, reason: string | null): Promise<InvestigationReport> {
 		const token = this.config.get<string>("AI_SURVIVAL_SERVICE_TOKEN")?.trim();
 		if (!token || this.config.get<string>("AI_INVESTIGATION_PROVIDER_ENABLED") !== "true") {
-			throw new Error("Investigation provider unavailable");
+			throw new InvestigationAnalysisError("SERVICE_TOKEN_MISSING_OR_PROVIDER_DISABLED");
 		}
 		const sources = await this.evidence.resolve(
 			snapshot,
@@ -239,18 +243,19 @@ export class AiInvestigationAnalyzer {
 				sources: input.sources.map(({ excerpt: _excerpt, ...ref }) => ref),
 			});
 		}
-		if (Buffer.byteLength(body) > INPUT_MAX) throw new Error("Investigation request exceeds limit");
+		if (Buffer.byteLength(body) > INPUT_MAX)
+			throw new InvestigationAnalysisError("INPUT_TOO_LARGE");
 		const base = this.config.get<string>("AI_SERVICE_URL") ?? "http://localhost:8000";
 		const response = await fetch(`${base.replace(/\/$/, "")}/internal/feedback-investigation`, {
 			method: "POST",
 			body,
 			redirect: "error",
-			signal: AbortSignal.timeout(12000),
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			headers: { "Content-Type": "application/json", "X-CTMS-Survival-Token": token },
 		});
 		if (!response.ok || !response.body) {
 			await response.body?.cancel();
-			throw new Error("Investigation provider unavailable");
+			throw new InvestigationAnalysisError(`AI_SERVICE_HTTP_${response.status}`);
 		}
 		const buffers: Uint8Array[] = [];
 		const reader = response.body.getReader();
@@ -261,7 +266,7 @@ export class AiInvestigationAnalyzer {
 			length += value.byteLength;
 			if (length > RESPONSE_MAX) {
 				await reader.cancel();
-				throw new Error("Investigation response exceeds limit");
+				throw new InvestigationAnalysisError("RESPONSE_TOO_LARGE");
 			}
 			buffers.push(value);
 		}

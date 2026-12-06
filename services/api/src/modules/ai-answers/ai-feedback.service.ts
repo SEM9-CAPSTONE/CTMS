@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
 	ConflictException,
 	HttpException,
@@ -10,7 +10,10 @@ import {
 } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection
 import { DataSource, type EntityManager } from "typeorm";
-import { recordInvestigationIntake } from "../ai-investigations/ai-investigation-intake";
+import {
+	recordAnswerFeedbackIntake,
+	recordInvestigationIntake,
+} from "../ai-investigations/ai-investigation-intake";
 import type { Signal } from "../ai-investigations/ai-investigation.types";
 import type { AuthenticatedUser } from "../auth/jwt.strategy";
 import { aiUnavailable, ensureCamper } from "./ai-answers.policy";
@@ -67,6 +70,48 @@ export class AiFeedbackService implements OnModuleInit, OnModuleDestroy {
 			return await this.db.transaction((manager) =>
 				this.persist(manager, actor.userId, input, hash)
 			);
+		} catch (error) {
+			if (error instanceof HttpException) throw error;
+			this.logger.warn("AI_FEEDBACK_WRITE_FAILED");
+			throw aiUnavailable("AI_FEEDBACK_UNAVAILABLE");
+		}
+	}
+
+	async rateGeneralTurn(actor: AuthenticatedUser, requestId: string, rating: FeedbackRating) {
+		ensureCamper(actor);
+		try {
+			return await this.db.transaction(async (manager) => {
+				const turn = await this.answers.rateGeneralTurn(manager, actor.userId, requestId, rating);
+				if (!turn) throw new NotFoundException({ code: "AI_CONVERSATION_NOT_FOUND" });
+				const accepted: Signal = {
+					id: turn.id,
+					rating,
+					reported_unsafe: false,
+					reason: null,
+					reported_at: null,
+				};
+				await recordInvestigationIntake(
+					manager,
+					{
+						answerId: requestId,
+						mode: "ONLINE",
+						mutationId: randomUUID(),
+						createdAt: new Date().toISOString(),
+						capture: () => ({
+							mode: "ONLINE",
+							online: {
+								question: turn.question,
+								answer: turn.general_answer,
+								retrieved_evidence: [],
+								cited_chunk_ids: [],
+							},
+						}),
+					},
+					turn.previous_id ? { ...accepted, rating: turn.previous_rating } : undefined,
+					accepted
+				);
+				return { rating };
+			});
 		} catch (error) {
 			if (error instanceof HttpException) throw error;
 			this.logger.warn("AI_FEEDBACK_WRITE_FAILED");
@@ -195,7 +240,7 @@ export class AiFeedbackService implements OnModuleInit, OnModuleDestroy {
 				JSON.stringify(ack),
 			]
 		);
-		await recordInvestigationIntake(manager, userId, input, current, result);
+		await recordAnswerFeedbackIntake(manager, userId, input, current, result);
 		return ack;
 	}
 }

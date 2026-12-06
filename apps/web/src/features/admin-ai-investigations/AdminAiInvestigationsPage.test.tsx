@@ -221,6 +221,7 @@ describe("Admin AI investigation", () => {
 		await user.click(lower);
 		expect(screen.getByRole("region", { name: "Chi tiết hồ sơ" })).toBe(panel);
 		await within(panel).findByText(notUsefulInvestigationFixture.evidence?.answer ?? "");
+		expect(within(panel).getByText("Người dùng đánh giá câu trả lời không hữu ích.")).toBeVisible();
 		expect(within(panel).getByText("Do thiết bị gửi kèm phản hồi")).toBeVisible();
 		expect(within(panel).queryByText("Chờ xem xét")).not.toBeInTheDocument();
 		expect(lower).toHaveAttribute("aria-expanded", "true");
@@ -274,21 +275,49 @@ describe("Admin AI investigation", () => {
 		expect(aiInvestigationsService.update).not.toHaveBeenCalled();
 	});
 
-	it("renders authoritative evidence as text and opens related cases by group", async () => {
+	it("distinguishes a completed report from a conclusion and groups unconfirmed notes", async () => {
+		const report = investigationFixture.report;
+		const issue = report?.issues[0];
+		if (!report || !issue) throw new Error("Expected an unconfirmed issue in the fixture");
+		vi.mocked(aiInvestigationsService.detail).mockResolvedValue({
+			...investigationFixture,
+			report: {
+				...report,
+				issues: [
+					{ ...issue, proposedRemediation: "Thay câu trả lời bằng một lời từ chối." },
+					{
+						...issue,
+						observation: "Cần đối chiếu hướng dẫn với địa hình thực tế.",
+						supportingEvidence: [],
+					},
+					issue,
+				],
+			},
+		});
 		const user = displayPage();
 		const panel = await displayCase(user);
-		expect(panel.getByText("Chưa xác định")).toBeVisible();
-		expect(panel.getByText("Đối chiếu dấu vết")).toBeVisible();
+		expect(screen.getByRole("table")).toHaveTextContent("Có báo cáo AI");
+		expect(panel.getByText("Có báo cáo AI")).toBeVisible();
+		expect(panel.getByText("Người dùng báo rằng câu trả lời có thể không an toàn.")).toBeVisible();
+		expect(panel.getByText("Chưa đủ căn cứ kết luận")).toBeVisible();
+		expect(panel.getByRole("heading", { name: "Việc cần kiểm tra" })).toBeVisible();
+		expect(panel.getByText(/Có trích dẫn một nguồn nằm ngoài/i)).toBeVisible();
 		const answer = panel.getByText("<b>Tiếp tục đi theo lối mòn.</b>");
 		expect(answer.querySelector("b")).toBeNull();
-		expect(panel.getByRole("link", { name: "Nguồn 1" })).toHaveAttribute(
+		expect(panel.getByText("Bản trả lời thiếu bước đối chiếu.")).not.toBeVisible();
+		await user.click(panel.getByText("Xem nhận định chưa đủ căn cứ"));
+		expect(panel.getByText("Bản trả lời thiếu bước đối chiếu.")).toBeVisible();
+		expect(panel.getByText("Cần đối chiếu hướng dẫn với địa hình thực tế.")).toBeVisible();
+		expect(panel.queryByText("Nhận xét của AI")).not.toBeInTheDocument();
+		expect(panel.queryByText("Thay câu trả lời bằng một lời từ chối.")).not.toBeInTheDocument();
+		expect(panel.getByRole("link", { name: "Hướng dẫn đọc bản đồ" })).toHaveAttribute(
 			"href",
 			"#ai-investigation-source-1"
 		);
-		expect(panel.getByText(/Hướng dẫn đọc bản đồ/)).toBeVisible();
+		expect(panel.getByText("Nguồn 1 · Hướng dẫn đọc bản đồ")).toBeVisible();
 		expect(panel.getByText(/Nguồn 2 · Không còn truy cập được/)).toBeVisible();
-		await user.click(panel.getByText("Dấu vết suy luận"));
-		expect(panel.getByText("survival-safety-v1")).toBeVisible();
+		expect(panel.queryByText("Dấu vết suy luận")).not.toBeInTheDocument();
+		expect(panel.queryByText("survival-safety-v1")).not.toBeInTheDocument();
 		expect(screen.queryByText(investigationFixture.id)).not.toBeInTheDocument();
 		await user.click(panel.getByRole("button", { name: "Trích dẫn không khớp · 2 hồ sơ" }));
 		expect(screen.queryByRole("region", { name: "Chi tiết hồ sơ" })).not.toBeInTheDocument();

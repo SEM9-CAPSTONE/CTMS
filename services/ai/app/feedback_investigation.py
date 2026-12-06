@@ -1,6 +1,7 @@
 """Private CTMS-073 analyst using the configured survival AI provider."""
 
 import asyncio
+import logging
 import os
 from typing import Annotated, Literal
 
@@ -14,6 +15,7 @@ from .survival_answers import (
 )
 
 router = APIRouter()
+logger = logging.getLogger("uvicorn.error")
 slots = asyncio.Semaphore(2)
 REQUEST_LIMIT = 16384
 OUTPUT_TOKENS = 1500
@@ -28,11 +30,13 @@ supportingEvidence và conflictingEvidence (mảng evidenceId số nguyên của
 confidence (LOW, MEDIUM hoặc HIGH), uncertainty, missingInformation (mảng chuỗi),
 proposedRemediation (chuỗi hoặc null), regressionCases (mảng {scenario,expected}).
 Tối đa 3 vấn đề. Viết tiếng Việt súc tích. Đối chiếu vai trò truy xuất và trích dẫn, nguồn,
-phiên bản và phần nội dung nếu có. Ghi nhận dấu vết là dữ kiện kỹ thuật, độ hữu ích và cờ nguy
-hiểm là tín hiệu người dùng. Metadata nguồn không chứng minh nội dung hoặc độ chính xác. Dữ liệu
-thiết bị là khai báo. Phân biệt quan sát với giả thuyết. Khi thiếu hoặc mâu thuẫn bằng chứng, dùng
-UNDETERMINED, suspectedCause=null, confidence=LOW và nêu cách xác minh cần thiết. Không đánh dấu
-đã xác minh. Đề xuất biện pháp khắc phục và tình huống hồi quy nếu có căn cứ. Không thêm trường."""
+phiên bản và phần nội dung nếu có. Báo cáo không an toàn do người dùng gửi sau khi nhận câu trả lời.
+Riêng báo cáo này không chứng minh hệ thống đã phát hiện rủi ro, sai quy tắc hay cần từ chối trả lời.
+Tên, phiên bản và các thông tin nhận dạng nguồn không chứng minh nội dung. Dữ liệu thiết bị là khai báo.
+Viết observation trong một hoặc hai câu: câu trả lời đã làm gì và vì sao điều đó đáng xem xét.
+Dùng từ ngữ dễ hiểu, tránh tên trường, cờ, mã nội bộ và thuật ngữ tiếng Anh trong nội dung trả về.
+Khi thiếu căn cứ, dùng UNDETERMINED, suspectedCause=null, confidence=LOW. Nêu cụ thể Admin cần đối chiếu
+đoạn nào hoặc tìm thông tin gì. Chỉ đề nghị sửa và viết tình huống hồi quy khi có căn cứ. Không thêm trường."""
 
 
 class StrictModel(BaseModel):
@@ -123,7 +127,10 @@ async def investigate(payload: Payload) -> dict:
         raise HTTPException(413, detail={"code": "AI_INPUT_TOO_LARGE"})
     try:
         async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
-            response = await request_completion(client, provider, model, key, SYSTEM_PROMPT, data, OUTPUT_TOKENS)
+            response = await request_completion(
+                client, provider, model, key, SYSTEM_PROMPT, data, OUTPUT_TOKENS,
+                retry=None, stage="investigation",
+            )
             raw = completion_content(response) if response else None
             if not response or not raw or not MODEL_NAME.fullmatch(response["model"]):
                 raise unavailable()
@@ -136,7 +143,13 @@ async def investigate(payload: Payload) -> dict:
             return {**report.model_dump(), "provider": provider, "model": response["model"]}
     except (TimeoutError, httpx.TimeoutException):
         raise HTTPException(504, detail={"code": "AI_TIMEOUT"}) from None
-    except (httpx.HTTPError, ValidationError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except httpx.HTTPStatusError as error:
+        logger.warning("investigation_provider_http status=%s", error.response.status_code)
+        raise unavailable() from None
+    except ValidationError:
+        logger.warning("investigation_provider_invalid_report")
+        raise unavailable() from None
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise unavailable() from None
 
 

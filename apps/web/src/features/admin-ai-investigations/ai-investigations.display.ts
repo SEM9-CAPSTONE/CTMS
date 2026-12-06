@@ -16,7 +16,7 @@ export const reviewLabels = {
 export const processingLabels = {
 	PENDING: ["Chờ phân tích", "neutral"],
 	PROCESSING: ["Đang phân tích", "info"],
-	COMPLETE: ["Đã phân tích", "success"],
+	COMPLETE: ["Có báo cáo AI", "info"],
 	FAILED: ["Phân tích thất bại", "danger"],
 	SUPERSEDED: ["Đã có bản thay thế", "neutral"],
 } as const satisfies Record<ProcessingStatus, readonly [string, StatusBadgeTone]>;

@@ -156,7 +156,7 @@ export class AiAnswersController {
 		@Param("requestId", new ParseUUIDPipe({ version: "4" })) requestId: string,
 		@Body() body: RateChatTurnDto
 	) {
-		return this.service.rateGeneralTurn(actor, requestId, body.rating);
+		return this.feedbackService.rateGeneralTurn(actor, requestId, body.rating);
 	}
 
 	private async respond(

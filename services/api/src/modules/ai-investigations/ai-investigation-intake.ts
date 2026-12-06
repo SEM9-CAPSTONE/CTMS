@@ -33,11 +33,37 @@ async function capture(
 	return { mode: "ONLINE", online };
 }
 
-/** Called inside the feedback and receipt transaction, after CTMS-072 has accepted the signal. */
-export async function recordInvestigationIntake(
+export function recordAnswerFeedbackIntake(
 	manager: EntityManager,
 	userId: string,
 	input: FeedbackInput,
+	previous: Signal | undefined,
+	accepted: Signal
+) {
+	return recordInvestigationIntake(
+		manager,
+		{
+			answerId: input.inferenceMode === "ONLINE" ? input.answerId : input.localAnswerId,
+			mode: input.inferenceMode,
+			mutationId: input.clientMutationId,
+			createdAt: input.createdAt,
+			capture: () => capture(manager, userId, input),
+		},
+		previous,
+		accepted
+	);
+}
+
+/** Called inside the transaction that accepts the feedback. */
+export async function recordInvestigationIntake(
+	manager: EntityManager,
+	input: {
+		answerId: string;
+		mode: Snapshot["mode"];
+		mutationId: string;
+		createdAt: string;
+		capture: () => Snapshot | Promise<Snapshot>;
+	},
 	previous: Signal | undefined,
 	accepted: Signal
 ) {
@@ -46,11 +72,11 @@ export async function recordInvestigationIntake(
 	const [job]: Array<{ id: string; created_at: Date }> = await manager.query(
 		`INSERT INTO ai_investigation_jobs(feedback_id,mutation_id,rating,priority)
 		 VALUES($1,$2,$3,$4) RETURNING id,created_at`,
-		[accepted.id, input.clientMutationId, accepted.rating, priority]
+		[accepted.id, input.mutationId, accepted.rating, priority]
 	);
 	if (priority === CasePriority.USEFUL) return;
 	const snapshot: Snapshot = {
-		...(await capture(manager, userId, input)),
+		...(await input.capture()),
 		intake: {
 			receivedAt: job.created_at.toISOString(),
 			clientActionAt: input.createdAt,
@@ -77,8 +103,8 @@ export async function recordInvestigationIntake(
 		 WHERE c.snapshot IS NOT NULL OR (c.review_status IS NULL AND excluded.review_status IS NOT NULL)`,
 		[
 			accepted.id,
-			input.inferenceMode === "ONLINE" ? input.answerId : input.localAnswerId,
-			input.inferenceMode,
+			input.answerId,
+			input.mode,
 			job.id,
 			JSON.stringify(snapshot),
 			unsafe ? accepted.reported_at : null,
