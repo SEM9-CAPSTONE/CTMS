@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter/foundation.dart';
 
 import '../domain/offline_package.dart';
+import 'offline_fs.dart';
 
 class PackageIntegrityVerifier {
   const PackageIntegrityVerifier();
@@ -14,19 +15,48 @@ class PackageIntegrityVerifier {
     OfflinePackage package,
     String path, {
     bool includeBytes = false,
-  }) => Isolate.run(() {
-    final (bytes, _) = _verify(package, path);
-    return includeBytes ? bytes.asUnmodifiableView() : null;
-  });
+  }) async {
+    if (kIsWeb) {
+      final (bytes, _) = await _verifyWeb(package, path);
+      return includeBytes ? bytes.asUnmodifiableView() : null;
+    }
+    return Isolate.run(() {
+      final (bytes, _) = _verify(package, path);
+      return includeBytes ? bytes.asUnmodifiableView() : null;
+    });
+  }
 
   Future<T> read<T>(
     OfflinePackage package,
     String path,
     T Function(Map<String, Uint8List>) decode,
-  ) => Isolate.run(() {
-    final (_, files) = _verify(package, path);
-    return decode(files);
-  });
+  ) async {
+    if (kIsWeb) {
+      final (_, files) = await _verifyWeb(package, path);
+      return decode(files);
+    }
+    return Isolate.run(() {
+      final (_, files) = _verify(package, path);
+      return decode(files);
+    });
+  }
+
+  static Future<(Uint8List, Map<String, Uint8List>)> _verifyWeb(
+    OfflinePackage package,
+    String path,
+  ) async {
+    if (package.sizeBytes <= 0 || package.sizeBytes > OfflinePackage.maxBytes) {
+      throw const FormatException('Invalid package size');
+    }
+    final bytes = await offlineReadBytes(
+      path,
+      maxBytes: package.sizeBytes + 1,
+    );
+    if (bytes == null) {
+      throw const FormatException('Package file missing');
+    }
+    return _verifyBytes(package, bytes);
+  }
 
   static (Uint8List, Map<String, Uint8List>) _verify(
     OfflinePackage package,
@@ -43,6 +73,13 @@ class PackageIntegrityVerifier {
     } finally {
       file.closeSync();
     }
+    return _verifyBytes(package, bytes);
+  }
+
+  static (Uint8List, Map<String, Uint8List>) _verifyBytes(
+    OfflinePackage package,
+    Uint8List bytes,
+  ) {
     if (bytes.length != package.sizeBytes ||
         crypto.sha256.convert(bytes).toString() != package.sha256) {
       throw const FormatException('Package size or SHA-256 mismatch');

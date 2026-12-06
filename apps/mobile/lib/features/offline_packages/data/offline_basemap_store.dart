@@ -1,16 +1,20 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:sqflite/sqflite.dart';
+
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_endpoints.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../offline_map/data/offline_mbtiles_db.dart';
 import '../domain/offline_package.dart';
-import 'package_download_store.dart';
 import 'device_package_storage_capacity.dart';
+import 'offline_fs.dart';
+import 'package_download_store.dart';
 import 'package_storage_capacity.dart';
 
 const maxBasemapBytes = 100 * 1024 * 1024;
@@ -103,6 +107,13 @@ final offlineBasemapStoreProvider =
       final user = ref.watch(authControllerProvider).valueOrNull?.id;
       if (user == null) throw StateError('Vui lòng đăng nhập lại.');
       final client = ref.watch(apiClientProvider);
+      if (kIsWeb) {
+        return OfflineBasemapStore(
+          Directory('idb:/offline-basemaps/$user'),
+          client,
+          PackageDownloadStore(Directory('idb:/offline-packages/$user')),
+        );
+      }
       final support = await getApplicationSupportDirectory();
       return OfflineBasemapStore(
         Directory('${support.path}/offline-basemaps/$user'),
@@ -147,12 +158,22 @@ class OfflineBasemapStore {
       throw const FormatException('Mã gói dữ liệu không hợp lệ.');
     }
     try {
-      final dir = Directory('${root.path}/${package.tripId}/${package.id}');
-      final json =
-          jsonDecode(await File('${dir.path}/metadata.json').readAsString())
-              as Map<String, Object?>;
+      final dirPath = '${root.path}/${package.tripId}/${package.id}';
+      final rawMeta = await offlineReadString('$dirPath/metadata.json');
+      if (rawMeta == null) return null;
+      final json = jsonDecode(rawMeta) as Map<String, Object?>;
       final meta = BasemapMetadata.parse(json, package);
-      final file = File('${dir.path}/${meta.sha256}.mbtiles');
+      final mbtilesPath = '$dirPath/${meta.sha256}.mbtiles';
+      if (kIsWeb) {
+        final bytes = await offlineReadBytes(mbtilesPath);
+        if (bytes == null ||
+            bytes.length != meta.sizeBytes ||
+            sha256.convert(bytes).toString() != meta.sha256) {
+          return null;
+        }
+        return mbtilesPath;
+      }
+      final file = File(mbtilesPath);
       if (await file.length() != meta.sizeBytes ||
           (await sha256.bind(file.openRead()).first).toString() !=
               meta.sha256) {
@@ -170,8 +191,7 @@ class OfflineBasemapStore {
 
   Future<void> purge(String tripId) async {
     if (!OfflinePackage.isTripId(tripId)) return;
-    final dir = Directory('${root.path}/$tripId');
-    if (await dir.exists()) await dir.delete(recursive: true);
+    await offlineDeleteDir('${root.path}/$tripId');
   }
 
   Future<void> download(
@@ -179,7 +199,7 @@ class OfflineBasemapStore {
     CancelToken cancel,
     void Function(double) progress,
   ) async {
-    final key = directory(package).absolute.path;
+    final key = normalizeOfflinePath(directory(package).path);
     final previous = _operations[key];
     if (previous != null) {
       await previous;
@@ -191,6 +211,29 @@ class OfflineBasemapStore {
       await task;
     } finally {
       if (identical(_operations[key], task)) _operations.remove(key);
+    }
+  }
+
+  Future<void> _validateMbTilesDb(
+    OfflineMbTilesDatabase db,
+    BasemapMetadata meta,
+  ) async {
+    try {
+      if (!await db.quickCheck()) {
+        throw const FormatException('Nền bản đồ bị hỏng.');
+      }
+      final metadata = await db.readMetadata();
+      if (metadata['format'] != 'png' ||
+          metadata['bounds'] != meta.bounds.join(',') ||
+          metadata['minzoom'] != meta.minZoom.toString() ||
+          metadata['maxzoom'] != meta.maxZoom.toString()) {
+        throw const FormatException('Phạm vi nền bản đồ không hợp lệ.');
+      }
+      if (await db.tileCount() <= 0) {
+        throw const FormatException('Nền bản đồ trống.');
+      }
+    } finally {
+      await db.close();
     }
   }
 
@@ -220,76 +263,94 @@ class OfflineBasemapStore {
         );
       }
       final dir = directory(package);
-      await dir.create(recursive: true);
-      temporary = File('${dir.path}/${meta.sha256}.part');
-      final stream = await client.dio.get<ResponseBody>(
-        ApiEndpoints.trips.offlineBasemap(
-          package.tripId,
-          package.packageVersion,
-          download: true,
-        ),
-        cancelToken: cancel,
-        options: Options(
-          responseType: ResponseType.stream,
-          receiveTimeout: const Duration(seconds: 60),
-          headers: {'Accept-Encoding': 'identity'},
-        ),
-      );
-      var received = 0;
-      final sink = temporary.openWrite();
-      try {
-        await for (final chunk in stream.data!.stream) {
-          _checkCancelled(cancel);
-          received += chunk.length;
-          if (received > meta.sizeBytes) {
-            throw const FormatException(
-              'Nền bản đồ vượt kích thước đã công bố.',
-            );
-          }
-          sink.add(chunk);
-          progress(received / meta.sizeBytes);
-        }
-      } finally {
-        await sink.close();
-      }
-      _checkCancelled(cancel);
-      if (received != meta.sizeBytes ||
-          (await sha256.bind(temporary.openRead()).first).toString() !=
-              meta.sha256) {
-        throw const FormatException(
-          'Nền bản đồ không toàn vẹn. Vui lòng tải lại.',
+      Uint8List? webBytes;
+      if (kIsWeb) {
+        final binaryResponse = await client.dio.get<List<int>>(
+          ApiEndpoints.trips.offlineBasemap(
+            package.tripId,
+            package.packageVersion,
+            download: true,
+          ),
+          cancelToken: cancel,
+          onReceiveProgress: (received, _) {
+            if (meta.sizeBytes > 0) {
+              progress((received / meta.sizeBytes).clamp(0.0, 1.0));
+            }
+          },
+          options: Options(
+            responseType: ResponseType.bytes,
+            receiveTimeout: const Duration(seconds: 120),
+          ),
         );
-      }
-      final db = await openDatabase(
-        temporary.path,
-        readOnly: true,
-        singleInstance: false,
-      );
-      try {
-        final check = await db.rawQuery('PRAGMA quick_check');
-        if (check.first.values.first != 'ok') {
+        _checkCancelled(cancel);
+        final raw = binaryResponse.data;
+        if (raw == null) {
+          throw const FormatException('Không nhận được dữ liệu nền bản đồ.');
+        }
+        final bytes = Uint8List.fromList(raw);
+        if (bytes.length > meta.sizeBytes) {
+          throw const FormatException(
+            'Nền bản đồ vượt kích thước đã công bố.',
+          );
+        }
+        if (bytes.length != meta.sizeBytes ||
+            sha256.convert(bytes).toString() != meta.sha256) {
+          throw const FormatException(
+            'Nền bản đồ không toàn vẹn. Vui lòng tải lại.',
+          );
+        }
+        progress(1);
+        final db = await openOfflineMbTilesDatabaseFromBytes(bytes);
+        await _validateMbTilesDb(db, meta);
+        webBytes = bytes;
+      } else {
+        await dir.create(recursive: true);
+        temporary = File('${dir.path}/${meta.sha256}.part');
+        final stream = await client.dio.get<ResponseBody>(
+          ApiEndpoints.trips.offlineBasemap(
+            package.tripId,
+            package.packageVersion,
+            download: true,
+          ),
+          cancelToken: cancel,
+          options: Options(
+            responseType: ResponseType.stream,
+            receiveTimeout: const Duration(seconds: 60),
+            headers: {'Accept-Encoding': 'identity'},
+          ),
+        );
+        var received = 0;
+        final sink = temporary.openWrite();
+        try {
+          await for (final chunk in stream.data!.stream) {
+            _checkCancelled(cancel);
+            received += chunk.length;
+            if (received > meta.sizeBytes) {
+              throw const FormatException(
+                'Nền bản đồ vượt kích thước đã công bố.',
+              );
+            }
+            sink.add(chunk);
+            progress(received / meta.sizeBytes);
+          }
+        } finally {
+          await sink.close();
+        }
+        _checkCancelled(cancel);
+        if (received != meta.sizeBytes ||
+            (await sha256.bind(temporary.openRead()).first).toString() !=
+                meta.sha256) {
+          throw const FormatException(
+            'Nền bản đồ không toàn vẹn. Vui lòng tải lại.',
+          );
+        }
+        final db = await openOfflineMbTilesDatabase(temporary.path);
+        if (db == null) {
           throw const FormatException('Nền bản đồ bị hỏng.');
         }
-        final rows = await db.rawQuery('SELECT name,value FROM metadata');
-        final metadata = {
-          for (final row in rows)
-            row['name'].toString(): row['value'].toString(),
-        };
-        if (metadata['format'] != 'png' ||
-            metadata['bounds'] != meta.bounds.join(',') ||
-            metadata['minzoom'] != meta.minZoom.toString() ||
-            metadata['maxzoom'] != meta.maxZoom.toString()) {
-          throw const FormatException('Phạm vi nền bản đồ không hợp lệ.');
-        }
-        final tileCount = await db.rawQuery(
-          'SELECT COUNT(*) AS count FROM tiles',
-        );
-        if ((tileCount.first['count'] as int) <= 0) {
-          throw const FormatException('Nền bản đồ trống.');
-        }
-      } finally {
-        await db.close();
+        await _validateMbTilesDb(db, meta);
       }
+
       _checkCancelled(cancel);
       // Recheck membership before publishing a newly downloaded file; never unblock
       // the core denial marker here (only the core authorization flow may do so).
@@ -310,11 +371,23 @@ class OfflineBasemapStore {
       if (await coreStore.accessDenied(package.tripId)) {
         throw StateError('Quyền truy cập đã bị thu hồi.');
       }
-      await temporary.rename('${dir.path}/${meta.sha256}.mbtiles');
-      temporary = null;
-      final record = File('${dir.path}/metadata.tmp');
-      await record.writeAsString(jsonEncode(meta.toJson()), flush: true);
-      await record.rename('${dir.path}/metadata.json');
+      if (kIsWeb) {
+        await offlineWriteBytes(
+          '${dir.path}/${meta.sha256}.mbtiles',
+          webBytes!,
+        );
+        await offlineWriteStringAtomic(
+          '${dir.path}/metadata.json',
+          jsonEncode(meta.toJson()),
+        );
+      } else {
+        await temporary!.rename('${dir.path}/${meta.sha256}.mbtiles');
+        temporary = null;
+        await offlineWriteStringAtomic(
+          '${dir.path}/metadata.json',
+          jsonEncode(meta.toJson()),
+        );
+      }
     } on DioException catch (e) {
       if ([401, 403, 404].contains(e.response?.statusCode)) {
         await coreStore.setAccessDenied(package.tripId, true);

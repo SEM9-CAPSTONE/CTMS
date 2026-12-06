@@ -424,12 +424,16 @@ final checkpointContextProvider = Provider<CheckpointContextProvider>((ref) {
 class _AccountCheckpointCache implements CheckpointContextProvider {
   _AccountCheckpointCache(this.userId);
   final String userId;
-  Future<FileCheckpointContextCache>
-  _cache() async => FileCheckpointContextCache(
-    root: Directory(
-      '${(await getApplicationSupportDirectory()).path}/checkpoint-cache/$userId',
-    ),
-  );
+  Future<FileCheckpointContextCache> _cache() async {
+    if (kIsWeb) {
+      return FileCheckpointContextCache();
+    }
+    return FileCheckpointContextCache(
+      root: Directory(
+        '${(await getApplicationSupportDirectory()).path}/checkpoint-cache/$userId',
+      ),
+    );
+  }
   @override
   Future<void> cacheContext(CheckpointArrivalContext context) async =>
       (await _cache()).cacheContext(context);

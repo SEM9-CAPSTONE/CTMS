@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/link.dart';
@@ -98,15 +97,7 @@ class _CamperAiAssistantScreenState
               DateTime.now().difference(fix.capturedAt).abs() <=
               const Duration(seconds: 30);
         } catch (_) {
-          final last = await Geolocator.getLastKnownPosition();
-          if (last != null) {
-            fix = GpsSample(
-              latitude: last.latitude,
-              longitude: last.longitude,
-              capturedAt: last.timestamp,
-              accuracyMeters: last.accuracy,
-            );
-          }
+          fix = await GeolocatorLocationSource.lastKnownSample();
         }
       }
     } catch (_) {

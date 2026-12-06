@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/offline_trip_repository.dart';
@@ -29,12 +30,15 @@ final savedTripMapProvider = FutureProvider.autoDispose
       }
       final active = await store.active(selection.tripId);
       if (active == null || active.id != context.packageId) return null;
+      final basemapRoot = kIsWeb
+          ? Directory('idb:/offline-basemaps/${selection.accountId}')
+          : Directory(
+              '${store.root.parent.parent.path}/offline-basemaps/${selection.accountId}',
+            );
       return (
         context: context,
         basemapPath: await OfflineBasemapStore.verifiedLocalPath(
-          Directory(
-            '${store.root.parent.parent.path}/offline-basemaps/${selection.accountId}',
-          ),
+          basemapRoot,
           store,
           active,
         ),

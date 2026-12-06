@@ -25,7 +25,7 @@ function isRouteGeometryJson(request: IncomingMessage): boolean {
 async function bootstrap() {
 	const app = await NestFactory.create<NestExpressApplication>(AppModule);
 	app.setGlobalPrefix("api");
-	app.enableCors({ exposedHeaders: ["Retry-After"] });
+	app.enableCors({ exposedHeaders: ["Retry-After", "ETag", "Content-Range", "Content-Length"] });
 	app.useBodyParser("json", { type: isRouteGeometryJson, limit: ROUTE_GEOMETRY_BODY_LIMIT });
 	app.useBodyParser("json");
 	app.useStaticAssets(getUploadRoot(), { prefix: UPLOAD_PUBLIC_PREFIX });

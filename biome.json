@@ -17,7 +17,8 @@
 			"**/.next/**",
 			"**/pnpm-lock.yaml",
 			"**/.dart_tool/**",
-			"**/artifacts/**"
+			"**/artifacts/**",
+			"apps/mobile/web/vendor/**"
 		]
 	},
 	"formatter": {

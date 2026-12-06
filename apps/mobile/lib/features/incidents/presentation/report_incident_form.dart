@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,6 +8,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/widgets/ctms_button.dart';
 import '../../../core/widgets/ctms_scaffold.dart';
+import '../../gps_tracking/application/gps_location_source.dart';
 import '../application/incidents_controller.dart';
 import '../domain/trip_incident.dart';
 
@@ -50,6 +51,29 @@ class _ReportIncidentFormState extends State<ReportIncidentForm> {
   Future<void> _locate() async {
     setState(() => _locating = true);
     try {
+      if (kIsWeb) {
+        const source = GeolocatorLocationSource();
+        var permission = await source.checkPermission();
+        if (permission == GpsPermissionState.denied) {
+          permission = await source.requestPermission();
+        }
+        if (permission != GpsPermissionState.granted) {
+          return;
+        }
+        final sample = await source.currentSample(
+          timeLimit: const Duration(seconds: 10),
+        );
+        if (!mounted) return;
+        setState(
+          () => _location = {
+            'latitude': sample.latitude,
+            'longitude': sample.longitude,
+            'accuracyMeters': sample.accuracyMeters,
+            'capturedAt': sample.capturedAt.toUtc().toIso8601String(),
+          },
+        );
+        return;
+      }
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
@@ -61,7 +85,7 @@ class _ReportIncidentFormState extends State<ReportIncidentForm> {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.medium,
-          timeLimit: Duration(seconds: 5),
+          timeLimit: Duration(seconds: 10),
         ),
       );
       if (!mounted) return;

@@ -3,14 +3,16 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:sqflite/sqflite.dart';
 
-/// Pure Dart TileProvider reading raster tiles directly from an offline MBTiles SQLite file.
+import 'offline_mbtiles_db.dart';
+
+/// Pure Dart TileProvider reading raster tiles directly from an offline MBTiles SQLite database
+/// (via sqflite on Android/iOS or sql.js WASM on Web PWA).
 /// Conforms strictly to MBTiles 1.3 spec with TMS Y-axis inversion.
 class MbTilesTileProvider extends TileProvider {
   MbTilesTileProvider({required this.database});
 
-  final Database database;
+  final OfflineMbTilesDatabase database;
 
   // 1x1 transparent PNG fallback if tile is out-of-bounds
   static final Uint8List _transparent1x1 = Uint8List.fromList([
@@ -48,7 +50,7 @@ class _MbTilesImageProvider extends ImageProvider<_MbTilesImageProvider> {
     required this.fallbackBytes,
   });
 
-  final Database database;
+  final OfflineMbTilesDatabase database;
   final int zoom;
   final int x;
   final int tmsY;
@@ -71,14 +73,13 @@ class _MbTilesImageProvider extends ImageProvider<_MbTilesImageProvider> {
     );
   }
 
-  Future<ui.Codec> _loadAsync(_MbTilesImageProvider key, ImageDecoderCallback decode) async {
+  Future<ui.Codec> _loadAsync(
+    _MbTilesImageProvider key,
+    ImageDecoderCallback decode,
+  ) async {
     try {
-      final rows = await database.rawQuery(
-        'SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ? LIMIT 1',
-        [zoom, x, tmsY],
-      );
-      if (rows.isNotEmpty && rows.first['tile_data'] != null) {
-        final bytes = rows.first['tile_data'] as Uint8List;
+      final bytes = await database.readTile(zoom, x, tmsY);
+      if (bytes != null && bytes.isNotEmpty) {
         final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
         return decode(buffer);
       }
