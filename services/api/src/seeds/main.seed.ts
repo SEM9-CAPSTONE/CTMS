@@ -13260,6 +13260,15 @@ async function seedTermsVersions(ds: DataSource): Promise<void> {
 async function ensureSeededBookingsCancellable(ds: DataSource): Promise<void> {
 	const defaultPolicyJson = JSON.stringify(DEFAULT_CANCELLATION_POLICY);
 	await ds.query(
+		`UPDATE trips
+		 SET cancellation_policy = $1::jsonb
+		 WHERE cancellation_policy IS NULL
+		    OR (cancellation_policy->>'version') IS DISTINCT FROM '1'
+		    OR jsonb_typeof(cancellation_policy->'rules') IS DISTINCT FROM 'array'
+		    OR jsonb_array_length(cancellation_policy->'rules') = 0`,
+		[defaultPolicyJson]
+	);
+	await ds.query(
 		`UPDATE bookings b
 		 SET
 			cancellation_policy_snapshot = COALESCE(
