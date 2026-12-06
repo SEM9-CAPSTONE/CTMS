@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/features/camper/application/survival_chat_controller.dart';
+import 'package:mobile/features/camper/data/emergency_safety_engine.dart';
 import 'package:mobile/features/camper/data/survival_chat_api.dart';
 import 'package:mobile/features/camper/data/survival_local_model.dart';
 import 'package:mobile/features/camper/data/survival_offline_knowledge.dart';
@@ -147,6 +148,365 @@ void main() {
       expect(pack.search('giá cổ phiếu công nghệ hôm nay'), isNull);
     });
 
+    test('strips orphan PDF figure labels, bare page numbers, and broken bullet glyphs', () {
+      const messy =
+          '- \uF0D8 2 nẹp: chiều dài từ quá mắt cá chân\n'
+          '8. \u0083 2 dây: 1 dây ngang ngực\n'
+          '- ■ apply direct pressure\n'
+          'Hình a\n'
+          'Hình b\n'
+          'Hinhc\n'
+          '36\n'
+          'Hinh c\n'
+          'Hình 1\n'
+          'Giữ nạn nhân nằm yên.';
+
+      final cleaned = cleanOfflineDisplayText(messy);
+      expect(cleaned, contains('- 2 nẹp: chiều dài từ quá mắt cá chân'));
+      expect(cleaned, contains('8. 2 dây: 1 dây ngang ngực'));
+      expect(cleaned, contains('- apply direct pressure'));
+      expect(cleaned, contains('Giữ nạn nhân nằm yên.'));
+      expect(cleaned, isNot(contains('Hình a')));
+      expect(cleaned, isNot(contains('Hình b')));
+      expect(cleaned, isNot(contains('Hinhc')));
+      expect(cleaned, isNot(contains('Hinh c')));
+      expect(cleaned, isNot(contains('\n36\n')));
+      expect(cleaned, isNot(contains('\uF0D8')));
+      expect(cleaned, isNot(contains('\u0083')));
+      expect(cleaned, isNot(contains('■')));
+    });
+
+    test('strips leading section numbers from headings and formats inline 1) 2) steps as bullets', () {
+      expect(
+        cleanOfflineHeading(
+          '7. Xử lý khi bị té ngã, đập đầu, gãy xương và chấn thương cột sống',
+        ),
+        'Xử lý khi bị té ngã, đập đầu, gãy xương và chấn thương cột sống',
+      );
+      expect(
+        cleanOfflineHeading('II. Xử trí một số trường hợp gãy xương:'),
+        'Xử trí một số trường hợp gãy xương',
+      );
+      expect(
+        cleanOfflineHeading('2.1.2. Bão:'),
+        'Bão',
+      );
+
+      const inlineSteps =
+          'Các bước xử lý: 1) Đánh giá hiện trường an toàn. 2) Gọi cấp cứu (115) ngay. 3) Cố định chi bằng nẹp mềm.';
+      final formatted = cleanOfflineDisplayText(inlineSteps);
+      expect(
+        formatted,
+        'Các bước xử lý:\n'
+        '• Đánh giá hiện trường an toàn.\n'
+        '• Gọi cấp cứu (115) ngay.\n'
+        '• Cố định chi bằng nẹp mềm.',
+      );
+    });
+
+    test('ranks ankle sprain RICE guide above femur fracture mentioning ankle', () {
+      final sprainPack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'sprain-v1',
+        generatedAt: '2026-12-06T10:00:00Z',
+        documentCount: 2,
+        chunkCount: 2,
+        syncedAt: DateTime.utc(2026, 12, 6, 10, 0),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb11',
+            chunkIndex: 0,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc11',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd11',
+            sourceVersion: 1,
+            title: 'PHÒNG NGỪA THẢM HỌA',
+            classification: 'TREKKING_SAFETY',
+            locale: 'vi',
+            headings: ['4. Gãy xương đùi'],
+            content:
+                '- 2 nẹp: nẹp ngoài từ hõm nách đến quá mắt cá ngoài, nẹp trong từ bẹn đến quá mắt cá chân trong\n'
+                '8. \u0083 2 dây: 1 dây ngang ngực\n'
+                'Hình a\nHình b\nHinhc\n36',
+            locations: [(page: 36, itemRef: '#/texts/1')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa12',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb12',
+            chunkIndex: 0,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc12',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd12',
+            sourceVersion: 1,
+            title: 'Sổ tay sơ cứu cơ bản',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['3. Xử lý bong gân cổ chân, chuột rút và phồng rộp chân'],
+            content:
+                'Khi bị bong gân cổ chân trên đường trek, áp dụng nguyên tắc RICE: nghỉ ngơi, chườm lạnh, băng ép, kê cao.',
+            locations: [(page: 3, itemRef: '#/texts/2')],
+          ),
+        ],
+      );
+
+      final result = sprainPack.search('bị trật mắt cá chân');
+      expect(result, isNotNull);
+      expect(result!.answerText, contains('bong gân cổ chân'));
+      expect(result.answerText, contains('RICE'));
+      expect(result.answerText, isNot(contains('Gãy xương đùi')));
+      expect(result.answerText, isNot(contains('Hình a')));
+      expect(result.answerText, isNot(contains('\u0083')));
+    });
+
+    test('stitches adjacent continuation chunk when PDF splits a procedure across chunks', () {
+      final splitPack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'split-v1',
+        generatedAt: '2026-12-06T10:00:00Z',
+        documentCount: 1,
+        chunkCount: 2,
+        syncedAt: DateTime.utc(2026, 12, 6, 10, 0),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa84',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb84',
+            chunkIndex: 84,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc84',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd84',
+            sourceVersion: 1,
+            title: 'PHÒNG NGỪA THẢM HỌA',
+            classification: 'TREKKING_SAFETY',
+            locale: 'vi',
+            headings: ['II. Xử trí một số trường hợp gãy xương:'],
+            content:
+                '2. Gãy xương cánh tay\n'
+                '- a. Chuẩn bị:\n'
+                '- 2 nẹp, 4 dây, 2 băng tam giác\n'
+                '- Bông, vải…',
+            locations: [(page: 34, itemRef: '#/texts/84')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa85',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb84',
+            chunkIndex: 85,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc84',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd84',
+            sourceVersion: 1,
+            title: 'PHÒNG NGỪA THẢM HỌA',
+            classification: 'TREKKING_SAFETY',
+            locale: 'vi',
+            headings: ['b. Tiến hành:'],
+            content:
+                '- Nạn nhân ngồi\n'
+                '- Đặt 1 nẹp bên trong và 1 nẹp bên ngoài cánh tay và đệm lót\n'
+                '- Dùng 2 băng tam giác treo cẳng tay.\n'
+                'Hinh a\nHinh b',
+            locations: [(page: 35, itemRef: '#/texts/85')],
+          ),
+        ],
+      );
+
+      final result = splitPack.search('bị gãy xương cánh tay');
+      expect(result, isNotNull);
+      expect(result!.answerText, contains('a. Chuẩn bị:'));
+      expect(result.answerText, contains('b. Tiến hành:'));
+      expect(result.answerText, contains('Đặt 1 nẹp bên trong'));
+      expect(result.answerText, isNot(contains('Hinh a')));
+      expect(result.sources, hasLength(2));
+    });
+
+    test('matches poisoning, drowning, choking, wildlife, shelter, and porter coordination queries', () {
+      final comprehensivePack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'camper-porter-v1',
+        generatedAt: '2026-12-06T10:00:00Z',
+        documentCount: 1,
+        chunkCount: 6,
+        syncedAt: DateTime.utc(2026, 12, 6, 10, 0),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000001',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 0,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Xử lý ngộ độc thực phẩm, nấm rừng và quả dại'],
+            content: 'Không ăn nấm rừng, giữ lại mẫu thức ăn nghi ngờ và gọi 115.',
+            locations: [(page: 1, itemRef: '#/texts/0')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000002',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 1,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Sơ cứu đuối nước và ngạt nước khi qua suối, thác'],
+            content: 'Ném dây hoặc gậy dài kéo lên bờ, thực hiện CPR nếu không thở.',
+            locations: [(page: 2, itemRef: '#/texts/1')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000003',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 2,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Xử lý hóc dị vật và nghẹt thở'],
+            content: 'Vỗ lưng 5 lần xen kẽ 5 lần ấn bụng Heimlich.',
+            locations: [(page: 3, itemRef: '#/texts/2')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000004',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 3,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Ứng phó khi gặp thú rừng và động vật hoang dã'],
+            content: 'Giữ khoảng cách, không quay lưng bỏ chạy, lùi chậm an toàn.',
+            locations: [(page: 4, itemRef: '#/texts/3')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000005',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 4,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Dựng trú ẩn khẩn cấp và nhóm lửa giữ ấm khi kẹt qua đêm'],
+            content: 'Dọn sạch lá khô quanh bếp, giữ lửa nhỏ và dập tắt hoàn toàn.',
+            locations: [(page: 5, itemRef: '#/texts/4')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: '10000000-0000-4000-8000-000000000006',
+            chunkSetId: '20000000-0000-4000-8000-000000000001',
+            chunkIndex: 5,
+            documentId: '30000000-0000-4000-8000-000000000001',
+            documentVersionId: '40000000-0000-4000-8000-000000000001',
+            sourceVersion: 1,
+            title: 'Hướng dẫn xử trí sự cố khẩn cấp và điều phối đoàn trekking',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Điều phối đoàn và hỗ trợ nạn nhân khi có sự cố cho Porter'],
+            content: 'Không để nạn nhân ở một mình, cử ít nhất 2 người khỏe đi báo cứu hộ.',
+            locations: [(page: 6, itemRef: '#/texts/5')],
+          ),
+        ],
+      );
+
+      expect(comprehensivePack.search('ăn nhầm nấm rừng bị đau bụng')?.answerText, contains('nấm rừng'));
+      expect(comprehensivePack.search('cứu người bị đuối nước ở suối')?.answerText, contains('CPR'));
+      expect(comprehensivePack.search('bị hóc dị vật nghẹt thở làm sao')?.answerText, contains('Heimlich'));
+      expect(comprehensivePack.search('gặp lợn rừng trong rừng xử lý sao')?.answerText, contains('quay lưng'));
+      expect(comprehensivePack.search('cách nhóm lửa giữ ấm khi kẹt qua đêm')?.answerText, contains('dập tắt'));
+      expect(comprehensivePack.search('porter điều phối đoàn tách nhóm cứu hộ')?.answerText, contains('2 người khỏe'));
+    });
+
+    test('bridges Vietnamese injury queries to English first-aid chunks offline', () {
+      final bilingualPack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'bilingual-v1',
+        generatedAt: '2026-12-06T10:00:00Z',
+        documentCount: 2,
+        chunkCount: 4,
+        syncedAt: DateTime.utc(2026, 12, 6, 10, 0),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+            chunkIndex: 0,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1',
+            sourceVersion: 1,
+            title: 'Hướng dẫn sơ cứu cơ bản',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Broken bones and spinal injuries'],
+            content:
+                'If a broken bone or spinal injury is suspected, obtain expert help. Do not move casualties unless they are in immediate danger.',
+            locations: [(page: 2, itemRef: '#/texts/10')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+            chunkIndex: 1,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1',
+            sourceVersion: 1,
+            title: 'Hướng dẫn sơ cứu cơ bản',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Burns'],
+            content:
+                'Cool the affected part of the body with cold water until pain is relieved.',
+            locations: [(page: 2, itemRef: '#/texts/11')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',
+            chunkIndex: 2,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1',
+            sourceVersion: 1,
+            title: 'Hướng dẫn sơ cứu cơ bản',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Eye injuries'],
+            content:
+                'Wash out the eye with clean water or sterile fluid from a sealed container.',
+            locations: [(page: 2, itemRef: '#/texts/12')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2',
+            chunkIndex: 0,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd2',
+            sourceVersion: 1,
+            title: 'Trip Planning Guide',
+            classification: 'TREKKING_SAFETY',
+            locale: 'en',
+            headings: ['MINOR INJURIES'],
+            content:
+                'When dealing with minor injuries such as scrapes, bruises, and muscle strain: use the First Aid kit to clean and cover the affected area.',
+            locations: [(page: 4, itemRef: '#/texts/20')],
+          ),
+        ],
+      );
+
+      final headHit = bilingualPack.search('tôi đập đầu');
+      expect(headHit, isNotNull);
+      expect(headHit!.answerText, contains('spinal injury'));
+
+      final fallInjury = bilingualPack.search('sơ cứu khi bị té trầy xước');
+      expect(fallInjury, isNotNull);
+      expect(fallInjury!.answerText, contains('scrapes'));
+
+      final burn = bilingualPack.search('bị bỏng nước sôi phải làm sao');
+      expect(burn, isNotNull);
+      expect(burn!.answerText, contains('cold water'));
+
+      final eye = bilingualPack.search('bụi vào mắt bị đau mắt');
+      expect(eye, isNotNull);
+      expect(eye!.answerText, contains('Wash out the eye'));
+    });
+
     test('persists and restores cleanly through storage', () async {
       final storage = _InMemoryKnowledgeStorage();
       final store = SurvivalOfflineKnowledgeStore(storage: storage);
@@ -196,6 +556,207 @@ void main() {
         turns.single.answer!.localTrace?.path,
         'OFFLINE_KNOWLEDGE_PACK',
       );
+    });
+
+    test('replies to greetings and casual messages offline without blocking survival queries', () async {
+      final storage = _InMemoryKnowledgeStorage();
+      final store = SurvivalOfflineKnowledgeStore(storage: storage);
+      await store.save(_samplePack());
+
+      final connectivity = _FakeConnectivity()..online = false;
+      final container = ProviderContainer(
+        overrides: [
+          survivalChatAccountProvider.overrideWithValue('camper-offline'),
+          connectivitySourceProvider.overrideWithValue(connectivity),
+          survivalLocalModelProvider.overrideWithValue(_DisabledLocalModel()),
+          survivalOfflineKnowledgeStoreProvider.overrideWithValue(store),
+          survivalChatV2EnabledProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(survivalChatControllerProvider.notifier);
+
+      expect(controller.send('hi'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      var turns = container.read(survivalChatControllerProvider);
+      expect(turns.last.failure, isNull);
+      expect(turns.last.answer, isNotNull);
+      expect(turns.last.answer!.isConversation, isTrue);
+      expect(turns.last.answer!.text, contains('Xin chào'));
+      expect(
+        blocksEmergencyConflictingOutput(turns.last.answer!.text),
+        isFalse,
+      );
+
+      expect(controller.send('cảm ơn bạn nhé!'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      turns = container.read(survivalChatControllerProvider);
+      expect(turns.last.failure, isNull);
+      expect(turns.last.answer!.isConversation, isTrue);
+      expect(turns.last.answer!.text, contains('Không có gì'));
+
+      // Mixed greeting + survival question must NOT be intercepted as small talk.
+      expect(controller.send('Hi, cách đun sôi lọc nước suối'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      turns = container.read(survivalChatControllerProvider);
+      expect(turns.last.failure, isNull);
+      expect(turns.last.answer!.isConversation, isFalse);
+      expect(turns.last.answer!.text, contains('Đun sôi'));
+      expect(turns.last.answer!.sources, isNotEmpty);
+    });
+
+    test('replies to pure greeting offline even before syncing a knowledge pack', () async {
+      final storage = _InMemoryKnowledgeStorage();
+      final store = SurvivalOfflineKnowledgeStore(storage: storage);
+
+      final connectivity = _FakeConnectivity()..online = false;
+      final container = ProviderContainer(
+        overrides: [
+          survivalChatAccountProvider.overrideWithValue('camper-offline'),
+          connectivitySourceProvider.overrideWithValue(connectivity),
+          survivalLocalModelProvider.overrideWithValue(_DisabledLocalModel()),
+          survivalOfflineKnowledgeStoreProvider.overrideWithValue(store),
+          survivalChatV2EnabledProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(survivalChatControllerProvider.notifier);
+      expect(controller.send('Xin chào'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final turns = container.read(survivalChatControllerProvider);
+      expect(turns, hasLength(1));
+      expect(turns.single.failure, isNull);
+      expect(turns.single.answer!.isConversation, isTrue);
+      expect(turns.single.answer!.text, contains('tải gói tài liệu sinh tồn'));
+    });
+
+    test('attaches verified offline first-aid guidance on warning triage turns', () async {
+      final storage = _InMemoryKnowledgeStorage();
+      final store = SurvivalOfflineKnowledgeStore(storage: storage);
+      await store.save(
+        SurvivalOfflineKnowledgePack(
+          schemaVersion: 1,
+          packVersion: 'warning-pack-v1',
+          generatedAt: '2026-12-06T10:00:00Z',
+          documentCount: 1,
+          chunkCount: 1,
+          syncedAt: DateTime.utc(2026, 12, 6, 10, 0),
+          entries: const [
+            OfflineKnowledgeChunk(
+              chunkId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1',
+              chunkSetId: 'ffffffff-ffff-4fff-8fff-fffffffffff1',
+              chunkIndex: 0,
+              documentId: '11111111-2222-4333-8444-555555555551',
+              documentVersionId: '11111111-2222-4333-8444-555555555552',
+              sourceVersion: 1,
+              title: 'Hướng dẫn sơ cứu cơ bản',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['Severe bleeding'],
+              content:
+                  'Apply direct pressure to the wound and bandage firmly in place.',
+              locations: [(page: 2, itemRef: '#/texts/5')],
+            ),
+          ],
+        ),
+      );
+
+      final connectivity = _FakeConnectivity()..online = false;
+      final container = ProviderContainer(
+        overrides: [
+          survivalChatAccountProvider.overrideWithValue('camper-offline'),
+          connectivitySourceProvider.overrideWithValue(connectivity),
+          survivalLocalModelProvider.overrideWithValue(_DisabledLocalModel()),
+          survivalOfflineKnowledgeStoreProvider.overrideWithValue(store),
+          survivalChatV2EnabledProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(survivalChatControllerProvider.notifier);
+      expect(controller.send('bị té đầu chảy máu'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final turns = container.read(survivalChatControllerProvider);
+      expect(turns, hasLength(1));
+      expect(turns.single.failure?.assessment, isNotNull);
+      expect(turns.single.emergencyGuidance, isNotNull);
+      expect(turns.single.emergencyGuidance!.text, contains('direct pressure'));
+      expect(turns.single.emergencyGuidance!.sources, isNotEmpty);
+    });
+
+    test('does not mix previous incident topic when user asks a new topic offline during warning', () async {
+      final storage = _InMemoryKnowledgeStorage();
+      final store = SurvivalOfflineKnowledgeStore(storage: storage);
+      await store.save(_samplePack());
+
+      final connectivity = _FakeConnectivity()..online = false;
+      final container = ProviderContainer(
+        overrides: [
+          survivalChatAccountProvider.overrideWithValue('camper-offline'),
+          connectivitySourceProvider.overrideWithValue(connectivity),
+          survivalLocalModelProvider.overrideWithValue(_DisabledLocalModel()),
+          survivalOfflineKnowledgeStoreProvider.overrideWithValue(store),
+          survivalChatV2EnabledProvider.overrideWithValue(false),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final controller = container.read(survivalChatControllerProvider.notifier);
+      expect(controller.send('tôi bị té xuống suối lạnh run'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(controller.send('sơ cứu rắn cắn'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final last = container.read(survivalChatControllerProvider).last;
+      expect(last.emergencyGuidance, isNotNull);
+      expect(last.emergencyGuidance!.text, contains('rắn cắn'));
+      expect(last.emergencyGuidance!.text, isNot(contains('hạ thân nhiệt')));
+    });
+  });
+
+  group('offlineSmallTalkReply', () {
+    test('handles common Vietnamese and English greetings and small talk', () {
+      for (final input in [
+        'hi',
+        'Hi!',
+        'hello',
+        'Xin chào',
+        'chào bạn',
+        'bạn là ai?',
+        'bạn làm được gì',
+        'có ai ở đó không?',
+        'cảm ơn',
+        'thanks',
+        'tạm biệt',
+        'bye',
+        'ok',
+        'hiểu rồi',
+      ]) {
+        final reply = offlineSmallTalkReply(input, hasOfflineKnowledge: true);
+        expect(reply, isNotNull, reason: 'Expected offline reply for "$input"');
+        expect(blocksEmergencyConflictingOutput(reply!), isFalse);
+      }
+    });
+
+    test('never matches single letters or mixed safety/survival questions', () {
+      for (final input in [
+        'ê',
+        'a',
+        'Hi, bị rắn cắn làm sao?',
+        'Chào bạn, cách lọc nước suối',
+        'Xin chào, tôi bị đau ngực khó thở',
+        'Ok nhưng bị lạc đường phải làm gì',
+      ]) {
+        expect(
+          offlineSmallTalkReply(input, hasOfflineKnowledge: true),
+          isNull,
+          reason: 'Must not classify "$input" as pure small talk',
+        );
+      }
     });
   });
 }

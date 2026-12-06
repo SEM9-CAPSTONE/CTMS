@@ -59,6 +59,7 @@ describe("Master seed entry point", () => {
 		"--review-analysis-only",
 		"--safety-hotspots-only",
 		"--danger-zone-reports-only",
+		"--survival-knowledge-only",
 		"--fresh",
 	])("refuses %s in production before connecting to the database", async (flag) => {
 		const environment = jest.replaceProperty(process, "env", {

@@ -571,6 +571,7 @@ class _CamperAiAssistantScreenState
         assessment.reasonCodes.single == 'UNRESOLVED_INCIDENT';
     final onsetRecorded =
         assessment.clarificationId == 'incident_onset_recorded';
+    final newSigns = assessment.clarificationId == 'incident_new_signs';
     final clarification = Semantics(
       liveRegion: showActions,
       child: Padding(
@@ -578,13 +579,24 @@ class _CamperAiAssistantScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _ChatBubble(
-              message: _ChatMessage(
-                text: field,
-                isUser: false,
-                time: turn.answeredAt,
+            if (turn.emergencyGuidance case final SurvivalChatAnswer answer)
+              _ChatBubble(
+                sources: answer.sources.isNotEmpty ? answer.sources : null,
+                message: _ChatMessage(
+                  text: answer.text,
+                  isUser: false,
+                  time: turn.answeredAt,
+                  sourceLabel: 'Tài liệu ngoại tuyến',
+                ),
+              )
+            else
+              _ChatBubble(
+                message: _ChatMessage(
+                  text: field,
+                  isUser: false,
+                  time: turn.answeredAt,
+                ),
               ),
-            ),
             if (showActions && onsetRecorded) ...[
               const SizedBox(height: AppSpacing.xs),
               if (!hasProtocol)
@@ -592,6 +604,13 @@ class _CamperAiAssistantScreenState
                   'DiTrek chưa có hướng dẫn đã thẩm định cho tình huống này.',
                 ),
               const Text('Bạn có thể nhắn thêm nếu tình trạng thay đổi.'),
+              const SizedBox(height: AppSpacing.xs),
+            ],
+            if (showActions && newSigns) ...[
+              const SizedBox(height: AppSpacing.xs),
+              const Text(
+                'Hãy mô tả dấu hiệu mới hoặc triệu chứng đang nặng hơn. Nếu tình trạng nghiêm trọng, hãy gọi trợ giúp ngay.',
+              ),
               const SizedBox(height: AppSpacing.xs),
             ],
             if (showActions)
@@ -616,7 +635,7 @@ class _CamperAiAssistantScreenState
                             _sendMessage(choice, clearDraft: false),
                         child: Text(choice),
                       ),
-                  if (onsetRecorded) ...[
+                  if (onsetRecorded || newSigns) ...[
                     FilledButton.icon(
                       onPressed: () => SurvivalEmergencyContacts.show(context),
                       icon: const Icon(Icons.phone_outlined),

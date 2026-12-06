@@ -9,7 +9,112 @@ import 'survival_offline_storage.dart';
 import 'survival_web_knowledge_pack.dart' show normalizeVietnameseText;
 
 const offlineKnowledgeRuntimeConfigV1 = 'ctms-069-local-knowledge-v1';
-const _maxAnswerChars = 2400;
+const _maxAnswerChars = 3400;
+
+final _offlineGreetingPattern = RegExp(
+  r'^(?:hi+|hello+|hey+|helo+|alo+|a lo|yo+|chao|chao ban|chao cau|chao shop|'
+  r'chao ad|chao admin|chao bot|chao ai|chao tro ly|chao ditrek|'
+  r'xin chao|xin chao ban|xin chao tro ly|xin chao ditrek|'
+  r'chao buoi sang|chao buoi trua|chao buoi chieu|chao buoi toi|'
+  r'hi there|hello there|hey there|good morning|good afternoon|good evening|'
+  r'morning|evening)(?:\s+(?:ban|cau|bot|ai|tro ly|ditrek|nha|nhe|a|oi))?$',
+);
+
+final _offlineIdentityOrHelpPattern = RegExp(
+  r'^(?:ban la ai|cau la ai|may la ai|tro ly la ai|'
+  r'ban ten gi|cau ten gi|ten ban la gi|ten cua ban la gi|'
+  r'ban lam duoc gi|cau lam duoc gi|ban co the lam gi|'
+  r'ban giup duoc gi|ban co the giup gi|ban giup gi duoc|'
+  r'ban co the giup gi cho minh|ban co the giup gi cho toi|'
+  r'hoi duoc gi|co the hoi gi|minh hoi gi duoc|huong dan su dung|'
+  r'help|menu|who are you|what can you do|what is your name)$',
+);
+
+final _offlineCheckInPattern = RegExp(
+  r'^(?:ban khoe khong|ban co khoe khong|cau khoe khong|khoe khong|'
+  r'ban on khong|co ai o do khong|co o do khong|co do khong|'
+  r'ban o do khong|alo co ai khong|how are you|are you there|'
+  r'anyone there|test|testing|ping)$',
+);
+
+final _offlineThanksPattern = RegExp(
+  r'^(?:cam on|cam on ban|cam on cau|cam on nhieu|cam on ban nhieu|'
+  r'cam on tro ly|cam on ditrek|cam on nha|cam on nhe|cam on a|'
+  r'cam on ban nha|cam on ban nhe|thanks|thank you|thank u|tks|tk|ty|thx)'
+  r'(?:\s+(?:nhieu|nha|nhe|a|ban|cau))?$',
+);
+
+final _offlineFarewellPattern = RegExp(
+  r'^(?:tam biet|bye|bye bye|byebye|goodbye|good bye|hen gap lai|'
+  r'chao tam biet|see you|see ya|chuc ngu ngon|good night|goodnight)'
+  r'(?:\s+(?:ban|nha|nhe|a))?$',
+);
+
+final _offlineAckPattern = RegExp(
+  r'^(?:ok|oke|okey|okay|okie|okela|duoc roi|dc roi|hieu roi|ro roi|'
+  r'da hieu|da ro|biet roi|vang|da|da vang|um|uhm|hmm|tot roi|'
+  r'hay qua|tuyet|tuyet voi|nice|great|cool|got it|understood)'
+  r'(?:\s+(?:ban|nha|nhe|a|cam on))?$',
+);
+
+/// Handles pure greetings and casual small-talk when the assistant runs offline.
+///
+/// Matches complete normalized utterances only (never by prefix) so mixed
+/// safety or survival queries such as "Hi, bị rắn cắn làm sao?" continue
+/// through emergency screening and grounded knowledge search.
+String? offlineSmallTalkReply(
+  String question, {
+  required bool hasOfflineKnowledge,
+}) {
+  final normalized = normalizeVietnameseText(question);
+  if (normalized.length < 2) return null;
+
+  if (_offlineGreetingPattern.hasMatch(normalized)) {
+    return hasOfflineKnowledge
+        ? 'Xin chào! Mình là trợ lý sinh tồn DiTrek (đang hoạt động ngoại tuyến).\n\n'
+            'Bạn có thể hỏi mình về sơ cứu, lọc nước, xử lý lạc đường, thời tiết xấu, '
+            'chuẩn bị trang bị trekking hoặc số điểm dừng trong gói chuyến đi đã lưu.'
+        : 'Xin chào! Mình là trợ lý sinh tồn DiTrek (đang hoạt động ngoại tuyến).\n\n'
+            'Bạn có thể hỏi về chuẩn bị trang bị, đóng gói ba lô, chọn giày, lều trại, '
+            'đọc bản đồ và la bàn. Khi có mạng trở lại, hãy tải gói tài liệu sinh tồn '
+            'để tra cứu thêm sơ cứu và kỹ năng ngoài rừng.';
+  }
+
+  if (_offlineIdentityOrHelpPattern.hasMatch(normalized)) {
+    return hasOfflineKnowledge
+        ? 'Mình là trợ lý sinh tồn DiTrek. Hiện thiết bị đang ngoại tuyến nhưng đã có sẵn tài liệu sinh tồn trong máy.\n\n'
+            'Bạn có thể hỏi trực tiếp về:\n'
+            '• Sơ cứu (rắn cắn, chảy máu, bong gân, hạ thân nhiệt, say nắng)\n'
+            '• Tìm và lọc nước uống an toàn\n'
+            '• Xử lý khi bị lạc đường (quy tắc STOP), lũ quét, sạt lở, giông sét\n'
+            '• Chuẩn bị ba lô, giày tất, trang phục, lều ngủ, bản đồ và la bàn'
+        : 'Mình là trợ lý sinh tồn DiTrek (chế độ ngoại tuyến). Hiện mình có thể hỗ trợ tra cứu '
+            'cẩm nang chuẩn bị trekking (ba lô, giày tất, áo mưa, lều, túi ngủ, bản đồ, la bàn) '
+            'và số điểm dừng trong gói chuyến đi đã lưu.\n\n'
+            'Khi có mạng, bạn có thể nhấn biểu tượng tải ở góc trên để lưu thêm tài liệu sơ cứu và sinh tồn.';
+  }
+
+  if (_offlineCheckInPattern.hasMatch(normalized)) {
+    return 'Mình vẫn đang sẵn sàng hỗ trợ bạn ngoại tuyến đây! '
+        'Bạn cần tra cứu thông tin chuẩn bị hay kỹ năng sinh tồn nào cứ nhắn nhé.';
+  }
+
+  if (_offlineThanksPattern.hasMatch(normalized)) {
+    return 'Không có gì! Chúc bạn có chuyến đi an toàn. '
+        'Nếu cần tra cứu thêm thông tin chuẩn bị hoặc kỹ năng sinh tồn, cứ nhắn cho mình nhé.';
+  }
+
+  if (_offlineFarewellPattern.hasMatch(normalized)) {
+    return 'Tạm biệt bạn! Chúc bạn hành trình thuận lợi và an toàn. '
+        'Khi cần hỗ trợ, cứ mở lại trợ lý bất cứ lúc nào nhé.';
+  }
+
+  if (_offlineAckPattern.hasMatch(normalized)) {
+    return 'Rất vui được hỗ trợ bạn! Nếu có câu hỏi nào khác về hành trình hoặc kỹ năng sinh tồn, bạn cứ nhập tiếp nhé.';
+  }
+
+  return null;
+}
 
 const Set<String> _vietnameseStopWords = {
   'la',
@@ -107,15 +212,62 @@ const List<List<String>> _survivalSynonymGroups = [
     'quy tac stop',
     'mat phuong huong',
     'lost',
+    'get lost',
+    'retrace your steps',
+    'wait for help',
   ],
   [
     'bong gan',
+    'bong gan co chan',
     'trat khop',
+    'trat mat ca',
+    'trat mat ca chan',
+    'dau mat ca',
+    'trat chan',
     'lat co chan',
     'nguyen tac rice',
     'phong rop',
     'blister',
     'chuot rut',
+    'muscle strain',
+    'sprain',
+    'ankle',
+  ],
+  [
+    'dap dau',
+    'chan thuong dau',
+    'va dap dau',
+    'te dap dau',
+    'nga dap dau',
+    'gay xuong',
+    'nut xuong',
+    'chan thuong cot song',
+    'cot song',
+    'chan thuong nang',
+    'broken bones',
+    'broken bone',
+    'spinal injuries',
+    'spinal injury',
+    'major injuries',
+    'major injury',
+  ],
+  [
+    'bi te',
+    'te nga',
+    'bi nga',
+    'vua te',
+    'vua nga',
+    'truot chan',
+    'bi thuong',
+    'chan thuong',
+    'tray xuoc',
+    'bam tim',
+    'cang co',
+    'minor injuries',
+    'scrapes',
+    'bruises',
+    'muscle strain',
+    'injured',
   ],
   [
     'chay mau',
@@ -125,6 +277,118 @@ const List<List<String>> _survivalSynonymGroups = [
     'sat khuan',
     'nhiem trung',
     'bleeding',
+    'severe bleeding',
+    'major bleeding',
+    'direct pressure',
+    'bandage',
+    'dressing',
+  ],
+  [
+    'bi bong',
+    'bong lua',
+    'bong nuoc',
+    'bong nuoc soi',
+    'bong hoa chat',
+    'so cuu bong',
+    'burns',
+    'burn',
+  ],
+  [
+    'chan thuong mat',
+    'di vat mat',
+    'bui vao mat',
+    'hoa chat vao mat',
+    'dau mat',
+    'eye injuries',
+    'wash out the eye',
+  ],
+  [
+    'bat tinh',
+    'ngat xiu',
+    'mat y thuc',
+    'khong phan ung',
+    'ngung tho',
+    'ep tim',
+    'ho hap nhan tao',
+    'tu the hoi phuc',
+    'cpr',
+    'aed',
+    'check for a response',
+    'open the airway',
+    'breathing normally',
+    'not breathing normally',
+    'chest compressions',
+    'recovery position',
+    'unconscious',
+  ],
+  [
+    'ngo doc',
+    'ngo doc thuc pham',
+    'nam rung',
+    'qua dai',
+    'an nham',
+    'dau bung',
+    'tieu chay',
+    'food poisoning',
+    'mushroom',
+  ],
+  [
+    'duoi nuoc',
+    'ngat nuoc',
+    'chet duoi',
+    'roi xuong suoi',
+    'drowning',
+  ],
+  [
+    'hoc di vat',
+    'bi hoc',
+    'nghet tho',
+    'mac nghen',
+    'heimlich',
+    'vo lung',
+    'an bung',
+    'choking',
+  ],
+  [
+    'ha duong huyet',
+    'tut duong huyet',
+    'hen suyen',
+    'con hen',
+    'co giat',
+    'dong kinh',
+    'di ung nang',
+    'soc phan ve',
+    'asthma',
+    'seizure',
+    'anaphylaxis',
+  ],
+  [
+    'thu rung',
+    'dong vat hoang da',
+    'lon rung',
+    'khi tan cong',
+    'cho hoang',
+    'wildlife',
+  ],
+  [
+    'nhom lua',
+    'dot lua',
+    'tru an khan cap',
+    'ket qua dem',
+    'ngu lai rung',
+    'shelter',
+    'campfire',
+  ],
+  [
+    'dieu phoi doan',
+    'chot doan',
+    'diem danh',
+    'tach nhom',
+    'suong mu',
+    'troi toi',
+    'porter',
+    'truong doan',
+    'ho tro nan nhan',
   ],
   [
     'vat can',
@@ -137,7 +401,16 @@ const List<List<String>> _survivalSynonymGroups = [
   ],
   ['lu quet', 'lu ong', 'vuot suoi', 'loi suoi', 'nuoc dang', 'flash flood'],
   ['sat lo', 'lo dat', 'ta luy', 'da lan', 'landslide'],
-  ['set danh', 'giong set', 'sam set', 'mua dong', 'lightning'],
+  [
+    'set danh',
+    'giong set',
+    'sam set',
+    'mua dong',
+    'lightning',
+    'thunder',
+    'struck',
+    'indoors',
+  ],
   [
     'cau cuu',
     'tin hieu',
@@ -169,6 +442,127 @@ const List<List<String>> _survivalSynonymGroups = [
   ],
   ['mat nuoc', 'bu nuoc', 'dien giai', 'oresol', 'khat nuoc', 'dehydration'],
 ];
+
+bool _containsPhrase(String paddedNormalizedText, String term) =>
+    paddedNormalizedText.contains(' $term ');
+
+final _orphanFigureLine = RegExp(
+  r'^\s*(?:h[ìi]nh|fig(?:ure)?\.?)\s*(?:minh\s*h[ọo]a\s*)?[a-z0-9]{1,3}(?:\.[0-9]+)?\s*[:.\-–]?\s*$',
+  caseSensitive: false,
+);
+
+final _orphanPageNumberLine = RegExp(
+  r'^\s*(?:trang\s*)?\d{1,4}\s*$',
+  caseSensitive: false,
+);
+
+final _pdfBrokenBulletAfterMarker = RegExp(
+  r'((?:^|\n)\s*(?:[-•*]|\d+[.)])\s*)[\u0080-\u009F\uE000-\uF8FF\uFFFD■▪▫●○◆◇➢➣➤►▸]+\s*',
+);
+
+final _pdfBrokenBulletLineStart = RegExp(
+  r'(^|\n)\s*[\u0080-\u009F\uE000-\uF8FF\uFFFD■▪▫➢➣➤►▸]+\s*',
+);
+
+final _pdfStrayPrivateUseGlyph = RegExp(r'[\u0080-\u009F\uE000-\uF8FF\uFFFD]+');
+
+final _leadingSectionNumberPattern = RegExp(
+  r'^(?:(?:[IVXLCDM]+|\d+(?:\.\d+)*)\s*[.)]\s+)+',
+  caseSensitive: false,
+);
+
+final _inlineNumberedStepPattern = RegExp(r'(?:^|\s)(\d+)\)\s+');
+
+/// Cleans a chunk heading for display by removing PDF artifacts, leading
+/// chapter/section numbers (e.g. "7. ", "2.1. ", "II. "), and trailing colons.
+String cleanOfflineHeading(String raw) {
+  var heading = cleanOfflineDisplayText(raw);
+  heading = heading.replaceFirst(_leadingSectionNumberPattern, '').trim();
+  heading = heading.replaceFirst(RegExp(r':+$'), '').trim();
+  return heading;
+}
+
+final _continuationHeadingPattern = RegExp(
+  r'^(?:[b-z][.)]\s*|ti[ếe]n h[àa]nh|c[áa]ch (?:l[àa]m|x[ửu] l[ýy]|th[ựuc]c hi[ệe]n)|l[ưu]u [ýy]|c[áa]c b[ưu][ớo]c)',
+  caseSensitive: false,
+);
+
+bool _shouldStitchNextChunk(
+  OfflineKnowledgeChunk current,
+  OfflineKnowledgeChunk next,
+) {
+  if (current.chunkSetId != next.chunkSetId ||
+      next.chunkIndex != current.chunkIndex + 1) {
+    return false;
+  }
+  final nextHeading = next.headings.isNotEmpty
+      ? cleanOfflineDisplayText(next.headings.join(' · '))
+      : '';
+  final currentHeading = current.headings.isNotEmpty
+      ? cleanOfflineDisplayText(current.headings.join(' · '))
+      : '';
+  if (nextHeading.isNotEmpty &&
+      currentHeading.isNotEmpty &&
+      nextHeading == currentHeading) {
+    return true;
+  }
+  if (nextHeading.isNotEmpty &&
+      _continuationHeadingPattern.hasMatch(nextHeading)) {
+    return true;
+  }
+  if (nextHeading.isEmpty) {
+    final cleanedCurrent = cleanOfflineDisplayText(current.content);
+    if (cleanedCurrent.isNotEmpty &&
+        RegExp(r'[:;,…]$|\.\.\.$').hasMatch(cleanedCurrent)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Cleans visual PDF extraction artifacts (broken Private-Use-Area bullet boxes,
+/// orphan "Hình a / Hình b / Hinhc" captions, and bare page numbers) without
+/// modifying any actual survival or first-aid instructions.
+String cleanOfflineDisplayText(String raw) {
+  var text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  text = text.replaceAllMapped(
+    _pdfBrokenBulletAfterMarker,
+    (match) => match[1]!,
+  );
+  text = text.replaceAllMapped(
+    _pdfBrokenBulletLineStart,
+    (match) => '${match[1]}• ',
+  );
+  text = text.replaceAll(_pdfStrayPrivateUseGlyph, '');
+
+  final cleanedLines = <String>[];
+  for (final rawLine in text.split('\n')) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isNotEmpty &&
+        (_orphanFigureLine.hasMatch(trimmed) ||
+            _orphanPageNumberLine.hasMatch(trimmed))) {
+      continue;
+    }
+    cleanedLines.add(rawLine.trimRight());
+  }
+
+  var result = cleanedLines
+      .join('\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+
+  // Convert inline numbered steps ("... 1) ... 2) ... 3) ...") into a clean
+  // multi-line bulleted list for readability on mobile screens.
+  if (RegExp(r'(?:^|\s)1\)\s+').hasMatch(result) &&
+      RegExp(r'(?:^|\s)2\)\s+').hasMatch(result)) {
+    result = result.replaceAllMapped(_inlineNumberedStepPattern, (match) {
+      return match.start == 0 ? '• ' : '\n• ';
+    });
+    result = result.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+  }
+
+  return result;
+}
 
 class OfflineKnowledgeChunk {
   const OfflineKnowledgeChunk({
@@ -453,9 +847,10 @@ class SurvivalOfflineKnowledgePack {
       queryBigrams.add('$a $b');
     }
 
+    final paddedQuery = ' $normalizedQuery ';
     final matchedSynonymGroups = <List<String>>[
       for (final group in _survivalSynonymGroups)
-        if (group.any((term) => normalizedQuery.contains(term))) group,
+        if (group.any((term) => _containsPhrase(paddedQuery, term))) group,
     ];
 
     final candidates = <_IndexedDoc>[
@@ -479,7 +874,12 @@ class SurvivalOfflineKnowledgePack {
     const k1 = 1.2;
     const b = 0.65;
 
-    final scored = <({ _IndexedDoc doc, double score })>[];
+    final scored = <({
+      _IndexedDoc doc,
+      double score,
+      bool matchedGroup,
+      bool matchedHeadingGroup,
+    })>[];
     for (final doc in candidates) {
       var score = 0.0;
       var matchedTokens = 0;
@@ -520,22 +920,37 @@ class SurvivalOfflineKnowledgePack {
         }
       }
 
-      // Survival synonym group boost.
+      // Survival synonym group boost (word-boundary matched across Vietnamese/English).
       var matchedGroup = false;
-      for (final group in matchedSynonymGroups) {
-        final inHeading = group.any((term) => doc.normalizedHeadings.contains(term));
-        final inBody = group.any((term) => doc.normalizedBody.contains(term));
-        if (inHeading) {
-          score += 8.0;
-          matchedGroup = true;
-        } else if (inBody) {
-          score += 3.5;
-          matchedGroup = true;
+      var matchedHeadingGroup = false;
+      if (matchedSynonymGroups.isNotEmpty) {
+        final paddedHeadings = ' ${doc.normalizedHeadings} ';
+        final paddedBody = ' ${doc.normalizedBody} ';
+        for (final group in matchedSynonymGroups) {
+          final inHeading = group.any(
+            (term) => _containsPhrase(paddedHeadings, term),
+          );
+          final inBody = group.any(
+            (term) => _containsPhrase(paddedBody, term),
+          );
+          if (inHeading) {
+            score += 12.0;
+            matchedGroup = true;
+            matchedHeadingGroup = true;
+          } else if (inBody) {
+            score += 3.5;
+            matchedGroup = true;
+          }
         }
       }
 
       if ((matchedTokens > 0 || matchedGroup) && score >= 3.0) {
-        scored.add((doc: doc, score: score));
+        scored.add((
+          doc: doc,
+          score: score,
+          matchedGroup: matchedGroup,
+          matchedHeadingGroup: matchedHeadingGroup,
+        ));
       }
     }
 
@@ -546,27 +961,75 @@ class SurvivalOfflineKnowledgePack {
     final selected = <_IndexedDoc>[best.doc];
     if (scored.length > 1) {
       final second = scored[1];
-      if (second.score >= 5.0 && second.score >= best.score * 0.62) {
+      final compatibleTopic = !best.matchedHeadingGroup || second.matchedGroup;
+      if (compatibleTopic &&
+          second.score >= 5.0 &&
+          second.score >= best.score * 0.78) {
         selected.add(second.doc);
       }
     }
 
+    final entriesBySetAndIndex = <String, OfflineKnowledgeChunk>{
+      for (final entry in entries) '${entry.chunkSetId}:${entry.chunkIndex}': entry,
+    };
+
     final sections = <String>[];
     final sources = <SurvivalChatSource>[];
+    final includedChunkIds = <String>{};
     var totalLength = 0;
 
     for (final item in selected) {
-      final heading = item.headingLabel;
-      final block = heading.isNotEmpty
-          ? '$heading\n${item.content}'
-          : item.content;
+      final source = item.source;
+      if (source != null && includedChunkIds.contains(source.chunkId)) {
+        continue;
+      }
+      final heading = cleanOfflineHeading(item.headingLabel);
+      final body = cleanOfflineDisplayText(item.content);
+      if (body.isEmpty) continue;
+
+      final blockBuffer = StringBuffer(
+        heading.isNotEmpty ? '$heading\n$body' : body,
+      );
+      final itemSources = <SurvivalChatSource>[
+        if (source != null) source,
+      ];
+
+      // Stitch an adjacent continuation chunk when PDF splitting broke a
+      // procedure across consecutive chunks (e.g., "a. Chuẩn bị:" -> "b. Tiến hành:").
+      if (source != null) {
+        final currentChunk =
+            entriesBySetAndIndex['${source.chunkSetId}:${source.chunkIndex}'];
+        final nextChunk =
+            entriesBySetAndIndex['${source.chunkSetId}:${source.chunkIndex + 1}'];
+        if (currentChunk != null &&
+            nextChunk != null &&
+            !includedChunkIds.contains(nextChunk.chunkId) &&
+            _shouldStitchNextChunk(currentChunk, nextChunk)) {
+          final nextHeading = nextChunk.headings.isNotEmpty
+              ? cleanOfflineDisplayText(nextChunk.headings.join(' · '))
+              : '';
+          final nextBody = cleanOfflineDisplayText(nextChunk.content);
+          if (nextBody.isNotEmpty) {
+            final appendHeading =
+                nextHeading.isNotEmpty && nextHeading != heading;
+            blockBuffer.write(
+              appendHeading ? '\n$nextHeading\n$nextBody' : '\n$nextBody',
+            );
+            itemSources.add(nextChunk.toSurvivalChatSource());
+          }
+        }
+      }
+
+      final block = blockBuffer.toString();
       if (sections.isNotEmpty && totalLength + block.length + 2 > _maxAnswerChars) {
         break;
       }
       sections.add(block);
       totalLength += block.length + 2;
-      if (item.source != null) {
-        sources.add(item.source!);
+      for (final itemSource in itemSources) {
+        if (includedChunkIds.add(itemSource.chunkId)) {
+          sources.add(itemSource);
+        }
       }
     }
 
