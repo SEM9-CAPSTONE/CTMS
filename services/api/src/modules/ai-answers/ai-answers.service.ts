@@ -1019,6 +1019,11 @@ export class AiAnswersService {
 			.catch(() => this.logger.warn({ requestId, outcome: "AI_LEASE_RELEASE_FAILED" }));
 	}
 
+	async offlineKnowledgePack(actor: AuthenticatedUser) {
+		ensureCamper(actor);
+		return this.evidence.exportOfflineKnowledgePack();
+	}
+
 	private remaining(deadline: number): number {
 		const remaining = Math.floor(deadline - performance.now());
 		if (remaining < 1) throw aiUnavailable("AI_TIMEOUT");

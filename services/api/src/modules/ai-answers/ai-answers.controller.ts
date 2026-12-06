@@ -184,6 +184,20 @@ export class AiAnswersController {
 		return this.feedbackService.submit(actor, body);
 	}
 
+	@Get("offline-knowledge-pack")
+	@Header("Cache-Control", "private, no-cache")
+	@ApiOperation({
+		summary: "Download verified published survival knowledge chunks for offline Q&A",
+	})
+	async offlineKnowledgePack(
+		@CurrentUser() actor: AuthenticatedUser,
+		@Res({ passthrough: true }) response: ServerResponse
+	) {
+		const pack = await this.service.offlineKnowledgePack(actor);
+		response.setHeader("ETag", `"${pack.packVersion}"`);
+		return pack;
+	}
+
 	@Get("answers/:answerId/sources")
 	@Header("Cache-Control", "no-store")
 	@ApiOperation({ summary: "Read source metadata recorded for an owned answer" })

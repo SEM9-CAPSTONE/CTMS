@@ -90,13 +90,15 @@ function parseLocalTrace(
 		Object.keys(payload).length !== (hasRuntimeConfig ? 5 : 4) ||
 		typeof safetyPolicyVersion !== "string" ||
 		!/^ctms-069-local-safety-v[1-9]\d{0,3}$/.test(safetyPolicyVersion) ||
-		(path !== "PRETRAINED" && path !== "SAVED_TRIP_CHECKPOINT_COUNT") ||
+		(path !== "PRETRAINED" &&
+			path !== "SAVED_TRIP_CHECKPOINT_COUNT" &&
+			path !== "OFFLINE_KNOWLEDGE_PACK") ||
 		(path === "PRETRAINED" && usesPackage) ||
 		(path === "SAVED_TRIP_CHECKPOINT_COUNT" &&
 			(usesModel || !hasPackageVersion || hasRuntimeConfig)) ||
 		(hasRuntimeConfig &&
 			(typeof runtimeConfigVersion !== "string" ||
-				!/^ctms-069-local-fllama-v[1-9]\d{0,3}$/.test(runtimeConfigVersion)))
+				!/^ctms-069-local-(?:fllama|knowledge)-v[1-9]\d{0,3}$/.test(runtimeConfigVersion)))
 	)
 		invalid();
 	return {

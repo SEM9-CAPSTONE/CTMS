@@ -16,7 +16,14 @@ import {
 } from "../survival-documents/survival-documents.types";
 // biome-ignore lint/style/useImportType: Nest injection
 import { RagConfig, type RagSettings } from "./rag.config";
-import { MAX_BLOCK_BYTES, type RagChunk, type RagEvidenceRef, type RagSource } from "./rag.types";
+import {
+	MAX_BLOCK_BYTES,
+	type OfflineKnowledgePack,
+	type OfflineKnowledgePackEntry,
+	type RagChunk,
+	type RagEvidenceRef,
+	type RagSource,
+} from "./rag.types";
 
 const MAX_PAGE_COUNT = 1000;
 const MAX_RANKED_ROWS = 128;
@@ -377,6 +384,89 @@ export class RagRepository {
 				return chunk ? [chunk] : [];
 			});
 			return { candidates, candidateCount };
+		});
+	}
+
+	/** Export published, verified survival chunks for on-device offline retrieval (Option 1). */
+	async exportOfflineKnowledgePack(): Promise<OfflineKnowledgePack> {
+		const sourceLocales = this.config.sourceLocales();
+		return this.read(5000, async (manager) => {
+			const publications = await this.publications(manager, sourceLocales, 5001);
+			const offlineEligible = publications.filter(
+				(version) => !publishedSourceIssue(version, version.currentVersionId, "OFFLINE_TEXT")
+			);
+			const generatedAt = new Date().toISOString();
+			if (!offlineEligible.length) {
+				const emptyHash = createHash("sha256").update("[]").digest("hex");
+				return {
+					schemaVersion: 1,
+					packVersion: emptyHash,
+					generatedAt,
+					documentCount: 0,
+					chunkCount: 0,
+					entries: [],
+				};
+			}
+
+			const bySet = new Map(offlineEligible.map((set) => [set.chunkSetId, set]));
+			const sources = new Map(offlineEligible.map((set) => [set.chunkSetId, toSource(set)]));
+			const rows: Omit<CandidateRow, "score">[] = await manager.query(
+				`${completeSets}
+				SELECT c.id,c.chunk_set_id,c.chunk_index,c.content,c.metadata
+				FROM complete_sets s
+				JOIN knowledge_chunks c ON c.chunk_set_id=s.id
+				WHERE octet_length(c.content)<=$3 AND octet_length(c.metadata::text)<=$3
+				ORDER BY c.chunk_set_id, c.chunk_index, c.id`,
+				[
+					offlineEligible.map((set) => set.chunkSetId),
+					offlineEligible.map((set) => set.chunkCount),
+					MAX_BLOCK_BYTES,
+				]
+			);
+
+			const entries: OfflineKnowledgePackEntry[] = [];
+			const documentIds = new Set<string>();
+			for (const row of rows) {
+				const set = bySet.get(row.chunk_set_id);
+				const source = sources.get(row.chunk_set_id);
+				if (!set || !source) continue;
+				const chunk = asChunk({ ...row, score: 1 }, set, source);
+				if (!chunk) continue;
+				documentIds.add(source.documentId);
+				entries.push({
+					chunkId: chunk.chunkId,
+					chunkSetId: source.chunkSetId,
+					chunkIndex: chunk.chunkIndex,
+					documentId: source.documentId,
+					documentVersionId: source.documentVersionId,
+					sourceVersion: source.sourceVersion,
+					title: source.sourceTitle,
+					classification: source.classification,
+					locale: source.locale,
+					headings: chunk.headings,
+					content: chunk.content,
+					...(source.attribution ? { attribution: source.attribution } : {}),
+					...(source.licenseUrl ? { licenseUrl: source.licenseUrl } : {}),
+					locations: chunk.locations,
+				});
+			}
+
+			entries.sort(
+				(a, b) =>
+					a.documentId.localeCompare(b.documentId) ||
+					a.chunkIndex - b.chunkIndex ||
+					a.chunkId.localeCompare(b.chunkId)
+			);
+
+			const packVersion = createHash("sha256").update(JSON.stringify(entries)).digest("hex");
+			return {
+				schemaVersion: 1,
+				packVersion,
+				generatedAt,
+				documentCount: documentIds.size,
+				chunkCount: entries.length,
+				entries,
+			};
 		});
 	}
 

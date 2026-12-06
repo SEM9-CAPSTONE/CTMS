@@ -34,7 +34,8 @@
 		"seed:danger-zone-reports": "ts-node src/seeds/main.seed.ts --danger-zone-reports-only",
 		"seed:bank-accounts": "ts-node src/seeds/main.seed.ts --bank-accounts-only",
 		"seed:group-bookings": "ts-node src/seeds/main.seed.ts --group-bookings-only",
-		"seed:da-nang": "ts-node src/seeds/main.seed.ts --da-nang-only"
+		"seed:da-nang": "ts-node src/seeds/main.seed.ts --da-nang-only",
+		"seed:survival-knowledge": "ts-node src/seeds/survival-knowledge.seed.ts"
 	},
 	"dependencies": {
 		"@nestjs/common": "^10.4.15",

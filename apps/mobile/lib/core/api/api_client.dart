@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../env/env.dart';
@@ -245,9 +246,10 @@ class ApiClient {
       final connectionNotEstablished =
           error.type == DioExceptionType.connectionError &&
           error.requestOptions.extra['isRetryAfterRefresh'] != true &&
-          socketError is SocketException &&
-          const {51, 61, 65, 101, 111, 113, 10051, 10061, 10065}
-              .contains(socketError.osError?.errorCode);
+          (kIsWeb ||
+              (socketError is SocketException &&
+                  const {51, 61, 65, 101, 111, 113, 10051, 10061, 10065}
+                      .contains(socketError.osError?.errorCode)));
       throw ApiException(
         message,
         kind: kind,
