@@ -3,6 +3,7 @@ import type { DataSource, EntityManager } from "typeorm";
 import dataSource from "../shared/database/data-source";
 import { readableDemoTripTitle, tidyDemoCopyForReview } from "./main.seed";
 import {
+	CAMPER_HEALTH_PROFILE_SEEDS,
 	DA_NANG_SEED_ROUTE_UPDATES,
 	DA_NANG_TRIP_MOVES,
 	PORTER_CONFLICT_ASSIGNMENT_TRIP,
@@ -12,6 +13,7 @@ import {
 	PORTER_NON_CONFLICT_TARGET_TRIP,
 	PORTER_SEED_FIXTURES,
 	PORTER_SEED_ROUTE_NAMES,
+	SEED_ACCOUNTS,
 	SURVIVAL_DOCUMENT_PRESERVED_TABLES,
 	cleanDatabase,
 	porterLifecycleFixtureId,
@@ -20,6 +22,7 @@ import {
 	refreshPorterLevelDemoCopy,
 	rewriteDaNangSeedCopy,
 	runMasterSeed,
+	seedCamperHealthProfile,
 	seedMemberLocations,
 	seedReviewAnalysisScenarios,
 } from "./main.seed";
@@ -504,5 +507,99 @@ describe("cleanDatabase fresh seed behavior", () => {
 		expect(truncateSql).toContain('"knowledge_chunks"');
 		expect(truncateSql).not.toContain('"migrations"');
 		expect(truncateSql).not.toContain('"geo_areas"');
+	});
+});
+
+describe("Secondary camper seed and health profiles", () => {
+	it("registers camper2@ctms.local with Camper@123 and distinct contact details", () => {
+		const camper = SEED_ACCOUNTS.find((account) => account.email === "camper@ctms.local");
+		const camper2 = SEED_ACCOUNTS.find((account) => account.email === "camper2@ctms.local");
+		expect(camper).toBeDefined();
+		expect(camper2).toMatchObject({
+			email: "camper2@ctms.local",
+			password: "Camper@123",
+			role: "camper",
+			fullName: "Phạm Minh Khôi",
+		});
+		expect(camper2?.phone).not.toBe(camper?.phone);
+		const phones = SEED_ACCOUNTS.map((account) => account.phone);
+		expect(new Set(phones).size).toBe(phones.length);
+	});
+
+	it("seeds similar health profiles for camper@ctms.local and camper2@ctms.local", async () => {
+		const environment = jest.replaceProperty(process, "env", {
+			...process.env,
+			NODE_ENV: "development",
+		});
+		const userIds: Record<string, string> = {
+			"camper@ctms.local": "11111111-1111-4111-8111-111111111111",
+			"camper2@ctms.local": "22222222-2222-4222-8222-222222222222",
+		};
+		const query = jest.fn(async (sql: string, params?: unknown[]) => {
+			if (sql.startsWith("SELECT id FROM users")) {
+				const email = String(params?.[0] ?? "");
+				return userIds[email] ? [{ id: userIds[email] }] : [];
+			}
+			return [];
+		});
+		const ds = {
+			isInitialized: true,
+			transaction: (work: (m: EntityManager) => Promise<unknown>) =>
+				work({ query } as unknown as EntityManager),
+		} as unknown as DataSource;
+
+		try {
+			await seedCamperHealthProfile(ds);
+			const inserts = query.mock.calls.filter(([sql]) =>
+				sql.startsWith("INSERT INTO health_profiles")
+			);
+			expect(inserts).toHaveLength(2);
+			expect(inserts.map(([, params]) => params?.[0])).toEqual([
+				userIds["camper@ctms.local"],
+				userIds["camper2@ctms.local"],
+			]);
+			for (const [, params] of inserts) {
+				expect(params?.[2]).toBe("INTERMEDIATE");
+				const conditions = JSON.parse(String(params?.[5])) as Array<{ id: string }>;
+				expect(conditions).toHaveLength(1);
+				expect(isUUID(conditions[0].id)).toBe(true);
+			}
+			const conditionIds = CAMPER_HEALTH_PROFILE_SEEDS.flatMap((seed) =>
+				seed.medicalConditions.map((condition) => condition.id)
+			);
+			expect(new Set(conditionIds).size).toBe(conditionIds.length);
+		} finally {
+			environment.restore();
+		}
+	});
+
+	it("skips camper2 health profile cleanly if camper2 does not exist yet", async () => {
+		const environment = jest.replaceProperty(process, "env", {
+			...process.env,
+			NODE_ENV: "development",
+		});
+		const query = jest.fn(async (sql: string, params?: unknown[]) => {
+			if (sql.startsWith("SELECT id FROM users")) {
+				return params?.[0] === "camper@ctms.local"
+					? [{ id: "11111111-1111-4111-8111-111111111111" }]
+					: [];
+			}
+			return [];
+		});
+		const ds = {
+			isInitialized: true,
+			transaction: (work: (m: EntityManager) => Promise<unknown>) =>
+				work({ query } as unknown as EntityManager),
+		} as unknown as DataSource;
+
+		try {
+			await expect(seedCamperHealthProfile(ds)).resolves.toBeUndefined();
+			const inserts = query.mock.calls.filter(([sql]) =>
+				sql.startsWith("INSERT INTO health_profiles")
+			);
+			expect(inserts).toHaveLength(1);
+		} finally {
+			environment.restore();
+		}
 	});
 });

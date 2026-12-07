@@ -1442,6 +1442,7 @@ export async function refreshDaNangSeedData(ds: DataSource = dataSource) {
 				[
 					...emails,
 					"camper@ctms.local",
+					"camper2@ctms.local",
 					"admin@ctms.local",
 					"porter@ctms.local",
 					"porter2@ctms.local",
@@ -3161,7 +3162,7 @@ interface SeedAccount {
 	gender?: "male" | "female" | "other";
 }
 
-const SEED_ACCOUNTS: SeedAccount[] = [
+export const SEED_ACCOUNTS: SeedAccount[] = [
 	{
 		label: "admin",
 		email: "admin@ctms.local",
@@ -3206,6 +3207,17 @@ const SEED_ACCOUNTS: SeedAccount[] = [
 		dateOfBirth: "1998-10-20",
 		gender: "male",
 		address: "Số 123 Nguyễn Văn Linh, Phường Hải Châu, TP. Đà Nẵng",
+	},
+	{
+		label: "camper2",
+		email: "camper2@ctms.local",
+		phone: "0900000005",
+		password: "Camper@123",
+		role: "camper",
+		fullName: "Phạm Minh Khôi",
+		dateOfBirth: "1999-05-14",
+		gender: "male",
+		address: "Số 48 Võ Nguyên Giáp, Phường Mỹ An, Quận Ngũ Hành Sơn, TP. Đà Nẵng",
 	},
 ];
 
@@ -5987,77 +5999,140 @@ async function seedPorterProfileAndAssignments(routeIds: Record<string, string>)
 // --------------------------------------------------------------------------
 // Helper: Seed Camper Health Profiles & Emergency Contacts
 // --------------------------------------------------------------------------
-/** Populate the main local account without replacing health notes entered through the app. */
-export async function seedCamperHealthProfile(ds: DataSource = dataSource): Promise<void> {
-	if (process.env.NODE_ENV === "production") {
-		throw new Error("Health profile seed is development-only");
-	}
-	if (!ds.isInitialized) await ds.initialize();
-	await ds.transaction(async (manager) => {
-		const [camper]: Array<{ id: string }> = await manager.query(
-			"SELECT id FROM users WHERE email = $1 AND role = 'camper' AND status = 'active'",
-			["camper@ctms.local"]
-		);
-		if (!camper) throw new Error("Không tìm thấy tài khoản camper@ctms.local đang hoạt động.");
-		const activity = JSON.stringify({
-			comfortableDistanceKm: 8,
-			comfortableWalkingMinutes: 180,
-			activityNotes:
-				"Tôi hay hụt hơi khi leo dốc dài, nhất là những buổi sáng trời lạnh. Có lúc tôi phải dừng nghỉ vài phút mới đi tiếp được.",
-			confirmedAt: new Date().toISOString(),
-		});
-		const medicalConditions = JSON.stringify([
+interface SeedCamperHealthFixture {
+	email: string;
+	required: boolean;
+	bloodType: string;
+	physicalFitnessLevel: string;
+	comfortableDistanceKm: number;
+	comfortableWalkingMinutes: number;
+	activityNotes: string;
+	emergencyNotes: string;
+	medicalConditions: Array<{
+		id: string;
+		name: string;
+		medication: string;
+	}>;
+}
+
+export const CAMPER_HEALTH_PROFILE_SEEDS: SeedCamperHealthFixture[] = [
+	{
+		email: "camper@ctms.local",
+		required: true,
+		bloodType: "O+",
+		physicalFitnessLevel: "INTERMEDIATE",
+		comfortableDistanceKm: 8,
+		comfortableWalkingMinutes: 180,
+		activityNotes:
+			"Tôi hay hụt hơi khi leo dốc dài, nhất là những buổi sáng trời lạnh. Có lúc tôi phải dừng nghỉ vài phút mới đi tiếp được.",
+		emergencyNotes: "Có tiền sử hạ đường huyết nhẹ khi vận động cường độ cao liên tục",
+		medicalConditions: [
 			{
 				id: "00000000-0000-4000-8000-000000000501",
 				name: "Hen phế quản nhẹ khi gặp không khí lạnh",
 				medication: "Thuốc xịt Ventolin (Salbutamol 100mcg)",
 			},
-		]);
-		await manager.query(
-			`INSERT INTO health_profiles
-			 (user_id, blood_type, physical_fitness_level, activity_profile,
-			  emergency_notes, medical_conditions,
-			  is_consent_granted, consent_granted_at)
-			 VALUES ($1, 'O+', 'INTERMEDIATE', $2::jsonb,
-			  'Có tiền sử hạ đường huyết nhẹ khi vận động cường độ cao liên tục',
-			  $3::jsonb, true, now())
-			 ON CONFLICT (user_id) DO UPDATE SET
-			 blood_type = EXCLUDED.blood_type,
-			 physical_fitness_level = EXCLUDED.physical_fitness_level,
-			 activity_profile = EXCLUDED.activity_profile,
-			 emergency_notes = EXCLUDED.emergency_notes,
-			 medical_conditions = EXCLUDED.medical_conditions,
-			 version = health_profiles.version + 1, updated_at = now()
-			 WHERE health_profiles.activity_profile IS NULL
-			 AND health_profiles.blood_type = 'UNKNOWN'
-			 AND health_profiles.physical_fitness_level = 'BEGINNER'
-			 AND health_profiles.dietary_restrictions IS NULL
-			 AND health_profiles.emergency_notes IS NULL
-			 AND health_profiles.allergies = '[]'::jsonb
-			 AND health_profiles.medical_conditions = '[]'::jsonb`,
-			[camper.id, activity, medicalConditions]
-		);
-		// Supply only missing activity facts and default chronic condition, retaining existing edits.
-		await manager.query(
-			`UPDATE health_profiles SET
-			 activity_profile = CASE
-			   WHEN activity_profile IS NULL THEN $2::jsonb
-			   WHEN NULLIF(btrim(activity_profile->>'activityNotes'), '') IS NULL
-			     THEN jsonb_set(activity_profile, '{activityNotes}', $2::jsonb->'activityNotes')
-			   ELSE activity_profile
-			 END,
-			 medical_conditions = CASE
-			   WHEN medical_conditions IS NULL OR medical_conditions = '[]'::jsonb THEN $3::jsonb
-			   ELSE medical_conditions
-			 END,
-			 version = version + 1, updated_at = now()
-			 WHERE user_id = $1
-			 AND (NULLIF(btrim(activity_profile->>'activityNotes'), '') IS NULL
-			   OR medical_conditions IS NULL OR medical_conditions = '[]'::jsonb)`,
-			[camper.id, activity, medicalConditions]
-		);
+		],
+	},
+	{
+		email: "camper2@ctms.local",
+		required: false,
+		bloodType: "A+",
+		physicalFitnessLevel: "INTERMEDIATE",
+		comfortableDistanceKm: 7,
+		comfortableWalkingMinutes: 160,
+		activityNotes:
+			"Tôi hay hụt hơi và tức ngực nhẹ khi leo dốc dài vào sáng sớm trời lạnh, thường cần nghỉ ngắn vài phút mới đi tiếp được.",
+		emergencyNotes:
+			"Có tiền sử hạ đường huyết nhẹ khi vận động kéo dài, luôn mang theo kẹo ngọt và nước điện giải",
+		medicalConditions: [
+			{
+				id: "00000000-0000-4000-8000-000000000502",
+				name: "Hen phế quản nhẹ khi vận động gắng sức và trời lạnh",
+				medication: "Thuốc xịt Ventolin (Salbutamol 100mcg)",
+			},
+		],
+	},
+];
+
+/** Populate seeded local camper accounts without replacing health notes entered through the app. */
+export async function seedCamperHealthProfile(ds: DataSource = dataSource): Promise<void> {
+	if (process.env.NODE_ENV === "production") {
+		throw new Error("Health profile seed is development-only");
+	}
+	if (!ds.isInitialized) await ds.initialize();
+	const seededEmails: string[] = [];
+	await ds.transaction(async (manager) => {
+		for (const fixture of CAMPER_HEALTH_PROFILE_SEEDS) {
+			const [camper]: Array<{ id: string }> = await manager.query(
+				"SELECT id FROM users WHERE email = $1 AND role = 'camper' AND status = 'active'",
+				[fixture.email]
+			);
+			if (!camper) {
+				if (fixture.required) {
+					throw new Error(`Không tìm thấy tài khoản ${fixture.email} đang hoạt động.`);
+				}
+				continue;
+			}
+			const activity = JSON.stringify({
+				comfortableDistanceKm: fixture.comfortableDistanceKm,
+				comfortableWalkingMinutes: fixture.comfortableWalkingMinutes,
+				activityNotes: fixture.activityNotes,
+				confirmedAt: new Date().toISOString(),
+			});
+			const medicalConditions = JSON.stringify(fixture.medicalConditions);
+			await manager.query(
+				`INSERT INTO health_profiles
+				 (user_id, blood_type, physical_fitness_level, activity_profile,
+				  emergency_notes, medical_conditions,
+				  is_consent_granted, consent_granted_at)
+				 VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, true, now())
+				 ON CONFLICT (user_id) DO UPDATE SET
+				 blood_type = EXCLUDED.blood_type,
+				 physical_fitness_level = EXCLUDED.physical_fitness_level,
+				 activity_profile = EXCLUDED.activity_profile,
+				 emergency_notes = EXCLUDED.emergency_notes,
+				 medical_conditions = EXCLUDED.medical_conditions,
+				 version = health_profiles.version + 1, updated_at = now()
+				 WHERE health_profiles.activity_profile IS NULL
+				 AND health_profiles.blood_type = 'UNKNOWN'
+				 AND health_profiles.physical_fitness_level = 'BEGINNER'
+				 AND health_profiles.dietary_restrictions IS NULL
+				 AND health_profiles.emergency_notes IS NULL
+				 AND health_profiles.allergies = '[]'::jsonb
+				 AND health_profiles.medical_conditions = '[]'::jsonb`,
+				[
+					camper.id,
+					fixture.bloodType,
+					fixture.physicalFitnessLevel,
+					activity,
+					fixture.emergencyNotes,
+					medicalConditions,
+				]
+			);
+			// Supply only missing activity facts and default chronic condition, retaining existing edits.
+			await manager.query(
+				`UPDATE health_profiles SET
+				 activity_profile = CASE
+				   WHEN activity_profile IS NULL THEN $2::jsonb
+				   WHEN NULLIF(btrim(activity_profile->>'activityNotes'), '') IS NULL
+				     THEN jsonb_set(activity_profile, '{activityNotes}', $2::jsonb->'activityNotes')
+				   ELSE activity_profile
+				 END,
+				 medical_conditions = CASE
+				   WHEN medical_conditions IS NULL OR medical_conditions = '[]'::jsonb THEN $3::jsonb
+				   ELSE medical_conditions
+				 END,
+				 version = version + 1, updated_at = now()
+				 WHERE user_id = $1
+				 AND (NULLIF(btrim(activity_profile->>'activityNotes'), '') IS NULL
+				   OR medical_conditions IS NULL OR medical_conditions = '[]'::jsonb)`,
+				[camper.id, activity, medicalConditions]
+			);
+			seededEmails.push(fixture.email);
+		}
 	});
-	console.log("Đã bổ sung hồ sơ sức khỏe cho camper@ctms.local.");
+	console.log(`Đã bổ sung hồ sơ sức khỏe cho ${seededEmails.join(", ")}.`);
 }
 
 async function seedCamperHealthAndContacts(): Promise<void> {
@@ -6086,6 +6161,34 @@ async function seedCamperHealthAndContacts(): Promise<void> {
 		 VALUES ($1, 'Nguyễn Văn Hùng', 'Bố', '0912345678', 'hung.nguyen@gmail.com')`,
 		[camperId]
 	);
+
+	// Secondary Camper profile & emergency contact (preserve existing edits if already set)
+	const camper2Rows: Array<{ id: string }> = await dataSource.query(
+		'SELECT "id" FROM "users" WHERE "email" = $1',
+		["camper2@ctms.local"]
+	);
+	if (camper2Rows.length > 0) {
+		const camper2Id = camper2Rows[0].id;
+		await dataSource.query(
+			`UPDATE "users"
+			 SET "date_of_birth" = COALESCE("date_of_birth", '1999-05-14'),
+			     "address" = COALESCE("address", 'Số 48 Võ Nguyên Giáp, Phường Mỹ An, Quận Ngũ Hành Sơn, TP. Đà Nẵng'),
+			     "gender" = COALESCE("gender", 'male')
+			 WHERE "id" = $1`,
+			[camper2Id]
+		);
+		const existingCamper2Contacts: Array<{ id: string }> = await dataSource.query(
+			'SELECT "id" FROM "emergency_contacts" WHERE "user_id" = $1 LIMIT 1',
+			[camper2Id]
+		);
+		if (existingCamper2Contacts.length === 0) {
+			await dataSource.query(
+				`INSERT INTO "emergency_contacts" (user_id, name, relationship, phone, email)
+				 VALUES ($1, 'Phạm Văn Bình', 'Bố', '0913456789', 'binh.pham@gmail.com')`,
+				[camper2Id]
+			);
+		}
+	}
 
 	await seedCamperHealthProfile(dataSource);
 }
@@ -11219,6 +11322,9 @@ export async function runMasterSeed(): Promise<void> {
 		);
 		console.log(
 			"│ Camper       │ camper@ctms.local    │ Camper@123  │ Nguyễn Văn An               │"
+		);
+		console.log(
+			"│ Camper 2     │ camper2@ctms.local   │ Camper@123  │ Phạm Minh Khôi              │"
 		);
 		console.log(
 			"└──────────────┴──────────────────────┴─────────────┴────────────────────────────────────┘"
