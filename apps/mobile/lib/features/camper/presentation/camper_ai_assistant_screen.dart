@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/link.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/api/api_client.dart';
@@ -1337,15 +1336,6 @@ class _AnswerSources extends StatelessWidget {
         if (details.isNotEmpty) Text(details.join(' · '), style: detailStyle),
         if (group.first.attribution case final attribution?)
           Text(attribution, style: detailStyle),
-        if (group.first.licenseUrl case final licenseUrl?)
-          Link(
-            uri: Uri.tryParse(licenseUrl),
-            target: LinkTarget.blank,
-            builder: (context, followLink) => TextButton(
-              onPressed: followLink,
-              child: const Text('Giấy phép nguồn'),
-            ),
-          ),
       ],
     );
   }
