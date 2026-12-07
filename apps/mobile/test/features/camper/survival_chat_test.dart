@@ -900,6 +900,29 @@ void main() {
     expect(transport.requests, hasLength(1));
   });
 
+  testWidgets('keeps reference details and hides source license link', (
+    tester,
+  ) async {
+    await open(tester);
+    await send(tester);
+    transport.reply(0, {
+      ...answered,
+      'sources': [
+        {
+          ...source,
+          'attribution': 'Cục Kiểm lâm Việt Nam',
+          'licenseUrl': 'https://example.com/license',
+        },
+      ],
+    });
+    await tester.pumpAndSettle();
+    await toggle(tester, find.text('Nguồn tham khảo (1)'));
+    expect(find.text('Kỹ năng đọc bản đồ'), findsOneWidget);
+    expect(find.text('Phiên bản 2 · Trang 1'), findsOneWidget);
+    expect(find.text('Cục Kiểm lâm Việt Nam'), findsOneWidget);
+    expect(find.text('Giấy phép nguồn'), findsNothing);
+  });
+
   for (final entries in [
     null,
     [],

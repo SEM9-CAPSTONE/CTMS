@@ -6193,32 +6193,76 @@ async function seedCamperHealthAndContacts(): Promise<void> {
 	await seedCamperHealthProfile(dataSource);
 }
 
+interface SeedCamperTripPreferenceFixture {
+	email: string;
+	tripTypes: string[];
+	difficulties: string[];
+	regions: string[];
+	minPrice: number;
+	maxPrice: number;
+	campingExperienceYears: number;
+	trekkingExperienceDetails: string;
+}
+
+const CAMPER_TRIP_PREFERENCE_SEEDS: SeedCamperTripPreferenceFixture[] = [
+	{
+		email: "camper@ctms.local",
+		tripTypes: ["overnight"],
+		difficulties: ["moderate", "hard"],
+		regions: ["ba_na_hoa_vang", "son_tra"],
+		minPrice: 500000,
+		maxPrice: 2500000,
+		campingExperienceYears: 3,
+		trekkingExperienceDetails:
+			"Đã trekking bán đảo Sơn Trà, đèo Hải Vân và cắm trại qua đêm ở Bà Nà hai lần.",
+	},
+	{
+		email: "camper2@ctms.local",
+		tripTypes: ["overnight"],
+		difficulties: ["moderate", "hard"],
+		regions: ["ba_na_hoa_vang", "son_tra"],
+		minPrice: 500000,
+		maxPrice: 2500000,
+		campingExperienceYears: 2,
+		trekkingExperienceDetails:
+			"Đã trekking bán đảo Sơn Trà, đèo Hải Vân và cắm trại qua đêm ở Hòa Bắc.",
+	},
+];
+
 /**
- * CTMS-106. Trip preferences for the main Camper so "Gợi ý cho bạn" ranks by preferences and the
- * booking history already seeded. Existing preferences are kept: a Camper's own choice wins.
+ * CTMS-106. Trip preferences and camping/trekking experience for seeded Campers so "Gợi ý cho bạn"
+ * ranks by preferences and profile experience. Existing preferences are kept: a Camper's own choice wins.
  */
 export async function seedCamperTripPreferences(ds: DataSource = dataSource): Promise<void> {
-	const [camper]: Array<{ id: string }> = await ds.query(
-		'SELECT "id" FROM "users" WHERE "email" = $1',
-		["camper@ctms.local"]
-	);
-	if (!camper) return;
-	await ds.query(
-		`INSERT INTO "camper_trip_preferences"
-			("user_id", "trip_types", "difficulties", "regions", "min_price", "max_price")
-		 VALUES ($1, ARRAY['overnight']::text[], ARRAY['moderate', 'hard']::text[],
-			ARRAY['ba_na_hoa_vang', 'son_tra']::text[], 500000, 2500000)
-		 ON CONFLICT ("user_id") DO NOTHING`,
-		[camper.id]
-	);
-	// Profile experience, only where the Camper has not written their own.
-	await ds.query(
-		`UPDATE "users" SET
-			"camping_experience_years" = COALESCE("camping_experience_years", 3),
-			"trekking_experience_details" = COALESCE("trekking_experience_details", $2)
-		 WHERE "id" = $1`,
-		[camper.id, "Đã trekking bán đảo Sơn Trà, đèo Hải Vân và cắm trại qua đêm ở Bà Nà hai lần."]
-	);
+	for (const fixture of CAMPER_TRIP_PREFERENCE_SEEDS) {
+		const [camper]: Array<{ id: string }> = await ds.query(
+			'SELECT "id" FROM "users" WHERE "email" = $1',
+			[fixture.email]
+		);
+		if (!camper) continue;
+		await ds.query(
+			`INSERT INTO "camper_trip_preferences"
+				("user_id", "trip_types", "difficulties", "regions", "min_price", "max_price")
+			 VALUES ($1, $2::text[], $3::text[], $4::text[], $5, $6)
+			 ON CONFLICT ("user_id") DO NOTHING`,
+			[
+				camper.id,
+				fixture.tripTypes,
+				fixture.difficulties,
+				fixture.regions,
+				fixture.minPrice,
+				fixture.maxPrice,
+			]
+		);
+		// Profile experience, only where the Camper has not written their own.
+		await ds.query(
+			`UPDATE "users" SET
+				"camping_experience_years" = COALESCE("camping_experience_years", $2),
+				"trekking_experience_details" = COALESCE("trekking_experience_details", $3)
+			 WHERE "id" = $1`,
+			[camper.id, fixture.campingExperienceYears, fixture.trekkingExperienceDetails]
+		);
+	}
 }
 
 /**
