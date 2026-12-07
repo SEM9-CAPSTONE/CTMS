@@ -23,6 +23,7 @@ import {
 	rewriteDaNangSeedCopy,
 	runMasterSeed,
 	seedCamperHealthProfile,
+	seedCamperTripPreferences,
 	seedMemberLocations,
 	seedReviewAnalysisScenarios,
 } from "./main.seed";
@@ -601,5 +602,34 @@ describe("Secondary camper seed and health profiles", () => {
 		} finally {
 			environment.restore();
 		}
+	});
+
+	it("seeds camping and trekking experience plus preferences for camper@ctms.local and camper2@ctms.local", async () => {
+		const userIds: Record<string, string> = {
+			"camper@ctms.local": "11111111-1111-4111-8111-111111111111",
+			"camper2@ctms.local": "22222222-2222-4222-8222-222222222222",
+		};
+		const query = jest.fn(async (sql: string, params?: unknown[]) => {
+			if (sql.startsWith('SELECT "id" FROM "users"')) {
+				const email = String(params?.[0] ?? "");
+				return userIds[email] ? [{ id: userIds[email] }] : [];
+			}
+			return [];
+		});
+		const ds = { isInitialized: true, query } as unknown as DataSource;
+
+		await seedCamperTripPreferences(ds);
+
+		const prefInserts = query.mock.calls.filter(([sql]) =>
+			sql.startsWith('INSERT INTO "camper_trip_preferences"')
+		);
+		const expUpdates = query.mock.calls.filter(([sql]) => sql.startsWith('UPDATE "users" SET'));
+		expect(prefInserts).toHaveLength(2);
+		expect(expUpdates).toHaveLength(2);
+		expect(expUpdates[1]?.[1]).toEqual([
+			userIds["camper2@ctms.local"],
+			2,
+			"Đã trekking bán đảo Sơn Trà, đèo Hải Vân và cắm trại qua đêm ở Hòa Bắc.",
+		]);
 	});
 });
