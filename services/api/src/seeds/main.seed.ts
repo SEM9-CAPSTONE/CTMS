@@ -10730,9 +10730,8 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 			);
 			await manager.query(
 				`INSERT INTO bookings(id,trip_id,user_id,num_people,status,payment_status,base_price,total_amount,
-				 trip_starts_at_snapshot,trip_ends_at_snapshot,created_at,updated_at)
+				 trip_starts_at_snapshot,trip_ends_at_snapshot,created_at)
 				 SELECT $1::uuid,id,$2,1,'confirmed','not_required',0,0,starts_at,ends_at,
-				 LEAST(now() - interval '2 days', starts_at - interval '2 days'),
 				 LEAST(now() - interval '2 days', starts_at - interval '2 days')
 				 FROM trips WHERE id=$3`,
 				[porterLifecycleFixtureId(`${key}:booking`), camper.id, tripId]
@@ -13418,11 +13417,7 @@ async function ensureSeededBookingsCancellable(ds: DataSource): Promise<void> {
 	// Keep seeded booking dates realistic: booking must always occur before departure.
 	await ds.query(
 		`UPDATE bookings b
-		 SET created_at = LEAST(b.created_at, t.starts_at - interval '2 days'),
-		     updated_at = GREATEST(
-				COALESCE(b.updated_at, t.starts_at - interval '2 days'),
-				LEAST(b.created_at, t.starts_at - interval '2 days')
-		     )
+		 SET created_at = LEAST(b.created_at, t.starts_at - interval '2 days')
 		 FROM trips t
 		 WHERE t.id = b.trip_id
 		   AND b.created_at > t.starts_at - interval '1 hour'`
