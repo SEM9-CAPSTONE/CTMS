@@ -23,7 +23,7 @@ Acceptance Criteria:
 | Source  | Criterion                                                                                     |
 | ------- | --------------------------------------------------------------------------------------------- |
 | PB AC-1 | Detection creates PotentialSafetyHotspot directly in `UNDER_REVIEW`; Admin can decide `CONFIRMED` or `DISMISSED`. Legacy `DETECTED` records remain reviewable. |
-| PB AC-2 | Only authorized Admin/Host may review applicable evidence.                                    |
+| PB AC-2 | Only authorized Admins may review hotspot evidence and decide its outcome.                                    |
 | PB AC-3 | AI/analytics cannot self-confirm a hotspot.                                                   |
 | PB AC-4 | Review decision and evidence are auditable.                                                   |
 | PB AC-5 | Only `CONFIRMED` hotspot may support proposed corrective action to authoritative safety data. |
@@ -48,7 +48,6 @@ Acceptance Criteria:
 Actors:
 
 - Authorized Admin.
-- Authorized Host where permitted.
 
 ## 4. Preconditions & Dependencies
 
@@ -62,13 +61,13 @@ PotentialSafetyHotspot exists.
 
 | BR             | Rule                                                                                                                                                                                                                                                                       |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-357         | Detection creates PotentialSafetyHotspot in UNDER_REVIEW. Admin may decide CONFIRMED or DISMISSED directly. Legacy DETECTED records remain reviewable. Authorized reviewers inspect evidence; analytics/AI must not self-CONFIRM or modify authoritative safety data. |
-| BR-358         | Only a PotentialSafetyHotspot with status = CONFIRMED may be used as the basis for proposing corrective action to authoritative safety data. Any corrective action must pass the existing authorization and validation rules.                                              |
-| BR-361         | Safety statistics and hotspot aggregates may be retained longer than raw GPS data, but they must minimize personal data, enforce authorization, and must not expose raw member locations to Hosts/Admins outside authorized operational, safety-review, or audit purposes. |
-| BR-423         | A CONFIRMED hotspot does not automatically require a Route geometry change. The reviewer must select an appropriate corrective-action type, or explicitly record a no-data-change/other action together with the reason.                                                   |
-| BR-424         | Every hotspot-review action must record, at minimum, actor, action, timestamp, previous status, new status, and reason/comment. Changes to evidence or corrective actions must remain traceable.                                                                           |
-| BR-425         | A Host may review or confirm a hotspot only for Routes/Trips within that Host's management scope and only when role policy permits it. Admins may have cross-system authority according to RBAC. The client must not self-authorize by supplying a route_id.               |
-| BR-191         | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                                                                                                       |
+| BR-334         | Detection creates PotentialSafetyHotspot in UNDER_REVIEW. Admin may decide CONFIRMED or DISMISSED directly. Legacy DETECTED records remain reviewable. Authorized reviewers inspect evidence; analytics/AI must not self-CONFIRM or modify authoritative safety data. |
+| BR-335         | Only a PotentialSafetyHotspot with status = CONFIRMED may be used as the basis for proposing corrective action to authoritative safety data. Any corrective action must pass the existing authorization and validation rules. |
+| BR-338         | Safety statistics and hotspot aggregates may be retained longer than raw GPS data, but they must minimize personal data, enforce authorization, and must not expose raw member locations to Hosts/Admins outside authorized operational, safety-review, or audit purposes. |
+| BR-359         | A CONFIRMED hotspot does not automatically require a Route geometry change. The reviewer must select an appropriate corrective-action type, or explicitly record a no-data-change/other action together with the reason. |
+| BR-360         | Every hotspot-review action must record, at minimum, actor, action, timestamp, previous status, new status, and reason/comment. Changes to evidence or corrective actions must remain traceable. |
+| BR-361         | Only authorized Admins may inspect the GPS-derived hotspot review evidence and record CONFIRMED or DISMISSED. The server enforces that scope regardless of any supplied route_id. Host danger-zone proposals are handled in a separate workflow. |
+| BR-172         | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
 
 ## 6. State & Lifecycle
 
@@ -84,7 +83,7 @@ Legacy `DETECTED` and current `UNDER_REVIEW` records may transition directly to 
 
 ## 7. Business Flow
 
-1. Authorized reviewer opens detected hotspot.
+1. Authorized Admin opens the detected hotspot.
 2. Verify authorization.
 3. Offer CONFIRMED or DISMISSED immediately, without an intermediate status change.
 4. Review supporting deviation evidence.
@@ -120,15 +119,17 @@ TBD — Technical Design.
 
 | Source | Scenario                                  | Expected Result | Test Type |
 | ------ | ----------------------------------------- | --------------- | --------- |
-| BR-357 | New detection starts UNDER_REVIEW          | Accepted        | State     |
-| BR-357 | UNDER_REVIEW → CONFIRMED or DISMISSED      | Accepted        | State     |
-| BR-357 | Legacy DETECTED → either decision         | Accepted        | State     |
-| BR-357 | Request targets UNDER_REVIEW              | Rejected        | Validation |
-| BR-357 | Human confirms                            | CONFIRMED       | E2E       |
-| BR-357 | AI confirms                               | Rejected        | Safety    |
-| BR-357 | Dismiss                                   | DISMISSED       | State     |
-| BR-358 | Non-confirmed hotspot used for correction | Reject          | Integrity |
-| BR-191 | Decision                                  | Audited         | Audit     |
+| BR-334 | New detection starts UNDER_REVIEW          | Accepted        | State     |
+| BR-334 | UNDER_REVIEW → CONFIRMED or DISMISSED      | Accepted        | State     |
+| BR-334 | Legacy DETECTED → either decision         | Accepted        | State     |
+| BR-334 | Request targets a finalized CONFIRMED or DISMISSED hotspot | Rejected        | Validation |
+| BR-334 | Authorized Admin confirms                            | CONFIRMED       | E2E       |
+| BR-334 | AI confirms                               | Rejected        | Safety    |
+| BR-334 | Dismiss                                   | DISMISSED       | State     |
+| BR-335 | Non-confirmed hotspot used for correction | Reject          | Integrity |
+| BR-172 | Decision                                  | Audited         | Audit     |
+| BR-361 | Host or unauthenticated actor opens the hotspot review or submits a decision | Deny access and leave the candidate unchanged. | Authorization |
+| BR-360 | Admin submits a final decision without a reason | Reject it without changing the candidate or audit history. | Validation |
 
 ## 12. Open Decisions
 
@@ -175,7 +176,7 @@ is created; Admin sees them as **Ảnh hiện trường** in the review detail.
 
 ## Web map consumer amendment — 2026-11-16
 
-CONFIRMED establishes eligible evidence; it does not itself publish a map hazard. Once Admin applies ADD_HAZARD_AREA or UPDATE_HAZARD_AREA under CTMS-118, the matching authoritative hazard becomes visible through the shared viewport layer without a selected Route, Trip or drawn geometry. Current confirmation, evidence and applied hazard snapshot must match. Pending/rejected/reopened evidence is excluded. Public reads expose safety facts and verification, never review reasons, evidence or member data. See docs/business-rules/route-safety-v2.md, amended BR-475/477. No automatic review or corrective write is introduced.
+CONFIRMED establishes eligible evidence; it does not itself publish a map hazard. Once Admin applies ADD_HAZARD_AREA or UPDATE_HAZARD_AREA under CTMS-118, the matching authoritative hazard becomes visible through the shared viewport layer without a selected Route, Trip or drawn geometry. Current confirmation, evidence and applied hazard snapshot must match. Pending/rejected/reopened evidence is excluded. Public reads expose safety facts and verification, never review reasons, evidence or member data. See docs/business-rules/route-safety-v2.md, amended BR-403 / BR-407. No automatic review or corrective write is introduced.
 
 ## Review transitions and danger-zone proposals — 2026-11-16
 

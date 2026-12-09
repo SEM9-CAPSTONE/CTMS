@@ -72,9 +72,9 @@ Required:
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-239 | When a Route Checkpoint meets the fixed V3 detection threshold of three consecutive VALID GPS samples with distance_to_checkpoint <= 50 m (20 m before 2026-12-01), the client must confirm CHECKPOINT_REACHED immediately, even while offline, and persist the event/visit with event_time, location, and package/version context. A configured radius_m must not replace this fixed 50 m threshold. When connectivity is available, the data must be synchronized to the server idempotently. |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                                                                                                                  |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                                                                                                           |
+| BR-215 | When a Route Checkpoint meets the fixed V3 detection threshold of three consecutive VALID GPS samples with distance_to_checkpoint <= 50 m (20 m before 2026-12-01), the client must confirm CHECKPOINT_REACHED immediately, even while offline, and persist the event/visit with event_time, location, and package/version context. A configured radius_m must not replace this fixed 50 m threshold. When connectivity is available, the data must be synchronized to the server idempotently. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -152,7 +152,7 @@ remain in their respective client/dependency scopes.
 
 | Source          | Scenario                  | Expected Result         | Test Type   |
 | --------------- | ------------------------- | ----------------------- | ----------- |
-| PB AC-3, BR-239 | 3 VALID samples <=50m     | Reached                 | Detection   |
+| PB AC-3, BR-215 | 3 VALID samples <=50m     | Reached                 | Detection   |
 | PB AC-3         | Only 2 qualifying samples | Not reached             | Boundary    |
 | PB AC-4         | radius_m differs          | 50m still authoritative | Rule        |
 | PB AC-5         | Airplane mode             | Detection works         | Offline E2E |
@@ -165,7 +165,7 @@ None for V3 checkpoint detection threshold.
 
 ## 13. Threshold change — 20 m → 50 m (2026-12-01)
 
-**Decision.** Leader-approved adjustment for field use and the committee demo: the arrival radius in BR-239 becomes **50 m**. Everything else is unchanged: three consecutive VALID samples (accuracy <= 20 m), 1 s–180 s between samples, <= 600 s span, immutable once reached, server re-validation of the evidence. GPS sampling stays at 10 s (BR-368 unchanged).
+**Decision.** Leader-approved adjustment for field use and the committee demo: the arrival radius in BR-215 becomes **50 m**. Everything else is unchanged: three consecutive VALID samples (accuracy <= 20 m), 1 s–180 s between samples, <= 600 s span, immutable once reached, server re-validation of the evidence. GPS sampling stays at 10 s (BR-342 unchanged).
 
 **Why.** With a 20 m circle, a Camper walking at ~1.4 m/s stays inside for ~28 s (2–3 samples), so arrivals were often missed or required standing still. With 50 m, three samples (~20 s) are collected while still ~30 m away, so the visit is confirmed without stopping, while the three-sample rule still filters single GPS jumps.
 

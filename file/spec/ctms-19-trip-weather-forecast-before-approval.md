@@ -51,13 +51,13 @@ Acceptance Criteria:
 
 ## 5. Business Rules
 
-- BR-1: The forecast window is the Trip's `starts_at`–`ends_at`, clamped to now and to the horizon end (23:00 UTC of the 15th day after today, Open-Meteo's limit).
-- BR-2: Each criterion takes its worst hour in the window (max rain, max wind, min visibility, any thunderstorm, temperature with the highest score); the composite score and level use the active rule (BR-041).
-- BR-3: A Trip that starts after the horizon gets an `out_of_range` result; no provider call is made.
-- BR-4: A repeated request within 10 minutes for the same schedule and rule reuses the stored forecast.
-- BR-5: On submit, the latest forecast is attached. Red requires `acknowledgeWeatherRisk: true` (422 otherwise). A forecast made for an older schedule must be refreshed (422). Without any forecast (provider unavailable) the Trip is still submitted and the Admin sees that no forecast was available.
-- BR-6: The audit entry of `trip.submitted_for_approval` records the forecast id, status, level and acknowledgement.
-- BR-7: Provider or advice failures never store a fabricated result (BR-229); advice is generated once per forecast.
+- BR-490: The forecast window is the Trip's `starts_at`–`ends_at`, clamped to now and to the horizon end (23:00 UTC of the 15th day after today, Open-Meteo's limit).
+- BR-491: Each criterion takes its worst hour in the window (max rain, max wind, min visibility, any thunderstorm, temperature with the highest score); the composite score and level use the active rule (BR-037).
+- BR-492: A Trip that starts after the horizon gets an `out_of_range` result; no provider call is made.
+- BR-493: A repeated request within 10 minutes for the same schedule and rule reuses the stored forecast.
+- BR-494: On submit, the latest forecast is attached. Red requires `acknowledgeWeatherRisk: true` (422 otherwise). A forecast made for an older schedule must be refreshed (422). Without any forecast (provider unavailable) the Trip is still submitted and the Admin sees that no forecast was available.
+- BR-495: The audit entry of `trip.submitted_for_approval` records the forecast id, status, level and acknowledgement.
+- BR-496: Provider or advice failures must not produce fabricated results under BR-178. Reuse existing advice for that forecast when already available.
 
 ## 6. State & Lifecycle
 
@@ -98,11 +98,16 @@ Forecast rows are immutable apart from the one-time advice fields. A Trip keeps 
 | AC | Evidence |
 | --- | --- |
 | Leader | `WeatherRiskCard` (data + risk + advice in one card) used by `TripWeatherForecastCard` in step 2 and the Admin review. |
-| AC-1 | Integration "forecasts the Trip day (not today)…"; `ConfigureTripWaypointsPanel` test calls `forecastWeather`. |
-| AC-2 | Integration Red/Green/Yellow/no-forecast/stale cases; panel test Red gating. |
-| AC-3 | Integration pending-review summary and `/submitted`; `TripWeatherBadge` test. |
-| AC-4 | Integration advice once per forecast; hook generates advice after the forecast. |
+| AC-1 / BR-490 / BR-491 / BR-492 / BR-493 | Integration "forecasts the Trip day (not today)…"; `ConfigureTripWaypointsPanel` test calls `forecastWeather`. |
+| AC-2 / BR-494 | Integration Red/Green/Yellow/no-forecast/stale cases; panel test Red gating. |
+| AC-3 / BR-494 / BR-495 | Integration pending-review summary and `/submitted`; `TripWeatherBadge` test. |
+| AC-4 / BR-496 | Integration advice once per forecast; hook generates advice after the forecast. |
 | AC-5 | Shared `Card`, `Button`, `StatusBadge`; new `WeatherRiskCard`. |
+
+| Source | Scenario | Expected result |
+| --- | --- | --- |
+| BR-492 / BR-493 | Trip is beyond the horizon, or the same schedule and rule are requested again within ten minutes | Beyond-horizon requests skip the provider. An unchanged eligible request reuses the existing forecast. |
+| BR-495 / BR-496 | Host submits a Trip after a successful forecast or a provider failure | Audit the actual forecast outcome and acknowledgement. A failure stores no invented forecast or advice. |
 
 ## 12. Pending Decisions
 

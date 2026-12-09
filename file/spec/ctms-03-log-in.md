@@ -64,16 +64,16 @@ Successful normal login requires:
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                    |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-009 | Login succeeds only when the supplied credentials are valid and user.status = active. A successful login must issue both an access token and a refresh token associated with the corresponding session/device.                                                                                          |
-| BR-010 | A failed login must not create a refresh token, session, or other authentication side effect. The response must not reveal whether a given email address or phone number exists in the system.                                                                                                          |
-| BR-011 | When creating a new authentication session, users whose status is pending_verification, suspended, or deleted must be denied. Only verification or recovery flows explicitly allowed by policy may proceed. This rule governs only the creation of new authentication sessions.                         |
-| BR-170 | Any function requiring authentication may execute only when the user has a valid authenticated session and the account is in active status.                                                                                                                                                             |
-| BR-171 | Any function requiring an active account must re-check account status on the backend at request time. pending_verification, suspended, or deleted accounts must be denied even when the client still holds an older access token/session, except for explicitly allowed verification or recovery flows. |
-| BR-185 | Passwords, OTPs, access tokens, and refresh tokens must not be stored as plaintext, and logs/API responses must not expose them.                                                                                                                                                                        |
-| BR-199 | APIs must use consistent error semantics: 401 for authentication failures, 403 for insufficient authorization, 404 for not found, 409 for business conflicts, and 422 for invalid input.                                                                                                                |
-| BR-200 | Error messages must clearly describe the problem and the user action required, while never exposing stack traces, secrets, or resources the user is not authorized to see.                                                                                                                              |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                   |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                            |
+| BR-009 | Login succeeds only when the supplied credentials are valid and user.status = active. A successful login must issue both an access token and a refresh token associated with the corresponding session/device. |
+| BR-010 | A failed login must not create a refresh token, session, or other authentication side effect. The response must not reveal whether a given email address or phone number exists in the system. |
+| BR-011 | When creating a new authentication session, users whose status is pending_verification, suspended, or deleted must be denied. Only verification or recovery flows explicitly allowed by policy may proceed. This rule governs only the creation of new authentication sessions. |
+| BR-152 | Any function requiring authentication may execute only when the user has a valid authenticated session and the account is in active status. |
+| BR-153 | Any function requiring an active account must re-check account status on the backend at request time. pending_verification, suspended, or deleted accounts must be denied even when the client still holds an older access token/session, except for explicitly allowed verification or recovery flows. |
+| BR-166 | Passwords, OTPs, access tokens and refresh tokens must not be stored in plaintext or written to logs. Only the authorized authentication flow may return newly issued tokens to the intended client. Passwords, OTPs and existing token values must not appear in unrelated API responses. |
+| BR-180 | APIs must use consistent error semantics: 401 for authentication failures, 403 for insufficient authorization, 404 for not found, 409 for business conflicts, and 422 for invalid input. |
+| BR-181 | Error messages must clearly describe the problem and the user action required, while never exposing stack traces, secrets, or resources the user is not authorized to see. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -124,12 +124,12 @@ TBD — Technical Design.
 
 | Source           | Scenario                          | Expected Result                       | Test Type   |
 | ---------------- | --------------------------------- | ------------------------------------- | ----------- |
-| PB AC-1 / BR-009 | Active user + valid credentials   | Session and tokens created.           | E2E         |
+| PB AC-1, BR-009 / BR-152 | Active user + valid credentials   | Session and tokens created.           | E2E         |
 | PB AC-3 / BR-010 | Wrong password                    | Safe failure; no session.             | Integration |
 | BR-010           | Unknown account vs wrong password | Response does not disclose existence. | Security    |
-| PB AC-4 / BR-011 | Suspended account                 | Login rejected.                       | Integration |
+| PB AC-4, BR-011 / BR-153 | Suspended account                 | Login rejected.                       | Integration |
 | BR-011           | Pending-verification account      | Login rejected.                       | Integration |
-| BR-185           | Inspect logs                      | No password/token leakage.            | Security    |
+| BR-166           | Inspect logs                      | No password/token leakage.            | Security    |
 
 ## 12. Open Decisions
 

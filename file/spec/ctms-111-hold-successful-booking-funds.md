@@ -54,12 +54,12 @@ Booking charge has succeeded and is backend/provider-confirmed.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-330 | When a Booking charge succeeds and is confirmed by the backend/provider, the Host-eligible portion must move into Held Funds, store held_at, and link to the Trip, Booking, Host, and original charge. Held Funds are not a payout and must not be considered settled/payable until settlement rules are satisfied.                                                                                                                                          |
-| BR-331 | Held Funds must be traceable to the Booking, Trip, Host, and original successful charge. Amounts associated with cancelled Bookings, succeeded refunds, or obligations that are no longer eligible must not be included in the settlement base.                                                                                                                                                                                                              |
-| BR-332 | Callbacks or retries for charge, refund, settlement, payout, or adjustment must be idempotent. The same business/provider reference must not cause a double charge, refund, settlement, payout, or adjustment.                                                                                                                                                                                                                                               |
-| BR-335 | A settlement may be created only when Trip status = completed, now >= trips.completed_at + 72 hours, the 24-hour Camper complaint window has ended, and no blocking complaint/refund claim remains in pending, reviewing, or approved-refund-pending state. If a blocking claim still exists at the 72-hour point, settlement must remain on hold until the claim is resolved. The backend must revalidate all conditions within the settlement transaction. |
-| BR-336 | Every succeeded refund before settlement must reduce Held Funds and the settlement base accordingly. An approved refund that is still awaiting provider completion must continue to block settlement. Pending or failed refunds must not be treated as succeeded.                                                                                                                                                                                            |
-| BR-343 | Ordinary Camper refunds must be handled before settlement within the defined request windows. A succeeded refund reduces Held Funds/the settlement base, and no payout may be created for the refunded amount.                                                                                                                                                                                                                                               |
+| BR-307 | When a Booking charge succeeds and is confirmed by the backend/provider, the Host-eligible portion must move into Held Funds, store held_at, and link to the Trip, Booking, Host, and original charge. Held Funds are not a payout and must not be considered settled/payable until settlement rules are satisfied. |
+| BR-308 | Held Funds must be traceable to the Booking, Trip, Host, and original successful charge. Amounts associated with cancelled Bookings, succeeded refunds, or obligations that are no longer eligible must not be included in the settlement base. |
+| BR-309 | Callbacks or retries for charge, refund, settlement, payout, or adjustment must be idempotent. The same business/provider reference must not cause a double charge, refund, settlement, payout, or adjustment. |
+| BR-312 | A settlement may be created only when Trip status = completed, now >= trips.completed_at + 72 hours, the 24-hour Camper complaint window has ended, and no blocking complaint/refund claim remains in pending, reviewing, or approved-refund-pending state. If a blocking claim still exists at the 72-hour point, settlement must remain on hold until the claim is resolved. The backend must revalidate all conditions within the settlement transaction. |
+| BR-313 | Every succeeded refund before settlement must reduce Held Funds and the settlement base. An approved refund still awaiting confirmed transfer or authoritative provider completion continues to block settlement. Pending and failed refunds are not treated as succeeded. |
+| BR-320 | Ordinary Camper refunds must be handled before settlement within the defined request windows. A succeeded refund reduces Held Funds/the settlement base, and no payout may be created for the refunded amount. |
 
 ## 6. State & Lifecycle
 
@@ -110,10 +110,10 @@ TBD — Technical Design.
 
 | Source | Scenario            | Expected Result               | Test Type      |
 | ------ | ------------------- | ----------------------------- | -------------- |
-| BR-330 | Successful charge   | Held Funds created            | Financial      |
-| BR-331 | Source tracing      | Complete                      | Reconciliation |
-| BR-332 | Duplicate callback  | No duplicate                  | Idempotency    |
-| BR-331 | Refunded obligation | Excluded from settlement base | Financial      |
+| BR-307 | Successful charge   | Held Funds created            | Financial      |
+| BR-308 | Source tracing      | Complete                      | Reconciliation |
+| BR-309 | Duplicate callback  | No duplicate                  | Idempotency    |
+| BR-308 | Refunded obligation | Excluded from settlement base | Financial      |
 
 ## 12. Open Decisions
 

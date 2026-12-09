@@ -61,12 +61,12 @@ No client is allowed to directly set authoritative Trip occupancy.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                           |
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-067 | Any Booking operation that creates, confirms, cancels, or expires a Booking and changes seats_taken must run inside a transaction. Any failure must roll back both the Booking change and the seat counters.                                                                                                                                                   |
-| BR-068 | Before checking or updating seats_taken, the backend must serialize concurrent changes for the same trip_id using a row lock, advisory lock, or equivalent concurrency-control mechanism.                                                                                                                                                                      |
-| BR-069 | seats_taken counts only participants in Booking states that currently hold or commit capacity under policy, including at least pending_payment and confirmed. cancelled, expired, and completed Bookings must not increase held capacity. seats_taken is used to prevent overbooking; it is not the confirmed participant count used to evaluate capacity_min. |
-| BR-070 | confirmed_participant_count is the sum of num_people for Bookings with status = confirmed that remain eligible to participate at the time of evaluation. pending_payment must not count toward capacity_min even though it still counts toward seats_taken while holding capacity.                                                                             |
-| BR-071 | A new Booking is valid only when num_people > 0 and current seats_taken + num_people <= trips.capacity_max. Trip capacity_min and capacity_max are the sole participant-count limits for Booking capacity.                                                                                                                                                     |
-| BR-072 | If a Booking transaction encounters a conflict, deadlock, or serialization failure, the system must roll back and return or retry according to a safe retry policy. seats_taken must never diverge from Booking state.                                                                                                                                         |
+| BR-060 | Any Booking operation that creates, confirms, cancels, or expires a Booking and changes seats_taken must run inside a transaction. Any failure must roll back both the Booking change and the seat counters. |
+| BR-061 | Before checking or updating seats_taken, the backend must serialize concurrent changes for the same trip_id using a row lock, advisory lock, or equivalent concurrency-control mechanism. |
+| BR-062 | seats_taken counts only participants in Booking states that currently hold or commit capacity under policy, including at least pending_payment and confirmed. cancelled, expired, and completed Bookings must not increase held capacity. seats_taken is used to prevent overbooking; it is not the confirmed participant count used to evaluate capacity_min. |
+| BR-063 | confirmed_participant_count is the sum of num_people for Bookings with status = confirmed that remain eligible to participate at the time of evaluation. A Booking awaiting payment or reconfirmation does not count toward capacity_min even if it still holds seats and contributes to seats_taken. |
+| BR-064 | A new Booking is valid only when num_people > 0 and current seats_taken + num_people <= trips.capacity_max. Trip capacity_min and capacity_max are the sole participant-count limits for Booking capacity. |
+| BR-065 | If a Booking transaction encounters a conflict, deadlock, or serialization failure, the system must roll back and return or retry according to a safe retry policy. seats_taken must never diverge from Booking state. |
 
 ## 6. State & Lifecycle
 
@@ -128,13 +128,14 @@ TBD — Technical Design.
 
 | Source          | Scenario                        | Expected Result                     | Test Type   |
 | --------------- | ------------------------------- | ----------------------------------- | ----------- |
-| PB AC-1, BR-070 | Occupancy requested             | Derived from authoritative records  | Integration |
-| PB AC-2, BR-071 | Request exceeds maximum         | Rejected                            | Boundary    |
-| PB AC-3, BR-068 | Concurrent last-seat requests   | Capacity never exceeded             | Concurrency |
-| PB AC-4, BR-067 | Booking cancelled               | Applicable capacity released once   | Integration |
-| PB AC-4, BR-069 | Booking changes state           | Capacity consumption follows policy | State       |
-| PB AC-5, BR-070 | Client manipulates seat counter | No authoritative effect             | Security    |
-| PB AC-6, BR-072 | Transaction/concurrency failure | Rollback leaves consistent state    | Transaction |
+| PB AC-1, BR-062 | Occupancy requested             | Derived from authoritative records  | Integration |
+| PB AC-2, BR-064 | Request exceeds maximum         | Rejected                            | Boundary    |
+| PB AC-3, BR-061 | Concurrent last-seat requests   | Capacity never exceeded             | Concurrency |
+| PB AC-4, BR-060 | Booking cancelled               | Applicable capacity released once   | Integration |
+| PB AC-4, BR-062 | Booking changes state           | Capacity consumption follows policy | State       |
+| PB AC-5, BR-062 / BR-157 | Client manipulates seat counter | No authoritative effect             | Security    |
+| PB AC-6, BR-065 | Transaction/concurrency failure | Rollback leaves consistent state    | Transaction |
+| BR-063 | Booking is pending payment or pending reconfirmation and still holds seats | Seats remain held, but that Booking does not count toward the minimum confirmed participation. | Integration |
 
 ## 12. Open Decisions
 

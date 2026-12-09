@@ -68,17 +68,17 @@ Equipment must exist in applicable catalog state.
 
 | BR         | Rule                                                                                                                                                                                                                                           |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-121     | booking_items may store only non-equipment add-ons or surcharges. item_type/ref_id must be validated by the backend against an approved whitelist, and quantity must be greater than 0.                                                        |
-| BR-122     | Any change to booking_items must cause surcharge and total_amount to be recalculated from server-side data. A client-supplied final total must never be treated as authoritative.                                                              |
-| BR-123     | Rental equipment must be stored in equipment_reservations. booking_items must not be used to reserve equipment inventory.                                                                                                                      |
-| BR-127     | Availability for a rental period equals quantity_total minus the total quantity of reservations that overlap the rental_range and are either held or handed over. Catalog entries with status inactive or retired must not accept new rentals. |
-| BR-128     | Rental fees must be calculated server-side from rental days, quantity, and rental_price_per_day. unit_price and total_price must be snapshotted into the reservation so historical pricing does not change when the catalog price changes.     |
-| BR-129     | Creating or updating an equipment reservation must use transaction locking or an equivalent concurrency-control mechanism so that overlapping reserved quantity never exceeds quantity_total. Conflicts must roll back.                        |
-| BR-174     | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                                                                  |
-| BR-175     | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively.                                               |
-| BR-183     | Every data relationship must reference an existing, valid record. Child records must not be created for a resource outside the correct business scope.                                                                                         |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                          |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                   |
+| BR-114     | booking_items may store only non-equipment add-ons or surcharges. item_type/ref_id must be validated by the backend against an approved whitelist, and quantity must be greater than 0. |
+| BR-115     | Any change to booking_items must cause surcharge and total_amount to be recalculated from server-side data. A client-supplied final total must never be treated as authoritative. |
+| BR-116     | Rental equipment must be stored in equipment_reservations. booking_items must not be used to reserve equipment inventory. |
+| BR-120     | Availability for a rental period equals quantity_total minus the total quantity of reservations that overlap the rental_range and are either held or handed over. Catalog entries with status inactive or retired must not accept new rentals. |
+| BR-121     | Rental fees must be calculated server-side from rental days, quantity, and rental_price_per_day. unit_price and total_price must be snapshotted into the reservation so historical pricing does not change when the catalog price changes. |
+| BR-122     | Creating or updating an equipment reservation must use transaction locking or an equivalent concurrency-control mechanism so that overlapping reserved quantity never exceeds quantity_total. Conflicts must roll back. |
+| BR-156     | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing. |
+| BR-157     | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively. |
+| BR-164     | Every data relationship must reference an existing, valid record. Child records must not be created for a resource outside the correct business scope. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -156,14 +156,14 @@ TBD — Technical Design.
 
 | Source          | Scenario                           | Expected Result                     | Test Type                  |
 | --------------- | ---------------------------------- | ----------------------------------- | -------------------------- |
-| PB AC-1, BR-121 | Valid add-on                       | Booking item created                | Integration                |
+| PB AC-1, BR-114 | Valid add-on                       | Booking item created                | Integration                |
 | PB AC-1         | Unknown add-on                     | Rejected                            | Validation                 |
-| PB AC-2, BR-123 | Equipment selected                 | Equipment reservation used          | Architecture / Integration |
-| PB AC-3, BR-122 | Add-on changes                     | Total recalculated server-side      | Financial Integration      |
-| PB AC-4, BR-127 | Overlapping inventory exists       | Availability correctly calculated   | Integration                |
-| PB AC-5, BR-128 | Rental reserved                    | Authoritative price snapshot stored | Integration                |
-| PB AC-6, BR-129 | Concurrent final-unit reservations | Inventory not exceeded              | Concurrency                |
-| PB AC-7, BR-129 | Reservation transaction fails      | No partial state                    | Transaction                |
+| PB AC-2, BR-116 | Equipment selected                 | Equipment reservation used          | Architecture / Integration |
+| PB AC-3, BR-115 | Add-on changes                     | Total recalculated server-side      | Financial Integration      |
+| PB AC-4, BR-120 | Overlapping inventory exists       | Availability correctly calculated   | Integration                |
+| PB AC-5, BR-121 | Rental reserved                    | Authoritative price snapshot stored | Integration                |
+| PB AC-6, BR-122 | Concurrent final-unit reservations | Inventory not exceeded              | Concurrency                |
+| PB AC-7, BR-122 | Reservation transaction fails      | No partial state                    | Transaction                |
 
 ## 12. Open Decisions
 

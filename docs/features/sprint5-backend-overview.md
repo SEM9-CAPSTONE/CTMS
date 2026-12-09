@@ -37,7 +37,7 @@ Báo cáo lưu vào DB: tỉ lệ khớp, tỉ lệ bỏ sót Đỏ, tỉ lệ b
 Kết luận: PASSED / FAILED / INVALID
 ```
 
-### Tiêu chí đạt (theo BR-280/282)
+### Tiêu chí đạt (theo BR-255 / BR-257)
 | Chỉ số | Yêu cầu |
 |---|---|
 | Tỉ lệ khớp tổng | ≥ 90% |
@@ -89,7 +89,7 @@ Xoá các tài khoản thử nghiệm → kết luận PASSED / FAILED
 - Sự kiện không đến trong 10 giây bị tính là **không giao được**.
 - Tin thử nghiệm không lưu nội dung, không gửi push lên điện thoại thật.
 
-### Tiêu chí đạt (theo BR-281)
+### Tiêu chí đạt (theo BR-256)
 | Chỉ số | Yêu cầu |
 |---|---|
 | SOS – P95 | < 5 giây |

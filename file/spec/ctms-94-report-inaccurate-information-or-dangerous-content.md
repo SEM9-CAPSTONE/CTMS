@@ -62,20 +62,20 @@ Target must be a supported reportable object/content type.
 
 | BR         | Rule                                                                                                                                                                                                                                                   |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-275     | A report must use a supported report type/target and include a description, maintain a trackable status, and allow authorized Admin moderation without exposing unrelated data.                                                                        |
-| BR-287     | Admin moderation must display reporter, target type/ID, reason, and status; only valid Pending/Reviewing/Actioned/Rejected transitions are allowed, and every moderation decision must be audited.                                                     |
-| BR-174     | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                                                                          |
-| BR-188     | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                  |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                           |
-| BR-306     | A reported review must be handled through the moderation policy. Review history and audit records must not be hard-deleted during content handling.                                                                                                    |
+| BR-250     | A report must use a supported report type/target and include a description, maintain a trackable status, and allow authorized Admin moderation without exposing unrelated data. |
+| BR-262     | Admin moderation must display the report reason, status, reporter and a recognizable target description or official business code within authorized scope. Internal identifiers remain available to the system for linkage and audit. Only allowed Pending, Reviewing, Actioned and Rejected transitions may be committed, and every moderation decision must be audited. |
+| BR-156     | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing. |
+| BR-169     | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
+| BR-284     | A reported review must be handled through the moderation policy. Review history and audit records must not be hard-deleted during content handling. |
 
 ## 6. State & Lifecycle
 
 Report created
 → trackable moderation state.
 
-Applicable moderation lifecycle follows the authoritative moderation states defined by BR-287.
+Applicable moderation lifecycle follows the authoritative moderation states defined by BR-262.
 
 ## 7. Business Flow
 
@@ -123,12 +123,12 @@ TBD — Technical Design.
 
 | Source | Scenario                 | Expected Result | Test Type     |
 | ------ | ------------------------ | --------------- | ------------- |
-| BR-275 | Valid report             | Created         | E2E           |
-| BR-275 | Missing description      | Rejected        | Validation    |
-| BR-275 | Unsupported target       | Rejected        | Negative      |
-| BR-287 | Authorized Admin         | Can review      | Authorization |
-| BR-287 | Invalid state transition | Rejected        | State         |
-| BR-287 | Moderation decision      | Audited         | Audit         |
+| BR-250 | Valid report             | Created         | E2E           |
+| BR-250 | Missing description      | Rejected        | Validation    |
+| BR-250 | Unsupported target       | Rejected        | Negative      |
+| BR-262 | Authorized Admin         | Can review      | Authorization |
+| BR-262 | Invalid state transition | Rejected        | State         |
+| BR-262 | Moderation decision      | Audited         | Audit         |
 
 ## 12. Open Decisions
 

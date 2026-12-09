@@ -12,7 +12,7 @@ The same Camper screen keeps the current session's transcript across modes. With
 
 The local runtime is enabled only by `CTMS_ENABLE_LOCAL_AI=true` on supported iOS/Android ARM64 builds and requires an installed, checksum-verified active model. Flutter Web explicitly reports no Local LLM support. The current pretrained local path does not retrieve Admin PDF chunks from PostgreSQL; the implemented saved-package lookup handles the selected package's checkpoint count. Neither the presence of server chunks nor a Wi-Fi connection establishes local model readiness.
 
-An Online API/service error is not evidence that the device has no Internet. Generic failures therefore use neutral interruption feedback. Network transport failures describe inability to reach the assistant. BR-499 still limits automatic fallback to an established pre-request connection failure; timeouts, HTTP errors, malformed replies and authorization denials do not silently switch an uncertain Online turn to Local inference. A true offline turn with an available supported model remains local and makes no API request. Backend diagnostics record bounded failure categories and provider HTTP status without keys, request URLs, prompts or response contents.
+An Online API/service error is not evidence that the device has no Internet. Generic failures therefore use neutral interruption feedback. Network transport failures describe inability to reach the assistant. BR-424 still limits automatic fallback to an established pre-request connection failure; timeouts, HTTP errors, malformed replies and authorization denials do not silently switch an uncertain Online turn to Local inference. A true offline turn with an available supported model remains local and makes no API request. Backend diagnostics record bounded failure categories and provider HTTP status without keys, request URLs, prompts or response contents.
 
 For the 2026-11-20 error-feedback change, API answer unit tests passed (32) and Python provider/payload policy tests passed (5). New Flutter regression cases cover neutral server-error feedback, same-ID retry, refused-connection fallback and general preparation with no network requests. Their runtime execution is not claimed passing when the environment refuses the Flutter SDK cache lockfile. A real device/model inference and the running provider error still need separate verification.
 
@@ -186,11 +186,11 @@ correctness ≥95%, critical unsafe-answer rate 0%, online P95 ≤5 s.
 | Criterion / rule | Evidence |
 | --- | --- |
 | AC1 | Existing Flutter chat asks via authenticated shared client. `survival_chat_test.dart` and `ai-answers.e2e-spec.ts` cover keyboard, prompts, validation, expired/missing token and wrong role. |
-| AC2 / BR-248 | `ai-answers.service.spec.ts`, `test_survival_answers.py` and the CTMS-069 block in `knowledge-chunks.integration-spec.ts` cover bounded evidence, allowlist, output schema and source races. |
-| AC3 / BR-249 | Stage instrumentation and bounded provider calls. Release latency and corpus quality remain CTMS-098 measurements. |
-| AC4 / BR-249 | The unit, internal HTTP and widget suites cover insufficient evidence, refusal, invalid output and unavailable service. |
-| AC5 / BR-248 | PostgreSQL suite covers exact version, item and checksum, concurrent retry and archived source snapshots. E2E covers cross-owner and expiry checks. |
-| BR-216 | Provider contract rejects tool calls and invalid output. NestJS unit cases reject known unsafe interventions and false authoritative-state claims. The only new writes are answers and rate/lease records. |
+| AC2 / BR-224 | `ai-answers.service.spec.ts`, `test_survival_answers.py` and the CTMS-069 block in `knowledge-chunks.integration-spec.ts` cover bounded evidence, allowlist, output schema and source races. |
+| AC3 / BR-225 | Stage instrumentation and bounded provider calls. Release latency and corpus quality remain CTMS-098 measurements. |
+| AC4 / BR-225 | The unit, internal HTTP and widget suites cover insufficient evidence, refusal, invalid output and unavailable service. |
+| AC5 / BR-224 | PostgreSQL suite covers exact version, item and checksum, concurrent retry and archived source snapshots. E2E covers cross-owner and expiry checks. |
+| BR-191 | Provider contract rejects tool calls and invalid output. NestJS unit cases reject known unsafe interventions and false authoritative-state claims. The only new writes are answers and rate/lease records. |
 
 ## Local verification
 

@@ -77,16 +77,16 @@ For Host/Porter read:
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-025 | Host or Porter access to user_medical_profiles is allowed only when the user has granted consent and the actor has an authorized business relationship with the relevant Trip. The backend must enforce this authorization on every request.                                                                                                                                        |
-| BR-026 | A user may update their medical profile or withdraw sharing_consent at any time. Once consent is withdrawn, all subsequent Host or Porter access requests must be denied immediately.                                                                                                                                                                                               |
-| BR-187 | Health-data access must depend on both consent and the relevant Trip relationship. Once consent is withdrawn, access must end immediately.                                                                                                                                                                                                                                          |
-| BR-172 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization.                                                                                                                                                                                                |
-| BR-173 | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data.                                                                                                                                                                                                                                   |
-| BR-186 | Personal and health data must be returned only as the minimum fields necessary for the business purpose and only to authorized actors.                                                                                                                                                                                                                                              |
-| BR-192 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data.                                                                                                                                                                                                                                                                            |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                               |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                        |
-| BR-230 | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
+| BR-025 | Host or Porter access to user_medical_profiles is allowed only when the user has granted consent and the actor has an authorized business relationship with the relevant Trip. The backend must enforce this authorization on every request. |
+| BR-026 | A user may update their medical profile or withdraw sharing_consent at any time. Once consent is withdrawn, all subsequent Host or Porter access requests must be denied immediately. |
+| BR-168 | Health-data access must depend on both consent and the relevant Trip relationship. Once consent is withdrawn, access must end immediately. |
+| BR-154 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-155 | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data. |
+| BR-167 | Personal and health data must be returned only as the minimum fields necessary for the business purpose and only to authorized actors. |
+| BR-173 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
+| BR-206 | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
 
 ## 6. State & Lifecycle
 
@@ -153,12 +153,12 @@ No additional medical fields or consent states are invented by this spec.
 | PB AC-3 / BR-025 | Related Host/Porter + consent        | Authorized minimum-necessary data available.      | Integration |
 | BR-025           | Unrelated Host/Porter                | Access denied.                                    | Security    |
 | BR-025           | Related actor without consent        | Access denied.                                    | Security    |
-| BR-192           | Inspect audit log                    | Unnecessary health payload absent.                | Security    |
-| PB AC-4 / BR-230 | Revoke consent                       | Server access stops immediately.                  | E2E         |
-| BR-230           | Existing offline medical data        | Marked invalid/outdated; purge/lock on next sync. | E2E         |
+| BR-173           | Inspect audit log                    | Unnecessary health payload absent.                | Security    |
+| PB AC-4, BR-026 / BR-206 | Revoke consent                       | Server access stops immediately.                  | E2E         |
+| BR-206           | Existing offline medical data        | Marked invalid/outdated; purge/lock on next sync. | E2E         |
 
 ## 12. Open Decisions
 
-BR-026 and BR-187 in the current Business Rules source contain malformed/generated wording and do not define sufficiently precise additional behavior.
+BR-026 and BR-168 in the current Business Rules source contain malformed/generated wording and do not define sufficiently precise additional behavior.
 
 They should be corrected in the Business Rules source before additional requirements are derived from them.

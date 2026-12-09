@@ -72,14 +72,14 @@ Target Porter had an actual Assignment on that Trip.
 
 | BR         | Rule                                                                                                                                                                                                                                                                                                                                                                                |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-297     | A Trip review may be created only by a Camper with an actual completed Booking/participation and only within 24 hours after booking.completed_at. The review must reference trip_id and a reviewer identity verified by the backend.                                                                                                                                                |
-| BR-299     | A Porter may be reviewed only when the Porter had an actual assignment on the reviewer's Trip. The backend must resolve the review target from the Trip assignment.                                                                                                                                                                                                                 |
-| BR-300     | A reviewer may create at most one review for the same target within the same Trip participation. Duplicate submissions must be rejected or handled idempotently. A Camper may edit their own review within the same 24-hour window after booking.completed_at; after that window, the Camper may no longer edit it, although moderation may still be performed according to policy. |
-| BR-301     | rating must be an integer from 1 to 5. Both rating and comment must pass validation, and the original user review must be preserved unchanged as the authoritative input.                                                                                                                                                                                                           |
-| BR-302     | Aggregate Host/Porter ratings must include only eligible reviews that have not been excluded by moderation. The system must store and display both rating average and rating count to avoid misleading interpretation.                                                                                                                                                              |
-| BR-188     | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone.                                                                                                                              |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                               |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                        |
+| BR-273     | A Porter review may be created only by a Camper with an actual completed Booking/participation and only within 24 hours after booking.completed_at. The review must reference trip_id and a reviewer identity verified by the backend. |
+| BR-275     | A Porter may be reviewed only when the Porter had an actual assignment on the reviewer's Trip. The backend must resolve the review target from the Trip assignment. |
+| BR-277     | A reviewer may create at most one review for the same target within the same Trip participation. Duplicate submissions must be rejected or handled idempotently. A Camper may edit their own review within the same 24-hour window after booking.completed_at; after that window, the Camper may no longer edit it, although moderation may still be performed according to policy. |
+| BR-279     | A submitted rating must be an integer from 1 to 5. Validate the rating and any submitted comment. Preserve the original user-authored review content as authoritative input for that revision; automated analysis does not change it. |
+| BR-280     | Aggregate Host/Porter ratings must include only eligible reviews that have not been excluded by moderation. The system must store and display both rating average and rating count to avoid misleading interpretation. |
+| BR-169     | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -251,13 +251,14 @@ read-only and has not been changed.
 
 | Source | Scenario                    | Expected Result       | Test Type   |
 | ------ | --------------------------- | --------------------- | ----------- |
-| BR-297 | Completed Camper within 24h | Eligible              | E2E         |
-| BR-299 | Assigned Porter             | Review allowed        | Integration |
-| BR-299 | Unassigned Porter           | Rejected              | Security    |
-| BR-300 | Duplicate                   | Prevented             | Idempotency |
-| BR-301 | Rating 1–5                  | Accepted              | Validation  |
-| BR-302 | Eligible review             | Included in aggregate | Integration |
-| BR-302 | Moderated-out review        | Excluded              | Integration |
+| BR-273 | Completed Camper within 24h | Eligible              | E2E         |
+| BR-275 | Assigned Porter             | Review allowed        | Integration |
+| BR-275 | Unassigned Porter           | Rejected              | Security    |
+| BR-277 | Duplicate                   | Prevented             | Idempotency |
+| BR-279 | Rating 1–5                  | Accepted              | Validation  |
+| BR-280 | Eligible review             | Included in aggregate | Integration |
+| BR-280 | Moderated-out review        | Excluded              | Integration |
+| BR-273 / BR-277 | Create or edit a Porter review at the 24-hour deadline | Reject both actions according to the Booking completion deadline. | Boundary |
 
 ## 12. Open Decisions
 

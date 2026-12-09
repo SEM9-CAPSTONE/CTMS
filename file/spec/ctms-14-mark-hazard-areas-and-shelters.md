@@ -53,17 +53,6 @@ Dependency: CTMS-010.
 
 Route must exist and actor must have authorized scope.
 
-## 5. Business Rules
-
-| BR     | Rule                                                                                                                                                                                                              |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-034 | Checkpoints and hazard areas are shown on the Host/Admin operational map and are consumed by safety and offline features. The system must not expose a public Route browser/detail experience for Campers.        |
-| BR-035 | Checkpoint and hazard data required by a Trip must be included in the offline package for the corresponding Route version. When the source Route changes, the previous package must be identifiable as outdated.  |
-| BR-036 | Each hazard area must belong to the correct Route and include a Polygon(4326), description, and severity. Each shelter, water, or overnight checkpoint must use the appropriate type and include safety guidance. |
-| BR-174 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                                     |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                             |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                      |
-
 ## 6. State & Lifecycle
 
 Route safety data
@@ -119,23 +108,22 @@ TBD — Technical Design.
 
 | Source | Scenario                           | Expected Result                                                     | Test Type   |
 | ------ | ---------------------------------- | ------------------------------------------------------------------- | ----------- |
-| BR-034 | Authorized safety feature creation | Persisted.                                                          | E2E         |
-| BR-036 | Invalid hazard Polygon             | Rejected.                                                           | Boundary    |
-| BR-174 | Missing required metadata          | Rejected.                                                           | Boundary    |
-| BR-035 | Change packaged safety data        | Offline version/staleness behavior triggered as defined downstream. | Integration |
+| UC acceptance | Authorized safety feature creation | Persisted.                                                          | E2E         |
+| UC acceptance | Invalid hazard Polygon             | Rejected.                                                           | Boundary    |
+| UC acceptance | Missing required metadata          | Rejected.                                                           | Boundary    |
+| UC acceptance | Change packaged safety data        | Offline version/staleness behavior triggered as defined downstream. | Integration |
 
 ## 12. Open Decisions
 
-BR-034–036 contain generated wording.
 
 Exact distinction between hazard, shelter, water, overnight and checkpoint records must follow the Data Dictionary rather than be inferred here.
 
 
 ## Route Safety v2 read integration
 
-CTMS-010 may surface these existing records through Route Safety Analysis. The current actor, ownership, write validation, audit and authoritative lifecycle in this story remain unchanged. See `docs/business-rules/route-safety-v2.md` BR-477 and BR-479. No duplicate safety observation or additional reporting permission is created.
+CTMS-010 may surface these existing records through Route Safety Analysis. The current actor, ownership, write validation, audit and authoritative lifecycle in this story remain unchanged. See `docs/business-rules/route-safety-v2.md`. No duplicate safety observation or additional reporting permission is created.
 
-2026-11-16, BR-477 amendment: CTMS-010 can read nearby saved zones across the requesting Host's own Routes while drawing new geometry or editing an owned Route. The read retains origin name and UNVERIFIED status, excludes other Hosts' private zones, and does not copy records or loosen the CTMS-014 write boundary. Shared external evidence keeps its separate source/verification contract.
+2026-11-16 Route Safety amendment: CTMS-010 can read nearby saved zones across the requesting Host's own Routes while drawing new geometry or editing an owned Route. The read retains origin name and UNVERIFIED status, excludes other Hosts' private zones, and does not copy records or loosen the CTMS-014 write boundary. Shared external evidence keeps its separate source/verification contract.
 
 Later 2026-11-16 amendment: hazards published by an applied Admin correction under CTMS-118, based on current CTMS-117 confirmation, automatically appear on shared web route maps by viewport, even without a Route/Trip or drawn line. They carry ADMIN_VERIFIED / VERIFIED and appear across Host boundaries without exposing private route or review data. Unpublished records retain the own-Host proximity rule above. Marker/details clicks do not edit geometry; duplicate published/persisted features render once. This read changes neither CTMS-014 writes nor mobile/offline package eligibility. See docs/business-rules/route-safety-v2.md.
 

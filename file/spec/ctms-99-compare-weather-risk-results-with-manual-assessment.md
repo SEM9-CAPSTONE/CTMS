@@ -64,8 +64,8 @@ Weather-rule version is known.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                   |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-280 | Weather Risk evaluation must use a versioned manual-assessment test set. Release gates are overall agreement >=90%, missed Red/high-risk rate <=5%, and false Red warning rate <=10%. The report must break out Green/Yellow/Red results and store the weather-rule version.                                                                                           |
-| BR-282 | The V3 release gates defined in BR-276 through BR-281 and BR-434 through BR-438 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release. |
+| BR-255 | Weather Risk evaluation must use a versioned manual-assessment test set. Release gates are overall agreement >=90%, missed Red/high-risk rate <=5%, and false Red warning rate <=10%. The report must break out Green/Yellow/Red results and store the weather-rule version. |
+| BR-257 | The V3 release gates defined in BR-251–BR-256 and BR-367, BR-368, BR-369, and BR-370 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release. |
 
 ## 6. State & Lifecycle
 
@@ -128,13 +128,14 @@ Admin only (`JwtAuthGuard` + `RolesGuard`, role `admin`), base path `/api/evalua
 
 | Source | Scenario         | Expected Result                        | Test Type    |
 | ------ | ---------------- | -------------------------------------- | ------------ |
-| BR-280 | Agreement ≥90%   | Pass                                   | Evaluation   |
-| BR-280 | Agreement <90%   | Fail                                   | Evaluation   |
-| BR-280 | Missed Red ≤5%   | Pass                                   | Safety       |
-| BR-280 | Missed Red >5%   | Fail                                   | Safety       |
-| BR-280 | False Red ≤10%   | Pass                                   | Evaluation   |
-| BR-280 | Green/Yellow/Red | Separately reported                    | Metrics      |
-| BR-282 | Report           | Dataset/rule/threshold/result retained | Traceability |
+| BR-255 | Agreement ≥90%   | Pass                                   | Evaluation   |
+| BR-255 | Agreement <90%   | Fail                                   | Evaluation   |
+| BR-255 | Missed Red ≤5%   | Pass                                   | Safety       |
+| BR-255 | Missed Red >5%   | Fail                                   | Safety       |
+| BR-255 | False Red ≤10%   | Pass                                   | Evaluation   |
+| BR-255 | Green/Yellow/Red | Separately reported                    | Metrics      |
+| BR-257 | Report           | Dataset/rule/threshold/result retained | Traceability |
+| BR-255 | False Red rate exceeds 10% | The false Red release gate fails. | Evaluation |
 
 ## 12. Open Decisions
 
@@ -155,16 +156,16 @@ Branch `feat/CTMS-401-compare-weather-risk-manual-assessment-logic`. Module `ser
 - Missed Red/high-risk rate = manual Red cases the scorer did not call Red / manual Red cases (Red = high risk).
 - False Red warning rate = Red warnings the scorer issued that the evaluator did not label Red / Red warnings issued; 0 when no Red warning was issued (approved decision A, 2026-11-13).
 - Green/Yellow/Red breakdown keyed by manual level (cases, agreed, agreement, how the scorer classified them) — a 3×3 confusion matrix.
-- Boundary and non-boundary agreement are reported separately and are observational only (BR-282): they never fail the release.
+- Boundary and non-boundary agreement are reported separately and are observational only (BR-257): they never fail the release.
 - Rates are fractions rounded to 4 decimals, like the other evaluation reports.
 
 **Release gates and conclusion (AC-5..7, §10).**
 - Gates are decided on integer counts so a value exactly at a threshold passes: agreed×100 ≥ 90×total; missed×100 ≤ 5×manual Red; false×100 ≤ 10×Red warnings.
-- `PASSED` when all three gates pass on an approved dataset; `FAILED` with one reason per failed gate citing BR-280 and the AC; `INVALID` when the dataset is a draft, has no case or has no Red case (missed Red rate cannot be measured; it is reported as null).
+- `PASSED` when all three gates pass on an approved dataset; `FAILED` with one reason per failed gate citing BR-255 and the AC; `INVALID` when the dataset is a draft, has no case or has no Red case (missed Red rate cannot be measured; it is reported as null).
 
-**Report (AC-9, BR-282).** Table `weather_risk_evaluation_reports` (migration `1795400000000`): dataset version / hash / status, config version `v3-weather-risk-evaluation-1`, rule id and version plus a snapshot of every threshold, weight and score cap, gates (threshold, actual, comparator, passed), metrics, every case result, failure reasons, evaluator and time. A different rule version is a separate evaluation context (`ruleVersion` in the request, indexed with the dataset version). The evaluation only reads the rule (§2 Out of Scope).
+**Report (AC-9, BR-257).** Table `weather_risk_evaluation_reports` (migration `1795400000000`): dataset version / hash / status, config version `v3-weather-risk-evaluation-1`, rule id and version plus a snapshot of every threshold, weight and score cap, gates (threshold, actual, comparator, passed), metrics, every case result, failure reasons, evaluator and time. A different rule version is a separate evaluation context (`ruleVersion` in the request, indexed with the dataset version). The evaluation only reads the rule (§2 Out of Scope).
 
-**Scorer.** Cases are scored with the production function `scoreWeatherReading` (BR-041), so the evaluation measures exactly what Trips get.
+**Scorer.** Cases are scored with the production function `scoreWeatherReading` (BR-037), so the evaluation measures exactly what Trips get.
 
 **Finding (not changed, out of scope).** With the default rule (rain 10/50, wind 40/70, visibility 5 000/1 000, weights 0.30/0.25/0.15/0.15/0.15, caps 0.5/1.2), the v1 draft gives overall agreement 38.33% (23/60), missed Red 90% (18/20) and false Red 0% (0/2): Green 20/20, Yellow 1/20 (19 scored Green), Red 2/20 (12 Yellow, 6 Green). The weighted sum needs several criteria at once: one criterion at Red scores 2×weight (e.g. heavy rain 2×0.30 = 0.60, Yellow) and one criterion at Yellow stays Green. Once the labels are approved, the leader should decide whether the rule (weights / score caps) or the labels change; that is a rule change, outside this task.
 
@@ -178,7 +179,7 @@ Branch `feat/CTMS-401-compare-weather-risk-manual-assessment-logic`. Module `ser
 ### DoD — CTMS-401
 
 - [x] Logic implementation completed
-- [x] Applicable business rules/invariants implemented (BR-280, BR-282)
+- [x] Applicable business rules/invariants implemented (BR-255, BR-257)
 - [x] Task-specific unit tests added and passed
 - [x] Applicable backend/integration tests passed (pre-existing failures noted above)
 - [x] Story Acceptance Criteria AC-1..AC-9 covered by tests

@@ -174,6 +174,6 @@ The tool embeds queries with `query: `, ranks locale-matching passages by cosine
 
 | Rule | Valid-path coverage | Violation/concurrency coverage |
 | --- | --- | --- |
-| BR-228 | Ordered complete chunks with locale, source identity, vectors; V2 regeneration; worker private-file read | Mixed version/locale/checksum/configuration rejection, incomplete vectors, missing text/location, quality review, transaction rollback, concurrent requests/claims, stale lease tokens, publication race, archive and deletion |
-| BR-212 | Spec, API/state contract and data dictionary updated together | Response validation rejects configuration/provenance drift; contract test coverage |
-| BR-213 | Unit and real PostgreSQL integration tests | Concurrent enqueue/claim, idempotent completion, lease recovery, rollback and publication/stop-use races |
+| BR-204 | Ordered complete chunks with locale, source identity, vectors; V2 regeneration; worker private-file read | Mixed version/locale/checksum/configuration rejection, incomplete vectors, missing text/location, quality review, transaction rollback, concurrent requests/claims, stale lease tokens, publication race, archive and deletion |
+| BR-188 | Spec, API/state contract and data dictionary updated together | Response validation rejects configuration/provenance drift; contract test coverage |
+| BR-189 | Unit and real PostgreSQL integration tests | Concurrent enqueue/claim, idempotent completion, lease recovery, rollback and publication/stop-use races |

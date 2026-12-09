@@ -57,10 +57,10 @@ SOS exists and cancellation policy permits cancellation.
 
 | BR         | Rule                                                                                                                                                                                            |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-258     | An SOS sent by mistake may be cancelled only when the configured cancellation policy permits it. Cancellation must store cancelled_by, cancelled_at, and reason, and must preserve SOS history. |
-| BR-191     | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                            |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.           |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                    |
+| BR-233     | An SOS sent by mistake may be cancelled only when the configured cancellation policy permits it. Cancellation must store cancelled_by, cancelled_at, and reason, and must preserve SOS history. |
+| BR-172     | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -187,11 +187,11 @@ Emergency history remains auditable.
 
 | Source | Scenario                | Expected Result          | Test Type  |
 | ------ | ----------------------- | ------------------------ | ---------- |
-| BR-258 | Policy permits          | SOS cancelled            | Functional |
-| BR-258 | Policy denies           | Rejected                 | Policy     |
-| BR-258 | Successful cancellation | Actor/time/reason stored | Data       |
-| BR-258 | Cancelled SOS queried   | History retained         | Audit      |
-| BR-258 | Delete attempted        | No history deletion      | Integrity  |
+| BR-233 | Policy permits          | SOS cancelled            | Functional |
+| BR-233 | Policy denies           | Rejected                 | Policy     |
+| BR-233 | Successful cancellation | Actor/time/reason stored | Data       |
+| BR-233 | Cancelled SOS queried   | History retained         | Audit      |
+| BR-233 | Delete attempted        | No history deletion      | Integrity  |
 
 ## 12. Open Decisions
 

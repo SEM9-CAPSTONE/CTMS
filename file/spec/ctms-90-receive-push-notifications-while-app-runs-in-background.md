@@ -66,14 +66,14 @@ A supported event occurs and the user/app is eligible for background push.
 
 | BR             | Rule                                                                                                                                                                                                                                          |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-273         | Background push notifications may be used for Booking updates, Porter Assignments, weather alerts, and SOS. The same event must not be delivered more than once to the same recipient.                                                        |
-| BR-194         | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result. |
-| BR-195         | A single business event must not create duplicate notifications for the same recipient, target object, and event type.                                                                                                                        |
-| BR-196         | Users may disable ordinary notifications, but mandatory safety or emergency alerts for an active related Trip must not be suppressible.                                                                                                       |
-| BR-197         | When an external service times out or returns incomplete data, the system must record the failure, must not assume success, and must not fabricate unverifiable data.                                                                         |
-| BR-198         | Retries to external services must be bounded and use backoff. Retrying must not create duplicate records or transactions.                                                                                                                     |
-| BR-212         | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                         |
-| BR-213         | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                  |
+| BR-248         | Background push notifications may be used for Booking updates, Porter Assignments, weather alerts, and SOS. The same event must not be delivered more than once to the same recipient. |
+| BR-175         | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result. |
+| BR-176         | A single business event must not create duplicate notifications for the same recipient, target object, and event type. |
+| BR-177         | Users may disable ordinary notifications, but mandatory safety or emergency alerts for an active related Trip must not be suppressible. |
+| BR-178         | When an external service times out or returns incomplete data, the system must record the failure, must not assume success, and must not fabricate unverifiable data. |
+| BR-179         | Retries to external services must be bounded and use backoff. Retrying must not create duplicate records or transactions. |
+| BR-188         | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189         | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -121,7 +121,7 @@ Provider: **Firebase Cloud Messaging HTTP v1** (Android and iOS). The API signs 
 - **Push message** (FCM `notification` + `data`): a short Vietnamese title/body plus routing data only — `type` (source event), `eventId`, `tripId`, and `bookingId` / `requestId` / `sosId` / `broadcastId` / `status` / `riskLevel` / `urgency` as applicable, and `pushId`. The app reloads the authoritative state when opened; push content is never authoritative (Section 8). Mandatory alerts use FCM priority `HIGH` / APNs priority 10.
 - **Supported events → recipients** (only users addressed by id, never a whole role):
 
-| Category | Source event | Recipient | Mandatory (BR-196) |
+| Category | Source event | Recipient | Mandatory (BR-177) |
 | --- | --- | --- | --- |
 | `booking` | `booking.updated` `confirmed` (PayOS payment callback) | Booking owner | no |
 | `booking` | `booking.updated` `expired` (unpaid hold expired) | Booking owner | no |
@@ -155,12 +155,12 @@ Provider: **Firebase Cloud Messaging HTTP v1** (Android and iOS). The API signs 
 
 | Source | Scenario                | Expected Result      | Test Type   |
 | ------ | ----------------------- | -------------------- | ----------- |
-| BR-273 | Booking update          | Push supported       | Integration |
-| BR-273 | Porter assignment       | Push supported       | Integration |
-| BR-273 | Weather alert           | Push supported       | Integration |
-| BR-273 | SOS                     | Push supported       | E2E         |
-| BR-273 | Same event retried      | No duplicate push    | Idempotency |
-| BR-273 | Two eligible recipients | Independent delivery | Integration |
+| BR-248 | Booking update          | Push supported       | Integration |
+| BR-248 | Porter assignment       | Push supported       | Integration |
+| BR-248 | Weather alert           | Push supported       | Integration |
+| BR-248 | SOS                     | Push supported       | E2E         |
+| BR-248 | Same event retried      | No duplicate push    | Idempotency |
+| BR-248 | Two eligible recipients | Independent delivery | Integration |
 
 ## 12. Open Decisions
 
@@ -168,10 +168,10 @@ Provider: **Firebase Cloud Messaging HTTP v1** (Android and iOS). The API signs 
 
 **Pending Decisions**
 
-- **PD-1 (leader).** A Firebase project and a service account must be created by the team owner. Until `FCM_*` are set, every push is recorded `skipped: provider_not_configured` (nothing is faked, BR-197). The mobile task (CTMS-090-T02) also needs that project's `google-services.json` / `GoogleService-Info.plist`.
+- **PD-1 (leader).** A Firebase project and a service account must be created by the team owner. Until `FCM_*` are set, every push is recorded `skipped: provider_not_configured` (nothing is faked, BR-178). The mobile task (CTMS-090-T02) also needs that project's `google-services.json` / `GoogleService-Info.plist`.
 - **PD-2.** Booking updates pushed: `confirmed` after the payment callback, `expired`, `cancelled` by a Trip cancellation (Host, Admin weather decision, auto-cancel) and `pending_reconfirmation` after a reschedule. A Camper's own actions (self-cancel, answering a weather reschedule, paying in the app) are not pushed back to the same Camper.
-- **PD-3.** User notification preferences belong to CTMS-091. Until then every ordinary category is on; the `PUSH_PREFERENCES` hook is ready. SOS, emergency broadcasts and Red weather alerts are mandatory and bypass preferences (BR-196).
-- **PD-4.** Emergency broadcasts (CTMS-081) are pushed as a mandatory safety category even though Section 2 lists only four categories, because BR-196 forbids suppressing them.
+- **PD-3.** User notification preferences belong to CTMS-091. Until then every ordinary category is on; the `PUSH_PREFERENCES` hook is ready. SOS, emergency broadcasts and Red weather alerts are mandatory and bypass preferences (BR-177).
+- **PD-4.** Emergency broadcasts (CTMS-081) are pushed as a mandatory safety category even though Section 2 lists only four categories, because BR-177 forbids suppressing them.
 - **PD-5 (CTMS-384).** iOS is not configured (APNs key, `GoogleService-Info.plist`, push capability): no Mac is available to build or check it. The client code is platform-neutral.
 - **PD-6 (CTMS-384).** `firebase_messaging` 17 deprecates registration tokens (`getToken` / `onTokenRefresh`) in favour of Installation IDs (`register()` / `onRegistered`). The app keeps registration tokens because the API sends to FCM `message.token`; moving to Installation IDs needs both sides verified against the real Firebase project.
 - **PD-7 (CTMS-384).** Hosts and Admins use the web dashboard, not the app, so the "new SOS" push reaches a Host only once a Host app exists; on mobile, Campers get their own SOS state changes.
@@ -180,14 +180,14 @@ Provider: **Firebase Cloud Messaging HTTP v1** (Android and iOS). The API signs 
 
 - **Migration `1795000000000-CreatePushNotifications`:**
   - `push_devices` (user, unique `token`, `platform` android/ios, `last_seen_at`, `disabled_at`; FK to users with cascade);
-  - `push_notifications`, the delivery outbox: `event_key` + `recipient_id` **unique** (BR-195/BR-273), `category`, `mandatory`, `trip_id`, `trip_scoped`, title/body/data, delivery `status` (`pending` / `sending` / `sent` / `failed` / `skipped`), `skip_reason`, `attempts`, `next_attempt_at`, `last_error`, `sent_at`. Delivery state lives only here, never on the business rows.
+  - `push_notifications`, the delivery outbox: `event_key` + `recipient_id` **unique** (BR-176 / BR-248), `category`, `mandatory`, `trip_id`, `trip_scoped`, title/body/data, delivery `status` (`pending` / `sending` / `sent` / `failed` / `skipped`), `skip_reason`, `attempts`, `next_attempt_at`, `last_error`, `sent_at`. Delivery state lives only here, never on the business rows.
 - **Module `modules/push-notifications`:**
   - `push-notification.policy.ts`: maps a committed realtime event to push intents (Section 9 table), with the event id as the duplicate key and short Vietnamese text;
   - `push-notifications.repository.ts`: device upsert/delete/disable; `enqueue` (`INSERT … ON CONFLICT DO NOTHING`, joined to existing users); `claimDue` (`FOR UPDATE SKIP LOCKED`, mandatory first; rows left in `sending` by a crashed pass are retried after 10 min; "due" uses the later of the app and database clocks); outcome updates;
-  - `push-notifications.service.ts`: `enqueueForEvent` never throws into the caller (BR-194). `deliverDue` checks, in order: provider configured, recipient eligible now (active account; for Trip-scoped pushes still Host / Camper registered-joined / assigned Porter), preference (ordinary only), active devices. It then sends to each device: one success → `sent`; unregistered token → device disabled; retryable error → `pending` with 1, 2, 4, 8 min backoff up to 5 attempts, then `failed`; rejected message → `failed` (BR-197/BR-198);
+  - `push-notifications.service.ts`: `enqueueForEvent` never throws into the caller (BR-175). `deliverDue` checks, in order: provider configured, recipient eligible now (active account; for Trip-scoped pushes still Host / Camper registered-joined / assigned Porter), preference (ordinary only), active devices. It then sends to each device: one success → `sent`; unregistered token → device disabled; retryable error → `pending` with 1, 2, 4, 8 min backoff up to 5 attempts, then `failed`; rejected message → `failed` (BR-178 / BR-179);
   - `fcm-push.sender.ts`: FCM HTTP v1 with a cached OAuth token; 10 s timeout; 429/5xx/timeout retryable, `UNREGISTERED`/404 unregistered, other 4xx permanent; `UnconfiguredPushSender` when `FCM_*` are missing;
   - `push-delivery.worker.ts` (`PUSH_DELIVERY_WORKER_ENABLED`, off in integration tests); `push-devices.controller.ts`.
-- **Queueing after commit (BR-194):** `EventsGateway.publish` (already called after each business transaction) queues the push after the live send, using the same event id as the realtime record (CTMS-363), so a re-published event is neither stored nor pushed twice.
+- **Queueing after commit (BR-175):** `EventsGateway.publish` (already called after each business transaction) queues the push after the live send, using the same event id as the realtime record (CTMS-363), so a re-published event is neither stored nor pushed twice.
 - **`booking.updated`** (new private realtime event to the Booking owner) through `realtime/booking-updates.ts`, with a deterministic event id per occurrence (`stableEventId`), so a repeated payment callback or retried job yields the same id. Call sites, all after commit and never able to fail the business flow:
   - `PaymentsService.handlePayOSWebhook` when the Booking becomes `confirmed`;
   - `BookingExpiryService.expireBooking`;

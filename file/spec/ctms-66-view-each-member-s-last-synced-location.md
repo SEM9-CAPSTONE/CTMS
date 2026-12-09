@@ -58,9 +58,9 @@ Dependencies:
 
 | BR         | Rule                                                                                                                                                                                                                                                                                        |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-246     | For each eligible Trip member, the Host view must show the latest synchronized location, last_seen_at, and synchronized safety flags such as OFF_ROUTE, Checkpoint, or behind-schedule. Data still unsynced on the device must not be presented as though the server knows it in real time. |
-| BR-172     | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization.                                                                                                        |
-| BR-173     | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data.                                                                                                                                           |
+| BR-222     | For each eligible Trip member, the Host view must show the latest synchronized location, last_seen_at, and synchronized safety flags such as OFF_ROUTE, Checkpoint, or behind-schedule. Data still unsynced on the device must not be presented as though the server knows it in real time. |
+| BR-154     | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-155     | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data. |
 
 ## 6. State & Lifecycle
 
@@ -108,11 +108,11 @@ Implemented by CTMS-066-T01 (Jira CTMS-329). See §13.
 
 | Source | Scenario                | Expected Result               | Test Type   |
 | ------ | ----------------------- | ----------------------------- | ----------- |
-| BR-246 | Member synced location  | Displayed                     | E2E         |
-| BR-246 | Member has timestamp    | last_seen_at displayed        | UI          |
-| BR-246 | Synced OFF_ROUTE        | Flag displayed                | Integration |
-| BR-246 | New unsynced GPS exists | Not presented as server-known | Consistency |
-| BR-172 | Unrelated Host          | Rejected                      | Security    |
+| BR-222 | Member synced location  | Displayed                     | E2E         |
+| BR-222 | Member has timestamp    | last_seen_at displayed        | UI          |
+| BR-222 | Synced OFF_ROUTE        | Flag displayed                | Integration |
+| BR-222 | New unsynced GPS exists | Not presented as server-known | Consistency |
+| BR-154 | Unrelated Host          | Rejected                      | Security    |
 
 ## 12. Open Decisions
 
@@ -134,7 +134,7 @@ New read-only module `services/api/src/modules/member-locations`, registered in 
 | --- | --- |
 | No token | 401 |
 | Role other than Host/Porter/Camper | 403 (server-granted roles via `RolesGuard`) |
-| Absent Trip, unrelated Host, unassigned Porter, Camper without joined membership | 404. Out-of-scope Trips are indistinguishable from absent ones (BR-172/173) |
+| Absent Trip, unrelated Host, unassigned Porter, Camper without joined membership | 404. Out-of-scope Trips are indistinguishable from absent ones (BR-154 / BR-155) |
 | Trip not `ongoing` (checked after authorization) | 409 |
 | Malformed Trip ID | 422 |
 
@@ -187,7 +187,7 @@ Registered, removed and no-show members are excluded, and so are members of canc
 ### Logic Subtask DoD
 
 - [x] Logic implementation completed.
-- [x] Applicable business rules/invariants implemented (BR-246, BR-172, BR-173).
+- [x] Applicable business rules/invariants implemented (BR-222, BR-154, BR-155).
 - [x] Task-specific unit tests added/updated.
 - [x] Task-specific unit tests passed.
 - [x] Applicable backend/integration tests passed.

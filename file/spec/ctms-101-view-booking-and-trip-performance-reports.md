@@ -57,9 +57,9 @@ Applicable authorization scope is known.
 
 | BR         | Rule                                                                                                                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-283     | Authorized performance reports must support filtering by time, Trip province/city snapshot, Route, or Trip within the viewer's scope and must show Booking count, Trip fill rate, cancellation rate, and Trip count. Any estimated revenue must be labeled Estimated; actual revenue must come from the authoritative financial ledger. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                   |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                            |
+| BR-258     | Authorized performance reports must support filtering by time, Trip province/city snapshot, Route, or Trip within the viewer's scope and must show Booking count, Trip fill rate, cancellation rate, and Trip count. Any estimated revenue must be labeled Estimated; actual revenue must come from the authoritative financial ledger. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -104,11 +104,11 @@ TBD — Technical Design.
 
 | Source | Scenario            | Expected Result       | Test Type   |
 | ------ | ------------------- | --------------------- | ----------- |
-| BR-283 | Filter by time      | Correct subset        | Integration |
-| BR-283 | Filter by area      | Snapshot-based result | Integration |
-| BR-283 | Operational metrics | Correct aggregates    | Data        |
-| BR-283 | Estimated revenue   | Labeled Estimated     | UI          |
-| BR-283 | Actual revenue      | Ledger-backed         | Integrity   |
+| BR-258 | Filter by time      | Correct subset        | Integration |
+| BR-258 | Filter by area      | Snapshot-based result | Integration |
+| BR-258 | Operational metrics | Correct aggregates    | Data        |
+| BR-258 | Estimated revenue   | Labeled Estimated     | UI          |
+| BR-258 | Actual revenue      | Ledger-backed         | Integrity   |
 
 ## 12. Open Decisions
 

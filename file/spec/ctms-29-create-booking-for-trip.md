@@ -66,9 +66,9 @@ Booking belongs to authenticated Camper according to authoritative ownership mod
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                 |
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-082 | A Booking may be created only when the Trip is published, booking_deadline has not passed, the Trip has not started, the approved Route version remains eligible, Weather Risk is not Red, and sufficient capacity remains. The backend must revalidate all conditions inside the transaction immediately before reserving capacity.                                 |
-| BR-083 | A Booking must snapshot the applicable Trip schedule at creation time, using starts_at/ends_at or equivalent snapshot fields, together with base_price and cancellation_policy, so later configuration changes cannot rewrite Booking history. For a free Trip, successful capacity reservation creates the Booking as confirmed with payment_status = not_required. |
-| BR-084 | For a paid Trip, a new Booking must be created with status = pending_payment and payment_status = unpaid, with hold_expires_at determined by configuration. The Booking may move to confirmed only after the charge succeeds.                                                                                                                                        |
+| BR-075 | A Booking may be created only when the Trip is published, booking_deadline has not passed, the Trip has not started, the approved Route version remains eligible, Weather Risk is not Red, and sufficient capacity remains. The backend must revalidate all conditions inside the transaction immediately before reserving capacity. |
+| BR-076 | A Booking must snapshot the applicable Trip schedule at creation time, using starts_at/ends_at or equivalent snapshot fields, together with base_price and cancellation_policy, so later configuration changes cannot rewrite Booking history. For a free Trip, successful capacity reservation creates the Booking as confirmed with payment_status = not_required. |
+| BR-077 | For a paid Trip, a new Booking must be created with status = pending_payment and payment_status = unpaid, with hold_expires_at determined by configuration. The Booking may move to confirmed only after the charge succeeds. |
 
 ## 6. State & Lifecycle
 
@@ -133,14 +133,15 @@ TBD — Technical Design.
 
 | Source          | Scenario                   | Expected Result                 | Test Type   |
 | --------------- | -------------------------- | ------------------------------- | ----------- |
-| PB AC-1, BR-082 | Eligible Camper/Trip       | Booking creation allowed        | E2E         |
-| PB AC-2, BR-082 | Registration closed        | Rejected                        | Boundary    |
-| PB AC-2         | Red risk                   | Rejected                        | Integration |
-| PB AC-2, BR-083 | No capacity                | Rejected                        | Concurrency |
-| PB AC-3, BR-084 | Client sends altered total | Server total used               | Security    |
-| PB AC-4, BR-083 | Booking commit succeeds    | Capacity consistent             | Transaction |
-| PB AC-5         | Request retried            | No duplicate reservation        | Idempotency |
-| PB AC-6, BR-084 | Valid Booking created      | Correct initial lifecycle state | State       |
+| PB AC-1, BR-075 | Eligible Camper/Trip       | Booking creation allowed        | E2E         |
+| PB AC-2, BR-075 | Registration closed        | Rejected                        | Boundary    |
+| PB AC-2, BR-042 / BR-075 | Red risk                   | Rejected                        | Integration |
+| PB AC-2, BR-064 / BR-075 | No capacity                | Rejected                        | Concurrency |
+| PB AC-3, BR-157 | Client sends altered total | Server total used               | Security    |
+| PB AC-4, BR-060 | Booking commit succeeds    | Capacity consistent             | Transaction |
+| PB AC-5, BR-160 | Request retried            | No duplicate reservation        | Idempotency |
+| PB AC-6, BR-076 | Valid free Booking is created | Confirmed; payment not required. | State |
+| PB AC-6, BR-077 | Valid paid Booking is created | Pending payment; hold expiry is set. | State |
 
 ## 12. Open Decisions
 
@@ -149,7 +150,7 @@ Exact initial Booking status for paid/free Trips and exact payment-hold deadline
 ## Mentor configuration amendment (2026-10-22)
 
 The BOOKING_HOLD_TTL_MINUTES configuration defaults to 120 minutes for newly created
-paid Bookings. An explicit deployment override remains configurable under BR-190.
+paid Bookings. An explicit deployment override remains configurable under BR-171.
 Existing Booking hold_expires_at timestamps are not extended. Free Bookings still
 confirm without a payment hold. The current Trip policy is snapshotted unchanged;
 new built-in policy defaults are described in the CTMS-034 cancellation amendment.

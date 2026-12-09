@@ -56,13 +56,13 @@ Acceptance Criteria:
 
 ## 5. Business Rules
 
-- BR-1: Status values are `pending_documents`, `pending_review`, `approved`, `rejected`. A Porter with no verification row is treated as `pending_documents`.
-- BR-2: Documents can be uploaded or removed only in `pending_documents` or `rejected`.
-- BR-3: A Porter has at most 5 documents; each file is PDF/JPG/PNG/WEBP and at most 5 MB. A PDF must start with the `%PDF-` signature.
-- BR-4: Submit requires at least one document and moves the status to `pending_review`; it clears any previous review and rejection reason.
-- BR-5: Only `pending_review` can be approved or rejected. Rejection requires a non-blank reason (max 500 characters).
-- BR-6: Only `approved` Porters can switch availability to `available`, appear in available Porter search, be requested by a Host, or accept a Porter Request.
-- BR-7: Porters that existed before this story are backfilled as `approved` with `reviewed_by = NULL` (system backfill), so current operations keep working.
+- BR-477: Status values are `pending_documents`, `pending_review`, `approved`, `rejected`. A Porter with no verification row is treated as `pending_documents`.
+- BR-478: Documents can be uploaded or removed only in `pending_documents` or `rejected`.
+- BR-479: A Porter has at most 5 documents; each file is PDF/JPG/PNG/WEBP and at most 5 MB. A PDF must start with the `%PDF-` signature.
+- BR-480: Submit requires at least one document and moves the status to `pending_review`; it clears any previous review and rejection reason.
+- BR-481: An Admin may approve or reject only a submission in `pending_review`. An Admin rejection requires a non-blank reason of at most 500 characters. Automated rejection during submission follows BR-487.
+- BR-482: Only `approved` Porters can switch availability to `available`, appear in available Porter search, be requested by a Host, or accept a Porter Request.
+- BR-483: Porters that existed before this story are backfilled as `approved` with `reviewed_by = NULL` (system backfill), so current operations keep working.
 
 ## 6. State & Lifecycle
 
@@ -116,14 +116,22 @@ Acceptance Criteria:
 
 | AC | Evidence |
 | --- | --- |
-| AC-1 | `PORTER_REGISTER_STEPS` in the registration stepper; screenshot 01. |
-| AC-2 | `uploads.service.spec.ts`, integration "validates files and enforces the five-document limit", `FileDropzone.test.tsx`. |
-| AC-3 | Unit "requires at least one document to submit", integration 422. |
-| AC-4 | Integration full flow, `AdminPorterVerificationsPage.test.tsx`; screenshots 07–08, 12–13. |
-| AC-5 | Integration "rejects with a mandatory reason…", page tests; screenshots 09–11. |
-| AC-6 | `porter-profiles.service.spec.ts`, `trips.available-porters` "Unverified" candidate, `trips.porter-requests` unverified case, `PorterVerificationGate.test.tsx`. |
+| AC-1 / BR-477 | `PORTER_REGISTER_STEPS` in the registration stepper; screenshot 01. |
+| AC-2 / BR-478 / BR-479 | `uploads.service.spec.ts`, integration "validates files and enforces the five-document limit", `FileDropzone.test.tsx`. |
+| AC-3 / BR-480 | Unit "requires at least one document to submit", integration 422. |
+| AC-4 / BR-477 / BR-481 | Integration full flow, `AdminPorterVerificationsPage.test.tsx`; screenshots 07–08, 12–13. |
+| AC-5 / BR-481 | Integration "rejects with a mandatory reason…", page tests; screenshots 09–11. |
+| AC-6 / BR-482 | `porter-profiles.service.spec.ts`, `trips.available-porters` "Unverified" candidate, `trips.porter-requests` unverified case, `PorterVerificationGate.test.tsx`. |
 | AC-7 | Integration audit assertion (submitted → approved). |
 | AC-8 | Reused `Button`, `Card`, `Modal`, `ConfirmModal`, `DataTable`, `Pagination`, `LogoutActions`, `RegisterStepper`; new shared `FileDropzone`, `DocumentPreview`, `StatusBadge`. |
+
+| Source | Scenario | Expected result |
+| --- | --- | --- |
+| BR-483 | Migration processes a Porter who existed before mandatory verification | Record the approved backfill without impersonating a reviewer. |
+| BR-484 / BR-485 / BR-486 | Porter submits a valid declaration with a readable card or has an unavailable reading | Validate required card fields, preserve the document and retain the corresponding comparison labels for review. |
+| BR-487 | Photo indicates expiry or a site-only card | Record the automatic rejection and its reason. Other comparison labels remain review evidence. |
+| BR-488 | Admin tries to approve without checking the official registry | Reject approval until confirmation is recorded. |
+| BR-489 | An approved Porter’s declared card has expired | Existing approval does not make the Porter eligible to accept future work. |
 
 ## 12. Decisions (agreed with the user on 2026-10-17)
 
@@ -138,7 +146,7 @@ Acceptance Criteria:
 
 ## 13. Implementation Record
 
-- **Migration** `1787250000000-CreatePorterVerifications`: enum `porter_verification_status`, tables `porter_verifications` and `porter_verification_documents`, indexes, and backfill of existing Porters as `approved` (BR-7).
+- **Migration** `1787250000000-CreatePorterVerifications`: enum `porter_verification_status`, tables `porter_verifications` and `porter_verification_documents`, indexes, and backfill of existing Porters as `approved` (BR-483).
 - **UploadsService.uploadDocument**: accepts JPG/PNG/WEBP/PDF, checks the PDF signature, stores PDFs as Cloudinary `raw` resources with a `.pdf` public id (image-type PDF delivery is often blocked), falls back to local disk with a `doc-` prefix. `uploadImage` is unchanged apart from the shared helpers.
 - **Profiles module**: `PorterVerificationsService`, `PorterVerificationController` (`porter/verification`), `AdminPorterVerificationsController` (`admin/porter-verifications`), repositories for both tables; `UploadsModule` imported. Writes run in transactions with row locks; the upload is pre-checked before storage and re-checked under lock.
 - **Gates**: `APPROVED_PORTER_VERIFICATION_SQL` added to `AvailablePortersRepository` and `PorterRequestsService.assertPorterEligible` (covers create and accept); `PorterProfilesService.updateMyProfile` returns 403 when switching to `available` without approval.
@@ -179,13 +187,13 @@ Decisions with the user (2026-11-01/02 and 2026-11-13): a Porter guides customer
 
 **Official registry.** huongdanvien.vn (Cục Du lịch Quốc gia Việt Nam) has a public search by card number but no API and no stated terms for automated access, so the system does not query it. The Admin opens it from the review dialog and must tick the confirmation before approving.
 
-**Business rules (in addition to BR-1…BR-7).**
-- BR-8: Before submitting, the Porter declares the card: type `noi_dia` / `quoc_te`, number of exactly 9 digits, "valid through" date not before today (Vietnam calendar). Editable only in `pending_documents` / `rejected`.
-- BR-9: Each image document (JPG/PNG/WEBP) is read by the AI service at upload; PDFs are not read. A failing or unconfigured AI service never blocks the upload (the reading is stored as unavailable).
-- BR-10: On submit the newest readable card photo is compared with the declaration and the account name (diacritics and case ignored). Labels: `CARD_EXPIRED`, `CARD_TYPE_SITE_ONLY`, `CARD_NOT_READ`, `NAME_MISMATCH`, `ACCOUNT_NAME_MISSING`, `NUMBER_MISMATCH`, `TYPE_MISMATCH`, `EXPIRY_MISMATCH`.
-- BR-11: `CARD_EXPIRED` or `CARD_TYPE_SITE_ONLY` (as read on the photo) → the system rejects immediately with a reason shown to the Porter (`reviewed_by` NULL, audit `porter_verification.auto_rejected` with no actor). Every other label only informs the Admin.
-- BR-12: Approval requires `officialRegistryChecked = true`; the approving Admin and time are stored as `registry_checked_by` / `registry_checked_at`.
-- BR-13: An approved Porter whose declared card has expired is treated as not approved for availability, available Porter search, request creation and acceptance (same predicate everywhere). Porters approved before this change have no card on file and stay eligible (transition; see Pending Decision).
+**Business rules (in addition to BR-477…BR-483).**
+- BR-484: Before submitting, the Porter declares the card: type `noi_dia` / `quoc_te`, number of exactly 9 digits, "valid through" date not before today (Vietnam calendar). Editable only in `pending_documents` / `rejected`.
+- BR-485: Each image document (JPG/PNG/WEBP) is read by the AI service at upload; PDFs are not read. A failing or unconfigured AI service never blocks the upload (the reading is stored as unavailable).
+- BR-486: On submit the newest readable card photo is compared with the declaration and the account name (diacritics and case ignored). Labels: `CARD_EXPIRED`, `CARD_TYPE_SITE_ONLY`, `CARD_NOT_READ`, `NAME_MISMATCH`, `ACCOUNT_NAME_MISSING`, `NUMBER_MISMATCH`, `TYPE_MISMATCH`, `EXPIRY_MISMATCH`.
+- BR-487: `CARD_EXPIRED` or `CARD_TYPE_SITE_ONLY` (as read on the photo) → the system rejects immediately with a reason shown to the Porter (`reviewed_by` NULL, audit `porter_verification.auto_rejected` with no actor). Every other label only informs the Admin.
+- BR-488: Approval requires `officialRegistryChecked = true`; the approving Admin and time are stored as `registry_checked_by` / `registry_checked_at`.
+- BR-489: An approved Porter whose declared card has expired is treated as not approved for availability, available Porter search, request creation and acceptance (same predicate everywhere). Porters approved before this change have no card on file and stay eligible (transition; see Pending Decision).
 
 **Data.** Migration `1795800000000-AddPorterGuideCard`: `porter_verifications` gains `guide_card_type` (CHECK `noi_dia`/`quoc_te`), `guide_card_number` (CHECK 9 digits), `guide_card_expires_on` (date), `card_check` (jsonb: labels, reading, autoRejected), `card_checked_at`, `registry_checked_by` (FK users, SET NULL), `registry_checked_at` (CHECK both or neither); `porter_verification_documents` gains `extraction` (jsonb). "A submitted verification has a card" is enforced by the service, not a CHECK, so rows already pending review do not block the migration.
 
@@ -209,4 +217,4 @@ AI service: `POST /guide-card-extraction` (`X-CTMS-AI-Token`), body `{ image_bas
 - Screenshots (real UI, mocked API): Porter card form; Admin dialog with labels before the tick; approve enabled after the tick.
 
 **Pending Decision.**
-- Porters approved before this change have no card on file and remain eligible. The leader should decide a deadline after which they must declare a card (then BR-13 would also block a missing card).
+- Porters approved before this change have no card on file and remain eligible. The leader should decide a deadline after which they must declare a card (then BR-489 would also block a missing card).

@@ -47,7 +47,7 @@ Every review revision containing non-empty text or at least one image MUST be in
 ```
 - **Reported reviews are NOT excluded**: Reviews subject to pending, reviewing, or actioned `content_reports` are fully eligible for moderation scanning.
 - Participation completion check is inherited from the review creation barrier; no additional participation restriction is applied to scanning.
-- **BR-306 Compliance**: In alignment with BR-306 (reported reviews must be handled through moderation policy without hard-deleting historical records), all review revisions and AI moderation results are retained permanently (`ON DELETE RESTRICT`).
+- **BR-284 Compliance**: In alignment with BR-284 (reported reviews must be handled through moderation policy without hard-deleting historical records), all review revisions and AI moderation results are retained permanently (`ON DELETE RESTRICT`).
 
 ### 3.2. Dashboard Analytics Eligibility (`DASHBOARD_ELIGIBLE`)
 Used exclusively for analytical dashboards (Trip feedback and Route safety signals):
@@ -407,7 +407,7 @@ CREATE TABLE trip_review_moderation_notifications (
 - **Selected: Option B1**. Directional rule for future queries when public ratings are implemented:
   - Hidden reviews (`moderation_status = 'hidden'`) are excluded from numerator and denominator of public average rating and public review count.
   - To prevent misleading perception, the API returns `hiddenReviewsCount` alongside public count.
-  - **Documented Conflict of Interest Risk**: Because reviews on a Trip organized by a Host can affect that Host's rating, hiding low-star reviews with active AI flags can increase the Host's average rating. This risk is acknowledged; audit logs and requiring active AI flags mitigate but do not fully eliminate this incentive. Spec notes that interpreting BR-302 ("excluded by moderation") as encompassing Host hiding is a product rule established in CTMS-387.
+  - **Documented Conflict of Interest Risk**: Because reviews on a Trip organized by a Host can affect that Host's rating, hiding low-star reviews with active AI flags can increase the Host's average rating. This risk is acknowledged; audit logs and requiring active AI flags mitigate but do not fully eliminate this incentive. Spec notes that interpreting BR-280 ("excluded by moderation") as encompassing Host hiding is a product rule established in CTMS-387.
   - **Camper Integrity**: Camper's own private review count (`GET /api/trip-reviews/summary`) is NEVER decremented when a review is hidden.
   - **Locked Verbatim Camper Notification Text (when hidden)**:
     *"Chủ chuyến đã ẩn đánh giá này vì cho rằng nội dung vi phạm tiêu chuẩn cộng đồng. Lý do: [...]"*

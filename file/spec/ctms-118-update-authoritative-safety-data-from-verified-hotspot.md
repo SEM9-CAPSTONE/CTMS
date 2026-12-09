@@ -64,14 +64,14 @@ PotentialSafetyHotspot status = `CONFIRMED`.
 
 | BR             | Rule                                                                                                                                                                                                                                                                       |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-358         | Only a PotentialSafetyHotspot with status = CONFIRMED may be used as the basis for proposing corrective action to authoritative safety data. Any corrective action must pass the existing authorization and validation rules.                                              |
-| BR-359         | When authoritative Route geometry, Route Checkpoints, route_hazard_areas, or safety instructions change in a way that affects the Offline Safety Package, the system must create a new package version. A published package must not be modified in place.                 |
-| BR-356         | AI/analytics must not automatically modify Route geometry, checkpoints, route_hazard_areas, or safety instructions based on GPS patterns. Analysis results may only create suggestions/candidates for verification by an authorized person.                                |
-| BR-419         | Any corrective action taken from a CONFIRMED PotentialSafetyHotspot must retain a link to the hotspot and to the evidence/review decision that justified the change to authoritative safety data.                                                                          |
-| BR-423         | A CONFIRMED hotspot does not automatically require a Route geometry change. The reviewer must select an appropriate corrective-action type, or explicitly record a no-data-change/other action together with the reason.                                                   |
-| BR-426         | Updates to authoritative Route geometry, Checkpoints, or hazards must use the existing Route module's validation and authorization rules. Safety analytics must not bypass Route publish/edit controls.                                                                    |
-| BR-361         | Safety statistics and hotspot aggregates may be retained longer than raw GPS data, but they must minimize personal data, enforce authorization, and must not expose raw member locations to Hosts/Admins outside authorized operational, safety-review, or audit purposes. |
-| BR-191         | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                                                                                                       |
+| BR-335         | Only a PotentialSafetyHotspot with status = CONFIRMED may be used as the basis for proposing corrective action to authoritative safety data. Any corrective action must pass the existing authorization and validation rules. |
+| BR-336         | When authoritative Route geometry, Route Checkpoints, route_hazard_areas, or safety instructions change in a way that affects the Offline Safety Package, the system must create a new package version. A published package must not be modified in place. |
+| BR-333         | AI/analytics must not automatically modify Route geometry, checkpoints, route_hazard_areas, or safety instructions based on GPS patterns. Analysis results may only create suggestions/candidates for verification by an authorized person. |
+| BR-355         | Any corrective action taken from a CONFIRMED PotentialSafetyHotspot must retain a link to the hotspot and to the evidence/review decision that justified the change to authoritative safety data. |
+| BR-359         | A CONFIRMED hotspot does not automatically require a Route geometry change. The reviewer must select an appropriate corrective-action type, or explicitly record a no-data-change/other action together with the reason. |
+| BR-362         | Updates to authoritative Route geometry, Checkpoints, or hazards must use the existing Route module's validation and authorization rules. Safety analytics must not bypass Route publish/edit controls. |
+| BR-338         | Safety statistics and hotspot aggregates may be retained longer than raw GPS data, but they must minimize personal data, enforce authorization, and must not expose raw member locations to Hosts/Admins outside authorized operational, safety-review, or audit purposes. |
+| BR-172         | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
 
 ## 6. State & Lifecycle
 
@@ -132,11 +132,13 @@ the approved package inputs has no package impact.
 
 | Source | Scenario                    | Expected Result      | Test Type     |
 | ------ | --------------------------- | -------------------- | ------------- |
-| BR-358 | CONFIRMED hotspot           | Eligible evidence    | Integration   |
-| BR-358 | Non-confirmed hotspot       | Reject correction    | Safety        |
-| BR-356 | AI mutation                 | Rejected             | Authorization |
-| BR-359 | Safety data affects package | New version required | Integration   |
-| BR-191 | Authoritative change        | Audited              | Audit         |
+| BR-335 | CONFIRMED hotspot           | Eligible evidence    | Integration   |
+| BR-335 | Non-confirmed hotspot       | Reject correction    | Safety        |
+| BR-333 | AI mutation                 | Rejected             | Authorization |
+| BR-336 | Safety data affects package | New version required | Integration   |
+| BR-172 | Authoritative change        | Audited              | Audit         |
+| BR-355 / BR-362 | Admin applies a valid correction or supplies an unauthorized Route change | Validate the Route write and link the action to the original hotspot and approved review. Reject the unauthorized change. | Integration |
+| BR-359 | Decision records a justified no-data-change action | Persist the action and reason without mutating the Route or its safety data. | Integration |
 
 ## 12. Open Decisions
 
@@ -144,4 +146,4 @@ The exact corrective action depends on confirmed evidence; this story does not r
 
 ## Web map publication amendment — 2026-11-16
 
-Applied ADD_HAZARD_AREA / UPDATE_HAZARD_AREA decisions publish matching authoritative hazards to authenticated web route maps across Host boundaries. The viewport layer appears before Route/Trip creation, updates on pan/zoom and every 15 seconds, and carries ADMIN_VERIFIED / VERIFIED provenance. Current CONFIRMED evidence and matching geometry, severity, description and radius are required; invalidated evidence and unapproved edits are excluded. NO_DATA_CHANGE, OTHER and checkpoint instruction actions do not publish hazards. Public reads omit private route names, actors, reasons and review/member evidence. Corrective-action authorization, immutable audit history and package eligibility remain unchanged. See docs/business-rules/route-safety-v2.md, amended BR-475/477.
+Applied ADD_HAZARD_AREA / UPDATE_HAZARD_AREA decisions publish matching authoritative hazards to authenticated web route maps across Host boundaries. The viewport layer appears before Route/Trip creation, updates on pan/zoom and every 15 seconds, and carries ADMIN_VERIFIED / VERIFIED provenance. Current CONFIRMED evidence and matching geometry, severity, description and radius are required; invalidated evidence and unapproved edits are excluded. NO_DATA_CHANGE, OTHER and checkpoint instruction actions do not publish hazards. Public reads omit private route names, actors, reasons and review/member evidence. Corrective-action authorization, immutable audit history and package eligibility remain unchanged. See docs/business-rules/route-safety-v2.md, amended BR-403 / BR-407.

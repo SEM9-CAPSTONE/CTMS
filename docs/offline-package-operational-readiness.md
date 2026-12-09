@@ -81,7 +81,7 @@ Missing source categories are locally applicable trail emergency and missing-per
 
 ### Booking regression investigation
 
-`trips.lifecycle.integration-spec.ts` expects its Booking to remain confirmed with no completion time after Porter end. The unchanged `origin/develop` repository has marked confirmed Bookings completed in that transaction since CTMS-138. CTMS-038 BR-115 and BR-116 require checking member and equipment completion eligibility. The upstream SQL updates all confirmed Bookings and does not apply those checks in this path. A separate Booking/Trip lifecycle Jira correction is needed to align the eligibility behavior and fixture expectation. CTMS-221 leaves that business logic and assertion alone.
+`trips.lifecycle.integration-spec.ts` expects its Booking to remain confirmed with no completion time after Porter end. The unchanged `origin/develop` repository has marked confirmed Bookings completed in that transaction since CTMS-138. CTMS-038 BR-108 and BR-109 require checking member and equipment completion eligibility. The upstream SQL updates all confirmed Bookings and does not apply those checks in this path. A separate Booking/Trip lifecycle Jira correction is needed to align the eligibility behavior and fixture expectation. CTMS-221 leaves that business logic and assertion alone.
 
 ### Operational acceptance and affected files
 

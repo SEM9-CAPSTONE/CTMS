@@ -2,7 +2,7 @@
 
 ## CTMS-052 generator handoff amendment — 2026-11-06
 
-BR-359/427/428/429/430 remain in force. 119 owns source-change detection, impact analysis and publication/activation policy; 052 owns the reusable generator. Triggers include material government hazard changes, verified field promotion/rejection/revocation/expiry, Route/checkpoint/waypoint changes and approved knowledge/rights/coverage-policy changes. Weather polling or a changed checkedAt alone does not imply a new artifact. Use `OfflinePackagesService.requestImpact(tripId, impactId)` only after approved impact analysis; duplicate impact IDs are idempotent. Generation identity covers semantic source versions/fingerprints and policies, excluding collection timestamps. A failed gate never publishes READY. Historic vN bytes remain immutable; ongoing Trip keeps its activated version. Acceptance: repeated impact/source identity does not duplicate versions; materially changed source creates vN+1; stale/unknown required data blocks; previous version and GPS routeVersion are unchanged. See [052 implementation](../../docs/features/CTMS-052-Implementation.md).
+BR-336 / BR-363 / BR-364 / BR-365 / BR-366 remain in force. 119 owns source-change detection, impact analysis and publication/activation policy; 052 owns the reusable generator. Triggers include material government hazard changes, verified field promotion/rejection/revocation/expiry, Route/checkpoint/waypoint changes and approved knowledge/rights/coverage-policy changes. Weather polling or a changed checkedAt alone does not imply a new artifact. Use `OfflinePackagesService.requestImpact(tripId, impactId)` only after approved impact analysis; duplicate impact IDs are idempotent. Generation identity covers semantic source versions/fingerprints and policies, excluding collection timestamps. A failed gate never publishes READY. Historic vN bytes remain immutable; ongoing Trip keeps its activated version. Acceptance: repeated impact/source identity does not duplicate versions; materially changed source creates vN+1; stale/unknown required data blocks; previous version and GPS routeVersion are unchanged. See [052 implementation](../../docs/features/CTMS-052-Implementation.md).
 
 ## 1. Overview
 
@@ -68,13 +68,13 @@ An authoritative safety change affects Offline Safety Package content.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-359 | When authoritative Route geometry, Route Checkpoints, route_hazard_areas, or safety instructions change in a way that affects the Offline Safety Package, the system must create a new package version. A published package must not be modified in place.                                                                          |
-| BR-427 | When a new Offline Safety Package version is published, a Trip that has not started must download, validate, and activate the new version before deleting the old package. An ongoing Trip must continue using the package that was locked at Trip start and must not hot-update in V3.                                             |
-| BR-428 | Package generation must accurately snapshot or reference the versions of all required authoritative inputs. Storing only a generic package version is insufficient if it does not allow the exact Route, Checkpoint, and hazard state included in the package to be identified for audit.                                           |
-| BR-429 | For a future Trip preparing to download its package, package version resolution must follow a consistent server-side policy. The client must not arbitrarily select an older package if that package has been revoked or is no longer valid.                                                                                        |
-| BR-430 | If an Offline Safety Package is revoked because of a critical safety issue, the system must store the revocation status and metadata. A Trip that has not started must resolve to a new valid package version before departure. An ongoing Trip must continue using the package locked at Trip start and must not hot-update in V3. |
-| BR-360 | The Trip/client must be able to identify the package version used when GPS or safety data is recorded. GPS logs, safety events, and sync payloads must carry enough reference/version context for historical analysis to reconstruct the safety data that was in effect at event time.                                              |
-| BR-191 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                                                                                                                                                                |
+| BR-336 | When authoritative Route geometry, Route Checkpoints, route_hazard_areas, or safety instructions change in a way that affects the Offline Safety Package, the system must create a new package version. A published package must not be modified in place. |
+| BR-363 | When a new Offline Safety Package version is published, a Trip that has not started must download, validate, and activate the new version before deleting the old package. An ongoing Trip must continue using the package that was locked at Trip start and must not hot-update in V3. |
+| BR-364 | Package generation must accurately snapshot or reference the versions of all required authoritative inputs. Storing only a generic package version is insufficient if it does not allow the exact Route, Checkpoint, and hazard state included in the package to be identified for audit. |
+| BR-365 | For a future Trip preparing to download its package, package version resolution must follow a consistent server-side policy. The client must not arbitrarily select an older package if that package has been revoked or is no longer valid. |
+| BR-366 | If an Offline Safety Package is revoked because of a critical safety issue, the system must store the revocation status and metadata. A Trip that has not started must resolve to a new valid package version before departure. An ongoing Trip must continue using the package locked at Trip start and must not hot-update in V3. |
+| BR-337 | The Trip/client must be able to identify the package version used when GPS or safety data is recorded. GPS logs, safety events, and sync payloads must carry enough reference/version context for historical analysis to reconstruct the safety data that was in effect at event time. |
+| BR-172 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
 
 ## 6. State & Lifecycle
 
@@ -169,20 +169,21 @@ For an ongoing Trip, active package behavior continues to follow the approved pa
 
 | Jira AC | Valid path | Violation path | Test type |
 | --- | --- | --- | --- |
-| AC1 / BR-359 | Committed package-affecting change generates a new verified version. | Rollback, no-op, duplicate notification, invalid or unavailable authority. | Unit, PostgreSQL |
-| AC2 / BR-427, BR-429 | Pre-start Trip resolves the exact required version and activates it after validation. | Wrong artifact, interrupted download, or rejected activation retains the old active bytes. | HTTP, Flutter |
-| AC3–AC4 / BR-427, BR-430 | Departure and publication serialize. The ongoing Trip keeps its recorded lock. | Publication losing the race or a newer activation request leaves the lock intact. | PostgreSQL, HTTP, Flutter |
-| AC5 / BR-428, BR-191 | Source reference → job → immutable package can be traced. | Repeated delivery creates one request and preserves the audit trail and previous artifacts. | PostgreSQL |
+| AC1 / BR-336 | Committed package-affecting change generates a new verified version. | Rollback, no-op, duplicate notification, invalid or unavailable authority. | Unit, PostgreSQL |
+| AC2 / BR-363, BR-365 | Pre-start Trip resolves the exact required version and activates it after validation. | Wrong artifact, interrupted download, or rejected activation retains the old active bytes. | HTTP, Flutter |
+| AC3–AC4 / BR-363, BR-366 | Departure and publication serialize. The ongoing Trip keeps its recorded lock. | Publication losing the race or a newer activation request leaves the lock intact. | PostgreSQL, HTTP, Flutter |
+| AC5 / BR-364, BR-172 | Source reference → job → immutable package can be traced. | Repeated delivery creates one request and preserves the audit trail and previous artifacts. | PostgreSQL |
 
 | Source | Scenario                        | Expected Result                     | Test Type    |
 | ------ | ------------------------------- | ----------------------------------- | ------------ |
-| BR-359 | Package-affecting safety update | New version created                 | Integration  |
-| BR-359 | Edit existing published version | Rejected                            | Integrity    |
-| BR-428 | Invalid generated package       | Not published                       | Validation   |
-| BR-429 | Publish new package             | Version history preserved           | Data         |
-| BR-360 | Historical safety event         | Original package reference retained | Traceability |
-| BR-430 | Older applicable client package | Update/outdated state identifiable  | E2E          |
-| BR-191 | Publication                     | Audited                             | Audit        |
+| BR-336 | Package-affecting safety update | New version created                 | Integration  |
+| BR-336 | Edit existing published version | Rejected                            | Integrity    |
+| BR-205 / BR-208 / BR-364 | Invalid generated package       | Not published                       | Validation   |
+| BR-363 / BR-365 | Publish new package             | Version history preserved           | Data         |
+| BR-337 | Historical safety event         | Original package reference retained | Traceability |
+| BR-363 / BR-365 | Older applicable client package | Update/outdated state identifiable  | E2E          |
+| BR-172 | Publication                     | Audited                             | Audit        |
+| BR-366 | Required package is revoked before departure | Require a valid replacement before departure; an already ongoing Trip retains its departure lock. | Integration |
 
 ## 12. Open Decisions
 
@@ -201,7 +202,7 @@ complete source sections under a versioned coverage and applicability policy. Ad
 manage source verification, publication and distribution rights through the existing document
 workflow. Individual Trips and packages require no additional administrative approval.
 
-BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+BR-203, BR-414, BR-455–BR-458 and BR-466 remain applicable. Publication alone
 does not grant offline redistribution. Active READY publication pointers, checksum and version
 consistency, textual integrity, complete ordered instructions, warnings, page provenance,
 configured source restrictions and confirmed applicability remain mandatory.

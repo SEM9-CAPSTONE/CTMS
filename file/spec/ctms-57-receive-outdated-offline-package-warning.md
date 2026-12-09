@@ -2,7 +2,7 @@
 
 ## CTMS-052 freshness clarification — 2026-11-06
 
-BR-235 retains warnings for relevant Route/weather/knowledge changes, with impact evaluation owned by 119. Distinguish package integrity, package publication/outdated status and per-source freshness (`checkedAt`, original `validUntil`, unavailable/partial/stale). Ordinary weather collection or a changed checkedAt alone must not create unlimited versions. Matching SHA-256 does not mean a warning is current; an expired source can need a freshness warning without corrupting the artifact. Ongoing Trips keep their locked package and receive separate online alerts where supported. Shared schema 1 has no personal medical section; BR-230 still applies to other cached medical data. Acceptance: stale weather warns separately from byte corruption; offline client shows last known version/freshness without claiming current evidence; ongoing package is not hot-swapped.
+BR-211 retains warnings for relevant Route/weather/knowledge changes, with impact evaluation owned by 119. Distinguish package integrity, package publication/outdated status and per-source freshness (`checkedAt`, original `validUntil`, unavailable/partial/stale). Ordinary weather collection or a changed checkedAt alone must not create unlimited versions. Matching SHA-256 does not mean a warning is current; an expired source can need a freshness warning without corrupting the artifact. Ongoing Trips keep their locked package and receive separate online alerts where supported. Shared schema 1 has no personal medical section; BR-206 still applies to other cached medical data. Acceptance: stale weather warns separately from byte corruption; offline client shows last known version/freshness without claiming current evidence; ongoing package is not hot-swapped.
 
 ## 1. Overview
 
@@ -49,8 +49,8 @@ A downloaded package exists.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-235 | The system must display the current package version and last update time and must warn when changes to Route, weather, or survival-knowledge source versions make the downloaded package outdated.                                                                                                                                                                                  |
-| BR-230 | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
+| BR-211 | The system must display the current package version and last update time and must warn when changes to Route, weather, or survival-knowledge source versions make the downloaded package outdated. A source check alone does not make package bytes outdated. Report source freshness separately and show an outdated-package warning when the authoritative applicable version changes. |
+| BR-206 | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
 
 ## 6. State & Lifecycle
 
@@ -124,17 +124,17 @@ that integration supplies evidence. Unknown required freshness fails closed.
 
 | Source | Valid path | Violation path | Test type |
 | --- | --- | --- | --- |
-| BR-235, BR-427 | Confirmed Camper sees an applicable optional reminder and can acknowledge once per requirement. | Dismissal, postponement, unchecked confirmation, stale requirement, outsider and cross-account requests. | Flutter, HTTP, PostgreSQL |
-| BR-427, BR-191 | Assigned Porter confirms one eligible device and the worker locks that version at departure. | Camper acknowledgement or a stale package cannot satisfy the gate. | PostgreSQL, HTTP |
+| BR-211, BR-363 | Confirmed Camper sees an applicable optional reminder and can acknowledge once per requirement. | Dismissal, postponement, unchecked confirmation, stale requirement, outsider and cross-account requests. | Flutter, HTTP, PostgreSQL |
+| BR-363, BR-172 | Assigned Porter confirms one eligible device and the worker locks that version at departure. | Camper acknowledgement or a stale package cannot satisfy the gate. | PostgreSQL, HTTP |
 
-| Scenario             | Expected                       |
-| -------------------- | ------------------------------ |
-| Current package      | Current state                  |
-| Source changes       | Outdated warning               |
-| Version displayed    | Correct local version          |
-| Trip already started | No hot update                  |
-| Trip not started     | Required update policy applied |
-| Consent revoked      | Sensitive content unavailable  |
+| Source | Scenario             | Expected                       |
+| --- | -------------------- | ------------------------------ |
+| BR-211 | Current package      | Current state                  |
+| BR-211 | A material source change publishes a new applicable version       | Outdated warning               |
+| BR-211 | Version displayed    | Correct local version          |
+| BR-363 | Trip already started | No hot update                  |
+| BR-363 / BR-365 | Trip not started     | Required update policy applied |
+| BR-206 | Consent revoked      | Sensitive content unavailable  |
 
 ## 12. Open Decisions
 

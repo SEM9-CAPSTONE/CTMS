@@ -58,14 +58,14 @@ Trip lifecycle and Booking state must permit completion.
 
 | BR         | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-115     | A Booking may transition from confirmed → completed only after the Trip itself has status = completed and all required member/equipment conditions have been handled. Within the same transaction, the backend must set bookings.completed_at to the current server/database time. The transition must be idempotent, and the client must not supply completed_at. This timestamp is the authoritative start point for the review window. |
-| BR-116     | Before completing a Booking that includes equipment rental, the system must confirm that each reservation has either been returned or has a recorded not_returned/damage outcome.                                                                                                                                                                                                                                                         |
-| BR-117     | Only a completed Booking grants review eligibility, and the review target must be part of the actual experience associated with that Booking.                                                                                                                                                                                                                                                                                             |
-| BR-048     | Trip membership is represented by bookings + booking_members. The system must not introduce a separate Trip Member entity as a second source of truth.                                                                                                                                                                                                                                                                                    |
-| BR-180     | Every stateful resource must follow its defined state transitions and must not use values outside the database enum.                                                                                                                                                                                                                                                                                                                      |
-| BR-181     | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error.                                                                                                                                                                                                                                                                                        |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                                                                                     |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                                                                              |
+| BR-108     | A Booking may transition from confirmed → completed only after the Trip itself has status = completed and all required member/equipment conditions have been handled. Within the same transaction, the backend must set bookings.completed_at to the current server/database time. The transition must be idempotent, and the client must not supply completed_at. This timestamp is the authoritative start point for the review window. |
+| BR-109     | Before completing a Booking that includes equipment rental, the system must confirm that each reservation has either been returned or has a recorded not_returned/damage outcome. |
+| BR-110     | Only a completed Booking grants review eligibility, and the review target must be part of the actual experience associated with that Booking. |
+| BR-044     | Trip membership is represented by bookings + booking_members. The system must not introduce a separate Trip Member entity as a second source of truth. |
+| BR-162     | Every stateful resource must follow its defined state transitions and must not use values outside the database enum. |
+| BR-163     | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -108,7 +108,7 @@ TBD — Technical Design.
 | ---------------------------- | ------------------------------------- |
 | Trip not completion-eligible | Reject.                               |
 | Booking cancelled/expired    | Reject.                               |
-| Equipment still unresolved   | Block completion according to BR-116. |
+| Equipment still unresolved   | Block completion according to BR-109. |
 | Booking already completed    | Idempotent/no duplicate side effects. |
 | Client sends completed_at    | Ignore/reject as authoritative input. |
 | Stale completion request     | Conflict/no invalid overwrite.        |
@@ -118,11 +118,11 @@ TBD — Technical Design.
 | Source          | Scenario                           | Expected Result            | Test Type           |
 | --------------- | ---------------------------------- | -------------------------- | ------------------- |
 | PB AC-1         | Eligible Booking + completed Trip  | Completion allowed         | E2E                 |
-| PB AC-2, BR-115 | Completion succeeds                | Server completed_at stored | Integration         |
+| PB AC-2, BR-108 | Completion succeeds                | Server completed_at stored | Integration         |
 | PB AC-2         | Completion repeated                | No duplicate transition    | Idempotency         |
-| PB AC-3, BR-116 | Rental unresolved                  | Completion blocked         | Integration         |
+| PB AC-3, BR-109 | Rental unresolved                  | Completion blocked         | Integration         |
 | PB AC-3         | Rental returned/exception recorded | Completion may proceed     | Integration         |
-| PB AC-4, BR-117 | Booking completed                  | Review eligibility opens   | E2E                 |
+| PB AC-4, BR-110 | Booking completed                  | Review eligibility opens   | E2E                 |
 | PB AC-4         | Booking not completed              | Review not eligible        | Authorization/State |
 
 ## 12. Open Decisions

@@ -64,14 +64,14 @@ Preconditions:
 
 | BR     | Rule                                                                                                                                                                                                                                                   |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-006 | An OTP is valid only when it matches the required purpose, belongs to the correct user, has not been consumed, and has not passed expires_at. The OTP TTL must come from system configuration.                                                         |
-| BR-007 | OTP resend and verification operations must enforce a maximum of four attempts together with the configured rate limits. Requests beyond the limit must be rejected and must not result in unlimited OTP generation.                                   |
-| BR-008 | An incorrect, expired, already-consumed OTP, or an OTP that exceeds the allowed attempt limit must not activate the account. A valid OTP may be consumed only once.                                                                                    |
-| BR-185 | Passwords, OTPs, access tokens, and refresh tokens must not be stored as plaintext, and logs/API responses must not expose them.                                                                                                                       |
-| BR-188 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
-| BR-190 | OTP TTL, token TTL, attempt limits, rate limits, Booking hold duration, and retry deadlines must come from configuration and must not be hard-coded in business logic.                                                                                 |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                  |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                           |
+| BR-006 | An OTP is valid only when it matches the required purpose, belongs to the correct user, has not been consumed, and has not passed expires_at. The OTP TTL must come from system configuration. |
+| BR-007 | OTP resend and verification operations must enforce a maximum of four attempts together with the configured rate limits. Requests beyond the limit must be rejected and must not result in unlimited OTP generation. |
+| BR-008 | An incorrect, expired, already-consumed OTP, or an OTP that exceeds the allowed attempt limit must not activate the account. A valid OTP may be consumed only once. |
+| BR-166 | Passwords, OTPs, access tokens and refresh tokens must not be stored in plaintext or written to logs. Only the authorized authentication flow may return newly issued tokens to the intended client. Passwords, OTPs and existing token values must not appear in unrelated API responses. |
+| BR-169 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-171 | OTP TTL, token TTL, attempt limits, rate limits, Booking hold duration, and retry deadlines must come from configuration and must not be hard-coded in business logic. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -137,7 +137,7 @@ The source names both OTP and email verification. Provider-specific email-link t
 | BR-007 | Fifth verification attempt | Rejected according to attempt policy. | Boundary |
 | BR-008 | Reuse consumed OTP | Rejected. | Integration |
 | BR-008 | Concurrent use of same OTP | Only one success. | Concurrency |
-| BR-185 | Inspect logs | Raw OTP is not exposed. | Security |
+| BR-166 | Inspect logs | Raw OTP is not exposed. | Security |
 
 ## 12. Open Decisions
 
@@ -150,7 +150,7 @@ Email-link token generation, storage and transport remain TBD in Technical Desig
 ## 13. Implementation Record — BR-007 attempt limit fix
 
 - **Resend limit 5 → 4.** `OTP_RESEND_MAX_ATTEMPTS` defaults to `4` in `AuthService` and `.env.example`. The first send counts, so one send plus three resends are allowed and the fifth send within the window returns `409`. Local `.env` files must be updated by hand to `OTP_RESEND_MAX_ATTEMPTS=4`.
-- **New verification-attempt limit.** `verification_otps.failed_attempts` (migration `1787220000000-AddVerificationOtpFailedAttempts`, `NOT NULL DEFAULT 0`, `CHECK >= 0`) counts incorrect codes for the current OTP. `OTP_VERIFY_MAX_ATTEMPTS` (default `4`, BR-190) sets the limit.
+- **New verification-attempt limit.** `verification_otps.failed_attempts` (migration `1787220000000-AddVerificationOtpFailedAttempts`, `NOT NULL DEFAULT 0`, `CHECK >= 0`) counts incorrect codes for the current OTP. `OTP_VERIFY_MAX_ATTEMPTS` (default `4`, BR-171) sets the limit.
   - Each incorrect code increments the counter and returns `409 Incorrect OTP`; the attempt that reaches the limit returns `409 Too many incorrect OTP attempts, please request a new OTP`.
   - Once the limit is reached, further attempts are rejected with the same message before the code is compared, even if the code is correct (BR-008), and the account stays `pending_verification`.
   - Issuing a new OTP (send, resend or forgot-password) resets the counter to `0`.

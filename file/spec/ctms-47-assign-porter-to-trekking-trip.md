@@ -1,5 +1,7 @@
 # CTMS-047 — Assign Porter to Trekking Trip
 
+> Historical standalone assignment flow. The current flow creates the assignment when the Porter accepts in [CTMS-046](ctms-46-respond-to-porter-request.md).
+
 ## 1. Overview
 
 Story: CTMS-047
@@ -55,16 +57,6 @@ Dependencies:
 
 Porter must be eligible at assignment time.
 
-## 5. Business Rules
-
-| BR     | Rule                                                                                                                                                                                                                                                                                                                                                                |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-156 | A Porter may be assigned to a Trip only when an ACCEPTED Porter Request exists for that exact Trip/Porter pair, the Porter and qualification remain valid, and no schedule conflict exists at commit time. Porter Assignment is the authoritative source that reserves the Porter's schedule.                                                                       |
-| BR-157 | porter_assignment.is_lead = true is valid only when the Porter has proficiency on the exact Route with value proficient or expert.                                                                                                                                                                                                                                  |
-| BR-158 | A new Porter Assignment work_range must not overlap any existing active/accepted assignment for the same Porter. The concurrency check must be protected by the database/transaction layer. Multiple ACCEPTED Porter Requests may coexist, but only the first non-conflicting Assignment that successfully commits reserves the schedule.                           |
-| BR-159 | A Porter's acceptance of a Porter Request constitutes consent for the Host to create an Assignment based on that accepted request. A second, duplicate accept/decline step for the Assignment is not required. If conditions change before Assignment creation, the backend must revalidate and may reject the Assignment without reverting the Request to PENDING. |
-| BR-222 | Before committing a qualification, Porter Request, or Porter Assignment change, the backend must revalidate the current Porter/profile state, Route qualification, request/assignment state, and schedule-conflict rules.                                                                                                                                           |
-
 ## 6. State & Lifecycle
 
 Eligible Porter
@@ -115,11 +107,11 @@ TBD — Technical Design.
 
 | Source  | Scenario                                 | Expected Result     | Test Type     |
 | ------- | ---------------------------------------- | ------------------- | ------------- |
-| BR-156  | Managing Host assigns                    | Allowed             | Authorization |
-| BR-157  | Eligible Porter                          | Assignment created  | E2E           |
-| BR-158  | Overlap exists                           | Rejected            | Boundary      |
-| BR-159  | Duplicate assignment                     | Prevented           | Constraint    |
-| BR-222  | learning Porter assigned lead            | Rejected            | Qualification |
+| UC acceptance | Managing Host assigns                    | Allowed             | Authorization |
+| UC acceptance | Eligible Porter                          | Assignment created  | E2E           |
+| UC acceptance | Overlap exists                           | Rejected            | Boundary      |
+| UC acceptance | Duplicate assignment                     | Prevented           | Constraint    |
+| UC acceptance | learning Porter assigned lead            | Rejected            | Qualification |
 | PB AC-6 | Accepted request but conflict now exists | Assignment rejected | Concurrency   |
 
 ## 12. Open Decisions

@@ -52,9 +52,9 @@ A critical auditable operation occurs.
 
 | BR     | Rule                                                                                                                                                                                  |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-285 | A critical action must record actor, action, target, timestamp, and the required before/after data or reason. Secrets and sensitive values not needed for audit must not be recorded. |
-| BR-191 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                  |
-| BR-192 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data.                                                                              |
+| BR-260 | A critical action must record actor, action, target, timestamp, and the required before/after data or reason. Secrets and sensitive values not needed for audit must not be recorded. |
+| BR-172 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-173 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data. |
 
 ## 6. State & Lifecycle
 
@@ -102,9 +102,9 @@ TBD — Technical Design.
 
 | Source | Scenario        | Expected Result                 | Test Type   |
 | ------ | --------------- | ------------------------------- | ----------- |
-| BR-285 | Critical action | Audit evidence created          | Integration |
-| BR-285 | State change    | Necessary before/after retained | Audit       |
-| BR-192 | Secret in input | Secret absent from audit        | Security    |
+| BR-260 | Critical action | Audit evidence created          | Integration |
+| BR-260 | State change    | Necessary before/after retained | Audit       |
+| BR-173 | Secret in input | Secret absent from audit        | Security    |
 
 ## 12. Open Decisions
 

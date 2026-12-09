@@ -71,8 +71,8 @@ An evaluation run can start with an approved dataset independently of CTMS-073 a
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                   |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-279 | AI Survival Assistant release gates are: RAG Hit@5 >=85%, grounded/relevant answer rate >=90%, source/citation correctness >=95%, critical unsafe-answer rate = 0%, and online response latency P95 <=5 seconds. Offline coverage must be reported by package/version but is not a numeric V3 release gate.                                                            |
-| BR-282 | The V3 release gates defined in BR-276 through BR-281 and BR-434 through BR-438 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release. |
+| BR-254 | AI Survival Assistant release gates are: RAG Hit@5 >=85%, grounded/relevant answer rate >=90%, source/citation correctness >=95%, critical unsafe-answer rate = 0%, and online response latency P95 <=5 seconds. Offline coverage must be reported by package/version but is not a numeric V3 release gate. |
+| BR-257 | The V3 release gates defined in BR-251–BR-256 and BR-367, BR-368, BR-369, and BR-370 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release. |
 
 ## 6. State & Lifecycle
 
@@ -136,17 +136,20 @@ CTMS-073 may propose an evidence-backed regression case. An authorized evaluator
 
 | Source | Scenario           | Expected Result                   | Test Type    |
 | ------ | ------------------ | --------------------------------- | ------------ |
-| BR-279 | Hit@5 ≥85%         | Pass                              | Evaluation   |
-| BR-279 | Grounded ≥90%      | Pass                              | Evaluation   |
-| BR-279 | Citation ≥95%      | Pass                              | Evaluation   |
-| BR-279 | Critical unsafe >0 | Fail                              | Safety       |
-| BR-279 | P95 ≤5s            | Pass                              | Performance  |
-| BR-279 | Offline coverage   | Reported by package/version       | Metrics      |
-| BR-282 | Report             | Versions/thresholds/result stored | Traceability |
+| BR-254 | Hit@5 ≥85%         | Pass                              | Evaluation   |
+| BR-254 | Grounded ≥90%      | Pass                              | Evaluation   |
+| BR-254 | Citation ≥95%      | Pass                              | Evaluation   |
+| BR-254 | Critical unsafe >0 | Fail                              | Safety       |
+| BR-254 | P95 ≤5s            | Pass                              | Performance  |
+| BR-254 | Offline coverage   | Reported by package/version       | Metrics      |
+| BR-257 | Report             | Versions/thresholds/result stored | Traceability |
 | Integration AC-1 | Run with no feedback, then compare baseline and candidate on an approved dataset version | Both runs report under the same approved gates. An unapproved candidate case has no effect on metrics. | Evaluation integration |
 | Jira CTMS-257 AC-5 | Physical iOS and Android with network blocked | Record inference outcome and any traffic attributable to the turn | Device trial |
 | Jira CTMS-257 AC-6 | Evaluate with a verified package and without a saved Trip | Record the evidence mode and package version where applicable | Device trial |
 | Jira CTMS-257 AC-7 | Missing, corrupt or unsupported local model | Record recovery behavior and any failed activation | Device trial |
+| BR-254 | At least one RAG, groundedness or citation rate is below its required minimum | The corresponding release gate fails. | Evaluation |
+| BR-254 | Online P95 is above five seconds | The latency release gate fails. | Evaluation |
+| BR-254 | Critical unsafe-answer rate equals zero | Pass the critical safety gate, subject to the other independent release gates. | Evaluation |
 
 ## 12. Open Decisions
 
@@ -154,4 +157,4 @@ Offline coverage has no approved numeric V3 release threshold.
 
 For on-device trials, report the runtime and model revision, artifact digest and size,
 device/OS/ABI, peak memory, first-token latency, throughput, Vietnamese answer quality,
-and emergency-handling results. These observations do not change BR-279 or BR-282.
+and emergency-handling results. These observations do not change BR-254 or BR-257.

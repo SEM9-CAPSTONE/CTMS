@@ -58,12 +58,12 @@ Supported notification types are configured by the system.
 
 | BR     | Rule                                                                                                                                                                                                                                          |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-274 | Users may enable or disable supported noncritical notification types, but mandatory emergency/safety alerts for an active Trip must remain enabled.                                                                                           |
-| BR-194 | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result. |
-| BR-195 | A single business event must not create duplicate notifications for the same recipient, target object, and event type.                                                                                                                        |
-| BR-196 | Users may disable ordinary notifications, but mandatory safety or emergency alerts for an active related Trip must not be suppressible.                                                                                                       |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                         |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                  |
+| BR-249 | Persist preferences only for supported noncritical notification categories. Reject unsupported category keys and attempts to turn off mandatory safety or emergency alerts for an active Trip under BR-177. |
+| BR-175 | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result. |
+| BR-176 | A single business event must not create duplicate notifications for the same recipient, target object, and event type. |
+| BR-177 | Users may disable ordinary notifications, but mandatory safety or emergency alerts for an active related Trip must not be suppressible. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -168,11 +168,11 @@ key and foreign keys cascade on account deletion.
 
 | Source | Scenario                       | Expected Result                 | Test Type  |
 | ------ | ------------------------------ | ------------------------------- | ---------- |
-| BR-274 | Disable noncritical type       | Preference saved                | Functional |
-| BR-274 | Re-enable type                 | Preference saved                | Functional |
-| BR-274 | Disable mandatory safety alert | Rejected                        | Safety     |
-| BR-274 | Active Trip exists             | Mandatory alerts remain enabled | E2E        |
-| BR-213 | Invalid notification type      | Rejected                        | Negative   |
+| BR-249 | Disable noncritical type       | Preference saved                | Functional |
+| BR-249 | Re-enable type                 | Preference saved                | Functional |
+| BR-177 / BR-249 | Disable mandatory safety alert | Rejected                        | Safety     |
+| BR-249 | Active Trip exists             | Mandatory alerts remain enabled | E2E        |
+| BR-249 | Invalid notification type      | Rejected                        | Negative   |
 
 ## 12. Open Decisions
 

@@ -61,11 +61,11 @@ A controlled evaluation environment and concurrent booking scenarios exist.
 
 | BR         | Rule                                                                                                                                                                                                                                                                                                                                                                   |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-276     | Overbooking evaluation must run concurrent Booking scenarios and verify the release gate that seats_taken never exceeds capacity_max in any test case, i.e. zero overbooking. Transaction conflicts/retries, rejected full-capacity Bookings, and locking latency must also be reported.                                                                               |
-| BR-282     | The V3 release gates defined in BR-276 through BR-281 and BR-434 through BR-438 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release. |
-| BR-188     | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone.                                                                                                                 |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                  |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                           |
+| BR-251     | Overbooking evaluation must run concurrent Booking scenarios and verify the release gate that seats_taken never exceeds capacity_max in any test case, i.e. zero overbooking. Transaction conflicts/retries, rejected full-capacity Bookings, and locking latency must also be reported. |
+| BR-257     | The V3 release gates defined in BR-251–BR-256 and BR-367, BR-368, BR-369, and BR-370 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release. |
+| BR-169     | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -122,12 +122,12 @@ TBD — Technical Design.
 
 | Source | Scenario                           | Expected Result                 | Test Type               |
 | ------ | ---------------------------------- | ------------------------------- | ----------------------- |
-| BR-276 | Concurrent bookings                | Scenarios executed              | Performance/Concurrency |
-| BR-276 | seats_taken never exceeds capacity | Pass gate                       | Evaluation              |
-| BR-276 | seats_taken exceeds capacity       | Fail gate                       | Evaluation              |
-| BR-276 | Conflict/retry                     | Reported                        | Metrics                 |
-| BR-276 | Full capacity rejection            | Reported                        | Metrics                 |
-| BR-282 | Evaluation report                  | Version/threshold/result stored | Traceability            |
+| BR-251 | Concurrent bookings                | Scenarios executed              | Performance/Concurrency |
+| BR-251 | seats_taken never exceeds capacity | Pass gate                       | Evaluation              |
+| BR-251 | seats_taken exceeds capacity       | Fail gate                       | Evaluation              |
+| BR-251 | Conflict/retry                     | Reported                        | Metrics                 |
+| BR-251 | Full capacity rejection            | Reported                        | Metrics                 |
+| BR-257 | Evaluation report                  | Version/threshold/result stored | Traceability            |
 
 ## 12. Open Decisions
 

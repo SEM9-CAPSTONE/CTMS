@@ -52,7 +52,7 @@ A valid downloaded package exists.
 
 | BR     | Rule                                                                                                                                                                                      |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-233 | Downloaded Route, Checkpoint, and survival-guidance data must remain usable in airplane/offline mode without calling an online API and must correspond to the exact Trip/package version. |
+| BR-209 | Downloaded Route, Checkpoint, and survival-guidance data must remain usable in airplane/offline mode without calling an online API and must correspond to the exact Trip/package version. |
 
 ## 6. State & Lifecycle
 
@@ -96,13 +96,13 @@ CTMS-223 supplies the schema 1 ZIP through `PackageDownloadController.openActive
 
 ## 11. Acceptance & Test Matrix
 
-| Scenario           | Expected                   |
-| ------------------ | -------------------------- |
-| Airplane mode      | Route visible              |
-| Airplane mode      | Checkpoints visible        |
-| Airplane mode      | Survival guidance visible  |
-| Wrong Trip package | Rejected                   |
-| Valid package      | No online request required |
+| Source | Scenario           | Expected                   |
+| --- | ------------------ | -------------------------- |
+| BR-209 | Airplane mode      | Route visible              |
+| BR-209 | Airplane mode      | Checkpoints visible        |
+| BR-209 | Airplane mode      | Survival guidance visible  |
+| BR-209 | Wrong Trip package | Rejected                   |
+| BR-209 | Valid package      | No online request required |
 
 ## 12. Open Decisions
 

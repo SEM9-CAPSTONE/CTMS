@@ -67,9 +67,9 @@ Stable connection conditions must be established for the SOS delivery gate.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                   |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-281 | Real-time evaluation release gates are: SOS delivery P95 <5 seconds under stable connectivity, normal real-time event latency P95 <=2 seconds and P99 <=5 seconds, and 100% missed-event recovery after reconnect. Average latency and concurrency observations must be reported but are not separate release gates.                                                   |
-| BR-265 | WebSocket latency measurement must store sent_at, received_at, acknowledged_at, latency_ms, and event_type and must support aggregate average/P95/P99 reporting. Sensitive payloads must not be retained solely for latency measurement.                                                                                                                               |
-| BR-282 | The V3 release gates defined in BR-276 through BR-281 and BR-434 through BR-438 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release. |
+| BR-256 | Real-time evaluation release gates are: SOS delivery P95 <5 seconds under stable connectivity, normal real-time event latency P95 <=2 seconds and P99 <=5 seconds, and 100% missed-event recovery after reconnect. Average latency and concurrency observations must be reported but are not separate release gates. |
+| BR-240 | WebSocket latency measurement must store sent_at, received_at, acknowledged_at, latency_ms, and event_type and must support aggregate average/P95/P99 reporting. Sensitive payloads must not be retained solely for latency measurement. |
+| BR-257 | The V3 release gates defined in BR-251–BR-256 and BR-367, BR-368, BR-369, and BR-370 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release. |
 
 ## 6. State & Lifecycle
 
@@ -149,14 +149,15 @@ Socket additions (gateway): `realtime.ack { eventId }` returns `{ ok: true, ackn
 
 | Source | Scenario          | Expected Result                           | Test Type     |
 | ------ | ----------------- | ----------------------------------------- | ------------- |
-| BR-281 | SOS P95 <5s       | Pass                                      | Performance   |
-| BR-281 | SOS P95 ≥5s       | Fail                                      | Performance   |
-| BR-281 | Normal P95 ≤2s    | Pass                                      | Performance   |
-| BR-281 | Normal P99 ≤5s    | Pass                                      | Performance   |
-| BR-281 | Recovery =100%    | Pass                                      | Reliability   |
-| BR-281 | Recovery <100%    | Fail                                      | Reliability   |
-| BR-265 | Latency captured  | Timing evidence retained                  | Observability |
-| BR-282 | Evaluation report | Versions/metrics/thresholds/result stored | Traceability  |
+| BR-256 | SOS P95 <5s       | Pass                                      | Performance   |
+| BR-256 | SOS P95 ≥5s       | Fail                                      | Performance   |
+| BR-256 | Normal P95 ≤2s    | Pass                                      | Performance   |
+| BR-256 | Normal P99 ≤5s    | Pass                                      | Performance   |
+| BR-256 | Recovery =100%    | Pass                                      | Reliability   |
+| BR-256 | Recovery <100%    | Fail                                      | Reliability   |
+| BR-240 | Latency captured  | Timing evidence retained                  | Observability |
+| BR-257 | Evaluation report | Versions/metrics/thresholds/result stored | Traceability  |
+| BR-256 | Normal event P95 exceeds 2 s or P99 exceeds 5 s | The corresponding normal-event release gate fails. | Evaluation |
 
 ## 12. Open Decisions
 
@@ -182,15 +183,15 @@ Branch `feat/CTMS-403-evaluate-realtime-performance-logic`. Module `services/api
 
 Trip rooms are not exercised by the harness (probe accounts belong to no Trip); Trip room re-subscription after reconnect stays covered by the CTMS-078/082 suites (`websocket-reconnect.integration-spec.ts`).
 
-**Timing (AC1, BR-265).** Per event and client: `sent_at` = `meta.emittedAt` (server, before storing), `received_at` = client receive time, `acknowledged_at` = server time answered to `realtime.ack`, `latency_ms` = received minus sent (same machine, same clock), `event_type`, event id and sequence. Stored in `realtime_latency_samples`; **the table has no payload column**. Recovered events also get a sample (received at resume time) but never feed a latency gate.
+**Timing (AC1, BR-240).** Per event and client: `sent_at` = `meta.emittedAt` (server, before storing), `received_at` = client receive time, `acknowledged_at` = server time answered to `realtime.ack`, `latency_ms` = received minus sent (same machine, same clock), `event_type`, event id and sequence. Stored in `realtime_latency_samples`; **the table has no payload column**. Recovered events also get a sample (received at resume time) but never feed a latency gate.
 
-**Gates (BR-281, §10).** Nearest-rank percentiles; an event not received within 10 s is undelivered and sorts as infinite, so losing more than 5% (P95) or 1% (P99) makes the percentile unavailable and the gate fails.
+**Gates (BR-256, §10).** Nearest-rank percentiles; an event not received within 10 s is undelivered and sorts as infinite, so losing more than 5% (P95) or 1% (P99) makes the percentile unavailable and the gate fails.
 - SOS P95 strictly `< 5000 ms` (5.0 s fails).
 - Normal P95 `<= 2000 ms`, P99 `<= 5000 ms`.
 - Recovery: recovered x 100 >= 100 x eligible; nothing eligible also fails (nothing proven).
 - Observations only (AC6/AC7): average latencies, concurrent clients, normal events per second, average ack delay, duplicate copies filtered. Scenario checks (room restore, duplicates) are evidence and never become extra gates.
 
-**Report (BR-282).** Tables `realtime_evaluation_reports` and `realtime_latency_samples` (migration `1795500000000`; samples cascade with their report). A report keeps scenario version `v3.0.0-realtime-performance`, config version `v3-realtime-evaluation-1`, rule version `BR-281+BR-265+BR-282`, the test config (parameters, warm-up, timeouts, stable-connection rule, percentile method, gates, reconnect policy in force), gates (threshold, actual, comparator, passed), metrics, scenario results, failure reasons, evaluator, start and end time.
+**Report (BR-257).** Tables `realtime_evaluation_reports` and `realtime_latency_samples` (migration `1795500000000`; samples cascade with their report). A report keeps scenario version `v3.0.0-realtime-performance`, config version `v3-realtime-evaluation-1`, rule version `BR-256+BR-240+BR-257`, the test config (parameters, warm-up, timeouts, stable-connection rule, percentile method, gates, reconnect policy in force), gates (threshold, actual, comparator, passed), metrics, scenario results, failure reasons, evaluator, start and end time.
 
 **Limits.** socket.io uses the in-memory adapter (one API instance), so a run measures that instance. A default run takes about one second locally.
 
@@ -205,7 +206,7 @@ Trip rooms are not exercised by the harness (probe accounts belong to no Trip); 
 ### DoD — CTMS-403
 
 - [x] Logic implementation completed
-- [x] Applicable business rules/invariants implemented (BR-281, BR-265, BR-282)
+- [x] Applicable business rules/invariants implemented (BR-256, BR-240, BR-257)
 - [x] Task-specific unit tests added and passed
 - [x] Applicable backend/integration tests passed (pre-existing failures noted above)
 - [x] Story Acceptance Criteria AC1-AC6 covered by tests

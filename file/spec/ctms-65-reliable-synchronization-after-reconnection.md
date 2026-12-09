@@ -64,11 +64,11 @@ Network connectivity has returned.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-243 | After reconnecting, pending GPS logs and safety events must synchronize automatically. Each item must have one of the states pending, synced, or failed. Synchronization must preserve client event_time, UUID, location, GPS accuracy, and package/version context so the server can reproduce the detection conditions.                                                           |
-| BR-244 | Every GPS log and safety event must have a client-generated UUID. The server must process repeated uploads with the same UUID idempotently and must not create duplicate records/events.                                                                                                                                                                                            |
-| BR-245 | Failed synchronization must retry with a bounded exponential backoff, must not block normal user interaction, and must not recreate items that the server has already accepted.                                                                                                                                                                                                     |
-| BR-230 | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
-| BR-226 | Offline-capable features must clearly distinguish local pending data from server-confirmed synchronized data and must not present unsynced local data as authoritative server state.                                                                                                                                                                                                |
+| BR-219 | After reconnecting, pending GPS logs and safety events must synchronize automatically. Each item must have one of the states pending, synced, or failed. Synchronization must preserve client event_time, UUID, location, GPS accuracy, and package/version context so the server can reproduce the detection conditions. |
+| BR-220 | Every GPS log and safety event must have a client-generated UUID. The server must process repeated uploads with the same UUID idempotently and must not create duplicate records/events. |
+| BR-221 | Failed synchronization must retry with a bounded exponential backoff, must not block normal user interaction, and must not recreate items that the server has already accepted. |
+| BR-206 | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
+| BR-202 | Offline-capable features must clearly distinguish local pending data from server-confirmed synchronized data and must not present unsynced local data as authoritative server state. |
 
 ## 6. State & Lifecycle
 
@@ -142,13 +142,13 @@ TBD — Technical Design.
 
 | Source | Scenario                     | Expected Result                     | Test Type   |
 | ------ | ---------------------------- | ----------------------------------- | ----------- |
-| BR-243 | Reconnect with pending items | Auto-sync                           | E2E         |
-| BR-243 | Sync succeeds                | synced                              | Integration |
-| BR-243 | Sync fails                   | failed                              | Integration |
-| BR-244 | UUID repeated                | No duplicate                        | Idempotency |
-| BR-245 | Failure repeated             | Exponential bounded retry           | Retry       |
-| BR-245 | Retry running                | UI remains usable                   | E2E         |
-| BR-230 | Consent revoked              | Sensitive data remains inaccessible | Security    |
+| BR-219 | Reconnect with pending items | Auto-sync                           | E2E         |
+| BR-219 | Sync succeeds                | synced                              | Integration |
+| BR-219 | Sync fails                   | failed                              | Integration |
+| BR-220 | UUID repeated                | No duplicate                        | Idempotency |
+| BR-221 | Failure repeated             | Exponential bounded retry           | Retry       |
+| BR-221 | Retry running                | UI remains usable                   | E2E         |
+| BR-206 | Consent revoked              | Sensitive data remains inaccessible | Security    |
 
 ## 12. Open Decisions
 
@@ -160,8 +160,8 @@ Exact retry count/backoff durations are not stated in the retrieved BR; Technica
 
 **Change (mobile only, no API change).**
 - `GpsLogStore.tripIds()` lists the signed-in account's Trip buffers (file store: JSON files in the account directory; web store: secure-storage keys with the account prefix). Buffers stay isolated per account, so signing in as another role never uploads them.
-- `synchronizeAll` adds every Trip with at least one pending GPS log to the Trip list, after SOS and incidents (BR-257 order unchanged). A failure to list buffers is swallowed so it cannot block SOS/incident sync.
-- New `resetGpsBackoff` flag, set on offline→online transitions and on start-up (including after sign-in, since the coordinator is rebuilt per account): pending GPS logs are retried immediately instead of waiting for the backoff earned while offline (up to 5 minutes). Unlike `force`, it never re-sends synced SOS/incidents or failed (rejected) GPS logs. Ordinary retries keep the bounded backoff (BR-245).
+- `synchronizeAll` adds every Trip with at least one pending GPS log to the Trip list, after SOS and incidents (BR-232 order unchanged). A failure to list buffers is swallowed so it cannot block SOS/incident sync.
+- New `resetGpsBackoff` flag, set on offline→online transitions and on start-up (including after sign-in, since the coordinator is rebuilt per account): pending GPS logs are retried immediately instead of waiting for the backoff earned while offline (up to 5 minutes). Unlike `force`, it never re-sends synced SOS/incidents or failed (rejected) GPS logs. Ordinary retries keep the bounded backoff (BR-221).
 - The manual "Đồng bộ ngay" button is unchanged.
 
 **Limits.** Sync runs while the app process is alive (foreground or just resumed). A Camper who force-closes the app syncs on the next launch; background execution (e.g. WorkManager) is out of scope. Signing out requires connectivity, so switching accounts during a demo needs the network back first.

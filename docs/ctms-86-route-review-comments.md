@@ -9,7 +9,7 @@
 - Initial unrelated work: modified `apps/web/test-results/.last-run.json` and untracked content-reports/create-trip Playwright result directories. These were preserved.
 - Reviewed PB v3.1, Business Rules workbook, and Use Case–Database Mapping were not available in this checkout. Their location was requested. This review must not be represented as a completed workbook reconciliation.
 - Read current tracked specs: [CTMS-10](../file/spec/ctms-10-create-trekking-route-on-map.md), [CTMS-11](../file/spec/ctms-11-create-checkpoints-on-route.md), [CTMS-13](../file/spec/ctms-13-approve-trekking-route.md), [CTMS-61](../file/spec/ctms-61-automatically-detect-checkpoint-arrival.md), and safety rules in [CTMS-65](../file/spec/ctms-65-reliable-synchronization-after-reconnection.md) and [CTMS-97](../file/spec/ctms-97-evaluate-buffer-and-synchronization-mechanism.md).
-- BR-441 in CTMS-65/97 explicitly fixes Route Checkpoint arrival at <=20 m with three valid samples. CTMS-11/61's generic materializations do not repeat that numeric threshold.
+- BR-371 in CTMS-65/97 explicitly fixes Route Checkpoint arrival at <=20 m with three valid samples. CTMS-11/61's generic materializations do not repeat that numeric threshold.
 - Older `docs/planning` exports conflict with current story numbering (for example, CTMS-10 is a campsite story there). They were not used to override current specs.
 - The `.agents` guidance describes an E-Hub Prisma/TanStack/i18next stack. Actual CTMS uses TypeORM, custom typed request hooks, and literal Vietnamese strings. Existing CTMS architecture was preserved; no dependency was installed to adopt the unrelated stack.
 
@@ -24,7 +24,7 @@
 | Checkpoint wording | PARTIALLY SATISFIED. Technical checkpoint terminology was exposed. | UI labels can change without renaming domain/API concepts. | Use Tên điểm dừng, Loại điểm dừng, Thêm điểm dừng and consistent map/list/messages. | Feature components/hooks/schema and related assertions. |
 | Route section wording | PARTIALLY SATISFIED. Hình học tuyến đường appeared in editor and preview. | Presentation issue. | Vẽ tuyến đường / Bản đồ tuyến đường; explicit save-draft action. | Geometry editor/preview and route form. |
 | Owned draft editing | MISSING for route metadata/geometry. Child checkpoint updates already worked. | Host ownership and draft state required. Never broaden active/closed in-place edits. | Add authenticated draft-only update with route lock, audit, spatial/timing checks. | Controller/service/repository/update DTO; shared Web form/service/hook; unit and real integration test coverage. |
-| Fixed checkpoint radius | CONFLICTS WITH SPEC. UI default 30, DTO and approval accepted 10–500. | BR-441 fixes safety radius at 20 m. | Remove radius input/state; client emits 20; DTO rejects other values; service normalizes direct calls to 20. Untouched legacy rows remain eligible for submission/approval until a legacy policy is decided. | Checkpoint form/schema/constants, DTO/service, route integrity/readiness, regression tests. |
+| Fixed checkpoint radius | CONFLICTS WITH SPEC. UI default 30, DTO and approval accepted 10–500. | BR-371 fixes safety radius at 20 m. | Remove radius input/state; client emits 20; DTO rejects other values; service normalizes direct calls to 20. Untouched legacy rows remain eligible for submission/approval until a legacy policy is decided. | Checkpoint form/schema/constants, DTO/service, route integrity/readiness, regression tests. |
 
 ## Implemented behavior and API contract
 
@@ -38,7 +38,7 @@
 8. Checkpoint radius is 20 m in UI mapping and service persistence. API clients sending non-20 radii get DTO validation errors; omitted radius defaults to 20. Update DTO inherits the rule. The schema column and existing broad DB constraint remain; all application checkpoint writes enforce 20 without a migration.
 9. Legacy non-20 checkpoint rows are not bulk-modified and do not block submission/approval solely because of their stored radius. Current API create/update writes normalize or enforce 20 m; untouched legacy rows remain unchanged. A migration or explicit normalization workflow remains a PRODUCT DECISION REQUIRED item.
 10. Hazard-area radii are separate and remain configurable. The 50 m checkpoint-to-route placement tolerance is also distinct from the 20 m arrival threshold.
-11. No operational CHECKPOINT_REACHED detector exists in current API/mobile implementation. This change fixes route configuration; it cannot claim to validate an unimplemented runtime detector. Future detection must use BR-441's fixed threshold and sample rule.
+11. No operational CHECKPOINT_REACHED detector exists in current API/mobile implementation. This change fixes route configuration; it cannot claim to validate an unimplemented runtime detector. Future detection must use BR-371's fixed threshold and sample rule.
 
 ## Duration investigation and pending decisions
 

@@ -57,10 +57,10 @@ An authoritative Weather Risk Assessment must exist.
 
 | BR     | Rule                                                                                                                                                                                                               |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-044 | Risk explanations returned by the UI/API must identify the main contributing factors/reasons and, where applicable, the relevant values and thresholds. Returning only a color or aggregate score is insufficient. |
-| BR-045 | Risk information shown to users must include both the level and reasons specific enough to support an appropriate action. Color must never be the only signal.                                                     |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                              |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                       |
+| BR-040 | Risk explanations returned by the UI/API must identify the main contributing factors/reasons and, where applicable, the relevant values and thresholds. Returning only a color or aggregate score is insufficient. |
+| BR-041 | Risk information shown to users must include both the level and reasons specific enough to support an appropriate action. Color must never be the only signal. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -102,8 +102,8 @@ TBD — Technical Design.
 
 | Source  | Scenario                                     | Expected Result                | Test Type        |
 | ------- | -------------------------------------------- | ------------------------------ | ---------------- |
-| BR-044  | Assessment has multiple contributing factors | Factors/reasons displayed.     | Integration      |
-| BR-045  | Risk level displayed                         | Reason context also available. | UI / Integration |
+| BR-040  | Assessment has multiple contributing factors | Factors/reasons displayed.     | Integration      |
+| BR-041  | Risk level displayed                         | Reason context also available. | UI / Integration |
 | PB AC-4 | View factors                                 | No new risk score calculated.  | Integration      |
 
 ## 12. Open Decisions

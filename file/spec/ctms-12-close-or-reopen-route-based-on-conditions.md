@@ -58,15 +58,15 @@ Route must exist and have an authoritative current state.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-029 | A Route with status = closed or archived must not be used to create, submit, or publish new Trips, and must not accept new Bookings for Trips that have not yet started. The backend must re-check Route status at the time of the business operation.                                                              |
-| BR-030 | If a Route that is already used by a published or ongoing Trip is closed for safety reasons, the system must record the action in the audit log and notify the affected Host, Porters, and Campers after the status change commits successfully. The system must not automatically delete the Trip or its Bookings. |
-| BR-032 | A Route that is no longer permitted for operation may be moved to status = closed only by an authorized actor. Closing the Route must record the reason in the audit log and notify affected Trips.                                                                                                                 |
-| BR-180 | Every stateful resource must follow its defined state transitions and must not use values outside the database enum.                                                                                                                                                                                                |
-| BR-181 | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error.                                                                                                                                                                  |
-| BR-194 | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result.                                                                       |
-| BR-195 | A single business event must not create duplicate notifications for the same recipient, target object, and event type.                                                                                                                                                                                              |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                               |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                        |
+| BR-028 | A Route with status = closed or archived must not be used to create, submit, or publish new Trips, and must not accept new Bookings for Trips that have not yet started. The backend must re-check Route status at the time of the business operation. |
+| BR-029 | If a Route that is already used by a published or ongoing Trip is closed for safety reasons, the system must record the action in the audit log and notify the affected Host, Porters, and Campers after the status change commits successfully. The system must not automatically delete the Trip or its Bookings. |
+| BR-031 | A Route that is no longer permitted for operation may be moved to status = closed only by an authorized actor. Closing the Route must record the reason in the audit log and notify affected Trips. |
+| BR-162 | Every stateful resource must follow its defined state transitions and must not use values outside the database enum. |
+| BR-163 | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error. |
+| BR-175 | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result. |
+| BR-176 | A single business event must not create duplicate notifications for the same recipient, target object, and event type. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -119,14 +119,15 @@ TBD — Technical Design.
 
 | Source | Scenario                 | Expected Result                      | Test Type   |
 | ------ | ------------------------ | ------------------------------------ | ----------- |
-| BR-180 | Allowed Route transition | State changes.                       | Integration |
-| BR-181 | Stale request            | Conflict.                            | Concurrency |
-| BR-030 | Dependent active Trip    | Approved protection policy enforced. | E2E         |
-| BR-032 | Successful closure       | Audit exists.                        | Integration |
-| BR-195 | Event retried            | No duplicate notification.           | Integration |
+| BR-162 | Allowed Route transition | State changes.                       | Integration |
+| BR-163 | Stale request            | Conflict.                            | Concurrency |
+| BR-029 | Dependent active Trip    | Approved protection policy enforced. | E2E         |
+| BR-031 | Successful closure       | Audit exists.                        | Integration |
+| BR-176 | Event retried            | No duplicate notification.           | Integration |
+| BR-028 | Host attempts to create, submit or publish a Trip on a closed Route, or Camper books an existing future Trip on it | Reject the attempted operation and leave the Route and existing records unchanged. | Integration |
 
 ## 12. Open Decisions
 
-BR-029, BR-030 and BR-032 are currently generated/malformed.
+BR-028, BR-029 and BR-031 are currently generated/malformed.
 
 Exact Route states and the precise effect of closure on existing published/ongoing Trips must be taken from the authoritative Route/Trip policy before additional behavior is added.

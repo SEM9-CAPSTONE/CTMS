@@ -67,22 +67,22 @@ Eligible settled/payable Host entitlement exists.
 
 | BR                 | Rule                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-340             | A Payout may be created only from a settled/payable balance > 0 in the Host's Wallet, after a valid trip settlement, and only when no blocking financial exception remains. The Host selects from linked bank accounts (auto-filled from default) or inputs new bank details, and requests full wallet withdrawal.                                                                                   |
-| BR-341             | Manual Bank Transfer Payout Flow: The Payout starts in `pending` ("Awaiting Admin Reconciliation & Bank Transfer"). The Admin reviews the beneficiary bank information, performs manual bank transfer outside the system, and confirms on the Admin portal (`/admin/payouts`) with transaction reference code (`transactionRef`).                                                                         |
-| BR-342             | A succeeded Payout must store authoritative bank transaction reference code (`transactionRef`) and optional admin note. Any rejection must record `rejectionReason`, release reserved wallet funds back to the Host, and write an `AuditLog`.                                                                                                                                                      |
-| BR-350             | User Bank Account Management: Users (both Camper and Host) can link, manage, and delete receiving bank accounts (`user_bank_accounts`), with one designated default account. When adding the first account, it automatically becomes the default. When deleting the default account, the next remaining account becomes the default.                                                              |
-| BR-351             | Strict Account Holder Name Matching: The beneficiary bank account holder name (`accountHolderName`) MUST match the registered user's full name (`users.full_name`). The system performs accent-insensitive, uppercase normalized comparison (stripping Vietnamese NFD diacritics, mapping đ/Đ to d/D, collapsing whitespace). If the user has no registered full name or names mismatch, reject with HTTP 400. |
-| BR-332             | Callbacks or retries for charge, refund, settlement, payout, or adjustment must be idempotent. The same business/provider reference must not cause a double charge, refund, settlement, payout, or adjustment.                                                                                                                                                                                       |
-| BR-346             | A cancelled Trip/Booking that has received a full refund under policy must not generate a payout for the refunded amount. Any pending settlement/payout must revalidate the current financial state before commit.                                                                                                                                                                                   |
-| BR-347             | Every settlement, fee, adjustment, payout, and manual reconciliation must be traceable to the corresponding Host, Trip, Booking/original payment and must be audited under the critical-action policy.                                                                                                                                                                                               |
-| BR-348             | Notifications about payout or financial status may be emitted only after the authoritative financial transaction/state commits. Delivery failure must not roll back the committed settlement or payout.                                                                                                                                                                                              |
-| BR-349             | Admin and Host UIs must clearly distinguish Held, Settled/Payable, Payout Pending, Payout Succeeded, Payout Failed, and Refund/Adjustment states so users do not misinterpret the state of funds.                                                                                                                                                                                                   |
-| BR-324             | Payout amount and Net Revenue are different KPIs. Net Revenue represents the Host's entitlement after settlement/adjustments, while Payout is the actual cash transfer to the Host.                                                                                                                                                                                                                  |
+| BR-317             | A Payout may be created only from a settled/payable balance > 0 in the Host's Wallet, after a valid trip settlement, and only when no blocking financial exception remains. The Host selects from linked bank accounts (auto-filled from default) or inputs new bank details, and requests full wallet withdrawal. |
+| BR-318             | Manual Bank Transfer Payout Flow: The Payout starts in `pending` ("Awaiting Admin Reconciliation & Bank Transfer"). The Admin reviews the beneficiary bank information, performs manual bank transfer outside the system, and confirms on the Admin portal (`/admin/payouts`) with transaction reference code (`transactionRef`). |
+| BR-319             | A succeeded Payout must store authoritative bank transaction reference code (`transactionRef`) and optional admin note. Any rejection must record `rejectionReason`, release reserved wallet funds back to the Host, and write an `AuditLog`. |
+| BR-327             | User Bank Account Management: Users (both Camper and Host) can link, manage, and delete receiving bank accounts (`user_bank_accounts`), with one designated default account. When adding the first account, it automatically becomes the default. When deleting the default account, the next remaining account becomes the default. |
+| BR-328             | Strict Account Holder Name Matching: The beneficiary bank account holder name (`accountHolderName`) MUST match the registered user's full name (`users.full_name`). The system performs accent-insensitive, uppercase normalized comparison (stripping Vietnamese NFD diacritics, mapping đ/Đ to d/D, collapsing whitespace). If the user has no registered full name or names mismatch, reject with HTTP 400. |
+| BR-309             | Callbacks or retries for charge, refund, settlement, payout, or adjustment must be idempotent. The same business/provider reference must not cause a double charge, refund, settlement, payout, or adjustment. |
+| BR-323             | A cancelled Trip/Booking that has received a full refund under policy must not generate a payout for the refunded amount. Any pending settlement/payout must revalidate the current financial state before commit. |
+| BR-324             | Every settlement, fee, adjustment, payout, and manual reconciliation must be traceable to the corresponding Host, Trip, Booking/original payment and must be audited under the critical-action policy. |
+| BR-325             | Notifications about payout or financial status may be emitted only after the authoritative financial transaction/state commits. Delivery failure must not roll back the committed settlement or payout. |
+| BR-326             | Admin and Host UIs must clearly distinguish Held, Settled/Payable, Payout Pending, Payout Succeeded, Payout Failed, and Refund/Adjustment states so users do not misinterpret the state of funds. |
+| BR-301             | Payout amount and Net Revenue are different KPIs. Net Revenue represents the Host's entitlement after settlement/adjustments, while Payout is the actual cash transfer to the Host. |
 
 ## 6. State & Lifecycle
 
 Host Wallet Balance
-→ Request Payout (auto-fills default bank account or selects linked account, validates name match BR-351, status = `pending`)
+→ Request Payout (auto-fills default bank account or selects linked account, validates name match BR-328, status = `pending`)
 → Admin reviews at `/admin/payouts`
 → Admin manually transfers via bank
 → Admin confirms transfer with `transactionRef` → `succeeded` (deducts wallet balance)
@@ -95,7 +95,7 @@ or
 2. Host clicks "Rút toàn bộ số dư" (Host Payout Modal opens).
 3. System loads Host's linked bank accounts (`GET /profiles/me/bank-accounts`), automatically pre-selecting the default bank account and filling `bankName`, `accountNumber`, `accountHolderName`.
 4. Host may choose another linked bank account or add a new bank account.
-5. On submission, system validates BR-351: `accountHolderName` must match `host.fullName` (normalized, accent-insensitive). If mismatched or `fullName` is missing, reject immediately.
+5. On submission, system validates BR-328: `accountHolderName` must match `host.fullName` (normalized, accent-insensitive). If mismatched or `fullName` is missing, reject immediately.
 6. System verifies `amount <= available_balance` and locks requested funds, setting Payout status = `pending`.
 7. Admin opens Admin Payout Management (`/admin/payouts`).
 8. Admin performs manual bank transfer to Host's specified bank account.
@@ -143,15 +143,21 @@ or
 
 | Source     | Scenario                  | Expected Result                     | Test Type   |
 | ---------- | ------------------------- | ----------------------------------- | ----------- |
-| BR-351     | Matching normalized name  | Validated successfully              | Unit        |
-| BR-351     | Mismatched holder name    | Rejected with HTTP 400              | Unit        |
-| BR-351     | Missing user full name    | Rejected with profile update prompt | Validation  |
-| BR-350     | Add first bank account    | Automatically default               | Functional  |
-| BR-350     | Delete default account    | Next account becomes default        | Functional  |
-| BR-340     | Auto-fill default account | Pre-populated in payout modal       | UI / E2E    |
-| Payout BRs | Settled payable amount    | Eligible                            | Financial   |
-| BR-332     | Duplicate callback        | No double payout                    | Idempotency |
-| BR-324     | Analytics                 | Payout distinct from Net Revenue    | Data        |
+| BR-328     | Matching normalized name  | Validated successfully              | Unit        |
+| BR-328     | Mismatched holder name    | Rejected with HTTP 400              | Unit        |
+| BR-328     | Missing user full name    | Rejected with profile update prompt | Validation  |
+| BR-327     | Add first bank account    | Automatically default               | Functional  |
+| BR-327     | Delete default account    | Next account becomes default        | Functional  |
+| BR-317     | Auto-fill default account | Pre-populated in payout modal       | UI / E2E    |
+| BR-317 | Settled payable amount    | Eligible                            | Financial   |
+| BR-309     | Duplicate callback        | No double payout                    | Idempotency |
+| BR-301     | Analytics                 | Payout distinct from Net Revenue    | Data        |
+| BR-317 | Host attempts to withdraw Held Funds or while a blocking exception exists | No payout is created. | Financial |
+| BR-318 / BR-319 | Admin confirms an actual bank transfer with its reference | Record succeeded status and the verified transaction reference. | Integration |
+| BR-319 / BR-326 | Pending payout is rejected | Release reserved funds, record the reason and audit, and keep the payout out of paid totals. | Financial Integration |
+| BR-325 | Payout commits but notification delivery fails | The committed payout status is preserved and delivery can be retried. | Integration |
+| BR-323 | A fully refunded amount appears in the source scope of a pending payout | Revalidate and exclude the refunded amount from payable funds. | Financial Integration |
+| BR-324 | Auditor follows a Host payout to its source settlement | Trace the Host, Trip and contributing Booking or charge records within the permitted scope. | Audit |
 
 ## 12. Open Decisions
 

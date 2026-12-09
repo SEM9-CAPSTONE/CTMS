@@ -58,9 +58,9 @@ Audit records exist.
 
 | BR         | Rule                                                                                                                                                                                                                                        |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-286     | Only an authorized Admin may view audit logs. The system must support filtering by actor/user, action, target, and time range, paginate results, and must not allow audit records to be edited or deleted through the log-viewing function. |
-| BR-191     | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                                                                        |
-| BR-192     | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data.                                                                                                                                    |
+| BR-261     | Only an authorized Admin may view audit logs. The system must support filtering by actor/user, action, target, and time range, paginate results, and must not allow audit records to be edited or deleted through the log-viewing function. |
+| BR-172     | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-173     | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data. |
 
 ## 6. State & Lifecycle
 
@@ -105,11 +105,11 @@ TBD — Technical Design.
 
 | Source | Scenario          | Expected Result | Test Type   |
 | ------ | ----------------- | --------------- | ----------- |
-| BR-286 | Authorized Admin  | Logs visible    | Security    |
-| BR-286 | Unauthorized user | Rejected        | Security    |
-| BR-286 | Apply filters     | Correct subset  | Integration |
-| BR-286 | Large dataset     | Paginated       | Functional  |
-| BR-286 | Mutation attempt  | Rejected        | Integrity   |
+| BR-261 | Authorized Admin  | Logs visible    | Security    |
+| BR-261 | Unauthorized user | Rejected        | Security    |
+| BR-261 | Apply filters     | Correct subset  | Integration |
+| BR-261 | Large dataset     | Paginated       | Functional  |
+| BR-261 | Mutation attempt  | Rejected        | Integrity   |
 
 ## 12. Open Decisions
 

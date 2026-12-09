@@ -18,18 +18,18 @@ Acceptance Criteria:
 
 | Source  | Criterion                                                           |
 | ------- | ------------------------------------------------------------------- |
-| PB AC-1 / BR-253 | Only authorized Admin may review unsafe AI feedback. |
+| PB AC-1 / BR-228 | Only authorized Admin may review unsafe AI feedback. |
 | PB AC-2 | Moderation applies to feedback with `reported_unsafe = true`.       |
-| PB AC-3 / BR-520 | Review status follows valid pending/reviewing/actioned transitions. |
-| PB AC-4 / BR-521 | Moderation records reviewer and review time. |
-| PB AC-5 / BR-522 | Resolution note is recorded when completing the report review. |
-| PB AC-6 / BR-191 / BR-192 | Moderation action is audited. |
-| Investigation AC-1 / BR-523 / BR-532 | Analyze each accepted effective feedback change upon intake, prioritizing Unsafe and Not Useful. |
-| Investigation AC-2 / BR-524 | Useful-only feedback contributes aggregate signals without creating an investigation solely from that rating. |
-| Investigation AC-3 / BR-525 / BR-526 | Group cases by a supported shared problem and retain each original feedback reference. Allow single-item groups. |
-| Investigation AC-4 / BR-527 / BR-528 / BR-533 | Produce the evidence-backed report. Mark unsupported causes `UNDETERMINED` and require independent evidence to verify a finding. |
-| Investigation AC-5 / BR-529 | Admin can hand off work and records a substantiated disposition before completing the case. |
-| Investigation AC-6 / BR-530 / BR-531 | Preserve minimal evidence for open cases past original expiry and clean it up under an approved investigation policy. |
+| PB AC-3 / BR-440 | Review status follows valid pending/reviewing/actioned transitions. |
+| PB AC-4 / BR-441 | Moderation records reviewer and review time. |
+| PB AC-5 / BR-442 | Resolution note is recorded when completing the report review. |
+| PB AC-6 / BR-172 / BR-173 | Moderation action is audited. |
+| Investigation AC-1 / BR-443 / BR-452 | Analyze each accepted effective feedback change upon intake, prioritizing Unsafe and Not Useful. |
+| Investigation AC-2 / BR-444 | Useful-only feedback contributes aggregate signals without creating an investigation solely from that rating. |
+| Investigation AC-3 / BR-445 / BR-446 | Group cases by a supported shared problem and retain each original feedback reference. Allow single-item groups. |
+| Investigation AC-4 / BR-447 / BR-448 / BR-453 | Produce the evidence-backed report. Mark unsupported causes `UNDETERMINED` and require independent evidence to verify a finding. |
+| Investigation AC-5 / BR-449 | Admin can hand off work and records a substantiated disposition before completing the case. |
+| Investigation AC-6 / BR-450 / BR-451 | Preserve minimal evidence for open cases past original expiry and clean it up under an approved investigation policy. |
 
 ## 2. Scope
 
@@ -77,26 +77,26 @@ answer may lack the original question. Render the reported content as text.
 
 | BR         | Rule                                                                                                                                                                                                                                                                           |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-253     | Only an authorized Admin may perform Unsafe feedback moderation. |
-| BR-520     | Unsafe moderation may move `review_status` only from `pending` to `reviewing` and from `reviewing` to `actioned`. |
-| BR-521     | Every Unsafe moderation transition must persist its reviewer and review time. |
-| BR-522     | An Unsafe moderation transition to `actioned` requires a resolution note. |
-| BR-523     | Each accepted effective feedback change must enter automated analysis without a volume threshold. |
-| BR-524     | A Useful rating without an Unsafe report must not create an investigation solely from that rating. |
-| BR-525     | Feedback may share an issue group only when the available evidence supports a common problem. |
-| BR-526     | Every issue-group member must remain traceable to its original feedback identity. |
-| BR-527     | An investigation must record `UNDETERMINED` when the evidence cannot establish a cause. |
-| BR-528     | A finding must have independent supporting evidence before it can be marked verified. |
-| BR-529     | Admin may complete an investigation only after recording a substantiated disposition. |
-| BR-530     | An open investigation must retain its minimum necessary evidence independently of the expiry of the original answer or feedback. |
-| BR-531     | Investigation evidence must be cleaned up when eligible under the approved investigation retention policy. |
-| BR-532     | Automated analysis must prioritize Unsafe and Not Useful feedback over Useful-only feedback. |
-| BR-533     | Each actionable feedback case must have an Investigation Report, including when it is the only case of its kind. |
-| BR-172     | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
-| BR-191     | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                                                                                                           |
-| BR-192     | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data.                                                                                                                                                                       |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                          |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                   |
+| BR-228     | Only an authorized Admin may perform Unsafe feedback moderation. |
+| BR-440     | Unsafe moderation may move `review_status` only from `pending` to `reviewing` and from `reviewing` to `actioned`. |
+| BR-441     | Every Unsafe moderation transition must persist its reviewer and review time. |
+| BR-442     | An Unsafe moderation transition to `actioned` requires a resolution note. |
+| BR-443     | Each accepted effective feedback change must enter automated analysis without a volume threshold. |
+| BR-444     | A Useful rating without an Unsafe report must not create an investigation solely from that rating. |
+| BR-445     | Feedback may share an issue group only when the available evidence supports a common problem. |
+| BR-446     | Every issue-group member must remain traceable to its original feedback identity. |
+| BR-447     | An investigation must record `UNDETERMINED` when the evidence cannot establish a cause. |
+| BR-448     | A finding must have independent supporting evidence before it can be marked verified. |
+| BR-449     | Admin may complete an investigation only after recording a substantiated disposition. |
+| BR-450     | An open investigation must retain its minimum necessary evidence independently of the expiry of the original answer or feedback. |
+| BR-451     | Investigation evidence must be cleaned up when eligible under the approved investigation retention policy. |
+| BR-452     | Automated analysis must prioritize Unsafe and Not Useful feedback over Useful-only feedback. |
+| BR-453     | Each actionable feedback case must have an Investigation Report, including when it is the only case of its kind. |
+| BR-154     | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-172     | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-173     | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -147,7 +147,7 @@ Use the [planned integration and data contract](../../docs/features/CTMS-073-Inv
 | Camper tries moderation                                 | Reject                      |
 | Admin reviews non-unsafe feedback through this workflow | Reject/not eligible         |
 | Invalid state transition                                | Reject                      |
-| Action without resolution note                          | Reject according to BR-522  |
+| Action without resolution note                          | Reject according to BR-442  |
 | Concurrent moderation update                            | Detect stale state/conflict |
 | Successful action                                       | Audit moderation            |
 | One Unsafe or Not Useful feedback                       | Start analysis and produce a case report without waiting for more feedback. |
@@ -162,19 +162,19 @@ Use the [planned integration and data contract](../../docs/features/CTMS-073-Inv
 
 | Source | Scenario             | Expected Result                 | Test Type     |
 | ------ | -------------------- | ------------------------------- | ------------- |
-| PB AC-1 / BR-253 / BR-172 | Authorized Admin, unauthorized roles, and restricted evidence access | Only authorized review and scoped evidence reads succeed. | Authorization / HTTP E2E |
+| PB AC-1 / BR-228 / BR-154 | Authorized Admin, unauthorized roles, and restricted evidence access | Only authorized review and scoped evidence reads succeed. | Authorization / HTTP E2E |
 | PB AC-2 | Unsafe and Not Useful-only cases | Only Unsafe enters the Unsafe queue. | Integration |
 | PB AC-1 / PB AC-2 | Unsafe feedback accepted while the analyzer is unavailable | Authorized Admin can begin review with the available evidence. | Integration |
-| PB AC-3 / BR-520 | Allowed transitions, direct skip, stale concurrent requests | Commit only valid transitions from the expected state. | PostgreSQL integration |
-| PB AC-4 / BR-521 | Each transition, with missing attribution or a spoofed reviewer | Persist authenticated reviewer and server review time. Reject or derive missing trusted fields server-side. | Integration |
-| PB AC-5 / BR-522 | Complete with a valid or blank resolution note | Accept valid note. Reject missing or blank note. | HTTP E2E |
-| PB AC-6 / BR-191 / BR-192 | Moderation and failed or unauthorized writes | Audit every successful transition with minimal context. Preserve state on failed writes without leaking raw evidence. | Audit / integration |
-| Investigation AC-1 / BR-523 / BR-532 | Competing Unsafe, Not Useful and Useful changes and an idempotent replay | Process accepted effective changes individually, honor ordering priority and suppress duplicate work. | Integration |
-| Investigation AC-2 / BR-524 | Useful-only and Useful with Unsafe | Count Useful-only in aggregate. Investigate the Unsafe signal even if rated Useful. | Integration |
-| Investigation AC-3 / BR-525 / BR-526 | One report, same cause, similar topic with a different cause, and attempted dangling membership | Preserve singleton or evidence-supported membership with durable original IDs. Reject unsupported matches and broken links. | Integration |
-| Investigation AC-4 / BR-527 / BR-528 / BR-533 | Evidence-supported cause, contradictory evidence, unavailable source, and a lone actionable case | Produce a report. Record independent verification only when supported. Use `UNDETERMINED` when cause cannot be established. | Integration / contract |
-| Investigation AC-5 / BR-529 | Handoff alone, verified fix, and justified no-fix disposition | Handoff leaves the case open. Admin can close with a recorded supported disposition. | State / integration |
-| Investigation AC-6 / BR-530 / BR-531 | Expiring raw records, active investigation, eligible closed evidence, and unauthorized access | Preserve open-case evidence through original cleanup. Delete only eligible evidence under the approved policy and restrict reads. | PostgreSQL integration / security |
+| PB AC-3 / BR-440 | Allowed transitions, direct skip, stale concurrent requests | Commit only valid transitions from the expected state. | PostgreSQL integration |
+| PB AC-4 / BR-441 | Each transition, with missing attribution or a spoofed reviewer | Persist authenticated reviewer and server review time. Reject or derive missing trusted fields server-side. | Integration |
+| PB AC-5 / BR-442 | Complete with a valid or blank resolution note | Accept valid note. Reject missing or blank note. | HTTP E2E |
+| PB AC-6 / BR-172 / BR-173 | Moderation and failed or unauthorized writes | Audit every successful transition with minimal context. Preserve state on failed writes without leaking raw evidence. | Audit / integration |
+| Investigation AC-1 / BR-443 / BR-452 | Competing Unsafe, Not Useful and Useful changes and an idempotent replay | Process accepted effective changes individually, honor ordering priority and suppress duplicate work. | Integration |
+| Investigation AC-2 / BR-444 | Useful-only and Useful with Unsafe | Count Useful-only in aggregate. Investigate the Unsafe signal even if rated Useful. | Integration |
+| Investigation AC-3 / BR-445 / BR-446 | One report, same cause, similar topic with a different cause, and attempted dangling membership | Preserve singleton or evidence-supported membership with durable original IDs. Reject unsupported matches and broken links. | Integration |
+| Investigation AC-4 / BR-447 / BR-448 / BR-453 | Evidence-supported cause, contradictory evidence, unavailable source, and a lone actionable case | Produce a report. Record independent verification only when supported. Use `UNDETERMINED` when cause cannot be established. | Integration / contract |
+| Investigation AC-5 / BR-449 | Handoff alone, verified fix, and justified no-fix disposition | Handoff leaves the case open. Admin can close with a recorded supported disposition. | State / integration |
+| Investigation AC-6 / BR-450 / BR-451 | Expiring raw records, active investigation, eligible closed evidence, and unauthorized access | Preserve open-case evidence through original cleanup. Delete only eligible evidence under the approved policy and restrict reads. | PostgreSQL integration / security |
 
 ## 12. Open Decisions
 

@@ -73,11 +73,11 @@ SOS is in a state valid for the requested transition.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-261 | Only an authorized Host may acknowledge or close an SOS for a Trip they manage. Acknowledge transitions the SOS to acknowledged, stores acknowledged_by and acknowledged_at, and notifies the sender. After handling is complete, the Host may transition acknowledged → closed; closing must store closed_by, closed_at, and resolution_note. closed is terminal in the MVP and cannot be reopened. Cancellation for an accidentally sent SOS follows the separate cancellation rule. Every transition must be audited and notifications may be sent only after commit. |
-| BR-191 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| BR-192 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data.                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                                                                                                                                                                                                                    |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                                                                                                                                                                                                             |
+| BR-236 | Only an authorized Host may acknowledge or close an SOS for a Trip they manage. Acknowledge transitions the SOS to acknowledged, stores acknowledged_by and acknowledged_at, and notifies the sender. After handling is complete, the Host may transition acknowledged → closed; closing must store closed_by, closed_at, and resolution_note. closed is terminal in the MVP and cannot be reopened. Cancellation for an accidentally sent SOS follows the separate cancellation rule. Every transition must be audited and notifications may be sent only after commit. |
+| BR-172 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-173 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -159,14 +159,14 @@ TBD — Technical Design.
 
 | Source | Scenario                     | Expected Result              | Test Type   |
 | ------ | ---------------------------- | ---------------------------- | ----------- |
-| BR-261 | Authorized Host acknowledges | SOS becomes acknowledged     | Integration |
-| BR-261 | Acknowledge succeeds         | Actor/time stored            | Data        |
-| BR-261 | Acknowledge committed        | Sender notified              | Integration |
-| BR-261 | acknowledged → closed        | Transition succeeds          | State       |
-| BR-261 | Close                        | actor/time/resolution stored | Data        |
-| BR-261 | Reopen closed SOS            | Rejected                     | Lifecycle   |
-| BR-261 | Unauthorized Host            | Rejected                     | Security    |
-| BR-213 | Concurrent transition        | No invalid overwrite         | Concurrency |
+| BR-236 | Authorized Host acknowledges | SOS becomes acknowledged     | Integration |
+| BR-236 | Acknowledge succeeds         | Actor/time stored            | Data        |
+| BR-236 | Acknowledge committed        | Sender notified              | Integration |
+| BR-236 | acknowledged → closed        | Transition succeeds          | State       |
+| BR-236 | Close                        | actor/time/resolution stored | Data        |
+| BR-236 | Reopen closed SOS            | Rejected                     | Lifecycle   |
+| BR-236 | Unauthorized Host            | Rejected                     | Security    |
+| BR-189 | Concurrent transition        | No invalid overwrite         | Concurrency |
 
 ## 12. Open Decisions
 

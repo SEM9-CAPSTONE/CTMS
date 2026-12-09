@@ -57,15 +57,15 @@ Sufficient permitted aggregate demand data exists.
 
 | BR     | Rule                                                                                                                                                                                                       |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-309 | Host Demand Insight may be generated only from aggregate/anonymized data. A Host must not gain access to row-level Camper profiles or behavior through insight features.                                   |
-| BR-310 | Permitted signals include legitimately collected aggregate search/view/Booking demand, destination or area interest, trip type, difficulty, price band, and season/time.                                   |
-| BR-311 | Demand Insight must not use or expose medical information, SOS/emergency history, raw exact GPS history, private AI-survival questions, or payment credentials.                                            |
-| BR-312 | The system must apply a configured minimum cohort/aggregation threshold before displaying an insight. If the dataset is too small, it must return insufficient_data rather than infer individual behavior. |
-| BR-313 | A Host may receive only appropriate market-level or aggregate demand insight. Private commercial metrics of another specific Host must not be exposed without authorization.                               |
-| BR-314 | An AI suggestion for a Host must include, at minimum, the suggested area/category/trip type, an indication of demand, and the supporting reason/data period when the data supports those fields.           |
-| BR-315 | AI Demand Insight is advisory only. It must not automatically create or publish a Trip or change Trip pricing.                                                                                             |
-| BR-316 | A Trip created by a Host from a demand suggestion must still pass the normal Create Trip validation, approval, capacity, Route, and Weather Risk rules.                                                    |
-| BR-317 | Insight generation must record the data window/version and generated time so the Host can understand data freshness. Stale insights must be identifiable.                                                  |
+| BR-287 | Host Demand Insight may be generated only from aggregate/anonymized data. A Host must not gain access to row-level Camper profiles or behavior through insight features. |
+| BR-288 | Permitted signals include legitimately collected aggregate search/view/Booking demand, destination or area interest, trip type, difficulty, price band, and season/time. |
+| BR-289 | Demand Insight must not use or expose medical information, SOS/emergency history, raw exact GPS history, private AI-survival questions, or payment credentials. |
+| BR-290 | The system must apply a configured minimum cohort/aggregation threshold before displaying an insight. If the dataset is too small, it must return insufficient_data rather than infer individual behavior. |
+| BR-291 | A Host may receive only appropriate market-level or aggregate demand insight. Private commercial metrics of another specific Host must not be exposed without authorization. |
+| BR-292 | An AI suggestion for a Host must include, at minimum, the suggested area/category/trip type, an indication of demand, and the supporting reason/data period when the data supports those fields. |
+| BR-293 | AI Demand Insight is advisory only. It must not automatically create or publish a Trip or change Trip pricing. |
+| BR-294 | A Trip created by a Host from a demand suggestion must still pass the normal Create Trip validation, approval, capacity, Route, and Weather Risk rules. |
+| BR-295 | Insight generation must record the data window/version and generated time so the Host can understand data freshness. Stale insights must be identifiable. |
 
 ## 6. State & Lifecycle
 
@@ -113,11 +113,14 @@ TBD — Technical Design.
 
 | Source | Scenario             | Expected Result       | Test Type |
 | ------ | -------------------- | --------------------- | --------- |
-| BR-309 | Insight              | Aggregate only        | Privacy   |
-| BR-312 | Small cohort         | insufficient_data     | Privacy   |
-| BR-311 | Sensitive signal     | Excluded              | Security  |
-| BR-315 | Suggestion generated | No automatic mutation | Integrity |
-| BR-317 | Old insight          | Stale identifiable    | UI        |
+| BR-287 | Insight              | Aggregate only        | Privacy   |
+| BR-290 | Small cohort         | insufficient_data     | Privacy   |
+| BR-289 | Sensitive signal     | Excluded              | Security  |
+| BR-293 | Suggestion generated | No automatic mutation | Integrity |
+| BR-295 | Old insight          | Stale identifiable    | UI        |
+| BR-288 / BR-291 | Market insight uses permitted aggregate demand and contains a competing Host’s activity | Use only aggregate demand. Omit the other Host’s private commercial metrics. | Privacy |
+| BR-292 | Suggestion has a sufficiently supported data window | Show suggested area and Trip type, demand indication and the supporting period or reason. | API / UI |
+| BR-294 | Host attempts to publish a Trip originating from a suggestion with an ineligible Route | Apply the normal validation and reject publication. | Integration |
 
 ## 12. Open Decisions
 

@@ -58,9 +58,9 @@ An authoritative booking-state change modifies Trip capacity.
 
 | BR         | Rule                                                                                                                                                                                                                                    |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-264     | When a Booking state change affects capacity, the client must receive updated seats_taken and remaining-seat values in real time. Duplicate events must be ignored, and the UI must not display the retired Locked/Released slot model. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                   |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                            |
+| BR-239     | When a Booking state change affects capacity, the client must receive updated seats_taken and remaining-seat values in real time. Duplicate events must be ignored, and the UI must not display the retired Locked/Released slot model. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -116,10 +116,10 @@ TBD — Technical Design.
 
 | Source | Scenario            | Expected Result          | Test Type   |
 | ------ | ------------------- | ------------------------ | ----------- |
-| BR-264 | Capacity changes    | seats_taken updated      | E2E         |
-| BR-264 | Capacity changes    | remaining seats updated  | E2E         |
-| BR-264 | Duplicate event     | No duplicate effect      | Idempotency |
-| BR-264 | UI renders capacity | No Locked/Released model | UI          |
+| BR-239 | Capacity changes    | seats_taken updated      | E2E         |
+| BR-239 | Capacity changes    | remaining seats updated  | E2E         |
+| BR-239 | Duplicate event     | No duplicate effect      | Idempotency |
+| BR-239 | UI renders capacity | No Locked/Released model | UI          |
 
 ## 12. Open Decisions
 

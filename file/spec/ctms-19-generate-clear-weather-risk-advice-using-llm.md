@@ -59,10 +59,10 @@ Authoritative Weather Risk input must already exist.
 
 | BR     | Rule                                                                                                                                                                                                               |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-049 | The LLM may only interpret the supplied weather, risk, and safety inputs and produce advisory text. It must not change the Weather Risk score/level, Route or Trip hard state, or override any hard business rule. |
-| BR-050 | LLM guidance must recommend concrete actions, remain grounded in the supplied factors/reasons, and must not assert facts that are absent from the source inputs.                                                   |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                              |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                       |
+| BR-045 | The LLM may only interpret the supplied weather, risk, and safety inputs and produce advisory text. It must not change the Weather Risk score/level, Route or Trip hard state, or override any hard business rule. |
+| BR-046 | LLM guidance must recommend concrete actions, remain grounded in the supplied factors/reasons, and must not assert facts that are absent from the source inputs. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -109,13 +109,13 @@ Model/provider/prompt are technical choices unless separately governed.
 
 | Source | Scenario | Expected Result | Test Type |
 | --- | --- | --- | --- |
-| BR-049 | Generate advice from valid assessment | Advisory text returned. | Integration |
-| BR-049 | LLM contradicts risk level | Authoritative level unchanged. | Safety |
-| BR-049 | LLM attempts state-changing instruction | No business state mutation. | Security |
-| BR-050 | Advice generation | Uses supplied factors/reasons. | Integration |
+| BR-045 | Generate advice from valid assessment | Advisory text returned. | Integration |
+| BR-045 | LLM contradicts risk level | Authoritative level unchanged. | Safety |
+| BR-045 | LLM attempts state-changing instruction | No business state mutation. | Security |
+| BR-046 | Advice generation | Uses supplied factors/reasons. | Integration |
 
 ## 12. Open Decisions
 
 Exact LLM provider/model, prompt template and output format are Technical Design decisions.
 
-They must not alter the authority boundary defined by BR-049.
+They must not alter the authority boundary defined by BR-045.

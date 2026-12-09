@@ -65,13 +65,13 @@ Admin must be authenticated and authorized.
 
 | BR     | Rule                                                                                                                                                                                             |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-051 | weather_rules must store name, weights, thresholds, version, is_active, and the audit metadata required by the system. Each version must be unique.                                              |
-| BR-052 | The MVP may have at most one active weather_rules record at any time. Activating a new rule must deactivate the previously active rule within the same transaction.                              |
-| BR-053 | Creating, editing, or activating a Weather Risk rule must be audited with the actor, rule version, before/after values, and a reason where applicable.                                           |
-| BR-174 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                    |
-| BR-175 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively. |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.            |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                     |
+| BR-047 | weather_rules must store name, weights, thresholds, version, is_active, and the audit metadata required by the system. Each version must be unique. |
+| BR-048 | The MVP may have at most one active weather_rules record at any time. Activating a new rule must deactivate the previously active rule within the same transaction. |
+| BR-049 | Creating, editing, or activating a Weather Risk rule must be audited with the actor, rule version, before/after values, and a reason where applicable. |
+| BR-156 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing. |
+| BR-157 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -137,16 +137,16 @@ TBD — Technical Design.
 
 | Source | Scenario                                   | Expected Result                              | Test Type   |
 | ------ | ------------------------------------------ | -------------------------------------------- | ----------- |
-| BR-051 | Valid new rule version                     | Persisted.                                   | Integration |
-| BR-051 | Invalid/duplicate version                  | Rejected.                                    | Boundary    |
-| BR-052 | Activate rule                              | Active state changed transactionally.        | E2E         |
-| BR-052 | Concurrent activations                     | No inconsistent active-rule state.           | Concurrency |
-| BR-053 | Activation                                 | Audit contains actor/version/change context. | Integration |
-| BR-175 | Client attempts to self-assert active rule | Backend state wins.                          | Security    |
+| BR-047 | Valid new rule version                     | Persisted.                                   | Integration |
+| BR-047 | Invalid/duplicate version                  | Rejected.                                    | Boundary    |
+| BR-048 | Activate rule                              | Active state changed transactionally.        | E2E         |
+| BR-048 | Concurrent activations                     | No inconsistent active-rule state.           | Concurrency |
+| BR-049 | Activation                                 | Audit contains actor/version/change context. | Integration |
+| BR-157 | Client attempts to self-assert active rule | Backend state wins.                          | Security    |
 
 ## 12. Open Decisions
 
-BR-051–053 currently contain partially generated wording.
+BR-047–BR-049 currently contain partially generated wording.
 
 The precise validation formula for weights, numeric threshold boundaries, version format and whether exactly one global rule or one rule per scope may be active must come from the approved Business Rules/Data Dictionary rather than being inferred.
 

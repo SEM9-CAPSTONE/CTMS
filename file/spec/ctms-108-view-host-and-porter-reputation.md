@@ -57,10 +57,10 @@ Eligible reviews exist.
 
 | BR     | Rule                                                                                                                                                                                                                   |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-302 | Aggregate Host/Porter ratings must include only eligible reviews that have not been excluded by moderation. The system must store and display both rating average and rating count to avoid misleading interpretation. |
-| BR-304 | AI-derived sentiment or topics must not replace the Camper's numeric rating when calculating reputation. Aggregate rating and AI insight are separate outputs.                                                         |
-| BR-307 | Review/reputation APIs may expose only data approved for public visibility. They must not reveal Booking member data or unnecessary internal Host/Porter information.                                                  |
-| BR-308 | Trip, Host, and Porter reputation must be updated consistently after review creation, update, or moderation, and the same review must never be double-counted.                                                         |
+| BR-280 | Aggregate Host/Porter ratings must include only eligible reviews that have not been excluded by moderation. The system must store and display both rating average and rating count to avoid misleading interpretation. |
+| BR-282 | AI-derived sentiment or topics must not replace the Camper's numeric rating when calculating reputation. Aggregate rating and AI insight are separate outputs. |
+| BR-285 | Review/reputation APIs may expose only data approved for public visibility. They must not reveal Booking member data or unnecessary internal Host/Porter information. |
+| BR-286 | Trip, Host, and Porter reputation must be updated consistently after review creation, update, or moderation, and the same review must never be double-counted. |
 
 ## 6. State & Lifecycle
 
@@ -169,10 +169,10 @@ which the numeric CTMS-413 projection does not provide.
 
 | Source | Scenario             | Expected Result           | Test Type   |
 | ------ | -------------------- | ------------------------- | ----------- |
-| BR-302 | Eligible reviews     | Correct average/count     | Data        |
-| BR-308 | Review update        | Aggregate consistent      | Integration |
-| BR-308 | Duplicate processing | No double-count           | Idempotency |
-| BR-307 | Public response      | No unrelated private data | Security    |
+| BR-280 | Eligible reviews     | Correct average/count     | Data        |
+| BR-286 | Review update        | Aggregate consistent      | Integration |
+| BR-286 | Duplicate processing | No double-count           | Idempotency |
+| BR-285 | Public response      | No unrelated private data | Security    |
 
 ## 12. Open Decisions
 

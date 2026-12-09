@@ -58,16 +58,16 @@ User must have an authenticated account and permission to update the target prof
 
 | BR     | Rule                                                                                                                                                                                                                         |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-020 | A user may update only the profile fields that are explicitly editable. All submitted values must be validated, and updated_at must reflect the most recent successful update.                                               |
+| BR-020 | A user may update only the profile fields that are explicitly editable. All submitted values must be validated, and updated_at must reflect the most recent successful update. |
 | BR-021 | emergency_contacts may contain at most two entries. Each entry must include name, phone, relationship, and is_primary according to the schema. When more than one contact exists, no more than one may be marked as primary. |
-| BR-022 | Sensitive personal data must be returned on a least-privilege basis for the specific actor and business relationship. The system must not return the full profile when the use case requires only a subset of fields.        |
-| BR-172 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization.                                         |
-| BR-173 | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data.                                                                            |
-| BR-174 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                                                |
-| BR-184 | Email addresses must be normalized before comparison and storage. Phone numbers must be normalized to a consistent format, preferably E.164.                                                                                 |
-| BR-186 | Personal and health data must be returned only as the minimum fields necessary for the business purpose and only to authorized actors.                                                                                       |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                        |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                 |
+| BR-022 | Sensitive personal data must be returned on a least-privilege basis for the specific actor and business relationship. The system must not return the full profile when the use case requires only a subset of fields. |
+| BR-154 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-155 | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data. |
+| BR-156 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing. |
+| BR-165 | Email addresses must be normalized before comparison and storage. Phone numbers must be normalized to a consistent format, preferably E.164. |
+| BR-167 | Personal and health data must be returned only as the minimum fields necessary for the business purpose and only to authorized actors. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 

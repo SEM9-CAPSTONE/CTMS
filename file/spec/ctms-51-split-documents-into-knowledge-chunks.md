@@ -6,7 +6,7 @@ Eligible drafts now prepare knowledge before publication. The previous eligible 
 
 ## CTMS-052 dependency amendment — 2026-11-06
 
-BR-228 extraction/embedding provenance remains unchanged. READY chunks are extraction output, not Admin approval or proof that one chunk is a complete procedure. Proposed **Approve Safety Guidance Applicability** groups ordered chunk IDs with exact document version/checksum, chunk set, original page/item references and complete conditions/warnings. It owns approval/applicability/coverage; 051 preserves traceability. See [upstream contracts](ctms-52-upstream-safety-contracts.md). Acceptance: wrong-version/missing-page/non-READY chunks block guidance consumption; similarity never substitutes for approval. 052 does not modify parsing/embedding.
+BR-204 extraction/embedding provenance remains unchanged. READY chunks are extraction output, not Admin approval or proof that one chunk is a complete procedure. Proposed **Approve Safety Guidance Applicability** groups ordered chunk IDs with exact document version/checksum, chunk set, original page/item references and complete conditions/warnings. It owns approval/applicability/coverage; 051 preserves traceability. See [upstream contracts](ctms-52-upstream-safety-contracts.md). Acceptance: wrong-version/missing-page/non-READY chunks block guidance consumption; similarity never substitutes for approval. 052 does not modify parsing/embedding.
 
 ## 1. Overview
 
@@ -58,16 +58,16 @@ A survival-document source/version exists.
 
 | BR         | Rule                                                                                                                                                                                                                                                   |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-228     | Each knowledge chunk must store content, chunk_index, metadata, source_version, locale and embedding with the exact source version used to generate it. |
-| BR-539 | One document version, configuration identity and ingestion input revision may create at most one chunk set. Source title and input revision are captured independently of the shared embedding cache key. |
-| BR-540 | Only a current unexpired lease for unchanged exact source inputs can checkpoint or complete a set. Draft revision changes fence stale worker results. |
-| BR-541 | An eligible private DRAFT may become READY without activation. A normal RAG-eligible publication atomically switches the current source and its complete READY knowledge after exact identity, title, locale, configuration, quality, chunk-count and vector-reference validation. Retain V1 throughout V2 preparation. Rebuilding the same current PDF can retain its eligible active set. Retrieval excludes drafts and superseded/archived versions; explicit withdrawal takes effect immediately and never falls back to history. |
-| BR-542     | A transient technical failure retries with bounded exponential backoff and a persisted attempt counter. |
-| BR-543     | Exhausted technical work can automatically start a new bounded retry round only after its cooldown and an authenticated ingestion service probe matching the current pipeline. Empty legacy v2 HTTP 422 rollout failures with no quality report can use the same capped recovery after the compatible service is available. |
-| BR-544     | A deterministic quality failure stops whole-document automatic retries. A source region may use one distinct bounded recovery method and then requires source/context verification if unresolved. An audited correction resumes the cached extraction, with complete source validation before activation. |
-| BR-545 | The system schedules ingestion through the existing outbox and worker. Admin may confirm draft sources, inspect preparation and verify source regions using existing revision/replay controls. Unpermitted whole-document manual retries, direct chunk/vector editing and quality bypass remain unavailable. Existing safe label-exclusion restrictions remain enforced. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                  |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                           |
+| BR-204     | Each knowledge chunk must store content, chunk_index, metadata, source_version, locale and embedding with the exact source version used to generate it. |
+| BR-459 | One document version, configuration identity and ingestion input revision may create at most one chunk set. Source title and input revision are captured independently of the shared embedding cache key. |
+| BR-460 | Only a current unexpired lease for unchanged exact source inputs can checkpoint or complete a set. Draft revision changes fence stale worker results. |
+| BR-461 | An eligible private DRAFT may become READY without activation. A normal RAG-eligible publication atomically switches the current source and its complete READY knowledge after exact identity, title, locale, configuration, quality, chunk-count and vector-reference validation. Retain V1 throughout V2 preparation. Rebuilding the same current PDF can retain its eligible active set. Retrieval excludes drafts and superseded/archived versions; explicit withdrawal takes effect immediately and never falls back to history. |
+| BR-462     | A transient technical failure retries with bounded exponential backoff and a persisted attempt counter. |
+| BR-463     | Exhausted technical work can automatically start a new bounded retry round only after its cooldown and an authenticated ingestion service probe matching the current pipeline. Empty legacy v2 HTTP 422 rollout failures with no quality report can use the same capped recovery after the compatible service is available. |
+| BR-464     | A deterministic quality failure stops whole-document automatic retries. A source region may use one distinct bounded recovery method and then requires source/context verification if unresolved. An audited correction resumes the cached extraction, with complete source validation before activation. |
+| BR-465 | The system schedules ingestion through the existing outbox and worker. Admin may confirm draft sources, inspect preparation and verify source regions using existing revision/replay controls. Unpermitted whole-document manual retries, direct chunk/vector editing and quality bypass remain unavailable. Existing safe label-exclusion restrictions remain enforced. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -146,21 +146,21 @@ Draft preparation events enqueue work automatically using existing consumer-spec
 
 | Source | Scenario                 | Expected              |
 | ------ | ------------------------ | --------------------- |
-| BR-228 | Valid source             | Chunks generated      |
-| BR-228 | Inspect chunk            | Required fields exist |
-| BR-228 | Source v2 generated      | Chunks reference v2   |
-| BR-228 | Source changes           | Regeneration possible |
-| BR-228 | Version shares exact inputs and has changed heading context | Only misses are encoded. Reused vectors have new chunks with current-version locations. |
-| BR-228 | Concurrent source update | No mixed provenance   |
-| BR-534 | Eligible draft creation, confirmation and relevant input changes record durable preparation delivery in the source transaction. Publication requires prepared knowledge and atomically records source activation, the active chunk-set reference, audit and the publication outbox event. READY never publishes a draft automatically. |
-| BR-539 | One document version, configuration identity and ingestion input revision may create at most one chunk set. Source title and input revision are captured independently of the shared embedding cache key. |
-| BR-540 | Only a current unexpired lease for unchanged exact source inputs can checkpoint or complete a set. Draft revision changes fence stale worker results. |
-| BR-541 | An eligible private DRAFT may become READY without activation. A normal RAG-eligible publication atomically switches the current source and its complete READY knowledge after exact identity, title, locale, configuration, quality, chunk-count and vector-reference validation. Retain V1 throughout V2 preparation. Rebuilding the same current PDF can retain its eligible active set. Retrieval excludes drafts and superseded/archived versions; explicit withdrawal takes effect immediately and never falls back to history. |
-| BR-542 | Transport failure, expired lease and restart | Persist the next retry and observe backoff before the next claim |
-| BR-543 | Exhausted technical work while Ingestion is down, then up | Recovery waits for Ingestion and stops after the bounded rounds |
-| BR-544 | Extraction omits critical content and the publication event is replayed | Localized manual review after bounded recovery, no automatic whole-document retry or partial consumption |
-| BR-545 | The system schedules ingestion through the existing outbox and worker. Admin may confirm draft sources, inspect preparation and verify source regions using existing revision/replay controls. Unpermitted whole-document manual retries, direct chunk/vector editing and quality bypass remain unavailable. Existing safe label-exclusion restrictions remain enforced. |
-| BR-227, BR-485 | Archive or delete the source | No current consumption. Archival retains the source version and document deletion removes it. |
+| BR-204 | Valid source             | Chunks generated      |
+| BR-204 | Inspect chunk            | Required fields exist |
+| BR-204 | Source v2 generated      | Chunks reference v2   |
+| BR-204 | Source changes           | Regeneration possible |
+| BR-204 | Version shares exact inputs and has changed heading context | Only misses are encoded. Reused vectors have new chunks with current-version locations. |
+| BR-204 | Concurrent source update | No mixed provenance   |
+| BR-454 | Eligible draft creation, confirmation and relevant input changes record durable preparation delivery in the source transaction. Publication requires prepared knowledge and atomically records source activation, the active chunk-set reference, audit and the publication outbox event. READY never publishes a draft automatically. |
+| BR-459 | One document version, configuration identity and ingestion input revision may create at most one chunk set. Source title and input revision are captured independently of the shared embedding cache key. |
+| BR-460 | Only a current unexpired lease for unchanged exact source inputs can checkpoint or complete a set. Draft revision changes fence stale worker results. |
+| BR-461 | An eligible private DRAFT may become READY without activation. A normal RAG-eligible publication atomically switches the current source and its complete READY knowledge after exact identity, title, locale, configuration, quality, chunk-count and vector-reference validation. Retain V1 throughout V2 preparation. Rebuilding the same current PDF can retain its eligible active set. Retrieval excludes drafts and superseded/archived versions; explicit withdrawal takes effect immediately and never falls back to history. |
+| BR-462 | Transport failure, expired lease and restart | Persist the next retry and observe backoff before the next claim |
+| BR-463 | Exhausted technical work while Ingestion is down, then up | Recovery waits for Ingestion and stops after the bounded rounds |
+| BR-464 | Extraction omits critical content and the publication event is replayed | Localized manual review after bounded recovery, no automatic whole-document retry or partial consumption |
+| BR-465 | The system schedules ingestion through the existing outbox and worker. Admin may confirm draft sources, inspect preparation and verify source regions using existing revision/replay controls. Unpermitted whole-document manual retries, direct chunk/vector editing and quality bypass remain unavailable. Existing safe label-exclusion restrictions remain enforced. |
+| BR-203, BR-415 | Archive or delete the source | No current consumption. Archival retains the source version and document deletion removes it. |
 
 ## 12. Technical Design and Evaluation
 
@@ -185,7 +185,7 @@ complete source sections under a versioned coverage and applicability policy. Ad
 manage source verification, publication and distribution rights through the existing document
 workflow. Individual Trips and packages require no additional administrative approval.
 
-BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+BR-203, BR-414, BR-455–BR-458 and BR-466 remain applicable. Publication alone
 does not grant offline redistribution. Active READY publication pointers, checksum and version
 consistency, textual integrity, complete ordered instructions, warnings, page provenance,
 configured source restrictions and confirmed applicability remain mandatory.

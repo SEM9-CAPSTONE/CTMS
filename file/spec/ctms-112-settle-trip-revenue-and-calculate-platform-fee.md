@@ -23,7 +23,7 @@ Acceptance Criteria:
 | PB AC-3 | Camper 24-hour complaint window must have ended.                                         |
 | PB AC-4 | No blocking complaint/refund claim may remain pending/reviewing/approved-refund-pending. |
 | PB AC-5 | If a blocking claim remains after 72h, settlement stays held until resolved.             |
-| PB AC-6 | Commission rate is 5% of base Trip revenue, credited to Host Wallet.                     |
+| PB AC-6 | The platform retains 5% of the settlement base and the net amount is credited to the Host Wallet.                     |
 | PB AC-7 | Settlement snapshots the 5% commission rate and calculates Host Wallet credit.           |
 | PB AC-8 | Retry cannot create duplicate settlement.                                                |
 
@@ -62,15 +62,15 @@ Trip is completed and Held Funds exist.
 
 | BR                 | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-333             | The platform fee/commission rate is set to 5% of the base Trip revenue. When Camper payment completes and the trip settles, the 5% platform commission is retained by the platform, and the remaining 95% is credited to the Host's Wallet.                                                                                                                                                                                                              |
-| BR-334             | When a settlement is created, the system must snapshot the 5% commission rate/rule and store both base amount, fee amount, and net credited amount in Host Wallet transactions.                                                                                                                                                                                                                                                                            |
-| BR-335             | A settlement may be created only when Trip status = completed, now >= trips.completed_at + 72 hours, the 24-hour Camper complaint window has ended, and no blocking complaint/refund claim remains in pending, reviewing, or approved-refund-pending state. If a blocking claim still exists at the 72-hour point, settlement must remain on hold until the claim is resolved. The backend must revalidate all conditions within the settlement transaction. |
-| BR-332             | Callbacks or retries for charge, refund, settlement, payout, or adjustment must be idempotent. The same business/provider reference must not cause a double charge, refund, settlement, payout, or adjustment.                                                                                                                                                                                                                                               |
-| BR-336             | Every succeeded refund before settlement must reduce Held Funds and the settlement base accordingly. An approved refund that is still awaiting provider completion must continue to block settlement. Pending or failed refunds must not be treated as succeeded.                                                                                                                                                                                            |
-| BR-337             | Platform Fee must be calculated server-side from the settlement base: `Platform Fee = Base Trip Revenue * 5%`.                                                                                                                                                                                                                                                                                                                                              |
-| BR-338             | Host net settlement = settlement base - platform fee (5%) ± approved financial adjustments. The net amount is credited to the Host's Wallet balance.                                                                                                                                                                                                                                                                                                          |
-| BR-339             | The same financial scope/version must not be successfully settled more than once. A retry must detect a completed settlement and return an idempotent result.                                                                                                                                                                                                                                                                                                |
-| BR-344             | Settlement must not commit if a blocking complaint/refund claim is created or remains unresolved while the settlement transaction is running. If a race or concurrent update is detected, the settlement transaction must abort or retry rather than finalize payable balance from stale financial state.                                                                                                                                                    |
+| BR-310             | The platform fee/commission rate is set to 5% of the base Trip revenue. When Camper payment completes and the trip settles, the 5% platform commission is retained by the platform, and the remaining 95% is credited to the Host's Wallet. |
+| BR-311             | When a settlement is created, the system must snapshot the 5% commission rate/rule and store both base amount, fee amount, and net credited amount in Host Wallet transactions. |
+| BR-312             | A settlement may be created only when Trip status = completed, now >= trips.completed_at + 72 hours, the 24-hour Camper complaint window has ended, and no blocking complaint/refund claim remains in pending, reviewing, or approved-refund-pending state. If a blocking claim still exists at the 72-hour point, settlement must remain on hold until the claim is resolved. The backend must revalidate all conditions within the settlement transaction. |
+| BR-309             | Callbacks or retries for charge, refund, settlement, payout, or adjustment must be idempotent. The same business/provider reference must not cause a double charge, refund, settlement, payout, or adjustment. |
+| BR-313             | Every succeeded refund before settlement must reduce Held Funds and the settlement base. An approved refund still awaiting confirmed transfer or authoritative provider completion continues to block settlement. Pending and failed refunds are not treated as succeeded. |
+| BR-314             | Platform Fee must be calculated server-side from the settlement base: `Platform Fee = Base Trip Revenue * 5%`. |
+| BR-315             | Host net settlement = settlement base - platform fee (5%) ± approved financial adjustments. The net amount is credited to the Host's Wallet balance. |
+| BR-316             | The same financial scope/version must not be successfully settled more than once. A retry must detect a completed settlement and return an idempotent result. |
+| BR-321             | Settlement must not commit if a blocking complaint/refund claim is created or remains unresolved while the settlement transaction is running. If a race or concurrent update is detected, the settlement transaction must abort or retry rather than finalize payable balance from stale financial state. |
 
 ## 6. State & Lifecycle
 
@@ -128,12 +128,13 @@ TBD — Technical Design.
 
 | Source | Scenario                | Expected Result      | Test Type   |
 | ------ | ----------------------- | -------------------- | ----------- |
-| BR-335 | Before 72h              | Held                 | Boundary    |
-| BR-335 | 72h + no blocking claim | Eligible             | Financial   |
-| BR-335 | Blocking claim          | Held                 | Financial   |
-| BR-333 | Fee calculated          | Config rate used     | Unit        |
-| BR-334 | Config later changes    | Snapshot preserved   | Integrity   |
-| BR-332 | Retry                   | No double settlement | Idempotency |
+| BR-312 | Before 72h              | Held                 | Boundary    |
+| BR-312 | 72h + no blocking claim | Eligible             | Financial   |
+| BR-312 | Blocking claim          | Held                 | Financial   |
+| BR-310 / BR-314 / BR-315 | Fee calculated          | Config rate used     | Unit        |
+| BR-311 | Config later changes    | Snapshot preserved   | Integrity   |
+| BR-309 / BR-316 | Retry                   | No double settlement | Idempotency |
+| BR-321 | A blocking claim arrives while settlement is being finalized | Abort or re-evaluate settlement before writing the payable balance. | Concurrency / Integration |
 
 ## 12. Open Decisions
 

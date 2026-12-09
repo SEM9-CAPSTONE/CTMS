@@ -61,13 +61,12 @@ Historical eligible GPS/safety evidence exists.
 
 | BR                          | Rule                                                                                                                                                                                                                                                                                                     |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-352                      | Historical GPS analysis may run only on Trips eligible for analysis, preferably completed Trips, and must preserve the Route/package version context from when the Trip occurred. Historical data must not be compared against current geometry while ignoring version differences.                      |
-| BR-353                      | RouteDeviationEvent is derived data representing a deviation episode, not a copy of each gps_log. An episode must include started_at/ended_at, Route/Trip/member context, the count of related samples/logs, maximum/summary distance, and sufficient evidence for audit.                                |
-| BR-354                      | Historical safety analysis may aggregate multiple RouteDeviationEvents to identify patterns such as multiple people deviating at the same location, repeated deviations on the same Route segment, or a high proportion of Trips experiencing deviation in the same area.                                |
-| BR-360                      | The Trip/client must be able to identify the package version used when GPS or safety data is recorded. GPS logs, safety events, and sync payloads must carry enough reference/version context for historical analysis to reconstruct the safety data that was in effect at event time.                   |
-| BR-362                      | Safety tracking may be active only for Trips in operational states permitted by the V3 state machine. GPS collected outside the Trip's operational window must not be treated as Trip operational safety evidence unless an explicit recovery/admin policy allows it.                                    |
-| BR-363                      | Each on-device safety-tracking session must be associated, at minimum, with trip_id, a valid member_id or participant identity, device/session context, and the active offline_package_id/version. If required context is missing, the event must not be recorded as an authoritative Trip safety event. |
-| BR-368                      | During an ongoing Trip, the GPS sampling interval is fixed at one sample every 10 seconds in V3. Admins and clients must not be able to change this interval.                                                                                                                                            |
+| BR-329                      | Historical GPS analysis may run only on completed Trips with eligible operational GPS evidence and must preserve the Route/package version context from when the Trip occurred. Historical data must not be compared against current geometry while ignoring version differences. |
+| BR-330                      | RouteDeviationEvent is derived data representing a deviation episode, not a copy of each gps_log. An episode must include started_at/ended_at, Route/Trip/member context, the count of related samples/logs, maximum/summary distance, and sufficient evidence for audit. |
+| BR-331                      | Historical safety analysis may aggregate multiple RouteDeviationEvents to identify patterns such as multiple people deviating at the same location, repeated deviations on the same Route segment, or a high proportion of Trips experiencing deviation in the same area. |
+| BR-337                      | The Trip/client must be able to identify the package version used when GPS or safety data is recorded. GPS logs, safety events, and sync payloads must carry enough reference/version context for historical analysis to reconstruct the safety data that was in effect at event time. |
+| BR-339                      | Safety tracking may be active only for Trips in operational states permitted by the V3 state machine. GPS collected outside the Trip's operational window must not be treated as Trip operational safety evidence unless an explicit recovery/admin policy allows it. |
+| BR-340                      | Each on-device safety-tracking session must be associated, at minimum, with trip_id, a valid member_id or participant identity, device/session context, and the active offline_package_id/version. If required context is missing, the event must not be recorded as an authoritative Trip safety event. |
 
 ## 6. State & Lifecycle
 
@@ -137,11 +136,12 @@ Background: `RouteDeviationAnalysisWorker` when `ROUTE_DEVIATION_ANALYSIS_WORKER
 
 | Source     | Scenario                 | Expected Result                      | Test Type    |
 | ---------- | ------------------------ | ------------------------------------ | ------------ |
-| BR-352/353 | Valid deviation episode  | Event created                        | Data         |
-| BR-360     | Historical event         | Package context retained             | Traceability |
-| BR-362     | GPS outside Trip window  | Not automatically accepted           | Safety       |
-| BR-363     | Missing required context | Rejected from authoritative evidence | Integrity    |
-| BR-354     | Multiple events          | Available for aggregate analysis     | Integration  |
+| BR-329 / BR-330 | Valid deviation episode  | Event created                        | Data         |
+| BR-337     | Historical event         | Package context retained             | Traceability |
+| BR-339     | GPS outside Trip window  | Not automatically accepted           | Safety       |
+| BR-340     | Missing required context | Rejected from authoritative evidence | Integrity    |
+| BR-331     | Multiple events          | Available for aggregate analysis     | Integration  |
+| BR-329 | Trip is not completed | Exclude it from historical deviation analysis. | Integration |
 
 ## 12. Open Decisions
 
@@ -151,7 +151,7 @@ Exact episode grouping algorithm must follow the mapped historical-analysis rule
 
 Branch `feat/CTMS-433-route-deviation-events-logic`. Module `services/api/src/modules/route-deviation-analysis`. Decisions A and B approved 2026-11-13.
 
-**Eligible evidence (AC1, BR-352, BR-362).** Only Trips with status `completed`. Each stored `gps_logs` row is checked with the same participation rule as live uploads (`gps-participant.ts` `participationRejection`): Camper JOINED/LEFT on a confirmed or completed Booking, from check-in to the end of the Trip window (or leaving); Porter assigned in `trip_porters`. Logs outside the window or of a user with no eligible role are excluded and counted per reason on the analysis row.
+**Eligible evidence (AC1, BR-329, BR-339).** Only Trips with status `completed`. Each stored `gps_logs` row is checked with the same participation rule as live uploads (`gps-participant.ts` `participationRejection`): Camper JOINED/LEFT on a confirmed or completed Booking, from check-in to the end of the Trip window (or leaving); Porter assigned in `trip_porters`. Logs outside the window or of a user with no eligible role are excluded and counted per reason on the analysis row.
 
 **Replay (decision B, AC2–AC5).** Distance to the Trip's Route is computed in PostGIS (`ST_Distance` on geography, metres; position along the Route with `ST_LineLocatePoint`). Each participant's logs are replayed in time order by the pure function `replayRouteDeviation`, a mirror of the on-device detector (CTMS-312) using the shared constants in `safety-events.constants.ts`:
 - valid sample = accuracy ≤ 20 m; an invalid sample resets both counters;
@@ -161,7 +161,7 @@ Branch `feat/CTMS-433-route-deviation-events-logic`. Module `services/api/src/mo
 
 No new numeric threshold is introduced (§12). History only keeps the 30 s logs (the 10 s samples stay on the device), so 3 consecutive samples span about 90 s in the replay; deviations shorter than that may not appear. The runtime context (10 s sampling, 30 s logging, all thresholds, config `v3`) is stored on every analysis and episode.
 
-**RouteDeviationEvent (AC6, BR-353).** Table `route_deviation_events` (migration `1795600000000`), one row per episode, never one per log:
+**RouteDeviationEvent (AC6, BR-330).** Table `route_deviation_events` (migration `1795600000000`), one row per episode, never one per log:
 - context: Trip, Route, route version (md5 of the Route geometry, stable because a Route used by a Trip cannot be edited), package version, user and participant role;
 - time: `started_at` (first off-route sample), `confirmed_at` (3rd), `ended_at` (first recovery sample, or the last sample when the evidence ended off route), `recovery_confirmed_at`, `end_reason` `RECOVERED` / `EVIDENCE_ENDED`;
 - summary: sample count, valid sample count, max and average distance, start point and max-distance point (geography, GiST index for CTMS-116 clustering), start position along the Route;
@@ -170,11 +170,11 @@ No new numeric threshold is introduced (§12). History only keeps the 30 s logs 
 
 Raw `gps_logs` and `safety_events` are only read.
 
-**Package context (decision A, BR-360, BR-363).** Package version = the version on the episode's logs, else the Trip's offline package generated before departure. None → `authoritative = false` with `PACKAGE_VERSION_MISSING`; two versions in one episode → `PACKAGE_VERSION_INCONSISTENT`. A CHECK keeps `authoritative` equal to "no context issue". Episodes are still stored, so nothing is lost when the context becomes available.
+**Package context (decision A, BR-337, BR-340).** Package version = the version on the episode's logs, else the Trip's offline package generated before departure. None → `authoritative = false` with `PACKAGE_VERSION_MISSING`; two versions in one episode → `PACKAGE_VERSION_INCONSISTENT`. A CHECK keeps `authoritative` equal to "no context issue". Episodes are still stored, so nothing is lost when the context becomes available.
 
-**Idempotency.** `route_deviation_trip_analyses` holds one row per (Trip, analysis version) with participants, samples total/used/excluded and episode count. A run locks the Trip row (`FOR UPDATE`; the worker uses `SKIP LOCKED`) and replaces that Trip's analysis and episodes in one transaction; `UNIQUE (analysis_version, start_gps_log_id)` guards against duplicates. A new analysis version re-analyses every Trip without mixing results (BR-421 for CTMS-116).
+**Idempotency.** `route_deviation_trip_analyses` holds one row per (Trip, analysis version) with participants, samples total/used/excluded and episode count. A run locks the Trip row (`FOR UPDATE`; the worker uses `SKIP LOCKED`) and replaces that Trip's analysis and episodes in one transaction; `UNIQUE (analysis_version, start_gps_log_id)` guards against duplicates. A new analysis version re-analyses every Trip without mixing results (BR-357 for CTMS-116).
 
-**For CTMS-116 (AC6, BR-354).** Episodes are indexed by Route, route version and start time, with a GiST index on the start point, ready for the 30-day / same-Route / spatial clustering of CTMS-116, which should use `authoritative = true` episodes only.
+**For CTMS-116 (AC6, BR-331).** Episodes are indexed by Route, route version and start time, with a GiST index on the start point, ready for the 30-day / same-Route / spatial clustering of CTMS-116, which should use `authoritative = true` episodes only.
 
 ## 14. Test Evidence — CTMS-433
 
@@ -186,7 +186,7 @@ Raw `gps_logs` and `safety_events` are only read.
 ### DoD — CTMS-433
 
 - [x] Logic implementation completed
-- [x] Applicable business rules/invariants implemented (BR-352, BR-353, BR-360, BR-362, BR-363, BR-368)
+- [x] Applicable business rules/invariants implemented (BR-329, BR-330, BR-337, BR-339, BR-340, BR-342)
 - [x] Task-specific unit tests added and passed
 - [x] Applicable backend/integration tests passed (unrelated failures noted above)
 - [x] Story Acceptance Criteria AC1–AC6 covered by tests

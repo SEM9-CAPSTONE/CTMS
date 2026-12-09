@@ -57,13 +57,13 @@ A valid trekking-area/Route location must be resolvable.
 
 | BR     | Rule                                                                                                                                                                                                                                                        |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-039 | weather_snapshots must store the provider values actually received for source, location, rainfall, wind_speed, temperature, humidity, visibility, uv_index, storm_alert, fetched_at, and forecast_at. Missing values must not be fabricated or auto-filled. |
-| BR-040 | If the weather provider times out, fails, or omits a critical field, the system must log the failure and mark the data as insufficient or stale according to policy. It must not generate an assessment as though the data were complete.                   |
-| BR-188 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone.      |
-| BR-197 | When an external service times out or returns incomplete data, the system must record the failure, must not assume success, and must not fabricate unverifiable data.                                                                                       |
-| BR-198 | Retries to external services must be bounded and use backoff. Retrying must not create duplicate records or transactions.                                                                                                                                   |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                       |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                |
+| BR-035 | weather_snapshots must store the provider values actually received for source, location, rainfall, wind_speed, temperature, humidity, visibility, uv_index, storm_alert, fetched_at, and forecast_at. Missing values must not be fabricated or auto-filled. |
+| BR-036 | If the weather provider times out, fails, or omits a critical field, the system must log the failure and mark the data as insufficient or stale according to policy. It must not generate an assessment as though the data were complete. |
+| BR-169 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-178 | When an external service times out or returns incomplete data, the system must record the failure, must not assume success, and must not fabricate unverifiable data. |
+| BR-179 | Retries to external services must be bounded and use backoff. Retrying must not create duplicate records or transactions. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -122,11 +122,11 @@ Weather provider is not selected by this Business Spec.
 
 | Source | Scenario                   | Expected Result                  | Test Type   |
 | ------ | -------------------------- | -------------------------------- | ----------- |
-| BR-039 | Complete provider response | Snapshot stored.                 | Integration |
-| BR-197 | Timeout                    | No false success.                | Integration |
-| BR-197 | Incomplete data            | Rejected/degraded.               | Boundary    |
-| BR-198 | Provider repeatedly fails  | Retry stops at configured limit. | Integration |
-| BR-198 | Duplicate retry response   | No duplicate snapshot.           | Idempotency |
+| BR-035 | Complete provider response | Snapshot stored.                 | Integration |
+| BR-036 / BR-178 | Timeout                    | No false success.                | Integration |
+| BR-036 / BR-178 | Incomplete data            | Rejected/degraded.               | Boundary    |
+| BR-179 | Provider repeatedly fails  | Retry stops at configured limit. | Integration |
+| BR-179 | Duplicate retry response   | No duplicate snapshot.           | Idempotency |
 
 ## 12. Open Decisions
 
@@ -136,7 +136,7 @@ Exact provider, freshness duration and provider-specific response mapping are no
 
 **Problem.** Travellers were judged by the Route's *current* weather (`fetchCurrent`, e.g. today 7/11) when they booked a Trip for another date (e.g. 10/11). Booking blocks, the packing list and the list/detail badges used that value. The forecast over the Trip schedule (CTMS-100) was only available to Host/Admin.
 
-**Change.** Forecast retrieval now targets the Trip's own window (`forecast_at` = the Trip hours, BR-039). It reuses `fetchHourlyForecast(start_hour…end_hour)` from Open-Meteo.
+**Change.** Forecast retrieval now targets the Trip's own window (`forecast_at` = the Trip hours, BR-035). It reuses `fetchHourlyForecast(start_hour…end_hour)` from Open-Meteo.
 
 - **Traveller API:** `GET /api/trips/:tripId/weather-forecast/trip-dates`.
   - Roles: Camper, Porter, Host, Admin.
@@ -144,7 +144,7 @@ Exact provider, freshness duration and provider-specific response mapping are no
   - An ongoing Trip is forecast from the current hour.
   - A Trip beyond the 15-day horizon returns `out_of_range`; today's weather is never substituted.
   - A stored forecast for the same schedule and rule is reused for 10 minutes.
-- **Best effort:** `TripWeatherForecastService.tryEnsureTripForecast` never throws. On a provider failure it returns null and stores nothing (BR-040/197). Retries stay bounded at 3 attempts with backoff (BR-198).
+- **Best effort:** `TripWeatherForecastService.tryEnsureTripForecast` never throws. On a provider failure it returns null and stores nothing (BR-036 / BR-178). Retries stay bounded at 3 attempts with backoff (BR-179).
 - **Booking gate:** `assertBookingWeatherAllowed(routeId, manager, trip?)`. The forecast is refreshed before the transaction, so no network call happens under the lock.
 
 | Situation | Result |

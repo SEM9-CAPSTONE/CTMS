@@ -53,7 +53,7 @@ Valid Offline Safety Package is available locally.
 
 | BR     | Rule                                                                                                                                                    |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-236 | When offline, the map must display the user's current GPS position together with the downloaded Route/checkpoints and show GPS accuracy when available. |
+| BR-212 | When offline, the map must display the user's current GPS position together with the downloaded Route/checkpoints and show GPS accuracy when available. |
 
 ## 6. State & Lifecycle
 
@@ -95,12 +95,12 @@ Device-location integration: Technical Design.
 
 ## 11. Acceptance & Test Matrix
 
-| Scenario            | Expected                |
-| ------------------- | ----------------------- |
-| Airplane mode + GPS | Current position shown  |
-| Airplane mode       | Route/checkpoints shown |
-| GPS accuracy exists | Accuracy shown          |
-| Permission denied   | No fake position        |
+| Source | Scenario            | Expected                |
+| --- | ------------------- | ----------------------- |
+| BR-212 | Airplane mode + GPS | Current position shown  |
+| BR-212 | Airplane mode       | Route/checkpoints shown |
+| BR-212 | GPS accuracy exists | Accuracy shown          |
+| BR-212 | Permission denied   | No fake position        |
 
 ## 12. Open Decisions
 

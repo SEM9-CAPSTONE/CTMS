@@ -19,7 +19,7 @@ Acceptance Criteria:
 | Source  | Criterion                                                                 |
 | ------- | ------------------------------------------------------------------------- |
 | PB AC-1 | Admin can view reporter.                                                  |
-| PB AC-2 | Admin can view target type/ID.                                            |
+| PB AC-2 | Admin can identify the target by its type and authorized display information, such as title or official code. |
 | PB AC-3 | Admin can view reason.                                                    |
 | PB AC-4 | Admin can view report status.                                             |
 | PB AC-5 | Only valid `Pending/Reviewing/Actioned/Rejected` transitions are allowed. |
@@ -58,10 +58,10 @@ A content report exists.
 
 | BR         | Rule                                                                                                                                                                                               |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-287     | Admin moderation must display reporter, target type/ID, reason, and status; only valid Pending/Reviewing/Actioned/Rejected transitions are allowed, and every moderation decision must be audited. |
-| BR-306     | A reported review must be handled through the moderation policy. Review history and audit records must not be hard-deleted during content handling.                                                |
-| BR-191     | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                               |
-| BR-192     | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data.                                                                                           |
+| BR-262     | Admin moderation must display the report reason, status, reporter and a recognizable target description or official business code within authorized scope. Internal identifiers remain available to the system for linkage and audit. Only allowed Pending, Reviewing, Actioned and Rejected transitions may be committed, and every moderation decision must be audited. |
+| BR-284     | A reported review must be handled through the moderation policy. Review history and audit records must not be hard-deleted during content handling. |
+| BR-172     | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-173     | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data. |
 
 ## 6. State & Lifecycle
 
@@ -118,11 +118,12 @@ TBD — Technical Design.
 
 | Source | Scenario             | Expected Result  | Test Type |
 | ------ | -------------------- | ---------------- | --------- |
-| BR-287 | Pending → Reviewing  | Accepted         | State     |
-| BR-287 | Reviewing → Actioned | Accepted         | State     |
-| BR-287 | Invalid transition   | Rejected         | Negative  |
-| BR-306 | Moderated review     | History retained | Audit     |
-| BR-287 | Decision             | Audited          | Audit     |
+| BR-262 | Pending → Reviewing  | Accepted         | State     |
+| BR-262 | Reviewing → Actioned | Accepted         | State     |
+| BR-262 | Invalid transition   | Rejected         | Negative  |
+| BR-284 | Moderated review     | History retained | Audit     |
+| BR-262 | Decision             | Audited          | Audit     |
+| BR-262 | Reported item has no official business code | Show an authorized descriptive label and keep the raw identifier out of the UI. | UI / Integration |
 
 ## 12. Open Decisions
 

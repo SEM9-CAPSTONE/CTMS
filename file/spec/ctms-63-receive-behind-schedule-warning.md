@@ -59,9 +59,9 @@ Approved V3 approach (see §13): "behind" means **lagging behind the Porter/grou
 
 | BR         | Rule                                                                                                                                                                                                                                                               |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-241     | The system must compare planned/estimated progress with actual progress using available data. When the user is behind schedule, the system must provide the nearest safe Checkpoint and guidance that clearly states the action required under operational policy. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                              |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                       |
+| BR-217     | The system must compare planned/estimated progress with actual progress using available data. When the user is behind schedule, the system must provide the nearest safe Checkpoint and guidance that clearly states the action required under operational policy. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -106,14 +106,14 @@ Defined by CTMS-063-T01 (Jira CTMS-319); see §14 for the contract.
 
 | Source | Scenario             | Expected Result          | Test Type |
 | ------ | -------------------- | ------------------------ | --------- |
-| BR-241 | Progress on schedule | No false warning         | Detection |
-| BR-241 | Progress behind      | Warning                  | Detection |
-| BR-241 | Warning generated    | Safe checkpoint included | Safety    |
-| BR-241 | Warning generated    | Policy action included   | Safety    |
+| BR-217 | Progress on schedule | No false warning         | Detection |
+| BR-217 | Progress behind      | Warning                  | Detection |
+| BR-217 | Warning generated    | Safe checkpoint included | Safety    |
+| BR-217 | Warning generated    | Policy action included   | Safety    |
 
 ## 12. Open Decisions
 
-The retrieved source does not define a numeric behind-schedule threshold in BR-241. Do not invent one; the threshold/calculation must come from authoritative PB/configuration if separately defined.
+The retrieved source does not define a numeric behind-schedule threshold in BR-217. Do not invent one; the threshold/calculation must come from authoritative PB/configuration if separately defined.
 
 **Resolved 2026-10-31:** the team (leader-approved) chose the "lagging behind the Porter" calculation and the 30/60-minute thresholds described in §13. §13 is authoritative for V3 and supersedes the generic wording in §6, §7, §10 and §11 where they differ. Items still open are listed in §13.10.
 
@@ -130,7 +130,7 @@ The retrieved source does not define a numeric behind-schedule threshold in BR-2
 | Term | Definition |
 | ---- | ---------- |
 | Porter baseline `T(X)` | Earliest `checkpoint_visits.arrived_at` for `(trip_id, checkpoint_id = X)` recorded by a Porter confirmation (CTMS-056). |
-| Camper passed `X` | The Camper has a VALID GPS sample (`gps_logs.accuracy_meters ≤ 20`) within **20 m** of `X` (same fixed V3 distance as BR-239), **or** a VALID sample within the on-route corridor (≤ 50 m from the Route line) whose position along the Route is beyond `X`, **or** (once CTMS-061 exists) an auto-detected Camper arrival at `X`. Samples taken before `T(X)` also count, because a Camper may be ahead of the Porter. |
+| Camper passed `X` | The Camper has a VALID GPS sample (`gps_logs.accuracy_meters ≤ 20`) within **20 m** of `X` (same fixed V3 distance as BR-215), **or** a VALID sample within the on-route corridor (≤ 50 m from the Route line) whose position along the Route is beyond `X`, **or** (once CTMS-061 exists) an auto-detected Camper arrival at `X`. Samples taken before `T(X)` also count, because a Camper may be ahead of the Porter. |
 | Lag | `now − T(X)` for the **earliest** (lowest `route_position`) Porter-confirmed Checkpoint that the Camper has not passed. |
 | Location unknown | The Camper has not passed `X` and has no VALID sample in the last 120 s (the CTMS-060 GPS_DEGRADED rule), or has no samples at all. |
 
@@ -306,7 +306,7 @@ Backend only (`services/api`), in the new read-only module `schedule-progress`. 
 ### Logic Subtask DoD
 
 - [x] Logic implementation completed.
-- [x] Applicable business rules and invariants implemented (BR-241 per §13; BR-212 spec updated; BR-213 valid and violation paths, with integration tests for idempotency and concurrency).
+- [x] Applicable business rules and invariants implemented (BR-217 per §13; BR-188 spec updated; BR-189 valid and violation paths, with integration tests for idempotency and concurrency).
 - [x] Task-specific unit tests added or updated.
 - [x] Task-specific unit tests passed.
 - [x] Applicable backend or integration tests passed.
@@ -373,7 +373,7 @@ The clients consume `GET /api/trips/:tripId/schedule-progress` (§14). Every sta
 - [x] Task-specific unit/component tests passed.
 - [x] Backend integration completed.
 - [x] Task-specific E2E tests passed.
-- [x] All Story Acceptance Criteria verified (BR-241: no false warning, warning, safe Checkpoint included, policy action included).
+- [x] All Story Acceptance Criteria verified (BR-217: no false warning, warning, safe Checkpoint included, policy action included).
 - [x] Unit regression tests passed (except the pre-existing `develop` failures listed above).
 - [x] E2E regression tests passed (see the regression result above).
 - [x] lint:all passed.

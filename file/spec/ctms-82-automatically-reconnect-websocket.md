@@ -60,10 +60,10 @@ A previously established WebSocket connection has been interrupted.
 
 | BR         | Rule                                                                                                                                                                                  |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-263     | When a WebSocket connection drops, the client must reconnect using bounded backoff, restore authorized room subscriptions, and recover eligible missed events without duplication.    |
-| BR-259     | A WebSocket connection must validate the JWT, reject invalid or expired tokens, and join the user only to rooms they are authorized to receive.                                       |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.          |
+| BR-238     | When a WebSocket connection drops, the client must reconnect using bounded backoff, restore authorized room subscriptions, and recover eligible missed events without duplication. |
+| BR-234     | A WebSocket connection must validate the JWT, reject invalid or expired tokens, and join the user only to rooms they are authorized to receive. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -131,12 +131,12 @@ Transport: socket.io on the CTMS-078 gateway; the access token is sent in the ha
 
 | Source     | Scenario                       | Expected Result           | Test Type   |
 | ---------- | ------------------------------ | ------------------------- | ----------- |
-| BR-263     | Connection drops               | Reconnect starts          | Integration |
-| BR-263     | Multiple failures              | Bounded backoff           | Reliability |
-| BR-259/263 | Reconnect                      | Authorization revalidated | Security    |
-| BR-263     | Authorized rooms               | Restored                  | Integration |
-| BR-263     | Missed event                   | Recovered                 | E2E         |
-| BR-263     | Duplicate recovered/live event | Display once              | Idempotency |
+| BR-238     | Connection drops               | Reconnect starts          | Integration |
+| BR-238     | Multiple failures              | Bounded backoff           | Reliability |
+| BR-234 / BR-238 | Reconnect                      | Authorization revalidated | Security    |
+| BR-238     | Authorized rooms               | Restored                  | Integration |
+| BR-238     | Missed event                   | Recovered                 | E2E         |
+| BR-238     | Duplicate recovered/live event | Display once              | Idempotency |
 
 ## 12. Open Decisions
 

@@ -56,9 +56,9 @@ Admin has account-management permission.
 
 | BR     | Rule                                                                                                                                                                            |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-284 | An authorized Admin may search, view, lock, and unlock user accounts. Account management must preserve related business data and must not hard-delete a referenced user record. |
-| BR-191 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                            |
-| BR-192 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data.                                                                        |
+| BR-259 | An authorized Admin may search, view, lock, and unlock user accounts. Account management must preserve related business data and must not hard-delete a referenced user record. |
+| BR-172 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-173 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data. |
 
 ## 6. State & Lifecycle
 
@@ -103,11 +103,11 @@ TBD — Technical Design.
 
 | Source | Scenario        | Expected Result  | Test Type   |
 | ------ | --------------- | ---------------- | ----------- |
-| BR-284 | Search account  | Results returned | Functional  |
-| BR-284 | Lock account    | Account locked   | Integration |
-| BR-284 | Unlock          | Account active   | Integration |
-| BR-284 | Referenced data | Preserved        | Data        |
-| BR-191 | Lock/unlock     | Audited          | Audit       |
+| BR-259 | Search account  | Results returned | Functional  |
+| BR-259 | Lock account    | Account locked   | Integration |
+| BR-259 | Unlock          | Account active   | Integration |
+| BR-259 | Referenced data | Preserved        | Data        |
+| BR-172 | Lock/unlock     | Audited          | Audit       |
 
 ## 12. Open Decisions
 

@@ -47,14 +47,13 @@ Acceptance Criteria:
 
 Dependency:
 
-- CTMS-047.
+- CTMS-046 creates the assignment when the Porter accepts. CTMS-047 describes the historical standalone assignment flow.
 
 ## 5. Business Rules
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                         |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-160 | A Porter may view only Trips for which they have a valid assignment and may access only operationally necessary data: schedule, Trip, required Route/checkpoint/hazard information, joined members as authorized, weather, and offline package. The assignment does not grant broader administrative access. |
-| BR-220 | The Porter profile/availability screen may expose only fields required for operations. Eligibility must be computed from profile state, availability, applicable qualification, and assignment conflicts.                                                                                                    |
+| BR-149 | A Porter may view only Trips for which they have a valid assignment and may access only operationally necessary data: schedule, Trip, required Route/checkpoint/hazard information, joined members as authorized, weather, and offline package. The assignment does not grant broader administrative access. |
 
 ## 6. State & Lifecycle
 
@@ -91,7 +90,7 @@ The current visibility policy admits only `trip_porters.status = assigned`. A pe
 - Weather is taken from the latest fetch attempt. Failed, missing, invalid/future-dated, or incomplete observations are `unavailable`; an older successful attempt cannot silently replace a newer failure. Successful observations aged at least 60 minutes are `stale`; younger observations are `recorded`. This 60-minute threshold is the current operational display policy. Observations are timestamped historical readings, not a confirmed forecast for departure. Risk is shown only when assessed from the same snapshot; an absent assessment is unknown, never a default low risk.
 - No offline-package download/tracking implementation currently exists in this application. The response explicitly reports `offlinePackage.status = unavailable` and `downloadedAt = null`; the UI must not claim a package was downloaded or enable an unsupported download.
 - Frontend query caches are scoped by authenticated Porter identity and refresh every 15 seconds. Cached data is labelled with its retrieval time; failed or revoked detail reads hide cached operations. Revoked detail access also refreshes the assignment list. The existing Route checkpoint/hazard map and member-roster navigation are reused.
-- BR-220 eligibility calculation remains owned by the existing Porter profile/availability and invitation/assignment flows. This read operation neither creates eligibility nor revalidates a valid Assignment away because the Porter's availability changed after assignment. Its projection grants no extra administrative/profile visibility.
+- Availability and qualification checks belong to CTMS-044 and the invitation flow. This read operation neither creates eligibility nor revalidates a valid Assignment away because the Porter's availability changed after assignment. Its projection grants no extra administrative/profile visibility.
 
 ## 10. Error & Edge Cases
 
@@ -106,24 +105,24 @@ The current visibility policy admits only `trip_porters.status = assigned`. A pe
 
 | Source | Scenario                                           | Expected Result                                                 | Test Type                      |
 | ------ | -------------------------------------------------- | --------------------------------------------------------------- | ------------------------------ |
-| BR-160 | Porter has assignments                             | Assigned Trips returned                                         | E2E                            |
-| BR-160 | No assignments                                     | Empty result                                                    | Integration                    |
-| BR-160 | Another Porter's assignment                        | Not exposed                                                     | Security                       |
-| BR-160 | Trip has restricted data                           | Restricted fields omitted                                       | Security                       |
-| BR-160 | Pending reconfirmation or unassigned               | Not listed; operational detail denied                           | Integration                    |
-| BR-160 | Assignment revoked after initial read              | Subsequent detail denied and list updated                       | Integration / Component        |
-| BR-160 | Caller supplies another Porter ID                  | Identity ignored; authenticated scope retained                  | Security                       |
-| BR-160 | Ongoing/completed/cancelled Trip                   | Stored current Trip state returned while Assignment is valid    | Integration                    |
-| BR-160 | Route checkpoints and hazards                      | Authorized geometry and operational instructions returned       | Integration / Component        |
-| BR-160 | Joined members and preparation roster              | Whitelisted member fields; unrelated/inactive bookings excluded | Integration                    |
-| BR-160 | Failed latest weather fetch                        | Unavailable, no fabricated current reading                      | Integration / Unit             |
-| BR-160 | Weather at exact staleness boundary                | Stale at 60 minutes; timestamp retained                         | Integration / Unit / Component |
-| BR-160 | Weather unknown or incomplete                      | No confirmed risk or substituted zero readings                  | Unit / Component               |
-| BR-160 | Missing offline support                            | Explicit unavailable state; no downloaded claim                 | Integration / Component        |
-| BR-160 | Different Porter logs in using the same browser    | Cached assignments are not shared                               | Component                      |
-| BR-220 | Existing availability/qualification/conflict rules | Existing eligibility and privacy guards remain effective        | Integration                    |
+| BR-149 | Porter has assignments                             | Assigned Trips returned                                         | E2E                            |
+| BR-149 | No assignments                                     | Empty result                                                    | Integration                    |
+| BR-149 | Another Porter's assignment                        | Not exposed                                                     | Security                       |
+| BR-149 | Trip has restricted data                           | Restricted fields omitted                                       | Security                       |
+| BR-149 | Pending reconfirmation or unassigned               | Not listed; operational detail denied                           | Integration                    |
+| BR-149 | Assignment revoked after initial read              | Subsequent detail denied and list updated                       | Integration / Component        |
+| BR-149 | Caller supplies another Porter ID                  | Identity ignored; authenticated scope retained                  | Security                       |
+| BR-149 | Ongoing/completed/cancelled Trip                   | Stored current Trip state returned while Assignment is valid    | Integration                    |
+| BR-149 | Route checkpoints and hazards                      | Authorized geometry and operational instructions returned       | Integration / Component        |
+| BR-149 | Joined members and preparation roster              | Whitelisted member fields; unrelated/inactive bookings excluded | Integration                    |
+| PB AC-3 / PB AC-4 | Failed latest weather fetch                        | Unavailable, no fabricated current reading                      | Integration / Unit             |
+| PB AC-3 / PB AC-4 | Weather at exact staleness boundary                | Stale at 60 minutes; timestamp retained                         | Integration / Unit / Component |
+| PB AC-3 / PB AC-4 | Weather unknown or incomplete                      | No confirmed risk or substituted zero readings                  | Unit / Component               |
+| PB AC-3 / PB AC-4 | Missing offline support                            | Explicit unavailable state; no downloaded claim                 | Integration / Component        |
+| BR-149 | Different Porter logs in using the same browser    | Cached assignments are not shared                               | Component                      |
+| BR-149 | Porter availability changes after a valid assignment | The valid assignment remains visible; operational data is still filtered by authorization. | Integration |
 
-Implementation coverage is in `trips.roster.integration-spec.ts`, `trips.operations.service.spec.ts`, `useAssignedTrips.test.ts`, and `PorterAssignedTripsPanel.test.tsx`. BR-220's existing eligibility cases are in `trips.available-porters.integration-spec.ts`. Test types describe required coverage; browser E2E execution must be recorded separately from unit, component, and API integration results.
+Implementation coverage is in `trips.roster.integration-spec.ts`, `trips.operations.service.spec.ts`, `useAssignedTrips.test.ts`, and `PorterAssignedTripsPanel.test.tsx`. Test types describe required coverage; browser E2E execution must be recorded separately from unit, component, and API integration results.
 
 ## 12. Open Decisions
 

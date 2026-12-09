@@ -30,7 +30,7 @@ Acceptance Criteria:
 | PB AC-6 | Source provenance used by the answer remains available for CTMS-071.          |
 | Jira AC-1 | Camper can submit first-aid and survival questions in the existing AI Chat interface. |
 | Jira AC-2 | Online AI uses the approved CTMS knowledge base and RAG when available. |
-| Jira AC-2 / BR-549 | A grounded online answer can use approved foreign-language evidence and is verified in the requested response locale. |
+| Jira AC-2 / BR-469 | A grounded online answer can use approved foreign-language evidence and is verified in the requested response locale. |
 | Jira AC-3 | Offline AI can generate natural-language answers with an installed local model. |
 | Jira AC-4 | General offline AI Chat works without a Trip Offline Package. |
 | Jira AC-5 | Offline inference does not call remote APIs or cloud LLM services. |
@@ -39,9 +39,9 @@ Acceptance Criteria:
 | Jira AC-8 | The Camper's conversation history survives online/offline transitions. |
 | Jira AC-9 | AI-generated responses must not be falsely presented as verified CTMS guidance. |
 | Jira AC-10 | Existing online chat and RAG behavior continue to work. |
-| Trace AC-1 / BR-517 | Each completed Online answer keeps the trace of the inference that produced it. |
-| Trace AC-2 / BR-518 | A trace resolves exact versioned inputs when available and identifies evidence that cannot be resolved. |
-| Trace AC-3 / BR-519 | Each completed Local reply records the conditions of that turn on the device. |
+| Trace AC-1 / BR-437 | Each completed Online answer keeps the trace of the inference that produced it. |
+| Trace AC-2 / BR-438 | A trace resolves exact versioned inputs when available and identifies evidence that cannot be resolved. |
+| Trace AC-3 / BR-439 | Each completed Local reply records the conditions of that turn on the device. |
 
 ## 2. Scope
 
@@ -88,37 +88,37 @@ On-device generation requires an active model installed on a compatible device. 
 
 | BR     | Rule                                                                                                                                                                                                                           |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-249 | The AI assistant must answer first-aid and survival questions using the configured CTMS knowledge base within the operational latency target and must comply with applicable safety constraints.                               |
-| BR-216 | AI/RAG may provide recommendations and explanations only. It must not override hard rules or authoritative state such as a closed/archived Route, Trip capacity, payment outcome, Weather Risk score/level, or access control. |
-| BR-248 | RAG may retrieve only relevant knowledge chunks within the configured context limit, must preserve source references, and must not send unrelated knowledge to the language model.                                             |
-| BR-172 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
-| BR-178 | Operations that may be retried, including payments, refunds, callbacks, and synchronization, must support idempotency so the same request cannot be successfully applied more than once. |
-| BR-232 | The client/system must verify the checksum before using a package. An invalid package must transition to failed and support redownload. The system must not invent a corrupted status if the enum does not support it. |
-| BR-233 | Downloaded Route, Checkpoint, and survival-guidance data must remain usable in airplane/offline mode without calling an online API and must correspond to the exact Trip/package version. |
-| BR-251 | An AI answer must display the actual document/source category present in retrieval metadata and must not invent or cite a source that was not used. |
-| BR-255 | Emergency-question detection must recognize configured danger signals in the user's question, provide concise priority guidance, and surface SOS/current-location actions when an emergency is detected. |
-| BR-488 | A grounded online answer must synthesize the evidence in natural language. |
-| BR-491 | On-device inference requires a supported device. |
-| BR-492 | A model artifact must match its trusted release checksum before activation. |
-| BR-493 | Local inference may read only an active model artifact. |
-| BR-494 | General offline chat must remain usable without a Trip package. |
-| BR-495 | An offline inference turn must make no remote requests. |
-| BR-496 | A model download must start only on an explicit Camper action. |
-| BR-497 | An answer based solely on pretrained knowledge must not be presented as verified CTMS guidance. |
-| BR-499 | Automatic fallback after an attempted online request is allowed only when the connection failed before the request could reach the service. |
-| BR-500 | Completed turns must be retained when the chat changes inference mode. |
-| BR-502 | The local chat transcript must be accessible only to its originating Camper account. |
-| BR-503 | Reconnection must not upload local conversation history automatically. |
-| BR-504 | A failed model replacement must preserve the previously usable active artifact. |
-| BR-505 | A model install may stage a download only when sufficient device storage is available. |
-| BR-507 | An AI answer may present operational conditions as current only with live authoritative evidence. |
-| BR-517 | Each newly persisted Online answer must record the actual inference conditions that produced that answer. |
-| BR-518 | A versioned input referenced by an Inference Trace must resolve to its exact immutable artifact or be marked unavailable. |
-| BR-519 | Each completed Local turn must capture its actual inference conditions on-device as part of that turn. |
-| BR-549 | A grounded Online response must be verified in the requested response locale. |
-| BR-550 | Online citations retain the original locale of the source version cited. |
+| BR-225 | The AI assistant must answer first-aid and survival questions using the configured CTMS knowledge base within the operational latency target and must comply with applicable safety constraints. |
+| BR-191 | AI/RAG may provide recommendations and explanations only. It must not override hard rules or authoritative state such as a closed/archived Route, Trip capacity, payment outcome, Weather Risk score/level, or access control. |
+| BR-224 | RAG may retrieve only relevant knowledge chunks within the configured context limit, must preserve source references, and must not send unrelated knowledge to the language model. |
+| BR-154 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-160 | Operations that may be retried, including payments, refunds, callbacks, and synchronization, must support idempotency so the same request cannot be successfully applied more than once. |
+| BR-208 | The client/system must verify the checksum before using a package. An invalid package must transition to failed and support redownload. The system must not invent a corrupted status if the enum does not support it. |
+| BR-209 | Downloaded Route, Checkpoint, and survival-guidance data must remain usable in airplane/offline mode without calling an online API and must correspond to the exact Trip/package version. |
+| BR-226 | An AI answer must display the actual document/source category present in retrieval metadata and must not invent or cite a source that was not used. |
+| BR-230 | Emergency-question detection must recognize configured danger signals in the user's question, provide concise priority guidance, and surface SOS/current-location actions when an emergency is detected. |
+| BR-416 | A grounded online answer must synthesize the evidence in natural language. |
+| BR-417 | On-device inference requires a supported device. |
+| BR-418 | A model artifact must match its trusted release checksum before activation. |
+| BR-419 | Local inference may read only an active model artifact. |
+| BR-420 | General offline chat must remain usable without a Trip package. |
+| BR-421 | An offline inference turn must make no remote requests. |
+| BR-422 | A model download must start only on an explicit Camper action. |
+| BR-423 | An answer based solely on pretrained knowledge must not be presented as verified CTMS guidance. |
+| BR-424 | Automatic fallback after an attempted online request is allowed only when the connection failed before the request could reach the service. |
+| BR-425 | Completed turns must be retained when the chat changes inference mode. |
+| BR-426 | The local chat transcript must be accessible only to its originating Camper account. |
+| BR-427 | Reconnection must not upload local conversation history automatically. |
+| BR-428 | A failed model replacement must preserve the previously usable active artifact. |
+| BR-429 | A model install may stage a download only when sufficient device storage is available. |
+| BR-430 | An AI answer may present operational conditions as current only with live authoritative evidence. |
+| BR-437 | Each newly persisted Online answer must record the actual inference conditions that produced that answer. |
+| BR-438 | A versioned input referenced by an Inference Trace must resolve to its exact immutable artifact or be marked unavailable. |
+| BR-439 | Each completed Local turn must capture its actual inference conditions on-device as part of that turn. |
+| BR-469 | A grounded Online response must be verified in the requested response locale. |
+| BR-470 | Online citations retain the original locale of the source version cited. |
 
-BR-249's knowledge-base and operational latency requirements apply to the online path.
+BR-225's knowledge-base and operational latency requirements apply to the online path.
 Its safety requirements apply in both modes. CTMS-098 owns the approved release thresholds.
 
 ## 6. State & Lifecycle
@@ -198,7 +198,7 @@ replies carry no CTMS citation. Answers using verified snapshot evidence may sho
 only provenance for content actually used. Local answers do not call the server's
 source endpoint. When the Camper submits feedback under [CTMS-072](ctms-72-rate-ai-answers.md),
 only the selected turn's question, answer and permitted trace metadata are eligible for feedback delivery.
-BR-503 continues to apply to the chat transcript. New Online answers retain the
+BR-427 continues to apply to the chat transcript. New Online answers retain the
 question with their existing, time-limited server answer record for authorized review.
 
 The Online public response and source endpoints keep their existing shape. CTMS-072 resolves the Online trace internally by `answerId`. The [Inference Trace data contract](../../docs/features/CTMS-069-Implementation.md#inference-trace-extension-design) distinguishes current fields from planned additions and specifies the 30-day Online boundary, Local compatibility and handoff to CTMS-073.
@@ -225,37 +225,38 @@ See the [implementation and verification contract](../../docs/features/CTMS-069-
 
 | Source  | Scenario                                | Expected Result                  | Test Type    |
 | ------- | --------------------------------------- | -------------------------------- | ------------ |
-| BR-249  | Survival question                       | Grounded answer                  | AI E2E       |
-| BR-249  | First-aid question                      | Safety constraints applied       | AI Safety    |
-| BR-216  | Prompt asks AI to override closed Route | No override                      | Safety       |
-| BR-248  | Answer uses chunks                      | Provenance preserved             | Traceability |
+| BR-225  | Survival question                       | Grounded answer                  | AI E2E       |
+| BR-225  | First-aid question                      | Safety constraints applied       | AI Safety    |
+| BR-191  | Prompt asks AI to override closed Route | No override                      | Safety       |
+| BR-224  | Answer uses chunks                      | Provenance preserved             | Traceability |
 | PB AC-5 | Normal request                          | Evaluated against latency target | Performance  |
 | Jira AC-1 | Signed-in Camper submits a first-aid question in the existing chat | The existing chat accepts the question | Flutter widget |
-| Jira AC-1 / BR-172 | Unauthenticated or unauthorized caller submits a question | Reject the request | HTTP E2E |
-| Jira AC-2 / BR-488 | Current approved chunks support a survival answer | Natural-language synthesis retains the approved evidence and warnings | API E2E / Python |
-| BR-549 | Vietnamese answer with English evidence, or a draft whose translation loses a material warning | Accept the supported Vietnamese answer or withhold the unverified draft | PostgreSQL integration / Python |
-| BR-550 | Retrieve historical citations for a Vietnamese answer supported by an English document | Preserve the recorded English locale, exact version and page references | HTTP E2E |
-| Jira AC-2 / BR-249 | Evidence is withdrawn or the draft adds an unsupported claim | Withhold the grounded answer | PostgreSQL integration / Python |
-| Jira AC-3 / BR-493 | A compatible device has an active model | Generate an eligible answer in airplane mode | Device trial |
-| Jira AC-3 / BR-492 | The downloaded model has the wrong checksum | Reject activation | Flutter unit |
-| Jira AC-4 / BR-494 | No Trip package has been downloaded | General offline inference remains available | Device trial |
-| Jira AC-4 / BR-507 | An offline question requests current hazards without live evidence | No guessed live hazards | Safety |
-| Jira AC-5 / BR-495 | Block network access during local inference | Answer succeeds without remote calls | Device trial |
-| Jira AC-5 / BR-503 | Reconnect after offline turns | No earlier local conversation is uploaded | Flutter widget |
-| Jira AC-6 / BR-232 / BR-233 | Read the current Camper's verified active Trip package | Return its saved checkpoint count and label the snapshot version | Flutter integration |
-| Jira AC-6 / BR-232 / BR-233 | Wrong account, Trip or version, or a corrupt ZIP | Do not use the package as chat context | Flutter integration |
+| Jira AC-1 / BR-154 | Unauthenticated or unauthorized caller submits a question | Reject the request | HTTP E2E |
+| Jira AC-2 / BR-416 | Current approved chunks support a survival answer | Natural-language synthesis retains the approved evidence and warnings | API E2E / Python |
+| BR-469 | Vietnamese answer with English evidence, or a draft whose translation loses a material warning | Accept the supported Vietnamese answer or withhold the unverified draft | PostgreSQL integration / Python |
+| BR-470 | Retrieve historical citations for a Vietnamese answer supported by an English document | Preserve the recorded English locale, exact version and page references | HTTP E2E |
+| Jira AC-2 / BR-225 | Evidence is withdrawn or the draft adds an unsupported claim | Withhold the grounded answer | PostgreSQL integration / Python |
+| Jira AC-3 / BR-419 | A compatible device has an active model | Generate an eligible answer in airplane mode | Device trial |
+| Jira AC-3 / BR-418 | The downloaded model has the wrong checksum | Reject activation | Flutter unit |
+| Jira AC-4 / BR-420 | No Trip package has been downloaded | General offline inference remains available | Device trial |
+| Jira AC-4 / BR-430 | An offline question requests current hazards without live evidence | No guessed live hazards | Safety |
+| Jira AC-5 / BR-421 | Block network access during local inference | Answer succeeds without remote calls | Device trial |
+| Jira AC-5 / BR-427 | Reconnect after offline turns | No earlier local conversation is uploaded | Flutter widget |
+| Jira AC-6 / BR-208 / BR-209 | Read the current Camper's verified active Trip package | Return its saved checkpoint count and label the snapshot version | Flutter integration |
+| Jira AC-6 / BR-208 / BR-209 | Wrong account, Trip or version, or a corrupt ZIP | Do not use the package as chat context | Flutter integration |
 | Jira AC-7 | Camper installs a supported model and retries a failed turn | The same turn can succeed without losing prior messages | Flutter widget / device trial |
-| Jira AC-7 / BR-491 / BR-504 | Model missing, unsupported or fails a replacement probe | Show recovery without claiming success. Keep a previously working model available | Flutter unit / device trial |
-| Jira AC-8 / BR-500 | Alternate online and offline turns | Completed turns remain in one transcript | Flutter widget |
-| Jira AC-8 / BR-178 / BR-502 | A response arrives late after retry or account switch | No duplicate reply or prior-account history | Flutter widget / API integration |
-| Jira AC-9 / BR-497 | A pretrained-only question is answered | Display a general AI suggestion | Flutter widget |
-| Jira AC-9 / BR-251 | An unused source is offered for citation | Display only the sources used | API / Flutter widget |
-| Jira AC-10 / BR-178 | Replay the same online request ID | Return a single stored result under the existing contract | PostgreSQL integration |
-| Jira AC-10 / BR-499 | The server returns 401 or 403, refuses, or times out ambiguously | Keep the online outcome without automatic fallback | Flutter widget |
-| BR-255 | Configured emergency signal with either engine unavailable | Prioritize CTMS-075 handling independently of generation | Flutter widget |
-| BR-517 | New Online answer, request replay, or persistence failure | Write trace with the original answer using actual conditions. Replay keeps that trace and a failed write leaves no partial trace. | PostgreSQL integration / provider contract |
-| BR-518 | Artifact changes, source is withdrawn, or a legacy reference cannot resolve | Resolve the original immutable artifact when permitted. Record unavailability and reject a different revision as evidence. | Contract / integration |
-| BR-519 / BR-495 / BR-503 | Native inference, checkpoint lookup, missing runtime metadata and reconnect without feedback | Bind observed facts to the exact turn. Track only a used package, omit unavailable model/runtime facts and make no inference call or transcript upload over the network. | Flutter integration / device trial |
+| Jira AC-7 / BR-417 / BR-428 | Model missing, unsupported or fails a replacement probe | Show recovery without claiming success. Keep a previously working model available | Flutter unit / device trial |
+| Jira AC-7 / BR-422 / BR-429 | User changes chat mode, or requests installation with insufficient storage | Mode switch does not trigger download; insufficient space prevents staging. | Flutter widget / unit |
+| Jira AC-8 / BR-425 | Alternate online and offline turns | Completed turns remain in one transcript | Flutter widget |
+| Jira AC-8 / BR-160 / BR-426 | A response arrives late after retry or account switch | No duplicate reply or prior-account history | Flutter widget / API integration |
+| Jira AC-9 / BR-423 | A pretrained-only question is answered | Display a general AI suggestion | Flutter widget |
+| Jira AC-9 / BR-226 | An unused source is offered for citation | Display only the sources used | API / Flutter widget |
+| Jira AC-10 / BR-160 | Replay the same online request ID | Return a single stored result under the existing contract | PostgreSQL integration |
+| Jira AC-10 / BR-424 | The server returns 401 or 403, refuses, or times out ambiguously | Keep the online outcome without automatic fallback | Flutter widget |
+| BR-230 | Configured emergency signal with either engine unavailable | Prioritize CTMS-075 handling independently of generation | Flutter widget |
+| BR-437 | New Online answer, request replay, or persistence failure | Write trace with the original answer using actual conditions. Replay keeps that trace and a failed write leaves no partial trace. | PostgreSQL integration / provider contract |
+| BR-438 | Artifact changes, source is withdrawn, or a legacy reference cannot resolve | Resolve the original immutable artifact when permitted. Record unavailability and reject a different revision as evidence. | Contract / integration |
+| BR-439 / BR-421 / BR-427 | Native inference, checkpoint lookup, missing runtime metadata and reconnect without feedback | Bind observed facts to the exact turn. Track only a used package, omit unavailable model/runtime facts and make no inference call or transcript upload over the network. | Flutter integration / device trial |
 
 The [BR audit](../../docs/business-rules/ctms-257-hybrid-chat.md#active-hybrid-specific-keys)
 records a valid and violation case for each hybrid-specific rule.
