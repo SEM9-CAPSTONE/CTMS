@@ -27,7 +27,7 @@ Acceptance Criteria:
 | PB AC-3 | Retrieval respects configured context limit.            |
 | PB AC-4 | Source references are preserved.                        |
 | PB AC-5 | Irrelevant knowledge is not sent to the language model. |
-| PB AC-1 / BR-547 | An eligible English or Vietnamese source can support a question in the other language when it passes relevance checks. |
+| PB AC-1 / BR-467 | An eligible English or Vietnamese source can support a question in the other language when it passes relevance checks. |
 
 ## 2. Scope
 
@@ -61,10 +61,10 @@ Dependencies:
 
 | BR     | Rule                                                                                                                                                                                                                           |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-248 | RAG may retrieve only relevant knowledge chunks within the configured context limit, must preserve source references, and must not send unrelated knowledge to the language model.                                             |
-| BR-216 | AI/RAG may provide recommendations and explanations only. It must not override hard rules or authoritative state such as a closed/archived Route, Trip capacity, payment outcome, Weather Risk score/level, or access control. |
-| BR-547 | Retrieval searches the server-approved source locales independently of the requested response locale. |
-| BR-548 | A cross-language chunk enters context only if it meets the cross-language score threshold and its original passage corroborates the recognized query concepts. |
+| BR-224 | RAG may retrieve only relevant knowledge chunks within the configured context limit, must preserve source references, and must not send unrelated knowledge to the language model. |
+| BR-191 | AI/RAG may provide recommendations and explanations only. It must not override hard rules or authoritative state such as a closed/archived Route, Trip capacity, payment outcome, Weather Risk score/level, or access control. |
+| BR-467 | Retrieval searches the server-approved source locales independently of the requested response locale. |
+| BR-468 | A cross-language chunk enters context only if it meets the cross-language score threshold and its original passage corroborates the recognized query concepts. |
 
 ## 6. State & Lifecycle
 
@@ -120,14 +120,14 @@ See the [implementation and internal contract](../../docs/features/CTMS-068-Impl
 
 | Source | Scenario                            | Expected Result           | Test Type    |
 | ------ | ----------------------------------- | ------------------------- | ------------ |
-| BR-248 | Relevant query                      | Relevant chunks retrieved | Retrieval    |
-| BR-248 | Irrelevant chunk                    | Excluded                  | Retrieval    |
-| BR-248 | Context exceeds limit               | Bounded                   | Boundary     |
-| BR-248 | Selected chunk                      | Source preserved          | Traceability |
-| BR-216 | AI request conflicts with hard rule | Hard rule unaffected      | Safety       |
-| BR-547 | Vietnamese and English queries against same-language, cross-language and mixed corpora | Search only allowed sources and preserve each source locale | PostgreSQL integration / unit |
-| BR-548 | High-similarity cross-language candidates with missing concepts or heading-only matches | Exclude them before generation | Unit / labelled evaluation |
-| CTMS-069 Trace AC-2 / BR-518 | Resolve effective settings and ordered inputs after retrieval settings change or a chunk set expires | Resolve the recorded version and evidence where available. Report missing inputs without substituting current chunks. | Internal contract / integration |
+| BR-224 | Relevant query                      | Relevant chunks retrieved | Retrieval    |
+| BR-224 | Irrelevant chunk                    | Excluded                  | Retrieval    |
+| BR-224 | Context exceeds limit               | Bounded                   | Boundary     |
+| BR-224 | Selected chunk                      | Source preserved          | Traceability |
+| BR-191 | AI request conflicts with hard rule | Hard rule unaffected      | Safety       |
+| BR-467 | Vietnamese and English queries against same-language, cross-language and mixed corpora | Search only allowed sources and preserve each source locale | PostgreSQL integration / unit |
+| BR-468 | High-similarity cross-language candidates with missing concepts or heading-only matches | Exclude them before generation | Unit / labelled evaluation |
+| CTMS-069 Trace AC-2 / BR-438 | Resolve effective settings and ordered inputs after retrieval settings change or a chunk set expires | Resolve the recorded version and evidence where available. Report missing inputs without substituting current chunks. | Internal contract / integration |
 
 ## 12. Open Decisions
 

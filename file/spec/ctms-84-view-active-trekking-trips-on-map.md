@@ -62,9 +62,9 @@ Dependencies:
 
 | BR     | Rule                                                                                                                                                                                                                                                                                        |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-266 | The Host map must display active Trips together with the operational Route/Checkpoint context, members, assigned Porters, and the latest synchronized locations the Host is authorized to view.                                                                                             |
-| BR-267 | Location data must clearly display timestamp and state. Stale/offline data must be visually distinguishable and must not be presented as real-time.                                                                                                                                         |
-| BR-246 | For each eligible Trip member, the Host view must show the latest synchronized location, last_seen_at, and synchronized safety flags such as OFF_ROUTE, Checkpoint, or behind-schedule. Data still unsynced on the device must not be presented as though the server knows it in real time. |
+| BR-241 | The Host map must display active Trips together with the operational Route/Checkpoint context, members, assigned Porters, and the latest synchronized locations the Host is authorized to view. |
+| BR-242 | Location data must clearly display timestamp and state. Stale/offline data must be visually distinguishable and must not be presented as real-time. |
+| BR-222 | For each eligible Trip member, the Host view must show the latest synchronized location, last_seen_at, and synchronized safety flags such as OFF_ROUTE, Checkpoint, or behind-schedule. Data still unsynced on the device must not be presented as though the server knows it in real time. |
 
 ## 6. State & Lifecycle
 
@@ -170,11 +170,11 @@ fabricating an empty list or a safe state. OpenAPI response schemas are register
 
 | Source | Scenario                 | Expected Result              | Test Type |
 | ------ | ------------------------ | ---------------------------- | --------- |
-| BR-266 | Active Trip              | Map context displayed        | E2E       |
-| BR-266 | Assigned Porter          | Displayed                    | UI        |
-| BR-267 | Stale position           | Marked stale                 | UI        |
-| BR-267 | Offline participant      | Not represented as real-time | Safety    |
-| BR-246 | Unsynced device location | Not shown as server-known    | Integrity |
+| BR-241 | Active Trip              | Map context displayed        | E2E       |
+| BR-241 | Assigned Porter          | Displayed                    | UI        |
+| BR-242 | Stale position           | Marked stale                 | UI        |
+| BR-242 | Offline participant      | Not represented as real-time | Safety    |
+| BR-222 | Unsynced device location | Not shown as server-known    | Integrity |
 
 ## 12. Open Decisions
 

@@ -94,6 +94,6 @@ The pilot used the pinned E5 model, 30 labelled positive queries and 10 negative
 
 Pilot references include the [NPS Trip Planning Guide](https://www.nps.gov/subjects/healthandsafety/upload/Trip-Planning-Guide-Package-508c.pdf), [NWS Lightning Safety](https://www.weather.gov/media/tbw/brochures/LightningSafety.pdf), and [Vietnamese flash flood and landslide guidance](https://pctt.danang.gov.vn/images/VanBan/eIzjnqF720SrzIgu2020._Huong_dan_ky_thuat_pc_lu_quet_sat_lo_dat.pdf).
 
-CTMS-069 owns online synthesis and on-device inference. BR-248 continues to govern relevance, context limits and source references across CTMS-068, CTMS-069 and CTMS-071.
+CTMS-069 owns online synthesis and on-device inference. BR-224 continues to govern relevance, context limits and source references across CTMS-068, CTMS-069 and CTMS-071.
 CTMS-071 uses the verified cited subset recorded for each answer. CTMS-068's
 `selectedChunks` describes the retrieval context supplied to generation.

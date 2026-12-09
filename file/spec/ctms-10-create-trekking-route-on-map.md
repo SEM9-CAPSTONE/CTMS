@@ -2,7 +2,7 @@
 
 ## CTMS-052 consumer amendment — 2026-11-06
 
-Retain all Host preview behavior and BR-472–481. 052 requires a separate database-only normalized read contract with versioned provider-run availability and validity, `GOVERNMENT` versus explicitly Host-approved `FIELD_VERIFIED`, provenance and spatial match evidence. Preview `HOST_DEFINED` remains supported but is excluded from 052 default hazard eligibility. `FIELD_OBSERVATION` remains UNVERIFIED unless the separate verification/promotion tasks publish a valid decision. Preview absence, truncation and PARTIAL coverage cannot certify a complete package feed. See [upstream contracts](ctms-52-upstream-safety-contracts.md). Acceptance: preview regressions remain green; unverified/expired/Host-defined features are excluded from verified package hazards; successful empty official runs remain distinguishable from unavailable data.
+Retain all Host preview behavior and BR-397, BR-399, BR-401, BR-403, BR-405, BR-407, BR-408, BR-409, BR-410, BR-411. 052 requires a separate database-only normalized read contract with versioned provider-run availability and validity, `GOVERNMENT` versus explicitly Host-approved `FIELD_VERIFIED`, provenance and spatial match evidence. Preview `HOST_DEFINED` remains supported but is excluded from 052 default hazard eligibility. `FIELD_OBSERVATION` remains UNVERIFIED unless the separate verification/promotion tasks publish a valid decision. Preview absence, truncation and PARTIAL coverage cannot certify a complete package feed. See [upstream contracts](ctms-52-upstream-safety-contracts.md). Acceptance: preview regressions remain green; unverified/expired/Host-defined features are excluded from verified package hazards; successful empty official runs remain distinguishable from unavailable data.
 
 ## 1 Overview
 
@@ -47,20 +47,22 @@ Existing authenticated active account, route authorization and PostGIS database 
 
 | Rule | Contract |
 | --- | --- |
-| BR-027 clarified | Host ownership; name, optional description, non-zero LineString(4326), computed positive length, difficulty, positive manually entered duration, DRAFT status and timestamps. Endpoints derive from line coordinates. |
-| BR-172 and BR-202 retained | Backend access authority; Route remains internal even when active. |
-| BR-174 and BR-188 retained | Validate all input and use explicit timezone timestamps. |
-| BR-191 and BR-212 retained | Preserve audits and update contract, tests and data documentation together. |
-| BR-472 | Role and saved-route ownership for analysis. |
-| BR-473 | Separate observation, issue, fetch and validity times; history never becomes current by refetching. |
-| BR-474 | Canonical provenance, geometry role, verification and independent position accuracy. |
-| BR-475 | Longitude/latitude GeoJSON; valid route; geography-meter proximity; segment/area intersection. |
-| BR-476 | Non-blocking decision support, UNKNOWN for no evidence, explicit partial coverage. |
-| BR-477 amended 2026-11-16 | Show nearby saved zones from the requesting Host's own Routes while drawing a new Route or editing one. Preserve origin name, UNVERIFIED status, timestamps, ownership, DRAFT writes and audits; do not copy zones or share another Host's private records. |
-| BR-478 | Approved Admin import, idempotent identity, no old overwrite, invalid quarantine. |
-| BR-479 | Read authoritative incidents within existing Trip authorization; do not fabricate positions. |
-| BR-480 | Debounce, bounded response, cache isolation, no stale response on changed geometry, stable map source. |
-| BR-481 | Resource presence does not imply availability or drinking safety. |
+| BR-027 | A Route belongs to `host_id`. It stores name, optional description, a valid non-zero WGS84 LineString, computed positive `length_meters`, difficulty, positive Host-entered `expected_duration_minutes`, status and timestamps. Start and finish are derived from the first and last coordinates. Creation produces an internal DRAFT route. Route Safety does not introduce mandatory persisted start/end fields, route version or porter-required flags. Routes remain internal operational resources after activation; Camper access is through Trips. |
+| BR-154 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-156 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing. |
+| BR-169 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-172 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-397 | Host analysis accepts unsaved geometry. If `routeId` is present, it must exist and belong to that Host. Incident access must also pass the existing Trip Host scope. Admin review has a separate read endpoint that uses the saved line of a route visible in the review queue or history. It includes the selected route's own zones and shared hazard and water sources. Private zones from other routes and Trip incidents are excluded. |
+| BR-399 | Provider validity takes precedence. `validUntil <= analyzedAt` is EXPIRED; future validity is SCHEDULED; closed/resolved records remain RESOLVED. BASE_HISTORICAL remains HISTORICAL. Without provider expiry, use issued/observed time with a configured age, yielding STALE or UNKNOWN. `fetchedAt` never renews an observation. |
+| BR-401 | Every returned feature retains source type/name/reference, hazard type, severity, geometry role, independent observation/issue/fetch/validity times, verification and optional position accuracy. No combined accuracy percentage may replace these attributes. Raw provider payload remains server-side. |
+| BR-403 | GeoJSON uses `[longitude, latitude]` in EPSG:4326. Analysis requires a non-zero LineString with 2 to 10000 positions. Distances use geography meters to the whole line. Stored external and live provider geometries use configured proximity. Saved Host zones use the area-aware proximity defined by BR-407. Thresholds are configurable product parameters, not scientific safe distances. |
+| BR-405 | Safety is decision support and cannot block route create/update/approval by itself. Empty evidence returns UNKNOWN rather than declaring the route safe. Only ACTIVE non-resource evidence contributes to the observed risk maximum. Missing coverage or truncated results remain explicit. |
+| BR-407 | During authenticated Host route creation or editing, spatially relevant saved danger zones from any Route owned by that Host are included, even when the new geometry has no routeId. Point-zone relevance includes its radius plus the configured proximity; Polygon relevance uses geography proximity to the whole drawn route. Retain the originating route name, description, severity, radius, update time and UNVERIFIED status. A selected routeId must still be owned by the actor. Private zones from another Host are excluded; shared approved external safety evidence keeps its existing source/verification contract. Reads neither copy a zone onto the new route nor grant write access, verify a Host report, block saving or alter DRAFT/audit/package rules. |
+| BR-408 | External records may be imported only by Admin from a configured approved source with a permission reference. Stable `(source, externalId)` is unique; older issue/observation data cannot overwrite newer data. Invalid records are quarantined independently, preserving valid records. Storage or transaction failures must be surfaced, not mislabeled as invalid input. |
+| BR-409 | Trip incidents remain in the Incident domain. Only incidents on the requesting Host's Trips are exposed; with a saved route, also require that Trip's `route_id`. Missing incident positions are not fabricated. Verification is UNVERIFIED unless a separate authoritative review exists. |
+| BR-410 | The UI debounces geometry changes, isolates cache by Host/route/geometry and discards old geometry responses. After authorization and geometry validation, analysis collects current NCHMF warnings before spatial queries. Finished warning snapshots are not reused for later checks; only concurrent in-flight requests may share collection. Source availability, source data time and collection time remain distinct. Stored OFFICIAL_CURRENT records cannot substitute for live collection. A stable MapLibre source is updated with `setData`; only up to 500 features are returned, with truncation flagged. |
+| BR-411 | Resource data is independent of active hazard risk. A mapped spring, stream or water point never establishes current water availability or potability. Historical and unverified observations must be labeled accordingly. |
 
 ## 6 Route and safety lifecycle
 
@@ -116,21 +118,21 @@ Defaults are 300 m proximity (plus a saved Point zone's radius), 360-minute curr
 
 ## 11 Acceptance and test matrix
 
-| Scenario | Expected | Test |
-| --- | --- | --- |
-| Authorized creation/edit | Existing DRAFT route and form behavior remain correct | Existing route unit/UI suites |
-| Own versus other Host route | Only owned saved route analyzes | Service and HTTP integration |
-| Cross active Polygon/MultiPolygon or LineString | Relevant feature returned with intersection metadata | Real PostGIS and browser overlay tests |
-| Point near middle of line versus far point | Meter threshold applies to full route | Real PostGIS |
-| Current versus expired/historical/resource record | Only appropriate active evidence affects risk | Lifecycle/service/PostGIS tests |
-| Host zone and authorized Trip incident | Unified features without duplicating source records | Real PostGIS |
-| New Route without routeId or unsaved edit near another own Route | Nearby saved Point/Polygon zones appear with origin name and UNVERIFIED status; source rows remain unchanged | PostGIS/HTTP + UI |
-| Other Host's private zone or distant own zone | Omitted even if routeId is absent | PostGIS/HTTP |
-| Point radius reaches the proximity corridor | Include based on distance to the zone area, not just its center | PostGIS |
-| Click marker/popup while drawing; preview with duplicate persisted evidence | Open details without adding/moving a vertex; show one marker per saved zone | UI |
-| Repeated controlled import and malformed records | Stable identity, independent quarantine | Real PostGIS/import unit tests |
-| Debounced geometry change with late response | Correct line's result only | Hook/browser tests |
-| Provider or analysis failure | No fabricated current data and no save block | Unit/UI/browser tests |
+| Source | Scenario | Expected | Test |
+| --- | --- | --- | --- |
+| BR-027 / BR-154 | Authorized creation/edit | Existing DRAFT route and form behavior remain correct | Existing route unit/UI suites |
+| BR-397 / BR-154 | Own versus other Host route | Only owned saved route analyzes | Service and HTTP integration |
+| BR-401 / BR-403 | Cross active Polygon/MultiPolygon or LineString | Relevant feature returned with intersection metadata | Real PostGIS and browser overlay tests |
+| BR-403 | Point near middle of line versus far point | Meter threshold applies to full route | Real PostGIS |
+| BR-399 / BR-405 / BR-411 | Current versus expired/historical/resource record | Only appropriate active evidence affects risk | Lifecycle/service/PostGIS tests |
+| BR-401 / BR-407 / BR-409 | Host zone and authorized Trip incident | Unified features without duplicating source records | Real PostGIS |
+| BR-397 / BR-407 | New Route without routeId or unsaved edit near another own Route | Nearby saved Point/Polygon zones appear with origin name and UNVERIFIED status; source rows remain unchanged | PostGIS/HTTP + UI |
+| BR-407 | Other Host's private zone or distant own zone | Omitted even if routeId is absent | PostGIS/HTTP |
+| BR-403 / BR-407 | Point radius reaches the proximity corridor | Include based on distance to the zone area, not just its center | PostGIS |
+| BR-407 / BR-410 | Click marker/popup while drawing; preview with duplicate persisted evidence | Open details without adding/moving a vertex; show one marker per saved zone | UI |
+| BR-408 | Repeated controlled import and malformed records | Stable identity, independent quarantine | Real PostGIS/import unit tests |
+| BR-410 | Debounced geometry change with late response | Correct line's result only | Hook/browser tests |
+| BR-405 / BR-410 | Provider or analysis failure | No fabricated current data and no save block | Unit/UI/browser tests |
 
 ## 12 Delivery and deployment
 
@@ -146,4 +148,4 @@ Host route creation must show three independent groups: dangerous areas, nearby 
 
 Admin-published danger zones automatically appear in the visible map area before any vertex, Route or Trip is selected, including zones originating on another Host's route. They remain visible during drawing, preview and Trip use. GET /api/route-safety/verified-zones refreshes after pan/zoom and every 15 seconds independently of route analysis. Pending/rejected candidates and unpublished private zones are excluded. Publication requires a CTMS-118 applied hazard correction based on current CTMS-117 confirmation; CONFIRMED alone does not publish.
 
-Display VERIFIED provenance and full severity, description, radius and update details through a 44 px marker, including an interior marker for polygons. Marker/details clicks cannot change route geometry. Own-Host unpublished zones retain proximity analysis and UNVERIFIED labels. Published zones from multiple paths render once. Failures offer retry without blocking form actions; truncation asks the user to zoom in. Subsequent user confirmation sets Point circles to a fixed 5 m display radius without changing saved radii or approval/analysis data. All details open in the shared application Modal outside the map, including fallback mode; recorded radius and map decoration are labeled separately. See docs/business-rules/route-safety-v2.md, amended BR-475/477, for publication and privacy rules. Mobile/offline eligibility is unchanged.
+Display VERIFIED provenance and full severity, description, radius and update details through a 44 px marker, including an interior marker for polygons. Marker/details clicks cannot change route geometry. Own-Host unpublished zones retain proximity analysis and UNVERIFIED labels. Published zones from multiple paths render once. Failures offer retry without blocking form actions; truncation asks the user to zoom in. Subsequent user confirmation sets Point circles to a fixed 5 m display radius without changing saved radii or approval/analysis data. All details open in the shared application Modal outside the map, including fallback mode; recorded radius and map decoration are labeled separately. See docs/business-rules/route-safety-v2.md, amended BR-403 / BR-407, for publication and privacy rules. Mobile/offline eligibility is unchanged.

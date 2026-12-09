@@ -53,10 +53,10 @@ Dependencies include applicable GPS/safety stories and Offline Safety Package.
 
 | BR         | Rule                                                                                                                                                                                                                                                         |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-242     | When connectivity is lost, GPS logs and safety events must be stored in a local database so they survive app restarts or device restarts. OFF_ROUTE, Checkpoint, and other safety warnings must continue to operate locally from the Offline Safety Package. |
-| BR-226     | Offline-capable features must clearly distinguish local pending data from server-confirmed synchronized data and must not present unsynced local data as authoritative server state.                                                                         |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                        |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                 |
+| BR-218     | When connectivity is lost, GPS logs and safety events must be stored in a local database so they survive app restarts or device restarts. OFF_ROUTE, Checkpoint, and other safety warnings must continue to operate locally from the Offline Safety Package. |
+| BR-202     | Offline-capable features must clearly distinguish local pending data from server-confirmed synchronized data and must not present unsynced local data as authoritative server state. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -103,11 +103,11 @@ Local database contract: TBD — Technical Design.
 
 | Source | Scenario             | Expected Result               | Test Type   |
 | ------ | -------------------- | ----------------------------- | ----------- |
-| BR-242 | Offline GPS log      | Persisted                     | Offline     |
-| BR-242 | Offline safety event | Persisted                     | Offline     |
-| BR-242 | Restart app          | Data remains                  | Persistence |
-| BR-242 | Restart device       | Data remains                  | E2E         |
-| BR-226 | Pending item         | Not shown as server-confirmed | UI/Data     |
+| BR-218 | Offline GPS log      | Persisted                     | Offline     |
+| BR-218 | Offline safety event | Persisted                     | Offline     |
+| BR-218 | Restart app          | Data remains                  | Persistence |
+| BR-218 | Restart device       | Data remains                  | E2E         |
+| BR-202 | Pending item         | Not shown as server-confirmed | UI/Data     |
 
 ## 12. Open Decisions
 
@@ -117,16 +117,16 @@ Local database technology and retention/storage limits belong to Technical Desig
 
 CTMS-064 (Jira CTMS-64) — Offline Buffer for GPS and Safety Events.
 
-- **Local Storage Architecture (BR-242, PB AC-1, PB AC-2):**
+- **Local Storage Architecture (BR-218, PB AC-1, PB AC-2):**
   - Implemented atomic file-based persistence stores in Mobile (`apps/mobile/lib/features/`):
     - `GpsLogStore` (`FileGpsLogStore`): Stores breadcrumb GPS records per trip in isolated user storage (`gps-logs/<account>/<tripId>.json`). Atomically flushes to temporary files before renaming to eliminate partial-write or crash hazards.
     - `RouteDeviationStore` (`FileRouteDeviationStore`): Stores navigation state, GPS quality, and confirmed safety transitions (`route-deviation/<account>/<tripId>.json`).
-- **Restart & Crash Durability (BR-242, PB AC-3):**
+- **Restart & Crash Durability (BR-218, PB AC-3):**
   - Both stores persist pending records in private application support storage.
   - When the app is terminated, crashes, or the device restarts, newly instantiated stores reload existing pending telemetry without loss of event UUIDs, timestamps, or coordinates.
-- **Offline Safety Processing (BR-242, PB AC-4):**
+- **Offline Safety Processing (BR-218, PB AC-4):**
   - `RouteDeviationController` caches the trip route geometry and configuration (`RouteDeviationContext`). When network connectivity is severed (`isOnline() == false`), the controller continuously processes GPS samples, checks distance thresholds against the local route cache, and records `OFF_ROUTE` transitions directly into the local store with `detectedOffline = true` and `syncState = pending`.
-- **Pending vs Synced Distinction (BR-226, PB AC-5):**
+- **Pending vs Synced Distinction (BR-202, PB AC-5):**
   - `DeviceSyncController` strictly separates `pendingGpsCount` and `pendingSafetyCount` from `serverConfirmedGpsCount` and `serverConfirmedSafetyCount`. Unsynced records are never displayed or counted as server-confirmed.
 - **Seeding for Verification (`main.seed.ts`):**
   - Seeded dedicated ongoing trip `DEMO_OFFLINE_BUFFER_TRIP_ID` (`c3958000-0064-4064-8064-000000000064`) with Camper (`camper@ctms.local`) in `joined` status and Porter (`porter@ctms.local`) in `assigned` status, ready for live tracking, airplane mode simulation, and offline buffer testing.
@@ -137,12 +137,12 @@ Comprehensive automated test suite delivered at:
 `apps/mobile/test/features/sync/ctms_064_offline_buffer_test.dart`
 
 Covered scenarios (6/6 passed):
-1. **PB AC-1 (BR-242)**: GPS logs are persisted locally while offline with `pending` sync status.
-2. **PB AC-2 (BR-242)**: Safety events (`OFF_ROUTE`, `GPS_DEGRADED`) are persisted locally while offline.
-3. **PB AC-3 (BR-242)**: Pending data survives complete app close/reopen and device reboot simulation (re-instantiated from filesystem).
-4. **PB AC-4 (BR-242)**: Local safety detection computes route distance and confirms `OFF_ROUTE` offline without network dependency.
-5. **PB AC-5 (BR-226)**: Local pending counters are strictly distinguished from server-confirmed counts.
-6. **BR-213 Violation Path & Edge Cases**: Rejection of malformed / path-traversal trip IDs with `ArgumentError`, graceful handling of non-existent files.
+1. **PB AC-1 (BR-218)**: GPS logs are persisted locally while offline with `pending` sync status.
+2. **PB AC-2 (BR-218)**: Safety events (`OFF_ROUTE`, `GPS_DEGRADED`) are persisted locally while offline.
+3. **PB AC-3 (BR-218)**: Pending data survives complete app close/reopen and device reboot simulation (re-instantiated from filesystem).
+4. **PB AC-4 (BR-218)**: Local safety detection computes route distance and confirms `OFF_ROUTE` offline without network dependency.
+5. **PB AC-5 (BR-202)**: Local pending counters are strictly distinguished from server-confirmed counts.
+6. **BR-189 Violation Path & Edge Cases**: Rejection of malformed / path-traversal trip IDs with `ArgumentError`, graceful handling of non-existent files.
 
 Command to run tests:
 ```bash

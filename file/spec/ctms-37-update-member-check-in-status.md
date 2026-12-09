@@ -62,22 +62,22 @@ Booking/member/Trip must exist and be in eligible state.
 
 | BR         | Rule                                                                                                                                                                                                      |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-110     | Only a Booking with status = confirmed for the correct Trip may be checked in. The Trip must also be within the policy-defined state and time window that permits check-in.                               |
-| BR-111     | Individual member check-in must set booking_members.member_status = joined, checked_in_at, and status_updated_by. Repeated requests must not create duplicate check-ins.                                  |
-| BR-112     | Checking in a member does not automatically complete the Booking. The Booking remains confirmed until the completion flow is executed.                                                                    |
-| BR-113     | A member with status removed, no_show, or left, or a member under a cancelled/expired Booking, must not be checked in. The actor must be an authorized Host or Porter for the Trip.                       |
-| BR-114     | When a member leaves the Trip, the system must set member_status = left, left_at, and status_updated_by. A member must not be marked left before joined unless an audited override is explicitly allowed. |
-| BR-118     | After the policy-defined check-in/departure point, a registered member who has not joined may transition to no_show. Manual or scheduled processing must prevent duplicate no-show marking.               |
-| BR-119     | A no-show transition must store no_show_at and status_updated_by, using NULL when performed by a system job. The change must be audited when required by policy.                                          |
-| BR-120     | booking_status does not include no_show. no_show is a booking_member state.                                                                                                                               |
-| BR-048     | Trip membership is represented by bookings + booking_members. The system must not introduce a separate Trip Member entity as a second source of truth.                                                    |
-| BR-172     | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization.                      |
-| BR-176     | Any business operation that changes multiple tables or records must execute within a transaction. If any step fails, the entire operation must roll back.                                                 |
-| BR-177     | A failed operation must not leave data, state, reserved capacity, money, or inventory in a partially processed condition.                                                                                 |
-| BR-180     | Every stateful resource must follow its defined state transitions and must not use values outside the database enum.                                                                                      |
-| BR-181     | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error.                                                        |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                     |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                              |
+| BR-103     | Only a Booking with status = confirmed for the correct Trip may be checked in. The Trip must also be within the policy-defined state and time window that permits check-in. |
+| BR-104     | Individual member check-in must set booking_members.member_status = joined, checked_in_at, and status_updated_by. Repeated requests must not create duplicate check-ins. |
+| BR-105     | Checking in a member does not automatically complete the Booking. The Booking remains confirmed until the completion flow is executed. |
+| BR-106     | A member with status removed, no_show, or left, or a member under a cancelled/expired Booking, must not be checked in. The actor must be an authorized Host or Porter for the Trip. |
+| BR-107     | When a member leaves the Trip, the system must set member_status = left, left_at, and status_updated_by. A member must not be marked left before joined unless an audited override is explicitly allowed. |
+| BR-111     | After the policy-defined check-in/departure point, a registered member who has not joined may transition to no_show. Manual or scheduled processing must prevent duplicate no-show marking. |
+| BR-112     | A no-show transition must store no_show_at and status_updated_by, using NULL when performed by a system job. The change must be audited when required by policy. |
+| BR-113     | booking_status does not include no_show. no_show is a booking_member state. |
+| BR-044     | Trip membership is represented by bookings + booking_members. The system must not introduce a separate Trip Member entity as a second source of truth. |
+| BR-154     | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-158     | Any business operation that changes multiple tables or records must execute within a transaction. If any step fails, the entire operation must roll back. |
+| BR-159     | A failed operation must not leave data, state, reserved capacity, money, or inventory in a partially processed condition. |
+| BR-162     | Every stateful resource must follow its defined state transitions and must not use values outside the database enum. |
+| BR-163     | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -141,14 +141,15 @@ TBD — Technical Design.
 
 | Source          | Scenario                           | Expected Result                                                  | Test Type   |
 | --------------- | ---------------------------------- | ---------------------------------------------------------------- | ----------- |
-| PB AC-1, BR-110 | Confirmed eligible member          | Check-in allowed                                                 | E2E         |
-| PB AC-2, BR-111 | Check-in succeeds                  | Joined + timestamp/actor stored                                  | Integration |
-| PB AC-3, BR-112 | One/all member checks in           | Booking not auto-completed                                       | State       |
-| PB AC-4, BR-113 | Joined member leaves               | Left state recorded                                              | Integration |
-| PB AC-5, BR-118 | Registered member misses threshold | No-show allowed                                                  | Worker      |
-| PB AC-6, BR-119 | No-show occurs                     | Timestamp/actor recorded                                         | Integration |
-| PB AC-6, BR-120 | No-show                            | Booking status unaffected by a nonexistent no_show Booking state | State       |
-| PB AC-7, BR-181 | Concurrent/stale update            | No contradictory state                                           | Concurrency |
+| PB AC-1, BR-103 | Confirmed eligible member          | Check-in allowed                                                 | E2E         |
+| PB AC-2, BR-104 | Check-in succeeds                  | Joined + timestamp/actor stored                                  | Integration |
+| PB AC-3, BR-105 | One/all member checks in           | Booking not auto-completed                                       | State       |
+| PB AC-4, BR-107 | Joined member leaves               | Left state recorded                                              | Integration |
+| PB AC-5, BR-111 | Registered member misses threshold | No-show allowed                                                  | Worker      |
+| PB AC-6, BR-112 | No-show occurs                     | Timestamp/actor recorded                                         | Integration |
+| PB AC-6, BR-113 | No-show                            | Booking status unaffected by a nonexistent no_show Booking state | State       |
+| PB AC-7, BR-163 | Concurrent/stale update            | No contradictory state                                           | Concurrency |
+| BR-106 | Caller is unauthorized or the member is removed, left or a no-show | Reject check-in and preserve the member status. | Authorization / State |
 
 ## 12. Open Decisions
 

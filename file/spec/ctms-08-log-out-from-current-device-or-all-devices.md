@@ -55,10 +55,10 @@ User has an authenticated account/session context applicable to logout.
 
 | BR     | Rule                                                                                                                                                                                  |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-023 | Logging out from the current device must revoke the refresh token/session for that device only. The current access token must not be renewable using the revoked refresh token.       |
-| BR-024 | Logging out from all devices must revoke every still-valid refresh token belonging to the user. The operation must be idempotent.                                                     |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.          |
+| BR-023 | Logging out from the current device must revoke the refresh token/session for that device only. The current access token must not be renewable using the revoked refresh token. |
+| BR-024 | Logging out from all devices must revoke every still-valid refresh token belonging to the user. The operation must be idempotent. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 

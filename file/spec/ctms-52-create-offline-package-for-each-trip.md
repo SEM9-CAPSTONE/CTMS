@@ -6,7 +6,7 @@ The CTMS-053 regression checkpoint fixes optional-feed manifest outcomes: expire
 
 ## Operational baseline amendment - 2026-11-06
 
-Authority: user-approved CTMS-52 baseline v2.0. This amendment supersedes the ambiguous source selection, sensitive-data inclusion, lifecycle and TBD technical sections below; their original BR wording is retained for history. It does not replace BR-230 obligations elsewhere. Current spec IDs are authoritative: publication is CTMS-023, not the baseline's mistaken reference to CTMS-034. No Jira changes have been performed.
+Authority: user-approved CTMS-52 baseline v2.0. This amendment supersedes the ambiguous source selection, sensitive-data inclusion, lifecycle and TBD technical sections below; their original BR wording is retained for history. It does not replace BR-206 obligations elsewhere. Current spec IDs are authoritative: publication is CTMS-023, not the baseline's mistaken reference to CTMS-034. No Jira changes have been performed.
 
 ### Scope and trigger
 
@@ -21,7 +21,7 @@ Out of scope: PDF UI/processing/embedding, RAG/chatbot, government ingestion/cra
 | GOVERNMENT hazard | Normalized source ID/version/reference, original validFrom/validUntil, active lifecycle, source verification, spatial match and a complete available feed run | 010 / safety ingestion |
 | FIELD_VERIFIED hazard | Above provenance plus independent authorized Host decision, decision version/evidence/time and valid expiry; rejected/revoked/unverified excluded | Proposed verification + promotion tasks |
 | HOST_DEFINED / FIELD_OBSERVATION / RESOURCE / historical | Not eligible as verified package hazard; preview behavior retained | Existing Route Safety |
-| Guidance | Current PUBLISHED version (BR-227) that meets source eligibility (BR-484, BR-535 through BR-537) and offline source configuration (BR-546), active READY chunk set with matching checksum, complete steps/warnings and pages, automatic applicability and complete coverage under the repository-managed policy | 050/051/220 + CTMS-052 |
+| Guidance | Current PUBLISHED version (BR-203) that meets source eligibility (BR-414, BR-455–BR-457) and offline source configuration (BR-466), active READY chunk set with matching checksum, complete steps/warnings and pages, automatic applicability and complete coverage under the repository-managed policy | 050/051/220 + CTMS-052 |
 
 Incident `resolved/closed` never implies Host verification. Official successful EMPTY means NO_ACTIVE_ALERT at checkedAt, not SAFE; unavailable/partial/stale is UNKNOWN/STALE and blocks a required source. No fetchedAt-derived renewal of provider expiry. Policy filters run before any optional retrieval/ranking. No AI similarity or PDF classification is approval. UNKNOWN context is explicit; proximity to water cannot establish river crossing. Baseline/condition/hazard coverage topics and mandatory evidence come from versioned repository configuration, never guessed by the generator.
 
@@ -35,17 +35,17 @@ Job lifecycle: PENDING → GENERATING → READY or BLOCKED / RETRYABLE_FAILED / 
 
 PostgreSQL stores durable requests, immutable READY package metadata/manifest/internal source provenance, audit and pending orphan cleanup. Version allocation serializes per Trip; stable generation key is unique per Trip. Reads take a consistent snapshot; final locked revalidation must protect source insert/update/delete as well as individual source versions. No external API calls occur inside transactions. Route's existing GPS geometry version keeps its meaning; packageVersion is a separate positive integer.
 
-Schema 1 ZIP (`application/zip`): `manifest.json`, `route.geojson`, `checkpoints.json`, `waypoints.json`, `hazards.geojson`, `guidance.json`. Manifest identifies Trip/package/schema/generatedAt, exact core/source/policy fingerprints, source freshness, guidance document/chunk/page/publication provenance, and per-payload SHA-256. Whole-ZIP SHA-256 and byte size live outside the ZIP in metadata. Stable serialization/entry ordering/timestamps support deterministic retry. Shared payload uses explicit allowlists and contains no personal medical section; internal verification audit retains necessary evidence while shared payload omits verifier/reporter personal IDs. BR-230 remains unchanged for other medical access/copies.
+Schema 1 ZIP (`application/zip`): `manifest.json`, `route.geojson`, `checkpoints.json`, `waypoints.json`, `hazards.geojson`, `guidance.json`. Manifest identifies Trip/package/schema/generatedAt, exact core/source/policy fingerprints, source freshness, guidance document/chunk/page/publication provenance, and per-payload SHA-256. Whole-ZIP SHA-256 and byte size live outside the ZIP in metadata. Stable serialization/entry ordering/timestamps support deterministic retry. Shared payload uses explicit allowlists and contains no personal medical section; internal verification audit retains necessary evidence while shared payload omits verifier/reporter personal IDs. BR-206 remains unchanged for other medical access/copies.
 
 Exported `OfflinePackagesService` methods provide initial/impact request, job status, latest/exact READY metadata and manifest, and integrity-checked internal artifact access. These are trusted service methods, not public transport; 053 owns participant authorization/download. 119 owns impact detection/publication/outdated/revoked metadata; 053/054/055/057 own client verify/activate/view/warn. Ongoing Trip keeps its activated version; no hot swap. Weather freshness and byte integrity are separate. See [implementation contracts](../../docs/features/CTMS-052-Implementation.md) and [upstream tasks](ctms-52-upstream-safety-contracts.md).
 
 Implemented schema: migration `1794200000000-CreateOfflinePackages` creates `offline_packages` (immutable READY metadata/provenance), `offline_package_jobs`, `offline_package_audit`, and `offline_package_artifact_cleanup`. Its publication trigger queues the initial request atomically and backfills existing published Trips. `getReadyMetadata` returns camelCase `ReadyPackageMetadata` without a private storage key; `getManifest` and `readArtifact` are separate trusted reads. Local storage is persisted through the Compose `offline-package-data` volume. Until core writers have a shared revision protocol, short final SHARE table locks fence core inserts/deletes/updates; the upstream port must separately fence scope revisions. The implementation report records this concurrency tradeoff and the verification limitations. On 2026-11-06 the user supplied terminal evidence of all 14 PostgreSQL integration tests passing, including migration up/down/backfill, concurrency and failure recovery, against the isolated test instance with fictional upstream inputs. This verifies the generator's isolated technical behavior; application-database deployment and real-source end-to-end readiness remain separate acceptance steps.
 
-### Acceptance amendment (BR-212/213)
+### Acceptance amendment (BR-188 / BR-189)
 
 | AC | Valid/violation scenarios | Required evidence |
 | --- | --- | --- |
-| 01–04 | Published complete Trip generates; draft/pending or missing/cross-route required data blocks | Unit + PostgreSQL integration |
+| 01–04 / BR-205 / BR-341 / BR-364 | Published complete Trip generates; draft/pending or missing/cross-route required data blocks | Unit + PostgreSQL integration |
 | 05–09 | Official checked EMPTY preserved; unavailable/partial/stale blocks; explicit valid field decision accepted; resolved/unverified/rejected/revoked/Host-defined excluded | Policy + source contracts |
 | 10–11 | Approved applicable complete guidance selected. UNKNOWN, missing coverage, ineligible source, wrong version, or inactive/non-READY set blocks. Forest does not imply diving/crossing. | Policy unit |
 | 12–14 | Source change during build aborts; hash mismatch fails; vN+1 preserves vN; retries/concurrent publication create no duplicates | PostgreSQL transaction/concurrency + storage |
@@ -99,13 +99,13 @@ Required Route/Trip/safety sources must exist.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-229 | An Offline Safety Package may be generated only for a published Trip and must contain, at minimum, Route geometry/version, checkpoints, route_hazard_areas, required Trip waypoints, safety instructions/guidance, and sufficient metadata/checksum/version information for the client to identify the exact safety dataset in use.                                                 |
-| BR-230 | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
-| BR-365 | An Offline Safety Package used for safety must contain all data needed for local detection within the enabled feature scope, including at minimum the applicable Route geometry, monitored Checkpoints, required hazard/safety metadata, and package metadata/version. The client must not depend on the server to read this data while offline.                                    |
-| BR-428 | Package generation must accurately snapshot or reference the versions of all required authoritative inputs. Storing only a generic package version is insufficient if it does not allow the exact Route, Checkpoint, and hazard state included in the package to be identified for audit.                                                                                           |
-| BR-546 | Offline guidance can use only sources with a configured exact HTTPS hostname or PDF SHA-256. |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                               |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                        |
+| BR-205 | An Offline Safety Package may be generated only for a published Trip and must contain, at minimum, Route geometry/version, checkpoints, route_hazard_areas, required Trip waypoints, safety instructions/guidance, and sufficient metadata/checksum/version information for the client to identify the exact safety dataset in use. Shared packages exclude personal medical data, reporter identifiers and unrelated Trip metadata. A source-eligibility, completeness or integrity failure blocks READY. |
+| BR-206 | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
+| BR-341 | An Offline Safety Package used for safety must contain all data needed for local detection within the enabled feature scope, including at minimum the applicable Route geometry, monitored Checkpoints, required hazard/safety metadata, and package metadata/version. The client must not depend on the server to read this data while offline. |
+| BR-364 | Package generation must accurately snapshot or reference the versions of all required authoritative inputs. Storing only a generic package version is insufficient if it does not allow the exact Route, Checkpoint, and hazard state included in the package to be identified for audit. |
+| BR-466 | Offline guidance can use only sources with a configured exact HTTPS hostname or PDF SHA-256. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -170,7 +170,7 @@ TBD — Technical Design.
 
 | Scenario | Expected |
 | --- | --- |
-| Configured and unlisted sources with matching READY knowledge and complete published guidance (BR-546) | Eligible configured guidance can be packaged. Unlisted guidance is excluded. |
+| Configured and unlisted sources with matching READY knowledge and complete published guidance (BR-466) | Eligible configured guidance can be packaged. Unlisted guidance is excluded. |
 | Published Trip | Package can be generated |
 | Non-published Trip | Rejected |
 | Inspect package | Required safety components present |
@@ -210,7 +210,7 @@ complete source sections under a versioned coverage and applicability policy. Ad
 manage source verification, publication and distribution rights through the existing document
 workflow. Individual Trips and packages require no additional administrative approval.
 
-BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+BR-203, BR-414, BR-455–BR-458 and BR-466 remain applicable. Publication alone
 does not grant offline redistribution. Active READY publication pointers, checksum and version
 consistency, textual integrity, complete ordered instructions, warnings, page provenance,
 configured source restrictions and confirmed applicability remain mandatory.

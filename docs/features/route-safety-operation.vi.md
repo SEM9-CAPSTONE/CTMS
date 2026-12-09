@@ -4,7 +4,7 @@ Cập nhật: **16/11/2026**. Tài liệu mô tả mã nguồn hiện tại củ
 
 Khi Host vẽ tuyến, hệ thống tự gọi các nguồn dữ liệu bên ngoài, lọc theo đường đã vẽ rồi đưa vùng nguy hiểm, điểm nguy hiểm và nguồn nước lên bản đồ. Không cần lưu tuyến trước để phân tích.
 
-Theo BR-477 cập nhật ngày 16/11/2026, bản đồ còn lấy các vùng nguy hiểm đã ghi nhận trên những tuyến khác thuộc cùng Host nếu gần đường đang vẽ. Không cần lưu tuyến mới trước. Điểm chưa xác minh được ghi rõ trong chi tiết, kèm tên tuyến gốc, mô tả, mức độ, bán kính và lần cập nhật. Dữ liệu riêng của Host khác không được chia sẻ qua luồng này; dữ liệu nguồn đã được phép chia sẻ vẫn giữ quy tắc hiện có.
+Theo BR-407 cập nhật ngày 16/11/2026, bản đồ còn lấy các vùng nguy hiểm đã ghi nhận trên những tuyến khác thuộc cùng Host nếu gần đường đang vẽ. Không cần lưu tuyến mới trước. Điểm chưa xác minh được ghi rõ trong chi tiết, kèm tên tuyến gốc, mô tả, mức độ, bán kính và lần cập nhật. Dữ liệu riêng của Host khác không được chia sẻ qua luồng này; dữ liệu nguồn đã được phép chia sẻ vẫn giữ quy tắc hiện có.
 
 ## 1. Phạm vi của Route
 

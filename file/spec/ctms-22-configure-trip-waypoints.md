@@ -19,7 +19,7 @@ Acceptance Criteria:
 | Source | Criterion |
 | --- | --- |
 | PB AC-1 | The owning Host can configure waypoints for a Trip while the Trip is in a state that permits itinerary configuration. |
-| PB AC-2 | Each Trip waypoint contains the required waypoint type, location, and `planned_at` information according to the authoritative data contract. |
+| PB AC-2 | Each waypoint has a valid type and location. The Host may save an incomplete draft, but each waypoint requires `planned_at` before submission. |
 | PB AC-3 | A waypoint may reference a Route Checkpoint only when that Checkpoint belongs to the Route/version used by the Trip. |
 | PB AC-4 | Waypoints are ordered chronologically by `planned_at`; `planned_at` must be valid within the Trip schedule. |
 | PB AC-5 | The first and last waypoint must satisfy the authoritative start/finish rules. |
@@ -90,20 +90,20 @@ Preconditions:
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-056 | A newly created Trip must start in draft status. The Host must complete trip_waypoints before submitting the Trip from draft to pending_approval.                                                                                                                                                                                                                                                                                            |
-| BR-057 | trip_waypoints are the structured source of the Trip itinerary. Each waypoint must include trip_id, type, location as Point(4326), day_number > 0, and sequence_order > 0; checkpoint_id is optional. Custom and overnight waypoints may store name, address, note, and external provider/contact/reference information as Trip metadata. location is always a required snapshot, and no shared external-place master entity may be created. |
-| BR-058 | Within a Trip, sequence_order must be unique. If planned_at is provided, it must fall within [starts_at, ends_at]. duration_minutes, when provided, must be >= 0.                                                                                                                                                                                                                                                                            |
-| BR-059 | Before publishing an overnight Trip, the number of waypoints with type = overnight must exactly match duration_nights, and their day/order placement must be consistent with the Trip duration.                                                                                                                                                                                                                                              |
-| BR-060 | A Trip with trip_type = day_trip must have duration_nights = 0 and must not contain any waypoint with type = overnight.                                                                                                                                                                                                                                                                                                                      |
-| BR-218 | When trip_waypoint.checkpoint_id is not NULL, the backend must verify that the Checkpoint belongs to trips.route_id and must snapshot checkpoints.location into trip_waypoints.location. Later Checkpoint changes must not automatically alter the Trip's snapshotted location. When checkpoint_id = NULL, the Host must provide a valid custom location.                                                                                    |
-| BR-220 | The Start and Finish Trip waypoints must be initialized from the approved Trekking Route's authoritative start and finish locations. Meeting Point is independent Trip data and must not be used to overwrite the Start Waypoint.                                                                                                                                                                                                            |
-| BR-221 | Submitting a draft Trip for review changes status to pending_approval only after the complete waypoint set passes validation. The system must notify eligible Admin users that a new Trip is waiting for review.                                                                                                                                                                                                                            |
-| BR-174 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                                                                                                                                                                                                                                                                |
-| BR-183 | Every data relationship must reference an existing, valid record. Child records must not be created for a resource outside the correct business scope.                                                                                                                                                                                                                                                                                       |
-| BR-188 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone.                                                                                                                                                                                       |
-| BR-189 | A valid time interval requires start_time < end_time. start_time = end_time is allowed only for a business case with an explicit rule permitting it.                                                                                                                                                                                                                                                                                         |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                                                                                        |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                                                                                 |
+| BR-052 | A newly created Trip must start in draft status. The Host must complete trip_waypoints before submitting the Trip from draft to pending_approval. |
+| BR-053 | trip_waypoints are the structured source of the Trip itinerary. Each waypoint must include trip_id, type, location as Point(4326), day_number > 0, and sequence_order > 0; checkpoint_id is optional. Custom and overnight waypoints may store name, address, note, and external provider/contact/reference information as Trip metadata. location is always a required snapshot, and no shared external-place master entity may be created. |
+| BR-054 | Within a Trip, sequence_order must be unique. A draft may contain waypoints without planned_at, but all waypoints must have a planned_at within [starts_at, ends_at] before submission. The delivered itinerary is ordered chronologically by planned_at. Any duration_minutes supplied must be non-negative. |
+| BR-055 | Before submission for approval and publication of an overnight Trip, the number of waypoints with type = overnight must exactly match duration_nights, and their day/order placement must be consistent with the Trip duration. |
+| BR-056 | A Trip with trip_type = day_trip must have duration_nights = 0 and must not contain any waypoint with type = overnight. |
+| BR-192 | When trip_waypoint.checkpoint_id is not NULL, the backend must verify that the Checkpoint belongs to trips.route_id and must snapshot checkpoints.location into trip_waypoints.location. Later Checkpoint changes must not automatically alter the Trip's snapshotted location. When checkpoint_id = NULL, the Host must provide a valid custom location. |
+| BR-194 | The Start and Finish Trip waypoints must be initialized from the approved Trekking Route's authoritative start and finish locations. Meeting Point is independent Trip data and must not be used to overwrite the Start Waypoint. |
+| BR-196 | Submitting a draft Trip for review changes status to pending_approval only after the complete waypoint set passes validation. The system must notify eligible Admin users that a new Trip is waiting for review. |
+| BR-156 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing. |
+| BR-164 | Every data relationship must reference an existing, valid record. Child records must not be created for a resource outside the correct business scope. |
+| BR-169 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-170 | A valid time interval requires start_time < end_time. start_time = end_time is allowed only for a business case with an explicit rule permitting it. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -235,23 +235,25 @@ The exact endpoint, DTO, Point representation, waypoint-type enum, Checkpoint re
 
 | Source | Scenario | Expected Result | Test Type |
 | --- | --- | --- | --- |
-| PB AC-1, BR-056 | Owning Host edits draft Trip | Configuration allowed | Authorization / Integration |
+| PB AC-1, BR-052 / BR-154 | Owning Host edits draft Trip | Configuration allowed | Authorization / Integration |
 | PB AC-1 | Unrelated Host edits Trip | Rejected | Security |
-| PB AC-2, BR-057 | Valid waypoint submitted | Waypoint persisted | Integration |
-| PB AC-3, BR-057, BR-183 | Checkpoint belongs to Trip Route | Reference accepted | Integration |
-| PB AC-3, BR-183 | Checkpoint belongs to another Route | Rejected | Boundary |
-| PB AC-4, BR-058 | Multiple waypoints supplied | Ordered by `planned_at` | Integration |
-| PB AC-4, BR-188 | Waypoint outside Trip schedule | Rejected | Boundary |
-| PB AC-5, BR-058 | Valid start/finish ordering | Accepted | Integration |
-| PB AC-5, BR-220 | Start/Finish initialized from approved Route | Start and Finish waypoints use Route locations | Unit / E2E |
-| PB AC-5, BR-220 | Meeting Point differs from Start Waypoint | Values remain independent | Unit |
-| PB AC-6, BR-059 | Overnight count matches duration | Accepted | Integration |
-| PB AC-6, BR-059 | Overnight count conflicts with duration | Rejected | Boundary |
-| PB AC-6, BR-060 | Trip type conflicts with overnight data | Rejected | Boundary |
+| PB AC-2, BR-053 | Valid waypoint submitted | Waypoint persisted | Integration |
+| PB AC-3, BR-053 / BR-192 | Checkpoint belongs to Trip Route | Reference accepted | Integration |
+| PB AC-3, BR-192 | Checkpoint belongs to another Route | Rejected | Boundary |
+| PB AC-4, BR-054 | Multiple waypoints supplied | Ordered by `planned_at` | Integration |
+| PB AC-4, BR-054 / BR-169 | Waypoint outside Trip schedule | Rejected | Boundary |
+| PB AC-5, BR-054 / BR-194 | Valid start/finish ordering | Accepted | Integration |
+| PB AC-5, BR-194 | Start/Finish initialized from approved Route | Start and Finish waypoints use Route locations | Unit / E2E |
+| PB AC-5, BR-194 | Meeting Point differs from Start Waypoint | Values remain independent | Unit |
+| PB AC-6, BR-055 | Overnight count matches duration | Accepted | Integration |
+| PB AC-6, BR-055 | Overnight count conflicts with duration | Rejected | Boundary |
+| PB AC-6, BR-056 | Trip type conflicts with overnight data | Rejected | Boundary |
 | PB AC-7 | One item in atomic update invalid | No partial itinerary update | Transaction |
-| PB AC-8, BR-218 | AI suggests rule-breaking waypoint | Deterministic rule wins | AI Safety / Integration |
-| PB AC-9, BR-221 | Valid Trip submitted for approval | Trip enters `pending_approval` and Admin notification is emitted | Integration / E2E |
-| BR-212, BR-213 | Contract changes | Spec/tests/data docs updated | Process |
+| PB AC-8, BR-191 / BR-053 / BR-054 | AI suggests rule-breaking waypoint | Deterministic rule wins | AI Safety / Integration |
+| PB AC-9, BR-196 | Valid Trip submitted for approval | Trip enters `pending_approval` and Admin notification is emitted | Integration / E2E |
+| BR-188, BR-189 | Contract changes | Spec/tests/data docs updated | Process |
+| BR-054 / BR-196 | Draft contains a waypoint without a planned arrival time | The draft can be saved, but submission fails without changing status. | Integration |
+| BR-055 / BR-196 | Overnight waypoint count is incomplete at submission | Keep the Trip in draft and report the invalid itinerary. | Integration |
 
 ## 12. Open Decisions
 

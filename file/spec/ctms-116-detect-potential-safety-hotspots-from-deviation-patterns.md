@@ -60,14 +60,14 @@ Sufficient eligible RouteDeviationEvent evidence exists.
 
 | BR                     | Rule                                                                                                                                                                                                                                                                                                      |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-355                 | PotentialSafetyHotspot is a derived safety candidate generated from historical RouteDeviationEvents and is not an authoritative hazard.                                                                                                                                                                   |
-| BR-356                 | AI/analytics must not automatically modify Route geometry, checkpoints, route_hazard_areas, or safety instructions based on GPS patterns. Analysis results may only create suggestions/candidates for verification by an authorized person.                                                               |
-| BR-361                 | Safety statistics and hotspot aggregates may be retained longer than raw GPS data, but they must minimize personal data, enforce authorization, and must not expose raw member locations to Hosts/Admins outside authorized operational, safety-review, or audit purposes.                                |
-| BR-417                 | Hotspot detection uses a 30-day rolling window. A candidate may be created only for the same Route and a spatial cluster <=50 m with at least 3 distinct Trips, at least 3 distinct Members, and at least 5 RouteDeviationEvents. The system must store the evidence counts, window, and cluster context. |
-| BR-418                 | Repeated RouteDeviationEvents from the same Trip or the same Member must not be counted as distinct Trips or Members when evaluating hotspot creation criteria.                                                                                                                                           |
-| BR-420                 | A hotspot candidate must store analysis_version and config_version sufficient for a reviewer to identify the logic that created the candidate and reproduce the result.                                                                                                                                   |
-| BR-421                 | Two spatially overlapping candidates must not be automatically merged when they belong to different Route versions or evidence windows unless an explicit merge policy exists. Any deduplication or merge must preserve the provenance of the original evidence.                                          |
-| BR-422                 | A DISMISSED hotspot must not automatically become an authoritative hazard. If future data again meets detection criteria, the system may create or reopen a candidate according to an explicit re-detection policy, while preserving the prior dismissal history.                                         |
+| BR-332                 | PotentialSafetyHotspot is a derived safety candidate generated from historical RouteDeviationEvents and is not an authoritative hazard. |
+| BR-333                 | AI/analytics must not automatically modify Route geometry, checkpoints, route_hazard_areas, or safety instructions based on GPS patterns. Analysis results may only create suggestions/candidates for verification by an authorized person. |
+| BR-338                 | Safety statistics and hotspot aggregates may be retained longer than raw GPS data, but they must minimize personal data, enforce authorization, and must not expose raw member locations to Hosts/Admins outside authorized operational, safety-review, or audit purposes. |
+| BR-353                 | Hotspot detection uses a 30-day rolling window. A candidate may be created only for the same Route version and a spatial cluster <=50 m with at least 3 distinct Trips, at least 3 distinct Members, and at least 5 RouteDeviationEvents. The system must store the evidence counts, window, and cluster context. |
+| BR-354                 | Repeated RouteDeviationEvents from the same Trip or the same Member must not be counted as distinct Trips or Members when evaluating hotspot creation criteria. |
+| BR-356                 | A hotspot candidate must store analysis_version and config_version sufficient for a reviewer to identify the logic that created the candidate and reproduce the result. |
+| BR-357                 | Two spatially overlapping candidates must not be automatically merged when they belong to different Route versions or evidence windows unless an explicit merge policy exists. Any deduplication or merge must preserve the provenance of the original evidence. |
+| BR-358                 | A DISMISSED hotspot must not automatically become an authoritative hazard. If future data again meets detection criteria, the system may create or reopen a candidate according to an explicit re-detection policy, while preserving the prior dismissal history. |
 
 ## 6. State & Lifecycle
 
@@ -128,10 +128,14 @@ Background: `SafetyHotspotsWorker` when `SAFETY_HOTSPOT_DETECTION_WORKER_ENABLED
 
 | Source      | Scenario              | Expected Result                    | Test Type |
 | ----------- | --------------------- | ---------------------------------- | --------- |
-| BR-355      | Pattern detected      | Potential hotspot created          | Analytics |
-| BR-356      | Candidate created     | No Route mutation                  | Integrity |
-| BR-361      | Aggregate generated   | Personal data minimized            | Privacy   |
+| BR-332      | Pattern detected      | Potential hotspot created          | Analytics |
+| BR-333      | Candidate created     | No Route mutation                  | Integrity |
+| BR-338      | Aggregate generated   | Personal data minimized            | Privacy   |
 | Hotspot BRs | Insufficient evidence | No fabricated authoritative hazard | Safety    |
+| BR-353 / BR-354 | Same Route/version has a qualifying 30-day cluster with the required distinct Trips and members | Create a potential hotspot with reproducible evidence. Repeating events from the same Trip or member does not satisfy distinct-count gates. | Evaluation |
+| BR-357 | Spatial clusters overlap but belong to different Route versions | Keep their candidate evidence and lifecycle separate. | Integration |
+| BR-358 | A pattern recurs near a previously dismissed candidate | Retain the previous decision and never promote the candidate to authoritative hazard automatically. | Integration |
+| BR-356 | An authorized reviewer examines a stored candidate | Expose the stored analysis and configuration versions needed to reproduce its evidence. | Traceability |
 
 ## 12. Open Decisions
 
@@ -141,13 +145,13 @@ Detection thresholds are configuration/evaluation inputs defined by the mapped h
 
 Branch `feat/CTMS-435-detect-safety-hotspots-logic`. Module `services/api/src/modules/safety-hotspots`. Re-detection policy approved 2026-11-13.
 
-**Evidence (AC3, BR-417).** RouteDeviationEvents of the current CTMS-115 analysis version with `authoritative = true` (BR-363 decision of CTMS-115) whose `started_at` lies in the rolling window `(now − 30 days, now]`. Events are grouped by Route **and** route version and never mixed across versions (AC1, BR-421).
+**Evidence (AC3, BR-353).** RouteDeviationEvents of the current CTMS-115 analysis version with `authoritative = true` (BR-340 decision of CTMS-115) whose `started_at` lies in the rolling window `(now − 30 days, now]`. Events are grouped by Route **and** route version and never mixed across versions (AC1, BR-357).
 
 **Spatial cluster (AC2).** Each event is represented by its start point. PostGIS `ST_DWithin` (geography, 50 m) gives every event's neighbourhood on the same Route version. The pure `clusterEvents` repeatedly takes the largest neighbourhood that meets the criteria (ties: earliest anchor, then id), makes it a cluster and removes its events. Every member is therefore within 50 m of the anchor event (no chaining), no event belongs to two clusters, and the result is deterministic.
 
-**Criteria (AC4–AC6, BR-418).** At least 5 events, 3 distinct Trips and 3 distinct Members; repeated events of one Trip or Member count once. Otherwise nothing is created.
+**Criteria (AC4–AC6, BR-354).** At least 5 events, 3 distinct Trips and 3 distinct Members; repeated events of one Trip or Member count once. Otherwise nothing is created.
 
-**Candidate (AC7, BR-355, BR-420).** Table `potential_safety_hotspots` (migration `1795700000000`), created as `DETECTED` (the CHECK already allows the CTMS-117 states; detection never sets them):
+**Candidate (AC7, BR-332, BR-356).** Table `potential_safety_hotspots` (migration `1795700000000`), created as `DETECTED` (the CHECK already allows the CTMS-117 states; detection never sets them):
 - Route and route version, evidence window (start/end) and first/last event time;
 - cluster context: centre (centroid of the start points), radius 50 m, anchor event id, span along the Route (min/max fraction);
 - counts: events, distinct Trips, distinct Members;
@@ -156,13 +160,13 @@ Branch `feat/CTMS-435-detect-safety-hotspots-logic`. Module `services/api/src/mo
 
 Each run is recorded in `hotspot_detection_runs` (window, criteria, events considered, clusters found, candidates created, skipped per reason, who triggered it).
 
-**Personal data (BR-361).** A candidate keeps aggregate counts, a centroid and evidence ids, never member ids or a member's own point; the API returns only those. A reviewer reaches individual evidence through the event ids (CTMS-117).
+**Personal data (BR-338).** A candidate keeps aggregate counts, a centroid and evidence ids, never member ids or a member's own point; the API returns only those. A reviewer reaches individual evidence through the event ids (CTMS-117).
 
-**Idempotency and duplicates (BR-421, BR-422).** Detection runs under an advisory lock. `UNIQUE (route_id, route_version, analysis_version, evidence_hash)` stops the same evidence twice. A qualifying cluster whose centre is within 50 m of an existing candidate on the same Route version:
+**Idempotency and duplicates (BR-357, BR-358).** Detection runs under an advisory lock. `UNIQUE (route_id, route_version, analysis_version, evidence_hash)` stops the same evidence twice. A qualifying cluster whose centre is within 50 m of an existing candidate on the same Route version:
 - `DETECTED`, `UNDER_REVIEW` or `CONFIRMED` → skipped (`ALREADY_COVERED`); the existing candidate is neither merged nor changed;
 - `DISMISSED` → a new candidate only when some evidence started after the dismissal (`status_changed_at`), linked through `previous_hotspot_id` so the dismissal history stays; otherwise skipped (`DISMISSED_WITHOUT_NEW_EVIDENCE`).
 
-**Advisory only (AC8, BR-356).** Detection writes only `potential_safety_hotspots` and `hotspot_detection_runs`. Route geometry, checkpoints and external safety features are untouched (there is no `route_hazard_areas` table in this codebase).
+**Advisory only (AC8, BR-333).** Detection writes only `potential_safety_hotspots` and `hotspot_detection_runs`. Route geometry, checkpoints and external safety features are untouched (there is no `route_hazard_areas` table in this codebase).
 
 **Limit.** Only authoritative episodes count. While the mobile app does not send `packageVersion` (CTMS-115 Pending Decision), real data yields almost no authoritative episodes, so no hotspot will be detected yet; the logic is fully exercised with prepared episodes.
 
@@ -176,7 +180,7 @@ Each run is recorded in `hotspot_detection_runs` (window, criteria, events consi
 ### DoD — CTMS-435
 
 - [x] Logic implementation completed
-- [x] Applicable business rules/invariants implemented (BR-355, BR-356, BR-361, BR-417, BR-418, BR-420, BR-421, BR-422)
+- [x] Applicable business rules/invariants implemented (BR-332, BR-333, BR-338, BR-353, BR-354, BR-356, BR-357, BR-358)
 - [x] Task-specific unit tests added and passed
 - [x] Applicable backend/integration tests passed
 - [x] Story Acceptance Criteria AC1–AC8 covered by tests

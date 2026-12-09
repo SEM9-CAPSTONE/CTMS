@@ -61,12 +61,12 @@ Required:
 
 | BR     | Rule                                                                                                                                                                                             |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-041 | The Weather Risk score must be calculated deterministically from the weather snapshot using the currently active weather_rules. The backend is the authoritative source of the result.           |
-| BR-042 | Weather Risk level may be only Green, Yellow, or Red, according to the thresholds of the rule version used. Threshold boundaries must be explicitly defined and testable.                        |
-| BR-043 | Each weather_risk_assessment must store snapshot_id, rule_id, score, level, reasons, and created_at so that the result can be reproduced from the same input and rule version.                   |
-| BR-175 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively. |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.            |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                     |
+| BR-037 | The Weather Risk score must be calculated deterministically from the weather snapshot using the currently active weather_rules. The backend is the authoritative source of the result. |
+| BR-038 | Weather Risk level may be only Green, Yellow, or Red, according to the thresholds of the rule version used. Threshold boundaries must be explicitly defined and testable. |
+| BR-039 | Each weather_risk_assessment must store snapshot_id, rule_id, score, level, reasons, and created_at so that the result can be reproduced from the same input and rule version. |
+| BR-157 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -121,13 +121,13 @@ Exact formula/weights/thresholds must come from `weather_rules`, not be hard-cod
 
 | Source | Scenario                       | Expected Result                  | Test Type   |
 | ------ | ------------------------------ | -------------------------------- | ----------- |
-| BR-041 | Same input/rule twice          | Same score.                      | Determinism |
-| BR-042 | Score below/at/above threshold | Correct boundary classification. | Boundary    |
-| BR-043 | Assessment persisted           | Snapshot/rule traceable.         | Integration |
-| BR-175 | Client tries to override level | Client value not authoritative.  | Security    |
+| BR-037 | Same input/rule twice          | Same score.                      | Determinism |
+| BR-038 | Score below/at/above threshold | Correct boundary classification. | Boundary    |
+| BR-039 | Assessment persisted           | Snapshot/rule traceable.         | Integration |
+| BR-157 | Client tries to override level | Client value not authoritative.  | Security    |
 
 ## 12. Open Decisions
 
-BR-042 explicitly names Green and Yellow but the current excerpt does not safely define the complete risk-level enum or numeric boundaries.
+BR-038 explicitly names Green and Yellow but the current excerpt does not safely define the complete risk-level enum or numeric boundaries.
 
 Those values must come from the active Weather Risk rule/configuration.

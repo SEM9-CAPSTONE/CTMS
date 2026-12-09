@@ -6,7 +6,7 @@ Eligible drafts now prepare knowledge before publication. The previous eligible 
 
 ## CTMS-052 dependency amendment — 2026-11-06
 
-BR-227 defines the current publication. BR-484 and BR-535 through BR-537 define source eligibility. CTMS-052 automatically classifies complete sections from the current eligible published version and active READY chunk set using the repository-managed coverage policy. BR-538 applies to distribution or translation of the original PDF. Stop-use and deletion prevent new consumption. Existing package bytes remain immutable. See [upstream contracts](ctms-52-upstream-safety-contracts.md).
+BR-203 defines the current publication. BR-414 and BR-455–BR-457 define source eligibility. CTMS-052 automatically classifies complete sections from the current eligible published version and active READY chunk set using the repository-managed coverage policy. BR-458 applies to distribution or translation of the original PDF. Stop-use and deletion prevent new consumption. Existing package bytes remain immutable. See [upstream contracts](ctms-52-upstream-safety-contracts.md).
 
 ## 1. Overview
 
@@ -44,20 +44,20 @@ In scope are PDF intake and safety checks, duplicate detection, draft and publis
 
 | ID | Rule |
 | --- | --- |
-| BR-227 | An authorized Admin manages one current publication per document. A replacement remains DRAFT during preparation. Normal publication requires current complete READY knowledge for RAG-eligible inputs and atomically switches both the source version and active knowledge. Stop-use archives the current version immediately without historical fallback. Preserve immutable history and audit under BR-191. |
-| BR-482 | A draft starts from one local PDF, one direct HTTPS PDF URL, or a confirmed internal composition authorized for each exact source version. A draft requires a title, classification and language. The source URL is optional for local uploads and for CTMS compositions. The PDF may be up to 50 MiB (52,428,800 bytes) by default. A deployment may configure a lower limit. Validate bytes and parsed structure before storage. Accept standard PDF object compression. Reject encryption, active content and embedded files, including inside compressed objects. |
-| BR-483 | Ordinary upload/import requires a globally new normalized filename and SHA-256. Explicit authorized restoration or a confirmed historical composition may ignore matching SUPERSEDED rows of the same document only. Current publications, other drafts, archived records and unrelated documents retain duplicate protection. Reject current-content no-ops and preserve concurrency serialization. Restoration always creates a new version. |
-| BR-484 | Source confirmation is exact-version evidence. Admin may confirm a private draft for preparation without publication, or use the existing configured source/rights evidence. Publication separately records publisher, time and checksum. Source confirmation does not grant specialist approval, adaptation, translation or offline distribution rights. |
-| BR-485 | After confirmation, an authorized Admin can permanently delete a whole Survival Document and all its versions. A stale document revision or a reference from another document blocks deletion. Preserve audit history under BR-191 and remove private PDF files after the transaction commits. |
-| BR-534 | Eligible draft creation, confirmation and relevant input changes record durable preparation delivery in the source transaction. Publication requires prepared knowledge and atomically records source activation, the active chunk-set reference, audit and the publication outbox event. READY never publishes a draft automatically. |
-| BR-535 | Knowledge processing excludes sources with a restricted or review-required rights status. |
-| BR-536 | Admin source confirmation for an uploaded first-aid or medical PDF establishes source/content eligibility for automatic extraction. An explicit rejected medical-content status remains blocking. Technical extraction validation applies before READY. |
-| BR-537 | Knowledge processing of a translated source requires a recorded translation grant. |
-| BR-538 | Distribution or translation of a private original PDF requires a recorded grant for the requested use. |
-| BR-172 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
-| BR-191 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
-| BR-212 | Changes to business rules, enums, state transitions or the API contract must be reflected in the specification, tests and data documentation. |
-| BR-213 | Every business rule must cover a valid path and a violation path. Concurrency, idempotency and transaction rules require integration or E2E coverage. |
+| BR-203 | An authorized Admin manages one current publication per document. A replacement remains DRAFT during preparation. Normal publication requires current complete READY knowledge for RAG-eligible inputs and atomically switches both the source version and active knowledge. Stop-use archives the current version immediately without historical fallback. Preserve immutable history and audit under BR-172. |
+| BR-412 | A draft starts from one local PDF, one direct HTTPS PDF URL, or a confirmed internal composition authorized for each exact source version. A draft requires a title, classification and language. The source URL is optional for local uploads and for CTMS compositions. The PDF may be up to 50 MiB (52,428,800 bytes) by default. A deployment may configure a lower limit. Validate bytes and parsed structure before storage. Accept standard PDF object compression. Reject encryption, active content and embedded files, including inside compressed objects. |
+| BR-413 | Ordinary upload/import requires a globally new normalized filename and SHA-256. Explicit authorized restoration or a confirmed historical composition may ignore matching SUPERSEDED rows of the same document only. Current publications, other drafts, archived records and unrelated documents retain duplicate protection. Reject current-content no-ops and preserve concurrency serialization. Restoration always creates a new version. |
+| BR-414 | Source confirmation is exact-version evidence. Admin may confirm a private draft for preparation without publication, or use the existing configured source/rights evidence. Publication separately records publisher, time and checksum. Source confirmation does not grant specialist approval, adaptation, translation or offline distribution rights. |
+| BR-415 | After confirmation, an authorized Admin can permanently delete a whole Survival Document and all its versions. A stale document revision or a reference from another document blocks deletion. Preserve audit history under BR-172 and remove private PDF files after the transaction commits. |
+| BR-454 | Eligible draft creation, confirmation and relevant input changes record durable preparation delivery in the source transaction. Publication requires prepared knowledge and atomically records source activation, the active chunk-set reference, audit and the publication outbox event. READY never publishes a draft automatically. |
+| BR-455 | Knowledge processing excludes sources with a restricted or review-required rights status. |
+| BR-456 | Admin source confirmation for an uploaded first-aid or medical PDF establishes source/content eligibility for automatic extraction. An explicit rejected medical-content status remains blocking. Technical extraction validation applies before READY. |
+| BR-457 | Knowledge processing of a translated source requires a recorded translation grant. |
+| BR-458 | Distribution or translation of a private original PDF requires a recorded grant for the requested use. |
+| BR-154 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-172 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State and Lifecycle
 
@@ -84,7 +84,7 @@ A draft older than a version already published for that document cannot be publi
 
 The **Sửa thông tin** form edits the draft title, classification, language, publisher and notes. Saving these fields preserves the existing source URL, recorded provenance and licence metadata.
 
-#### Duplicate decision table (BR-483)
+#### Duplicate decision table (BR-413)
 
 | Case | PDF filename | SHA-256 | Outcome | HTTP 409 code |
 | --- | --- | --- | --- | --- |
@@ -114,7 +114,7 @@ The filename comparison uses the stored PDF filename with Unicode NFC normalizat
 2. Instructions propose changes to the draft. An Admin can also keep, replace, remove, restore, insert or reorder a section directly. Show the original and proposed ordered content, including tables, warnings and historical source locations. Require an explicit choice when names or positions are ambiguous. Restoring content requires an explicit operation.
 3. An Admin confirms the proposed content and records the basis for the conclusions, warnings and applicability. Standalone warnings and prerequisites identified in retained source versions must remain with their guidance. Any further change invalidates that confirmation. Saving or confirming a draft leaves the published version available.
 4. Creating a version from the confirmed draft requires adaptation authorization for the exact base PDF and each included historical PDF. Generate a new PDF attributed to CTMS and validate it through the regular file and duplicate checks. The generated version starts as `DRAFT` and preserves a link to the confirmed snapshot. Stale revisions or a previously committed edit request cannot create an extra version.
-5. The existing publish action rechecks adaptation authorization and uses the existing publication transaction, including BR-534. A medical composition needs separately recorded specialist approval for the SHA-256 of the generated PDF. Offline redistribution and translation require separate authorization under the existing rules. If publication is blocked, the generated version stays private and can be reviewed and retried.
+5. The existing publish action rechecks adaptation authorization and uses the existing publication transaction, including BR-454. A medical composition needs separately recorded specialist approval for the SHA-256 of the generated PDF. Offline redistribution and translation require separate authorization under the existing rules. If publication is blocked, the generated version stays private and can be reviewed and retried.
 
 ## 8. Data and Invariants
 
@@ -165,20 +165,20 @@ Each BR ID refers to its definition in Section 5. The scenarios below describe t
 
 | Rule ID | Valid path | Violation or edge case | Coverage |
 | --- | --- | --- | --- |
-| BR-227 | An authorized Admin manages one current publication per document. A replacement remains DRAFT during preparation. Normal publication requires current complete READY knowledge for RAG-eligible inputs and atomically switches both the source version and active knowledge. Stop-use archives the current version immediately without historical fallback. Preserve immutable history and audit under BR-191. |
-| BR-482 | Admin creates a private draft by local upload or URL import, including a valid PDF exactly at the size limit | Malformed or unsafe PDF, blocked URL, PDF one byte over the size limit | Unit, HTTP E2E, PostgreSQL integration, Chrome |
-| BR-482, BR-484, BR-536 | Admin confirms `ABCDG` from `ABCDE` and `ABDFG`, creates a PDF, and publishes an eligible exact version | Ambiguous history, stale or duplicate requests, missing permission, unconfirmed draft, invalid generated PDF or missing specialist approval | Unit, PostgreSQL integration with guarded HTTP, PDF round trip |
-| BR-483 | Ordinary upload/import requires a globally new normalized filename and SHA-256. Explicit authorized restoration or a confirmed historical composition may ignore matching SUPERSEDED rows of the same document only. Current publications, other drafts, archived records and unrelated documents retain duplicate protection. Reject current-content no-ops and preserve concurrency serialization. Restoration always creates a new version. |
-| BR-484 | Source confirmation is exact-version evidence. Admin may confirm a private draft for preparation without publication, or use the existing configured source/rights evidence. Publication separately records publisher, time and checksum. Source confirmation does not grant specialist approval, adaptation, translation or offline distribution rights. |
-| BR-534 | Eligible draft creation, confirmation and relevant input changes record durable preparation delivery in the source transaction. Publication requires prepared knowledge and atomically records source activation, the active chunk-set reference, audit and the publication outbox event. READY never publishes a draft automatically. |
-| BR-535 | Source with permitted use can be processed | Restricted or review-required source is excluded | PostgreSQL integration |
-| BR-536 | Admin confirmation permits an otherwise eligible uploaded medical source | Explicit rejection or failed technical extraction blocks ingestion | Policy unit, PostgreSQL integration |
-| BR-537 | Translation with verified provenance and a grant can be processed | Missing translation grant blocks ingestion | Policy unit, PostgreSQL integration |
-| BR-538 | Private reader allows a granted use | An original PDF cannot be used for offline distribution or translation without a grant | Policy unit, PostgreSQL integration |
-| BR-485 | Confirmed deletion removes document, versions and PDFs, and retains audit | Stale revision or another document referencing a version | PostgreSQL integration, Chrome |
-| BR-172 | The API allows an active Admin to access private PDFs and manage document versions | The API returns HTTP 401 without a session and HTTP 403 for a disallowed role. Rejected writes leave the document unchanged. | HTTP E2E, PostgreSQL integration |
-| BR-191 | A successful publication records the Admin, action, document, timestamp and version state before and after publication. Archiving also records its reason. | If the audit write fails, the publication, current-version pointer and outbox event roll back together. | PostgreSQL integration |
-| BR-212 and BR-213 | Rule, spec, implementation notes and tests align | Missing failure or transaction coverage blocks completion | Documentation and test review |
+| BR-203 | An authorized Admin manages one current publication per document. A replacement remains DRAFT during preparation. Normal publication requires current complete READY knowledge for RAG-eligible inputs and atomically switches both the source version and active knowledge. Stop-use archives the current version immediately without historical fallback. Preserve immutable history and audit under BR-172. |
+| BR-412 | Admin creates a private draft by local upload or URL import, including a valid PDF exactly at the size limit | Malformed or unsafe PDF, blocked URL, PDF one byte over the size limit | Unit, HTTP E2E, PostgreSQL integration, Chrome |
+| BR-412, BR-414, BR-456 | Admin confirms `ABCDG` from `ABCDE` and `ABDFG`, creates a PDF, and publishes an eligible exact version | Ambiguous history, stale or duplicate requests, missing permission, unconfirmed draft, invalid generated PDF or missing specialist approval | Unit, PostgreSQL integration with guarded HTTP, PDF round trip |
+| BR-413 | Ordinary upload/import requires a globally new normalized filename and SHA-256. Explicit authorized restoration or a confirmed historical composition may ignore matching SUPERSEDED rows of the same document only. Current publications, other drafts, archived records and unrelated documents retain duplicate protection. Reject current-content no-ops and preserve concurrency serialization. Restoration always creates a new version. |
+| BR-414 | Source confirmation is exact-version evidence. Admin may confirm a private draft for preparation without publication, or use the existing configured source/rights evidence. Publication separately records publisher, time and checksum. Source confirmation does not grant specialist approval, adaptation, translation or offline distribution rights. |
+| BR-454 | Eligible draft creation, confirmation and relevant input changes record durable preparation delivery in the source transaction. Publication requires prepared knowledge and atomically records source activation, the active chunk-set reference, audit and the publication outbox event. READY never publishes a draft automatically. |
+| BR-455 | Source with permitted use can be processed | Restricted or review-required source is excluded | PostgreSQL integration |
+| BR-456 | Admin confirmation permits an otherwise eligible uploaded medical source | Explicit rejection or failed technical extraction blocks ingestion | Policy unit, PostgreSQL integration |
+| BR-457 | Translation with verified provenance and a grant can be processed | Missing translation grant blocks ingestion | Policy unit, PostgreSQL integration |
+| BR-458 | Private reader allows a granted use | An original PDF cannot be used for offline distribution or translation without a grant | Policy unit, PostgreSQL integration |
+| BR-415 | Confirmed deletion removes document, versions and PDFs, and retains audit | Stale revision or another document referencing a version | PostgreSQL integration, Chrome |
+| BR-154 | The API allows an active Admin to access private PDFs and manage document versions | The API returns HTTP 401 without a session and HTTP 403 for a disallowed role. Rejected writes leave the document unchanged. | HTTP E2E, PostgreSQL integration |
+| BR-172 | A successful publication records the Admin, action, document, timestamp and version state before and after publication. Archiving also records its reason. | If the audit write fails, the publication, current-version pointer and outbox event roll back together. | PostgreSQL integration |
+| BR-188 and BR-189 | Rule, spec, implementation notes and tests align | Missing failure or transaction coverage blocks completion | Documentation and test review |
 
 ## 11. Source policy configuration
 
@@ -193,7 +193,7 @@ complete source sections under a versioned coverage and applicability policy. Ad
 manage source verification, publication and distribution rights through the existing document
 workflow. Individual Trips and packages require no additional administrative approval.
 
-BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+BR-203, BR-414, BR-455–BR-458 and BR-466 remain applicable. Publication alone
 does not grant offline redistribution. Active READY publication pointers, checksum and version
 consistency, textual integrity, complete ordered instructions, warnings, page provenance,
 configured source restrictions and confirmed applicability remain mandatory.

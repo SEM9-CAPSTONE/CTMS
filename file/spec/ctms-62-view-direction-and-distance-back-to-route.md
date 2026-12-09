@@ -57,9 +57,9 @@ Active package Route and current location are available.
 
 | BR         | Rule                                                                                                                                                                                              |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-240     | When a user is off-route, the system must show the nearest re-entry point on the Route, the distance to that point, and recommended movement direction based on the Route data available offline. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.             |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                      |
+| BR-216     | When a user is off-route, the system must show the nearest re-entry point on the Route, the distance to that point, and recommended movement direction based on the Route data available offline. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -122,9 +122,9 @@ distance and bearing calculation and UI integration are delivered by CTMS-316.
 
 | Source  | Scenario              | Expected Result    | Test Type  |
 | ------- | --------------------- | ------------------ | ---------- |
-| BR-240  | Off-route + valid GPS | Return point shown | E2E        |
-| BR-240  | Valid return point    | Distance shown     | Navigation |
-| BR-240  | Valid return point    | Direction shown    | Navigation |
+| BR-216  | Off-route + valid GPS | Return point shown | E2E        |
+| BR-216  | Valid return point    | Distance shown     | Navigation |
+| BR-216  | Valid return point    | Direction shown    | Navigation |
 | PB AC-4 | Airplane mode         | Guidance works     | Offline    |
 
 ## 12. Open Decisions

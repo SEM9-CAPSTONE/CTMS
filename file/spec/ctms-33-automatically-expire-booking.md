@@ -63,27 +63,27 @@ Booking must be eligible for automated expiry.
 
 | BR             | Rule                                                                                                                                                                                                                                                   |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-093         | A pending_payment Booking with hold_expires_at < now and no successful payment must be moved to expired by an idempotent job. The job must re-check the current state before updating.                                                                 |
-| BR-094         | When a Booking expires, the capacity it held must be released exactly once within the same transaction.                                                                                                                                                |
-| BR-095         | Any equipment_reservations still in reserved status for an expired Booking must move to cancelled and release inventory. Reservations already picked_up must not be automatically cancelled by the expiry flow.                                        |
-| BR-096         | Booking expiry must be audited with actor_id = NULL/system, action = booking_expired, the Booking target, before/after state, and a reason.                                                                                                            |
-| BR-097         | Expiry notifications must be queued after commit for the person who made the Booking. Retrying notification delivery must not rerun the Booking-expiry business operation.                                                                             |
-| BR-176         | Any business operation that changes multiple tables or records must execute within a transaction. If any step fails, the entire operation must roll back.                                                                                              |
-| BR-177         | A failed operation must not leave data, state, reserved capacity, money, or inventory in a partially processed condition.                                                                                                                              |
-| BR-178         | Operations that may be retried, including payments, refunds, callbacks, and synchronization, must support idempotency so the same request cannot be successfully applied more than once.                                                               |
-| BR-180         | Every stateful resource must follow its defined state transitions and must not use values outside the database enum.                                                                                                                                   |
-| BR-181         | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error.                                                                                                     |
-| BR-188         | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
-| BR-190         | OTP TTL, token TTL, attempt limits, rate limits, Booking hold duration, and retry deadlines must come from configuration and must not be hard-coded in business logic.                                                                                 |
-| BR-191         | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                                                                                   |
-| BR-192         | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data.                                                                                                                                               |
-| BR-193         | Automated actions must record actor_id = NULL or a system actor and must include a clear reason for execution.                                                                                                                                         |
-| BR-194         | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result.          |
-| BR-195         | A single business event must not create duplicate notifications for the same recipient, target object, and event type.                                                                                                                                 |
-| BR-205         | A background job must re-evaluate business preconditions at execution time and must not rely solely on previously observed state.                                                                                                                      |
-| BR-206         | Background jobs must be safely retryable. Multiple workers must not expire, cancel, refund, or notify the same record more than once.                                                                                                                  |
-| BR-212         | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                  |
-| BR-213         | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                           |
+| BR-086         | A pending_payment Booking with hold_expires_at < now and no successful payment must be moved to expired by an idempotent job. The job must re-check the current state before updating. |
+| BR-087         | When a Booking expires, the capacity it held must be released exactly once within the same transaction. |
+| BR-088         | Any equipment_reservations still in reserved status for an expired Booking must move to cancelled and release inventory. Reservations already picked_up must not be automatically cancelled by the expiry flow. |
+| BR-089         | Booking expiry must be audited with actor_id = NULL/system, action = booking_expired, the Booking target, before/after state, and a reason. |
+| BR-090         | Expiry notifications must be queued after commit for the person who made the Booking. Retrying notification delivery must not rerun the Booking-expiry business operation. |
+| BR-158         | Any business operation that changes multiple tables or records must execute within a transaction. If any step fails, the entire operation must roll back. |
+| BR-159         | A failed operation must not leave data, state, reserved capacity, money, or inventory in a partially processed condition. |
+| BR-160         | Operations that may be retried, including payments, refunds, callbacks, and synchronization, must support idempotency so the same request cannot be successfully applied more than once. |
+| BR-162         | Every stateful resource must follow its defined state transitions and must not use values outside the database enum. |
+| BR-163         | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error. |
+| BR-169         | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-171         | OTP TTL, token TTL, attempt limits, rate limits, Booking hold duration, and retry deadlines must come from configuration and must not be hard-coded in business logic. |
+| BR-172         | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-173         | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data. |
+| BR-174         | Automated actions must record actor_id = NULL or a system actor and must include a clear reason for execution. |
+| BR-175         | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result. |
+| BR-176         | A single business event must not create duplicate notifications for the same recipient, target object, and event type. |
+| BR-183         | A background job must re-evaluate business preconditions at execution time and must not rely solely on previously observed state. |
+| BR-184         | Background jobs must be safely retryable. Multiple workers must not expire, cancel, refund, or notify the same record more than once. |
+| BR-188         | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189         | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -139,12 +139,12 @@ This is primarily a worker/scheduler contract rather than a client API.
 
 | Source          | Scenario                        | Expected Result                             | Test Type   |
 | --------------- | ------------------------------- | ------------------------------------------- | ----------- |
-| PB AC-1, BR-093 | Deadline passed, unpaid         | Expired                                     | Worker E2E  |
-| PB AC-2, BR-181 | Payment succeeded before expiry | No expiry                                   | Concurrency |
-| PB AC-3, BR-094 | Booking expires                 | Seats released once                         | Transaction |
-| PB AC-4, BR-095 | Reserved equipment exists       | Reservation released appropriately          | Integration |
-| PB AC-5, BR-178 | Worker runs twice               | Same final state, no duplicate side effects | Idempotency |
-| PB AC-6, BR-097 | Expiry commits                  | Audit recorded                              | Audit       |
+| PB AC-1, BR-086 | Deadline passed, unpaid         | Expired                                     | Worker E2E  |
+| PB AC-2, BR-086 / BR-163 / BR-183 | Payment succeeded before expiry | No expiry                                   | Concurrency |
+| PB AC-3, BR-087 | Booking expires                 | Seats released once                         | Transaction |
+| PB AC-4, BR-088 | Reserved equipment exists       | Reservation released appropriately          | Integration |
+| PB AC-5, BR-086 / BR-184 | Worker runs twice               | Same final state, no duplicate side effects | Idempotency |
+| PB AC-6, BR-089 / BR-090 / BR-174 / BR-175 | Expiry commits                  | Audit recorded                              | Audit       |
 | PB AC-6         | Notification processing fails   | Expiry remains committed                    | Integration |
 
 ## 12. Open Decisions

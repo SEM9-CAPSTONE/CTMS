@@ -99,7 +99,7 @@ realtime payload, preventing stale recovery data from bypassing content permissi
 changes. This event does not enqueue background pushes. Existing domain realtime
 event names and payloads are preserved for current consumers. The legacy
 `trip.review.auto_rejected` audience is narrowed to the owning Host's user room,
-matching BR-301 and the existing Host-only web handler; it no longer targets the
+matching BR-278 and the existing Host-only web handler; it no longer targets the
 Admin role room.
 
 ## Verification and boundaries

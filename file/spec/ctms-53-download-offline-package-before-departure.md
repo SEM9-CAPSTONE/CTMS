@@ -2,7 +2,7 @@
 
 ## CTMS-052 archive handoff — 2026-11-06
 
-Consume READY metadata (`tripId`, `packageVersion`, `schemaVersion: 1`, `sizeBytes`, `sha256`, `generatedAt`) and the manifest through an authorized downstream server boundary. The artifact is ZIP (`application/zip`) with manifest.json, route.geojson, checkpoints.json, waypoints.json, hazards.geojson and guidance.json. SHA-256 of the whole artifact is external metadata; each payload has an internal digest. 053 owns participant authorization and private byte transport/resume; mobile ZIP decoding is part of the CTMS-054 verification boundary; 052 exposes no public download or manual-create API. Shared schema 1 contains no personal medical section, without weakening BR-230 elsewhere. Activate a verified replacement before removing the old version; an ongoing Trip keeps its locked version. Acceptance: BLOCKED/FAILED cannot download as complete, wrong Trip/schema rejected, size/digest used for verification, existing consent invalidation preserved.
+Consume READY metadata (`tripId`, `packageVersion`, `schemaVersion: 1`, `sizeBytes`, `sha256`, `generatedAt`) and the manifest through an authorized downstream server boundary. The artifact is ZIP (`application/zip`) with manifest.json, route.geojson, checkpoints.json, waypoints.json, hazards.geojson and guidance.json. SHA-256 of the whole artifact is external metadata; each payload has an internal digest. 053 owns participant authorization and private byte transport/resume; mobile ZIP decoding is part of the CTMS-054 verification boundary; 052 exposes no public download or manual-create API. Shared schema 1 contains no personal medical section, without weakening BR-206 elsewhere. Activate a verified replacement before removing the old version; an ongoing Trip keeps its locked version. Acceptance: BLOCKED/FAILED cannot download as complete, wrong Trip/schema rejected, size/digest used for verification, existing consent invalidation preserved.
 
 ## 1. Overview
 
@@ -52,10 +52,10 @@ Package exists for the Trip.
 
 | BR         | Rule                                                                                                                                                                                                                                                                                                                                                                                |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-231     | When downloading an offline package, the UI must show package size and download progress, support resume after interruption, and verify that the device has sufficient storage before completion.                                                                                                                                                                                   |
-| BR-230     | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                               |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                        |
+| BR-207     | When downloading an offline package, the UI must show package size and download progress, support resume after interruption for the same authorized Trip and exact package version, and verify that the device has sufficient storage before completion. |
+| BR-206     | When sharing_consent is withdrawn, the server must immediately terminate access to medical data. Any downloaded Offline Safety Package containing medical data must be marked invalid/outdated for the sensitive portion; at the next sync/connectivity opportunity, the client must purge or lock that medical data and must no longer treat the local copy as authorized for use. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -124,7 +124,7 @@ Byte responses use `Cache-Control: private, no-store, no-transform`, `Accept-Ran
 
 ### Device data dictionary and lifecycle
 
-Files live under the app's private application-support directory, scoped by authenticated user ID. An immutable identity key includes `tripId`, `packageVersion`, package `id` and `sha256`; metadata also pins `sizeBytes`. A JSON journal stores that metadata, `status` and `downloadedBytes`; `.part` stores partial bytes; `.zip` denotes a finished transfer. No medical section is introduced and the existing separate consent invalidation behavior remains in force (BR-230).
+Files live under the app's private application-support directory, scoped by authenticated user ID. An immutable identity key includes `tripId`, `packageVersion`, package `id` and `sha256`; metadata also pins `sizeBytes`. A JSON journal stores that metadata, `status` and `downloadedBytes`; `.part` stores partial bytes; `.zip` denotes a finished transfer. No medical section is introduced and the existing separate consent invalidation behavior remains in force (BR-206).
 
 | Local field/status | Meaning |
 | --- | --- |
@@ -155,30 +155,30 @@ The Camper Trip detail overview and Trip sync screen expose size, version, trans
 
 ## 11. Acceptance & Test Matrix
 
-| Scenario             | Expected                                            |
-| -------------------- | --------------------------------------------------- |
-| Normal download      | Progress displayed                                  |
-| Large package        | Size displayed                                      |
-| Insufficient storage | Completion prevented                                |
-| Network interruption | Resume supported                                    |
-| Retry                | No unrelated duplicate package state                |
-| Consent revoked      | Sensitive content purged/locked according to BR-230 |
+| Source | Scenario             | Expected                                            |
+| --- | -------------------- | --------------------------------------------------- |
+| BR-207 | Normal download      | Progress displayed                                  |
+| BR-207 | Large package        | Size displayed                                      |
+| BR-207 | Insufficient storage | Completion prevented                                |
+| BR-207 | Network interruption | Resume supported                                    |
+| BR-207 / BR-365 | Retry                | No unrelated duplicate package state                |
+| BR-206 | Consent revoked      | Sensitive content purged/locked according to BR-206 |
 
 ## 12. Open Decisions
 
 The partial-download protocol and storage margin are fixed by section 9. Free-space checks are advisory; filesystem errors remain authoritative, and OS-level byte reservation/background download services are not implemented. Android/iOS are the capacity-check targets. Native platform smoke tests, HTTP E2E and real PostgreSQL authorization tests remain required release evidence; a simulated READY artifact does not make the upstream safety pipeline production-ready.
 
-## 13. Implementation test mapping (BR-212/213)
+## 13. Implementation test mapping (BR-188 / BR-189)
 
 | Rule/acceptance | Valid and violation evidence |
 | --- | --- |
-| BR-231 / AC1-2 | Mobile panel tests: size/version/progress; completed transfer remains explicitly unverified |
-| BR-231 / AC3 | Transfer tests: interruption/restart, actual offset, pause, 206 resume, full-200 fallback, malformed headers and concurrent retry rejection |
-| BR-231 / AC4 | Transfer tests: capacity before transfer and completion, full-200 replacement capacity, no ZIP completion on short/overlong responses |
+| BR-207 / AC1-2 | Mobile panel tests: size/version/progress; completed transfer remains explicitly unverified |
+| BR-207 / AC3 | Transfer tests: interruption/restart, actual offset, pause, 206 resume, full-200 fallback, malformed headers and concurrent retry rejection |
+| BR-207 / AC4 | Transfer tests: capacity before transfer and completion, full-200 replacement capacity, no ZIP completion on short/overlong responses |
 | AC5 / exact identity | Transfer tests: changed digest rejection, account/Trip separation, v2 retains v1; server policy tests reject wrong Trip/schema/version/size/digest |
 | Current access | HTTP tests use production JWT/role guards; PostgreSQL tests cover actual membership/assignment statuses, Trip scope and revocation on resume |
-| BR-230 | Shared schema 1 has no medical content; existing offline-medical consent tests remain applicable and no medical-store behavior is changed |
-| BR-212 | Section 9 defines endpoint, status, local data and downstream handoff contracts |
+| BR-206 | Shared schema 1 has no medical content; existing offline-medical consent tests remain applicable and no medical-store behavior is changed |
+| BR-188 | Section 9 defines endpoint, status, local data and downstream handoff contracts |
 
 Test sources: `apps/mobile/test/features/offline_packages/`, `services/api/src/modules/offline-package-download/offline-package-download.service.spec.ts`, `services/api/test/offline-package-download.e2e-spec.ts`, and `services/api/test/offline-package-access.integration-spec.ts`. Tests with fake transport/upstream data establish isolated behavior only; record runtime/environment blockers separately from passing tests.
 

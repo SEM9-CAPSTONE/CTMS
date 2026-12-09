@@ -44,7 +44,7 @@ Acceptance Criteria:
 - Camper.
 - AI/RAG subsystem.
 
-An authenticated, active Camper may read source snapshots for their own online answers within the CTMS-069 retention period. The backend enforces role, account status and ownership (BR-172).
+An authenticated, active Camper may read source snapshots for their own online answers within the CTMS-069 retention period. The backend enforces role, account status and ownership (BR-154).
 
 ## 4. Preconditions & Dependencies
 
@@ -59,11 +59,11 @@ For source display, an accessible AI answer and corresponding evidence metadata 
 
 | BR     | Rule                                                                                                                                                                                  |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-251 | An AI answer must display the actual document/source category present in retrieval metadata and must not invent or cite a source that was not used.                                   |
-| BR-248 | RAG may retrieve only relevant knowledge chunks within the configured context limit, must preserve source references, and must not send unrelated knowledge to the language model.    |
-| BR-172 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.          |
+| BR-226 | An AI answer must display the actual document/source category present in retrieval metadata and must not invent or cite a source that was not used. |
+| BR-224 | RAG may retrieve only relevant knowledge chunks within the configured context limit, must preserve source references, and must not send unrelated knowledge to the language model. |
+| BR-154 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -81,7 +81,7 @@ No business-state mutation is performed by viewing sources.
 2. The existing chat uses the returned citations. `Nguồn tham khảo (N)` starts collapsed. Camper can expand it or collapse it again.
 3. Group cited chunks by document ID and document version ID. Show the recorded title, version when valid, and distinct verified page numbers when available. Count these groups in `N`.
 4. Preserve the answer if sources are unavailable. Show `Không có thông tin nguồn` for an online answer without a usable source.
-5. Keep completed chat turns and their source details together when inference mode changes. Apply CTMS-069's session isolation and local history rules (BR-500, BR-502, BR-503).
+5. Keep completed chat turns and their source details together when inference mode changes. Apply CTMS-069's session isolation and local history rules (BR-425, BR-426, BR-427).
 
 ## 8. Data & Invariants
 
@@ -93,7 +93,7 @@ Invariant:
 
 Each citation preserves the captured document identity, version, title, classification, locale and page/item references. Superseding, archiving or withdrawing a document leaves these historical references tied to the original answer. The source panel presents them as references to that answer.
 
-A pretrained-only reply has no source metadata and keeps its existing general AI label (BR-497). The supported offline checkpoint lookup identifies the verified Trip snapshot and displays no Survival Document citation. A saved-package document citation requires verified evidence actually used and exact package and document provenance.
+A pretrained-only reply has no source metadata and keeps its existing general AI label (BR-423). The supported offline checkpoint lookup identifies the verified Trip snapshot and displays no Survival Document citation. A saved-package document citation requires verified evidence actually used and exact package and document provenance.
 
 ## 9. API / Integration Contract
 
@@ -121,15 +121,15 @@ The planned CTMS-069 Inference Trace and CTMS-073 Investigation Snapshot are res
 
 | Source | Scenario                            | Expected Result                    | Test Type    |
 | ------ | ----------------------------------- | ---------------------------------- | ------------ |
-| BR-251 | Answer grounded by one or more sources | Show recorded source titles in a collapsed section that can expand and collapse | API unit, Flutter widget |
-| BR-251 | Source B was retrieved but unused    | Exclude it from the answer citations | API unit |
-| BR-251 | Provenance missing or invalid         | Omit invalid references and preserve the completed chat reply | API unit, HTTP E2E, Flutter widget |
-| BR-248 / BR-251 | Source is superseded or archived after the answer | Preserve historical details under the same answer ID | PostgreSQL integration |
-| BR-172 | Owner, unauthenticated user, wrong role, other Camper, unknown/expired answer | Allow only the active Camper who owns the retained answer | HTTP E2E |
-| BR-251 | Equal titles, repeated pages and distinct versions | Keep exact document/version groups and show each page once per group | Flutter widget |
-| BR-251 / BR-497 | Pretrained-only reply or Trip checkpoint lookup | Preserve the existing local reply label with no CTMS citations | Flutter widget |
-| BR-500 / BR-502 / BR-503 | Change mode or account with an in-flight reply | Sources stay with their answer across modes. A stale reply cannot repopulate a different account's transcript. | Flutter widget |
-| BR-172 / BR-251 | Answer has internal trace evidence or an investigation survives original expiry | Show only valid cited metadata for the retained answer owner. An investigation does not extend source endpoint access. | HTTP E2E |
+| BR-226 | Answer grounded by one or more sources | Show recorded source titles in a collapsed section that can expand and collapse | API unit, Flutter widget |
+| BR-226 | Source B was retrieved but unused    | Exclude it from the answer citations | API unit |
+| BR-226 | Provenance missing or invalid         | Omit invalid references and preserve the completed chat reply | API unit, HTTP E2E, Flutter widget |
+| BR-224 / BR-226 | Source is superseded or archived after the answer | Preserve historical details under the same answer ID | PostgreSQL integration |
+| BR-154 | Owner, unauthenticated user, wrong role, other Camper, unknown/expired answer | Allow only the active Camper who owns the retained answer | HTTP E2E |
+| BR-226 | Equal titles, repeated pages and distinct versions | Keep exact document/version groups and show each page once per group | Flutter widget |
+| BR-226 / BR-423 | Pretrained-only reply or Trip checkpoint lookup | Preserve the existing local reply label with no CTMS citations | Flutter widget |
+| BR-425 / BR-426 / BR-427 | Change mode or account with an in-flight reply | Sources stay with their answer across modes. A stale reply cannot repopulate a different account's transcript. | Flutter widget |
+| BR-154 / BR-226 | Answer has internal trace evidence or an investigation survives original expiry | Show only valid cited metadata for the retained answer owner. An investigation does not extend source endpoint access. | HTTP E2E |
 
 ## 12. Open Decisions
 

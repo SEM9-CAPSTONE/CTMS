@@ -2,7 +2,7 @@
 
 ## CTMS-052 dependency amendment — 2026-11-06
 
-BR-269 and the operational lifecycle below are retained. `resolved`/`closed` describes handling, never Host verification of a hazard. A separate proposed **Host Verify Field Hazard Report** task owns `hazardVerificationDecision`, versioned decision/evidence, authorized verifier, rejection/revocation and audit. A separate **Promote Verified Field Report to Safety Source** task publishes eligible features. See [upstream contracts](ctms-52-upstream-safety-contracts.md). No new verification API/UI is implemented in 052 or implicitly added to this story. Acceptance: lifecycle operations retain their behavior, while resolved/closed without a decision, rejected and revoked reports cannot supply verified package hazards.
+BR-244 and the operational lifecycle below are retained. `resolved`/`closed` describes handling, never Host verification of a hazard. A separate proposed **Host Verify Field Hazard Report** task owns `hazardVerificationDecision`, versioned decision/evidence, authorized verifier, rejection/revocation and audit. A separate **Promote Verified Field Report to Safety Source** task publishes eligible features. See [upstream contracts](ctms-52-upstream-safety-contracts.md). No new verification API/UI is implemented in 052 or implicitly added to this story. Acceptance: lifecycle operations retain their behavior, while resolved/closed without a decision, rejected and revoked reports cannot supply verified package hazards.
 
 ## 1. Overview
 
@@ -61,9 +61,9 @@ Primary actors:
 
 | BR         | Rule                                                                                                                                                                                                       |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-269     | The system must allow an authorized Host to create/receive incidents, assign handling responsibility, and update incidents through valid state transitions. The complete action history must be auditable. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                      |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                               |
+| BR-244     | The system must allow an authorized Host to create/receive incidents, assign handling responsibility, and update incidents through valid state transitions. The complete action history must be auditable. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -211,14 +211,14 @@ Primary actors:
 
 | Source | Scenario                   | Expected Result                         | Test Type   |
 | ------ | -------------------------- | --------------------------------------- | ----------- |
-| PB AC-1| Create incident by Host    | Persisted with `OPEN` status            | Unit/Integ  |
-| PB AC-2| Assign handler             | `assignedTo` saved, action logged       | Unit/Integ  |
-| PB AC-3| Valid transitions          | Status updated, action logged           | Unit/State  |
-| PB AC-3| Invalid/terminal transitions| `INVALID_STATUS_TRANSITION` error      | Negative    |
-| PB AC-3| Same status transition     | `409 Conflict`                          | Negative    |
-| PB AC-4| Query action history       | Complete chronological log returned     | Unit/Audit  |
-| PB AC-5| Unauthorized mutation      | `403 Forbidden`                         | Security    |
-| BR-213 | Concurrency lock           | `FOR UPDATE` query lock                 | Concurrency |
+| PB AC-1, BR-244 | Create incident by Host    | Persisted with `OPEN` status            | Unit/Integ  |
+| PB AC-2, BR-244 | Assign handler             | `assignedTo` saved, action logged       | Unit/Integ  |
+| PB AC-3, BR-244 | Valid transitions          | Status updated, action logged           | Unit/State  |
+| PB AC-3, BR-244 | Invalid/terminal transitions| `INVALID_STATUS_TRANSITION` error      | Negative    |
+| PB AC-3, BR-244 | Same status transition     | `409 Conflict`                          | Negative    |
+| PB AC-4, BR-244 | Query action history       | Complete chronological log returned     | Unit/Audit  |
+| PB AC-5, BR-244 | Unauthorized mutation      | `403 Forbidden`                         | Security    |
+| BR-244 / BR-161 | Concurrency lock           | `FOR UPDATE` query lock                 | Concurrency |
 
 ## 12. Open Decisions & Resolution
 

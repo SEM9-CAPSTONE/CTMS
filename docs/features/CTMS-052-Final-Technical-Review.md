@@ -1,5 +1,5 @@
 **CTMS-52 — Final Technical Review & Readiness Assessment**  
-Ngày: 06/11/2026 · Phạm vi: source hiện tại trong `D:\Capstone\CTMS`, repo spec và BR-229/230/365/428/212/213.  
+Ngày: 06/11/2026 · Phạm vi: source hiện tại trong `D:\Capstone\CTMS`, repo spec và BR-205 / BR-206 / BR-341 / BR-364 / BR-188 / BR-189.\
 **Verdict: NOT COMPLETE.**
 
 Có một lỗi P1 được tái hiện bằng hai test chạy thật: feed hazard **tùy chọn đã hết hạn** vẫn có thể được ghi `NO_ACTIVE_ALERT` trong manifest. Đây là trách nhiệm CTMS-52. Ngoài ra, lượt chạy lại PostgreSQL integration và E2E đều bị `EACCES`; không được ghi PASS cho những lượt chạy này.
@@ -39,22 +39,22 @@ Các BR và phạm vi được đối chiếu với [ctms-52 spec](sandbox:/D:/C
 
 | AC / BR | Evidence và giới hạn | Result hiện tại |
 | --- | --- | --- |
-| Trip published tự tạo job — AC02, BR-229 | E01 có trigger và backfill; E13 case publication rollback/dedup, trước đây người dùng đã chạy PASS. Rerun hiện tại không vào được setup DB. | BLOCKED execution; implementation có |
+| Trip published tự tạo job — AC02, BR-205 | E01 có trigger và backfill; E13 case publication rollback/dedup, trước đây người dùng đã chạy PASS. Rerun hiện tại không vào được setup DB. | BLOCKED execution; implementation có |
 | `PENDING → GENERATING → READY` khi inputs hợp lệ — AC02/16 | E02/E03/E04 có đủ transition. E13 trước đây gọi `claim()`/`generate()` trực tiếp. E2E E14 mới kiểm tra worker tự chạy và audit thật. | BLOCKED E2E |
-| Trip draft/pending/ongoing bị chặn — AC01, BR-229 | E02 `request()` và E07; policy tests của ba trạng thái chạy PASS. | PASS unit/policy; DB rerun BLOCKED |
-| Thiếu required checkpoints/waypoints hoặc cross-route/checkpoint — AC04, BR-365 | E05/E07; policy tests sparse/cross-reference PASS. E13 có test thiếu waypoint. | PASS unit; DB rerun BLOCKED |
+| Trip draft/pending/ongoing bị chặn — AC01, BR-205 | E02 `request()` và E07; policy tests của ba trạng thái chạy PASS. | PASS unit/policy; DB rerun BLOCKED |
+| Thiếu required checkpoints/waypoints hoặc cross-route/checkpoint — AC04, BR-341 | E05/E07; policy tests sparse/cross-reference PASS. E13 có test thiếu waypoint. | PASS unit; DB rerun BLOCKED |
 | Official feed checked EMPTY không suy ra SAFE — AC05 | Policy/ZIP test với successful EMPTY PASS; manifest ghi `NO_ACTIVE_ALERT`, giữ checkedAt/validity. | PASS cho feed hợp lệ |
 | Required hazard unavailable/expired và Guidance thiếu rights/approval/coverage bị chặn — AC06/11 | E07, production adapter E11; unit tests PASS cho thiếu policy, approval, OFFLINE rights, READY state, page refs và coverage. Durable `BLOCKED` cần DB case E13. | PASS policy; durable transition BLOCKED |
 | Optional expired feed không bị biến thành no-alert — AC06, G03 | E08 outcome chỉ xem status AVAILABLE/EMPTY; E07 chỉ kiểm tra validity của required government feeds. E14 có hai assertion `UNKNOWN` nhưng nhận `NO_ACTIVE_ALERT`. | **FAIL — P1** |
 | Government và valid Host-verified field được xét cùng contract — AC08 | E06/E10; Host decision/authorization/version/evidence/expiry guards; eligible field unit test PASS. Actual local ZIP E14 chứa cả hai source types. | PASS contract + local artifact |
 | UNVERIFIED/REJECTED/REVOKED/HOST_DEFINED bị loại; resolved không phải verified — AC07/09 | E06 switch/decision checks; unit tests kiểm tra decision thiếu, unauthorized, rejected/revoked và HOST_DEFINED/FIELD_OBSERVATION. | PASS policy/code |
 | Guidance đúng applicability, không suy forest/near-water thành diving/crossing — AC10/11 | E06/E07 evidence states và inclusion/exclusion; policy tests crossing UNKNOWN/CONFIRMED, diving, exclusions và rights/version PASS. | PASS |
-| Route/Checkpoints/Waypoints/Hazard/Guidance được đóng gói đầy đủ — BR-229/365 | E08 explicit projection; actual stored ZIP E14 có route, 1 checkpoint, 2 waypoints, 2 hazards (government + field) và 1 complete guidance unit. | PASS local filesystem fixture; DB→worker E2E BLOCKED |
-| Immutable snapshot, manifest, source refs, payload/whole-ZIP SHA-256 — BR-428, AC13/14 | E01/E04/E08/E09; actual file SHA-256 được tính lại bằng Node crypto và PowerShell, payload hashes khớp. Immutable DB trigger/v1 preservation nằm trong E13. | PASS file/integrity; DB immutability rerun BLOCKED |
+| Route/Checkpoints/Waypoints/Hazard/Guidance được đóng gói đầy đủ — BR-205 / BR-341 | E08 explicit projection; actual stored ZIP E14 có route, 1 checkpoint, 2 waypoints, 2 hazards (government + field) và 1 complete guidance unit. | PASS local filesystem fixture; DB→worker E2E BLOCKED |
+| Immutable snapshot, manifest, source refs, payload/whole-ZIP SHA-256 — BR-364, AC13/14 | E01/E04/E08/E09; actual file SHA-256 được tính lại bằng Node crypto và PowerShell, payload hashes khớp. Immutable DB trigger/v1 preservation nằm trong E13. | PASS file/integrity; DB immutability rerun BLOCKED |
 | Retry/concurrent workers không tạo trùng — AC03/16 | E02 lease/SKIP LOCKED; E04 advisory lock và reuse; E01 UNIQUE constraints. E13 có concurrent claims + impacts, third-attempt crash và lease recovery. | BLOCKED DB rerun; prior 14/14 evidence retained |
 | Source đổi trong lúc build không có mixed READY — AC12 | E04 re-read locked inputs/fingerprints/revision/selection; E13 source withdrawal/core edit cases. | BLOCKED DB rerun; source implementation có |
-| Không đóng personal medical/actor IDs vào shared payload — BR-230, AC15 | E07 personal flags; E08 field allowlists và evidence fingerprint; privacy unit tests PASS. E2E mới bổ sung raw Host/report/evidence exclusion khi có field hazard. | PASS unit/projection; E2E BLOCKED |
-| BR-212/213 spec và tests phản ánh đầy đủ acceptance | Spec/contracts có; phát hiện thêm hai negative tests FAIL và E2E chưa chạy thành công trong review. | FAIL để nghiệm thu cuối |
+| Không đóng personal medical/actor IDs vào shared payload — BR-206, AC15 | E07 personal flags; E08 field allowlists và evidence fingerprint; privacy unit tests PASS. E2E mới bổ sung raw Host/report/evidence exclusion khi có field hazard. | PASS unit/projection; E2E BLOCKED |
+| BR-188 / BR-189 spec và tests phản ánh đầy đủ acceptance | Spec/contracts có; phát hiện thêm hai negative tests FAIL và E2E chưa chạy thành công trong review. | FAIL để nghiệm thu cuối |
 
 **3. Kết quả thực thi trong lượt review**
 
@@ -133,7 +133,7 @@ Trong cột “Có block CTMS-52?”, xét **nghiệm thu độc lập theo yêu
 | Offline render/basemap | Có data payload; chưa có client | 055 và map task tương ứng | Không, ngoài scope | E08; ctms-55 amendment |
 | Outdated/revoked warning và ongoing-version lock | Chưa có consumer workflow | 057/119 | Không, ngoài scope | Downstream spec handoff; không đổi artifact vN |
 | GPS hotspot analytics/live weather engine | Không thêm implementation | 116–118, 015/020 và task liên quan | Không, ngoài scope | Repo scope amendment của 052 |
-| Consent medical cá nhân | Shared payload loại bỏ personal data; obligations khác giữ nguyên | 052 projection + các consent consumers hiện có | Không thiếu medical section; không được thêm để đáp ứng 052 | E07/E08, BR-230 |
+| Consent medical cá nhân | Shared payload loại bỏ personal data; obligations khác giữ nguyên | 052 projection + các consent consumers hiện có | Không thiếu medical section; không được thêm để đáp ứng 052 | E07/E08, BR-206 |
 
 **6. Findings, blockers và hướng sửa đúng task**
 

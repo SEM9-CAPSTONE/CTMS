@@ -54,11 +54,11 @@ Porter Request exists.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-147 | A Porter may Accept or Decline only a Porter Request whose porter_id matches the authenticated Porter and whose current status still allows a response.                                                                                                                                                                                                                                                                                                         |
-| BR-148 | A valid Accept transitions the Porter Request from PENDING → ACCEPTED only after the backend revalidates availability, qualification, conflicts, Trip assignability, duplicate Assignment guards, and existing Assignment invariants. The same transaction must create the authoritative Porter Assignment; ACCEPTED means the Porter is assigned to the Trip. Repeated requests must be idempotent and must not create duplicate Assignments or notifications. |
-| BR-149 | A valid Decline transitions the Porter Request from PENDING → DECLINED. A declined request must not create a Porter Assignment.                                                                                                                                                                                                                                                                                                                                 |
-| BR-150 | A PENDING Porter Request must have expires_at determined by configured policy and may not extend beyond Trip start. The Host may cancel the request, or the System may expire it at expires_at. ACCEPTED, DECLINED, CANCELLED, and EXPIRED must never silently transition back to PENDING.                                                                                                                                                                      |
-| BR-151 | Any Porter Request state change that affects the Host or Porter must emit its notification/event only after commit and must not produce duplicate notifications for the same event.                                                                                                                                                                                                                                                                             |
+| BR-140 | A Porter may Accept or Decline only a Porter Request whose porter_id matches the authenticated Porter and whose current status still allows a response. |
+| BR-141 | A valid Accept transitions the Porter Request from PENDING → ACCEPTED only after the backend revalidates availability, qualification, conflicts, Trip assignability, duplicate Assignment guards, and existing Assignment invariants. The same transaction must create the authoritative Porter Assignment; ACCEPTED means the Porter is assigned to the Trip. Repeated requests must be idempotent and must not create duplicate Assignments or notifications. The initial acceptance requires a published Trip that has not started. Under the Trip lock, reject acceptance if an active assignment already exists, including one awaiting reconfirmation. |
+| BR-142 | A valid Decline transitions the Porter Request from PENDING → DECLINED. A declined request must not create a Porter Assignment. |
+| BR-143 | A PENDING Porter Request must have expires_at determined by configured policy and may not extend beyond Trip start. The Host may cancel the request, or the System may expire it at expires_at. ACCEPTED, DECLINED, CANCELLED, and EXPIRED must never silently transition back to PENDING. |
+| BR-144 | Any Porter Request state change that affects the Host or Porter must emit its notification/event only after commit and must not produce duplicate notifications for the same event. |
 
 ## 6. State & Lifecycle
 
@@ -130,28 +130,28 @@ No accepted↔declined flip through this response operation.
 
 | Source | Scenario                                                | Expected Result                                           | Test Type          |
 | ------ | ------------------------------------------------------- | --------------------------------------------------------- | ------------------ |
-| BR-147 | Target Porter responds                                  | Allowed                                                   | Authorization      |
-| BR-147 | Other Porter                                            | Rejected                                                  | Security           |
-| BR-148 | Eligible Accept                                         | Accepted and assigned                                     | E2E                |
-| BR-148 | Conflict now exists                                     | Accept rejected                                           | Integration        |
-| BR-148 | Assignment failure                                      | Request not accepted                                      | Integration        |
-| BR-149 | Valid Decline                                           | Declined                                                  | E2E                |
-| BR-150 | Opposite stale response                                 | Cannot overwrite                                          | Concurrency        |
-| BR-151 | Retry                                                   | No duplicate side effect                                  | Idempotency        |
-| BR-148 | Concurrent accepts for overlapping Trips by one Porter  | One Assignment succeeds; the other request stays pending  | Integration        |
-| BR-148 | Concurrent accepts for non-overlapping Trips            | Both may succeed                                          | Integration        |
-| BR-148 | Two Porters accept invitations for the same Trip        | One Assignment succeeds                                   | Integration        |
-| BR-148 | Transition fails after Assignment insert                | Both writes roll back                                     | Integration        |
-| BR-148 | Lead qualification revoked after invitation             | Accept rejected; request stays pending                    | Integration        |
-| BR-150 | Exact expiry or deadline crossed while waiting          | Expired; no Assignment                                    | Unit / Integration |
-| BR-150 | Host cancellation and repeated cancellation             | Owning Host only; one terminal transition                 | Unit / Integration |
-| BR-150 | Concurrent Porter accept and Host cancel                | One wins; the other cannot overwrite it                   | Integration        |
-| BR-150 | Expiry worker retries or encounters accepted requests   | No duplicate transition; accepted preserved               | Unit / Integration |
-| BR-151 | Notification delivery fails after commit                | Committed response remains successful                     | Unit               |
-| BR-147 | Confirmation cancelled or double-clicked                | No submission or one in-flight submission                 | Component          |
-| BR-150 | HTTP conflict returns cancelled request                 | Refresh state and remove stale actions                    | Component          |
-| BR-150 | Network failure then retry                              | Visible modal error; no optimistic acceptance             | Component          |
-| BR-150 | Host cancellation fails or races with Porter acceptance | Visible error; refreshed state removes stale cancellation | Component          |
+| BR-140 | Target Porter responds                                  | Allowed                                                   | Authorization      |
+| BR-140 | Other Porter                                            | Rejected                                                  | Security           |
+| BR-141 | Eligible Accept                                         | Accepted and assigned                                     | E2E                |
+| BR-141 | Conflict now exists                                     | Accept rejected                                           | Integration        |
+| BR-141 | Assignment failure                                      | Request not accepted                                      | Integration        |
+| BR-142 | Valid Decline                                           | Declined                                                  | E2E                |
+| BR-140 / BR-143 | Opposite stale response                                 | Cannot overwrite                                          | Concurrency        |
+| BR-141 / BR-144 | Retry                                                   | No duplicate side effect                                  | Idempotency        |
+| BR-141 | Concurrent accepts for overlapping Trips by one Porter  | One Assignment succeeds; the other request stays pending  | Integration        |
+| BR-141 | Concurrent accepts for non-overlapping Trips            | Both may succeed                                          | Integration        |
+| BR-141 | Two Porters accept invitations for the same Trip        | One Assignment succeeds                                   | Integration        |
+| BR-141 | Transition fails after Assignment insert                | Both writes roll back                                     | Integration        |
+| BR-141 | Lead qualification revoked after invitation             | Accept rejected; request stays pending                    | Integration        |
+| BR-143 | Exact expiry or deadline crossed while waiting          | Expired; no Assignment                                    | Unit / Integration |
+| BR-143 | Host cancellation and repeated cancellation             | Owning Host only; one terminal transition                 | Unit / Integration |
+| BR-143 | Concurrent Porter accept and Host cancel                | One wins; the other cannot overwrite it                   | Integration        |
+| BR-143 | Expiry worker retries or encounters accepted requests   | No duplicate transition; accepted preserved               | Unit / Integration |
+| BR-144 | Notification delivery fails after commit                | Committed response remains successful                     | Unit               |
+| BR-140 | Confirmation cancelled or double-clicked                | No submission or one in-flight submission                 | Component          |
+| BR-143 | HTTP conflict returns cancelled request                 | Refresh state and remove stale actions                    | Component          |
+| BR-143 | Network failure then retry                              | Visible modal error; no optimistic acceptance             | Component          |
+| BR-143 | Host cancellation fails or races with Porter acceptance | Visible error; refreshed state removes stale cancellation | Component          |
 
 Implementation tests: `porter-requests.responses.service.spec.ts`, `porter-request-expiry.worker.spec.ts`, `porter-requests.repository.spec.ts`, `test/trips.porter-requests.integration-spec.ts`, `PorterRequestsPage.test.tsx`, and `HostPorterRequestsPage.test.tsx`. The matrix describes expected coverage; real database and browser execution must be recorded separately from unit/component results.
 

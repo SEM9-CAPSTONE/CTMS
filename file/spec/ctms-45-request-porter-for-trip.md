@@ -60,10 +60,10 @@ Host manages Trip and Porter is currently eligible.
 
 | BR     | Rule                                                                                                                                                                                                                 |
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-143 | A Host may send a Porter Request only for a Trip they manage. The request must reference a valid trip_id and porter_id.                                                                                              |
-| BR-144 | At any time, there may be at most one PENDING Porter Request for the same (trip_id, porter_id). Resending must follow the request lifecycle/idempotency policy instead of creating duplicate pending requests.       |
-| BR-145 | A Porter Request must derive requested_by from the authenticated Host and store any required business fields such as requested_role and note. CTMS does not store day_rate or process Porter compensation under D02. |
-| BR-146 | After the Porter Request transaction commits, the Porter must receive a notification according to notification preferences/policy. Notification failure must not roll back the committed request.                    |
+| BR-136 | A Host may send a Porter Request only for a Trip they manage. The request must reference a valid trip_id and porter_id. |
+| BR-137 | At any time, there may be at most one PENDING Porter Request for the same (trip_id, porter_id). Resending must follow the request lifecycle/idempotency policy instead of creating duplicate pending requests. |
+| BR-138 | A Porter Request must derive requested_by from the authenticated Host and store any required business fields such as requested_role and note. CTMS does not store day_rate or process Porter compensation under D02. |
+| BR-139 | After the Porter Request transaction commits, the Porter must receive a notification according to notification preferences/policy. Notification failure must not roll back the committed request. |
 
 ## 6. State & Lifecycle
 
@@ -114,12 +114,12 @@ TBD — Technical Design.
 
 | Source | Scenario               | Expected Result                | Test Type   |
 | ------ | ---------------------- | ------------------------------ | ----------- |
-| BR-143 | Valid Host/Trip/Porter | Request created                | E2E         |
-| BR-143 | Unrelated Host         | Rejected                       | Security    |
-| BR-144 | Duplicate pending      | Prevented                      | Constraint  |
-| BR-144 | Concurrent duplicates  | One pending request            | Concurrency |
-| BR-145 | Request created        | Authenticated requester stored | Integration |
-| BR-146 | Notification failure   | Request preserved              | Integration |
+| BR-136 | Valid Host/Trip/Porter | Request created                | E2E         |
+| BR-136 | Unrelated Host         | Rejected                       | Security    |
+| BR-137 | Duplicate pending      | Prevented                      | Constraint  |
+| BR-137 | Concurrent duplicates  | One pending request            | Concurrency |
+| BR-138 | Request created        | Authenticated requester stored | Integration |
+| BR-139 | Notification failure   | Request preserved              | Integration |
 
 ## 12. Open Decisions
 

@@ -57,11 +57,11 @@ An applicable Route/Trip Weather Risk assessment must be resolved according to a
 
 | BR     | Rule                                                                                                                                                                                                                  |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-046 | A new Booking must not be created when the latest valid assessment for the Route used by the Trip has level = Red under the active policy. The backend must perform this check immediately before reserving capacity. |
-| BR-047 | When a Booking is blocked by Weather Risk, the response/UI must show the reason and the assessment timestamp used for the decision, without exposing unnecessary internal data.                                       |
-| BR-175 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively.                      |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                 |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                          |
+| BR-042 | A new Booking must not be created when the latest valid assessment for the Route used by the Trip has level = Red under the active policy. The backend must perform this check immediately before reserving capacity. |
+| BR-043 | When a Booking is blocked by Weather Risk, the response/UI must show the reason and the assessment timestamp used for the decision, without exposing unnecessary internal data. |
+| BR-157 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -109,10 +109,10 @@ TBD — Technical Design.
 
 | Source | Scenario                                        | Expected Result                          | Test Type   |
 | ------ | ----------------------------------------------- | ---------------------------------------- | ----------- |
-| BR-046 | Red assessment                                  | Booking blocked.                         | E2E         |
-| BR-047 | Red block                                       | Reason/context returned.                 | Integration |
-| BR-175 | Client sends fake safe risk                     | Server result wins.                      | Security    |
-| BR-046 | Concurrent risk turns Red before booking commit | Unsafe new registration does not commit. | Concurrency |
+| BR-042 | Red assessment                                  | Booking blocked.                         | E2E         |
+| BR-043 | Red block                                       | Reason/context returned.                 | Integration |
+| BR-157 | Client sends fake safe risk                     | Server result wins.                      | Security    |
+| BR-042 | Concurrent risk turns Red before booking commit | Unsafe new registration does not commit. | Concurrency |
 
 ## 12. Open Decisions
 

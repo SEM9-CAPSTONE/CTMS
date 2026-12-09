@@ -69,18 +69,18 @@ Protected workflows require an authenticated actor unless the specific endpoint 
 
 | BR     | Rule                                                                                                                                                                                                                                                                     |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-017 | Every protected endpoint or function must authenticate the caller and enforce authorization on the backend before reading or modifying data.                                                                                                                             |
-| BR-018 | Authorization must evaluate role, ownership, and the relevant business relationship together. Hiding a button or route in the UI does not constitute access control.                                                                                                     |
-| BR-019 | An authenticated request whose actor lacks the required role, ownership, or scope must return HTTP 403. The system must not use 404 or 422 to mask authorization failures unless a defined security policy explicitly requires otherwise.                                |
-| BR-172 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization.                                                                                     |
-| BR-173 | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data.                                                                                                                        |
-| BR-175 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively.                                                                         |
-| BR-191 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                                                                                                     |
-| BR-199 | APIs must use consistent error semantics: 401 for authentication failures, 403 for insufficient authorization, 404 for not found, 409 for business conflicts, and 422 for invalid input.                                                                                 |
-| BR-200 | Error messages must clearly describe the problem and the user action required, while never exposing stack traces, secrets, or resources the user is not authorized to see.                                                                                               |
-| BR-211 | Any request rejected for authorization failure or an unmet business precondition must terminate before any state-changing commit and must not create side effects such as data updates, capacity holds, charges/refunds, notifications, or false business audit records. |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                    |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                             |
+| BR-017 | Every protected endpoint or function must authenticate the caller and enforce authorization on the backend before reading or modifying data. |
+| BR-018 | Authorization must evaluate role, ownership, and the relevant business relationship together. Hiding a button or route in the UI does not constitute access control. |
+| BR-019 | An authenticated request whose actor lacks the required role, ownership, or scope must return HTTP 403. The system must not use 404 or 422 to mask authorization failures unless a defined security policy explicitly requires otherwise. |
+| BR-154 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-155 | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data. |
+| BR-157 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively. |
+| BR-172 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-180 | APIs must use consistent error semantics: 401 for authentication failures, 403 for insufficient authorization, 404 for not found, 409 for business conflicts, and 422 for invalid input. |
+| BR-181 | Error messages must clearly describe the problem and the user action required, while never exposing stack traces, secrets, or resources the user is not authorized to see. |
+| BR-187 | Any request rejected for authorization failure or an unmet business precondition must terminate before any state-changing commit and must not create side effects such as data updates, capacity holds, charges/refunds, notifications, or false business audit records. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -135,8 +135,8 @@ TBD — Technical Design.
 | BR-017  | Unauthenticated protected API            | Rejected.                             | Security    |
 | BR-018  | Correct role, wrong ownership            | Rejected.                             | Integration |
 | BR-019  | Authenticated but unauthorized           | Authorization failure.                | Integration |
-| BR-173  | Sensitive-data response                  | Only required fields returned.        | Security    |
-| BR-211  | Unauthorized state-changing request      | No persistence/side effect.           | E2E         |
+| BR-155  | Sensitive-data response                  | Only required fields returned.        | Security    |
+| BR-187  | Unauthorized state-changing request      | No persistence/side effect.           | E2E         |
 | PB AC-4 | Invoke hidden UI action directly via API | Backend authorization still enforced. | Security    |
 
 ## 12. Open Decisions

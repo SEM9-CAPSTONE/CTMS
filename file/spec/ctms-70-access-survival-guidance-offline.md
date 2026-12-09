@@ -1,6 +1,6 @@
 # CTMS-070 — Access Survival Guidance Offline
 
-> **RETIRED — outside current MVP.** Jira CTMS-258 and subtasks CTMS-337/338 are Remove. The text below is the historical CTMS-070 scope and BR-250 is retired. [CTMS-055](ctms-55-view-route-checkpoints-and-survival-guides-offline.md) still owns the offline viewer. [CTMS-069](ctms-69-ask-ai-about-first-aid-and-survival.md) owns on-device chat.
+> **RETIRED — outside current MVP.** Jira CTMS-258 and subtasks CTMS-337/338 are Remove. The text below is the historical CTMS-070 scope. [CTMS-055](ctms-55-view-route-checkpoints-and-survival-guides-offline.md) still owns the offline viewer. [CTMS-069](ctms-69-ask-ai-about-first-aid-and-survival.md) owns on-device chat.
 
 ## 1. Overview
 
@@ -55,13 +55,6 @@ Dependency:
 
 Applicable survival guidance has been downloaded in valid local package.
 
-## 5. Business Rules
-
-| BR     | Rule                                                                                                                                                                                      |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-250 | Offline survival guidance must search the downloaded local package using keyword/full-text retrieval and must not require an online LLM call.                                             |
-| BR-233 | Downloaded Route, Checkpoint, and survival-guidance data must remain usable in airplane/offline mode without calling an online API and must correspond to the exact Trip/package version. |
-
 ## 6. State & Lifecycle
 
 Valid local package
@@ -111,11 +104,11 @@ Local index/search contract: TBD — Technical Design.
 
 | Source | Scenario                | Expected Result         | Test Type   |
 | ------ | ----------------------- | ----------------------- | ----------- |
-| BR-250 | Offline keyword query   | Local result            | Offline E2E |
-| BR-250 | Full-text query         | Local retrieval         | Search      |
-| BR-250 | LLM/network unavailable | Search still works      | Offline     |
-| BR-233 | Correct active package  | Correct guidance        | Version     |
-| BR-250 | No local match          | No fabricated AI answer | Safety      |
+| UC acceptance | Offline keyword query   | Local result            | Offline E2E |
+| UC acceptance | Full-text query         | Local retrieval         | Search      |
+| UC acceptance | LLM/network unavailable | Search still works      | Offline     |
+| UC acceptance | Correct active package  | Correct guidance        | Version     |
+| UC acceptance | No local match          | No fabricated AI answer | Safety      |
 
 ## 12. Open Decisions
 

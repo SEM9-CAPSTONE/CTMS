@@ -2,7 +2,7 @@
 
 ## CTMS-052 archive handoff — 2026-11-06
 
-BR-232 uses SHA-256 over the complete ZIP, obtained from authenticated server metadata outside the artifact. Validate schemaVersion 1, Trip/package identity, exact required entries and per-payload hashes in manifest.json before activation. Reject unknown schemas, duplicate/unexpected paths, traversal paths, missing/truncated files or byte mismatch; apply extraction size limits. The manifest cannot contain the digest of its containing ZIP. Freshness of hazard/weather sources is separate from integrity; a matching hash does not establish current safety. Acceptance: valid bytes activate only for the expected Trip/version; tampered/absent/malformed content becomes `failed` and can be re-downloaded. No client decoder is implemented in 052.
+BR-208 uses SHA-256 over the complete ZIP, obtained from authenticated server metadata outside the artifact. Validate schemaVersion 1, Trip/package identity, exact required entries and per-payload hashes in manifest.json before activation. Reject unknown schemas, duplicate/unexpected paths, traversal paths, missing/truncated files or byte mismatch; apply extraction size limits. The manifest cannot contain the digest of its containing ZIP. Freshness of hazard/weather sources is separate from integrity; a matching hash does not establish current safety. Acceptance: valid bytes activate only for the expected Trip/version; tampered/absent/malformed content becomes `failed` and can be re-downloaded. No client decoder is implemented in 052.
 
 ## 1. Overview
 
@@ -46,7 +46,7 @@ Package has been downloaded.
 
 | BR     | Rule                                                                                                                                                                                                                   |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-232 | The client/system must verify the checksum before using a package. An invalid package must transition to failed and support redownload. The system must not invent a corrupted status if the enum does not support it. |
+| BR-208 | The client/system must verify the checksum before using a package. An invalid package must transition to failed and support redownload. The system must not invent a corrupted status if the enum does not support it. |
 
 ## 6. State & Lifecycle
 
@@ -103,13 +103,13 @@ See [CTMS-223 business flow and local records](../../docs/features/CTMS-223-Busi
 
 ## 11. Acceptance & Test Matrix
 
-| Scenario           | Expected            |
-| ------------------ | ------------------- |
-| Correct checksum   | Package accepted    |
-| Wrong checksum     | failed              |
-| Missing bytes      | failed              |
-| Verification error | No false success    |
-| Re-download        | Verification reruns |
+| Source | Scenario           | Expected            |
+| --- | ------------------ | ------------------- |
+| BR-208 | Correct checksum   | Package accepted    |
+| BR-208 | Wrong checksum     | failed              |
+| BR-208 | Missing bytes      | failed              |
+| BR-208 | Verification error | No false success    |
+| BR-208 | Re-download        | Verification reruns |
 
 ## 12. Open Decisions
 

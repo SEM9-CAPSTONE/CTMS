@@ -20,8 +20,8 @@ Acceptance Criteria:
 | Source  | Criterion                                                                                          |
 | ------- | -------------------------------------------------------------------------------------------------- |
 | PB AC-1 | Admin can review a Route in the applicable approval state.                                         |
-| PB AC-2 | Approval validates required Route information including geometry and safety-related configuration. |
-| PB AC-3 | Route may be approved or rejected only through valid state transitions.                            |
+| PB AC-2 | Approval validates geometry, difficulty and mandatory Route data. Checkpoints and hazard areas do not block approval by their absence. |
+| PB AC-3 | An Admin may approve a pending Route or return it to draft with a reason.                            |
 | PB AC-4 | Approval/rejection is audited and downstream Trip binding uses approved Route data.                |
 
 ## 2. Scope
@@ -30,9 +30,9 @@ Acceptance Criteria:
 
 - Admin Route review.
 - Validate Route approval state.
-- Validate Route geometry/checkpoint/hazard information required by source.
+- Validate Route geometry, difficulty, and other required Route data.
 - Approve Route.
-- Reject Route.
+- Return the Route to draft with a reason when changes are required.
 - Audit decision.
 
 ### Out of Scope
@@ -62,18 +62,17 @@ Route must exist and be in an approval-eligible state.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-031 | An Admin may approve a Route only when route.status = pending_approval and the Route geometry, difficulty, required checkpoints/hazards, and all other mandatory Route data are valid. Approval transitions pending_approval → active. A request for changes transitions pending_approval → draft and must include a reason.                                                           |
-| BR-032 | A Route that is no longer permitted for operation may be moved to status = closed only by an authorized actor. Closing the Route must record the reason in the audit log and notify affected Trips.                                                                                                                                                                                    |
-| BR-033 | The rejected Route status must not be used. Only state transitions defined by the route_status enum are permitted.                                                                                                                                                                                                                                                                     |
-| BR-037 | When a Trip is submitted or published, it must be bound to the exact approved Route version used for approval. Later Route changes must create a new version or equivalent immutable snapshot and must not silently alter the geometry, checkpoints, or hazards of an already-published Trip. A Trip that needs the new Route version must follow the material-change/reapproval flow. |
-| BR-172 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization.                                                                                                                                                                                                   |
-| BR-180 | Every stateful resource must follow its defined state transitions and must not use values outside the database enum.                                                                                                                                                                                                                                                                   |
-| BR-181 | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error.                                                                                                                                                                                                                                     |
-| BR-191 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change.                                                                                                                                                                                                                                   |
-| BR-192 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data.                                                                                                                                                                                                                                                                               |
-| BR-194 | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result.                                                                                                                                          |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                                  |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                           |
+| BR-030 | An Admin may approve a Route only when its status is pending_approval and the Route geometry, difficulty, and other mandatory Route data are valid. The presence or ordering of Checkpoints and hazard areas is not an approval prerequisite. Approval transitions the Route to active. A request for changes returns the Route to draft and records the reason. |
+| BR-032 | The rejected Route status must not be used. Only state transitions defined by the route_status enum are permitted. |
+| BR-033 | When a Trip is submitted or published, it must be bound to the exact approved Route version used for approval. Later Route changes must create a new version or equivalent immutable snapshot and must not silently alter the geometry, checkpoints, or hazards of an already-published Trip. A Trip that needs the new Route version must follow the material-change/reapproval flow. |
+| BR-154 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-162 | Every stateful resource must follow its defined state transitions and must not use values outside the database enum. |
+| BR-163 | Before changing state, the system must validate the current state. A request based on stale state must be rejected with a business-conflict error. |
+| BR-172 | Critical actions must be recorded in the audit log with actor, action, target, timestamp, and either before/after data or the reason for the change. |
+| BR-173 | Audit logs must not contain passwords, OTPs, tokens, sensitive payment data, or unnecessary health data. |
+| BR-175 | Notification/event side effects may be queued or emitted only after the primary business transaction commits successfully, preferably through an outbox/queue. Notification failure must not roll back the already-committed business result. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -87,7 +86,7 @@ or
 
 Route submitted / `pending_approval`
 → Admin review
-→ rejected
+→ draft (changes requested)
 
 Exact enum values follow authoritative `route_status`.
 
@@ -96,8 +95,8 @@ Exact enum values follow authoritative `route_status`.
 1. Admin opens pending Route.
 2. Backend verifies Admin authorization.
 3. Backend loads current Route version/state.
-4. Required geometry/checkpoint/hazard/difficulty information is validated.
-5. Admin approves or rejects.
+4. Route geometry, difficulty, and other mandatory Route data are validated.
+5. Admin approves or requests changes with a reason.
 6. Backend validates current persisted state.
 7. State transition commits atomically.
 8. Audit record captures decision.
@@ -128,14 +127,13 @@ TBD — Technical Design.
 
 | Source | Scenario                                 | Expected Result           | Test Type   |
 | ------ | ---------------------------------------- | ------------------------- | ----------- |
-| BR-031 | Complete pending Route approved by Admin | Approved.                 | E2E         |
-| BR-033 | Reject eligible Route                    | Valid rejected state.     | E2E         |
-| BR-172 | Host attempts approval                   | Rejected.                 | Security    |
-| BR-181 | Concurrent Admin decisions               | Stale decision conflicts. | Concurrency |
-| BR-191 | Approval/rejection                       | Audit record exists.      | Integration |
+| BR-030 | Complete pending Route approved by Admin | Approved.                 | E2E         |
+| BR-030 / BR-032 | Admin requests changes to a pending Route | Route returns to draft with the reason recorded. | E2E |
+| BR-154 | Host attempts approval                   | Rejected.                 | Security    |
+| BR-163 | Concurrent Admin decisions               | Stale decision conflicts. | Concurrency |
+| BR-172 | Approval/rejection                       | Audit record exists.      | Integration |
 
 ## 12. Open Decisions
 
-BR-031/032/033/037 currently contain generated wording.
 
 Exact mandatory approval checklist and exact `route_status` values must come from the authoritative data/rule source.

@@ -4,7 +4,7 @@ Status: proposed repository specification, 2026-11-06; no Jira ticket has been c
 
 ## Historical proposal — Host Verify Field Hazard Report (superseded for Admin-verified zones)
 
-Owner: new task alongside CTMS-086. BR-269's handling workflow is retained. Verification is independent of `open/investigating/resolved/closed` and restricted to the authoritative Trip/Route Host. Persist report ID, decision/version, authorized Host ID, evidence reference, decision time, reason, rejection and revocation history. Re-check ownership server-side; a client-supplied Host ID is not authority. No status transition implies approval. Test authorized approval, unauthorized/cross-Host denial, missing evidence, concurrent decisions, rejection and revocation. Extending Camper reporting requires a separately approved CTMS-049 permission change.
+Owner: new task alongside CTMS-086. BR-244's handling workflow is retained. Verification is independent of `open/investigating/resolved/closed` and restricted to the authoritative Trip/Route Host. Persist report ID, decision/version, authorized Host ID, evidence reference, decision time, reason, rejection and revocation history. Re-check ownership server-side; a client-supplied Host ID is not authority. No status transition implies approval. Test authorized approval, unauthorized/cross-Host denial, missing evidence, concurrent decisions, rejection and revocation. Extending Camper reporting requires a separately approved CTMS-049 permission change.
 
 ## Historical proposal — Promote Verified Field Report to Safety Source
 
@@ -12,7 +12,7 @@ Owner: new safety-source task integrating Route Safety. Consume an explicit vali
 
 ## Historical proposal — Approve Safety Guidance Applicability (superseded)
 
-Owner: proposed extension/new task integrating 050/051. An Admin approves a complete guidance unit once, with taxonomy version, applicable/excluded conditions, coverage topic, approval ID/version/actor/time, exact document version/checksum, active READY chunk set and ordered chunk/page references, source title/attribution/locale and full warnings/steps. AI may suggest but cannot approve. Publish a versioned coverage policy specifying baseline topics, condition/hazard topic rules, required condition evidence and official sources. Apply CTMS-050 BR-227 for current publication, BR-484 and BR-535 through BR-537 for source eligibility, and BR-546 for the offline source configuration. BR-538 applies to distribution of an original PDF. Live approval references to sets or chunks must use restrictive foreign keys. Lock relevant survival document rows in ID order before reading chunk rows for final revalidation. Stop-use/delete/revoke invalidates current reads and preserves historical package artifacts. Test unlisted sources, inactive sets, unapproved or fragmented guidance, unknown conditions, concurrent cleanup and source withdrawal.
+Owner: proposed extension/new task integrating 050/051. An Admin approves a complete guidance unit once, with taxonomy version, applicable/excluded conditions, coverage topic, approval ID/version/actor/time, exact document version/checksum, active READY chunk set and ordered chunk/page references, source title/attribution/locale and full warnings/steps. AI may suggest but cannot approve. Publish a versioned coverage policy specifying baseline topics, condition/hazard topic rules, required condition evidence and official sources. Apply CTMS-050 BR-203 for current publication, BR-414 and BR-455–BR-457 for source eligibility, and BR-466 for the offline source configuration. BR-458 applies to distribution of an original PDF. Live approval references to sets or chunks must use restrictive foreign keys. Lock relevant survival document rows in ID order before reading chunk rows for final revalidation. Stop-use/delete/revoke invalidates current reads and preserves historical package artifacts. Test unlisted sources, inactive sets, unapproved or fragmented guidance, unknown conditions, concurrent cleanup and source withdrawal.
 
 ## Normalized package safety read contract
 
@@ -33,7 +33,7 @@ complete source sections under a versioned coverage and applicability policy. Ad
 manage source verification, publication and distribution rights through the existing document
 workflow. Individual Trips and packages require no additional administrative approval.
 
-BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+BR-203, BR-414, BR-455–BR-458 and BR-466 remain applicable. Publication alone
 does not grant offline redistribution. Active READY publication pointers, checksum and version
 consistency, textual integrity, complete ordered instructions, warnings, page provenance,
 configured source restrictions and confirmed applicability remain mandatory.

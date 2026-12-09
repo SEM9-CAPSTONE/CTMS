@@ -59,9 +59,9 @@ Host may broadcast only for a Trip they manage.
 
 | BR     | Rule                                                                                                                                                                                                                                                     |
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-262 | A Host may broadcast an emergency alert only to a Trip they manage. The alert must store the Trip, alert type, and content and must be delivered to eligible Trip members and Porters. The MVP does not support area-based targeting outside this scope. |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                    |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                             |
+| BR-237 | A Host may broadcast an emergency alert only to a Trip they manage. The alert must store the Trip, alert type, and content and must be delivered to eligible Trip members and Porters. The MVP does not support area-based targeting outside this scope. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -114,12 +114,12 @@ Implemented by CTMS-081-T01 (Jira CTMS-361). See §13.
 
 | Source | Scenario                   | Expected Result | Test Type     |
 | ------ | -------------------------- | --------------- | ------------- |
-| BR-262 | Authorized Host broadcasts | Alert created   | Integration   |
-| BR-262 | Unrelated Host             | Rejected        | Security      |
-| BR-262 | Eligible Camper            | Receives alert  | E2E           |
-| BR-262 | Eligible Porter            | Receives alert  | E2E           |
-| BR-262 | Unrelated user             | No alert        | Authorization |
-| BR-262 | Area-based target          | Not supported   | Scope         |
+| BR-237 | Authorized Host broadcasts | Alert created   | Integration   |
+| BR-237 | Unrelated Host             | Rejected        | Security      |
+| BR-237 | Eligible Camper            | Receives alert  | E2E           |
+| BR-237 | Eligible Porter            | Receives alert  | E2E           |
+| BR-237 | Unrelated user             | No alert        | Authorization |
+| BR-237 | Area-based target          | Not supported   | Scope         |
 
 ## 12. Open Decisions
 
@@ -156,7 +156,7 @@ New module `services/api/src/modules/emergency-broadcasts` and migration `179450
 | --- | --- |
 | No token | 401 |
 | Non-Host role | 403 |
-| Absent Trip, or Trip of another Host | 404 (BR-262, BR-173) |
+| Absent Trip, or Trip of another Host | 404 (BR-237, BR-155) |
 | Trip not `published`/`ongoing` | 409 `TRIP_NOT_BROADCASTABLE` |
 | Invalid body | 422 |
 | Created | 201 |
@@ -204,7 +204,7 @@ New module `services/api/src/modules/emergency-broadcasts` and migration `179450
 ### Logic Subtask DoD
 
 - [x] Logic implementation completed.
-- [x] Applicable business rules/invariants implemented (BR-262, BR-173; BR-213 valid and violation paths, with idempotency covered by integration tests).
+- [x] Applicable business rules/invariants implemented (BR-237, BR-155; BR-189 valid and violation paths, with idempotency covered by integration tests).
 - [x] Task-specific unit tests added/updated.
 - [x] Task-specific unit tests passed.
 - [x] Applicable backend/integration tests passed.

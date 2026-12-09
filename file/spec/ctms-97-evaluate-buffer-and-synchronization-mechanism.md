@@ -61,12 +61,12 @@ Evaluation includes offline, reconnect, partial-failure, retry and resend scenar
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-278 | Buffer/synchronization evaluation must apply BR-436 and the V3 partial-acceptance rules BR-441 through BR-443. Release gates are: 100% of valid records in a partial-failure batch are accepted, zero confirmed safety events are lost, and zero authoritative duplicate records are created after retry/resend. Delay, retry, and error metrics must still be reported.                                                                                   |
-| BR-436 | Offline-sync evaluation must test connectivity loss, app restart, retry, duplicate batches, out-of-order records, and partial failure. Release gates are: 100% of valid records are accepted even when the same batch contains invalid records, zero confirmed safety events are lost, and zero authoritative duplicates are created. The server must return per-record acknowledgements, and the client may retry only failed records that are retryable. |
-| BR-441 | V3 sync batches must use partial acceptance. The server must validate each record independently; valid records must commit even when other records in the same batch are invalid. Invalid records must not roll back valid records that were already accepted.                                                                                                                                                                                             |
-| BR-442 | The server must return a per-record acknowledgement for every record in a sync batch, including at minimum a stable record identifier, result = accepted/duplicate/failed, and failure_reason when failed. duplicate must be treated as terminal success when the same stable identifier was accepted previously.                                                                                                                                          |
-| BR-443 | The client may mark a record as synced only when its acknowledgement result is accepted or duplicate. The client may retry only failed records whose errors are retryable. Non-retryable failures must remain in failed state with failure_reason available for display/audit. Retrying the same record or idempotency_key must not create a duplicate authoritative record.                                                                               |
-| BR-282 | The V3 release gates defined in BR-276 through BR-281 and BR-434 through BR-438 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release.                                                                                     |
+| BR-253 | Buffer/synchronization evaluation must apply BR-369 and the V3 partial-acceptance rules BR-371–BR-373. Release gates are: 100% of valid records in a partial-failure batch are accepted, zero confirmed safety events are lost, and zero authoritative duplicate records are created after retry/resend. Delay, retry, and error metrics must still be reported.         |
+| BR-369 | Offline-sync evaluation must test connectivity loss, app restart, retry, duplicate batches, out-of-order records, and partial failure. Release gates are: 100% of valid records are accepted even when the same batch contains invalid records, zero confirmed safety events are lost, and zero authoritative duplicates are created. The server must return per-record acknowledgements, and the client may retry only failed records that are retryable. |
+| BR-371 | V3 sync batches must use partial acceptance. The server must validate each record independently; valid records must commit even when other records in the same batch are invalid. Invalid records must not roll back valid records that were already accepted. |
+| BR-372 | The server must return a per-record acknowledgement for every record in a sync batch, including at minimum a stable record identifier, result = accepted/duplicate/failed, and failure_reason when failed. duplicate must be treated as terminal success when the same stable identifier was accepted previously. |
+| BR-373 | The client may mark a record as synced only when its acknowledgement result is accepted or duplicate. The client may retry only failed records whose errors are retryable. Non-retryable failures must remain in failed state with failure_reason available for display/audit. Retrying the same record or idempotency_key must not create a duplicate authoritative record. |
+| BR-257 | The V3 release gates defined in BR-251–BR-256 and BR-367, BR-368, BR-369, and BR-370 are approved acceptance thresholds. Each evaluation report must store the dataset/version, metric value, threshold, rule/model/config version, and pass/fail conclusion. Metrics explicitly designated as observational are reported only and must not independently fail the release. |
 
 ## 6. State & Lifecycle
 
@@ -122,12 +122,15 @@ TBD — Technical Design.
 
 | Source     | Scenario               | Expected Result                         | Test Type    |
 | ---------- | ---------------------- | --------------------------------------- | ------------ |
-| BR-278     | 100% valid accepted    | Pass gate                               | Evaluation   |
-| BR-278     | Valid record lost      | Fail                                    | Evaluation   |
-| BR-278     | Safety event lost      | Fail                                    | Safety       |
-| BR-278     | Duplicate after resend | Fail                                    | Idempotency  |
-| BR-441→443 | Partial failure        | Valid records retained                  | Integration  |
-| BR-282     | Report                 | Version/metrics/threshold/result stored | Traceability |
+| BR-253     | 100% valid accepted    | Pass gate                               | Evaluation   |
+| BR-253     | Valid record lost      | Fail                                    | Evaluation   |
+| BR-253     | Safety event lost      | Fail                                    | Safety       |
+| BR-253     | Duplicate after resend | Fail                                    | Idempotency  |
+| BR-371 / BR-372 / BR-373 | Partial failure        | Valid records retained                  | Integration  |
+| BR-257     | Report                 | Version/metrics/threshold/result stored | Traceability |
+| BR-372 | Batch contains a valid item, a previously accepted ID and an invalid item | The response reports accepted, duplicate and failed for the respective records. | Integration |
+| BR-373 | Transient and permanent failures appear in the same acknowledgement | Only the retryable failure is retried. Permanent failure remains visible and accepted items stay synced. | Integration |
+| BR-369 | Evaluation fixture includes connectivity loss, restart, retry, duplicate and out-of-order uploads | Retain versioned results for all required scenarios and apply all partial-failure gates. | Evaluation |
 
 ## 12. Open Decisions
 

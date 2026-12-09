@@ -82,19 +82,19 @@ for Camper creation. Owner editing remains available until the initial review `c
 
 | BR         | Rule                                                                                                                                                                                                                                                                                                                                                                                |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-297     | A Trip review may be created only by a Camper with an actual completed Booking/participation and only within 72 hours after booking.completed_at. The review must reference trip_id and a reviewer identity verified by the backend.                                                                                                                                                |
-| BR-298     | A Host may be reviewed only through a Trip the Host actually organized. The backend must derive host_id from trip_id and must not allow the client to select an unrelated Host.                                                                                                                                                                                                     |
-| BR-300     | A reviewer may create at most one review for the same target within the same Trip participation. Duplicate submissions must be rejected or handled idempotently. A Camper may edit their own review within 24 hours after its initial created_at; after that window, the Camper may no longer edit it, although moderation may still be performed according to policy. |
-| BR-301     | rating must be an integer from 1 to 5. Both rating and comment must pass validation, and the original user review must be preserved unchanged as the authoritative input.                                                                                                                                                                                                           |
-| BR-188     | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone.                                                                                                                              |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                               |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                        |
-| BR-471     | Automated AI pipeline scans review text and attached images across four independent channels (text, image, aspects, and incidents) for every review revision satisfying `MODERATION_SCAN_ELIGIBLE`. Each channel status is recorded independently. AI only flags potential issues and extracts structured signals; it does NOT make conclusive judgments or certifications. Review revisions with empty text and no images have applicable channels set to `not_applicable`. |
-| BR-472     | When a Camper edits a review within the 24-hour edit window, all active moderation flags on older revisions are automatically updated to `superseded` in the same database transaction, and an enqueue event for the new revision is generated if `MODERATION_SCAN_ELIGIBLE` is satisfied. |
-| BR-473     | A Host may hide a review if and only if three conditions are simultaneously met: (1) Host is the verified organizer of the Trip associated with the review; (2) the review currently has at least one active AI moderation flag; and (3) the decision targets the current review revision. The hiding reason must belong to the approved taxonomy and match an active flag type. Host must view the evidence before deciding. Legitimate criticism or negative feedback is NOT a valid reason to hide. Hiding transitions the review to `moderation_status = 'hidden'`, initiates local file quarantine for attached images, and creates an immutable audit record. Requests violating any condition must be rejected (403, 422, or 409). Concurrent moderation decisions on the same review must be locked and serialized. |
-| BR-474     | A Host may decide to Keep (`keep`) a review with active AI flags if the Host organized the associated Trip and the decision targets the current revision. Keeping resolves all active flags on that revision (`lifecycle_status = 'resolved'`) and locks the revision from generating new active flags upon re-scan. The Keep action is an internal moderation resolution and must NOT be displayed publicly as a certification or seal of safety/quality. |
-| BR-475     | A Host may restore a previously hidden review or maintain its hidden state (`keep_hidden`) targeting the current revision. Restoring transitions the review to `moderation_status = 'visible'`, marks image storage for restoration (`restore_pending`), and resolves active flags. If the review has an associated report with status `actioned` (handled by Admin), the Host restore decision is recorded but `moderation_status` remains `hidden` (`adminActionedOverride = true`) to preserve Admin authority. Decisions with mismatched `expectedRevision` must be rejected with 409 Conflict. Restoring a review that is not hidden is rejected. |
-| BR-476     | Hidden reviews (`moderation_status = 'hidden'`) are excluded from public review listings, public average ratings, and public review count calculations in future public review endpoints; the count of hidden reviews is exposed transparently (`hiddenReviewsCount`). A Camper's own private review count is never decremented when their review is hidden. Hiding a review on a Trip does not hide the Host review from the same Booking, and vice versa. |
+| BR-272     | A Trip or Host review may be created only by a Camper with an actual completed Booking/participation and only within 72 hours after booking.completed_at. The review must reference trip_id and a reviewer identity verified by the backend. |
+| BR-274     | A Host may be reviewed only through a Trip the Host actually organized. The backend must derive host_id from trip_id and must not allow the client to select an unrelated Host. |
+| BR-276     | A reviewer may create at most one review for the same target within the same Trip participation. Duplicate submissions must be rejected or handled idempotently. A Camper may edit their own review within 24 hours after its initial created_at; after that window, the Camper may no longer edit it, although moderation may still be performed according to policy. |
+| BR-279     | A submitted rating must be an integer from 1 to 5. Validate the rating and any submitted comment. Preserve the original user-authored review content as authoritative input for that revision; automated analysis does not change it. |
+| BR-169     | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
+| BR-396     | Automated AI pipeline scans review text and attached images across four independent channels (text, image, aspects, and incidents) for every review revision satisfying `MODERATION_SCAN_ELIGIBLE`. Each channel status is recorded independently. AI only flags potential issues and extracts structured signals; it does NOT make conclusive judgments or certifications. Review revisions with empty text and no images have applicable channels set to `not_applicable`. |
+| BR-398     | When a Camper edits a review within the 24-hour edit window, all active moderation flags on older revisions are automatically updated to `superseded` in the same database transaction, and an enqueue event for the new revision is generated if `MODERATION_SCAN_ELIGIBLE` is satisfied. |
+| BR-400     | A Host may hide a review if and only if three conditions are simultaneously met: (1) Host is the verified organizer of the Trip associated with the review; (2) the review currently has at least one active AI moderation flag; and (3) the decision targets the current review revision. The hiding reason must belong to the approved taxonomy and match an active flag type. Host must view the evidence before deciding. Legitimate criticism or negative feedback is NOT a valid reason to hide. Hiding transitions the review to `moderation_status = 'hidden'`, initiates local file quarantine for attached images, and creates an immutable audit record. Requests violating any condition must be rejected (403, 422, or 409). Concurrent moderation decisions on the same review must be locked and serialized. |
+| BR-402     | A Host may decide to Keep (`keep`) a review with active AI flags if the Host organized the associated Trip and the decision targets the current revision. Keeping resolves all active flags on that revision (`lifecycle_status = 'resolved'`) and locks the revision from generating new active flags upon re-scan. The Keep action is an internal moderation resolution and must NOT be displayed publicly as a certification or seal of safety/quality. |
+| BR-404     | A Host may restore a previously hidden review or maintain its hidden state (`keep_hidden`) targeting the current revision. Restoring transitions the review to `moderation_status = 'visible'`, marks image storage for restoration (`restore_pending`), and resolves active flags. If the review has an associated report with status `actioned` (handled by Admin), the Host restore decision is recorded but `moderation_status` remains `hidden` (`adminActionedOverride = true`) to preserve Admin authority. Decisions with mismatched `expectedRevision` must be rejected with 409 Conflict. Restoring a review that is not hidden is rejected. |
+| BR-406     | Hidden reviews (`moderation_status = 'hidden'`) are excluded from public review listings, public average ratings, and public review count calculations in future public review endpoints; the count of hidden reviews is exposed transparently (`hiddenReviewsCount`). A Camper's own private review count is never decremented when their review is hidden. Hiding a review on a Trip does not hide the Host review from the same Booking, and vice versa. |
 
 ## 6. State & Lifecycle
 
@@ -172,37 +172,37 @@ TBD — Technical Design.
 
 | Source | Scenario                           | Expected Result    | Test Type   |
 | ------ | ---------------------------------- | ------------------ | ----------- |
-| BR-297 | Completed participation within 72h | Review allowed     | E2E         |
-| BR-297 | >72h                               | Rejected           | Boundary    |
-| BR-298 | Client chooses unrelated Host      | Not accepted       | Security    |
-| BR-300 | Duplicate submit                   | One review maximum | Idempotency |
-| BR-301 | Rating 1–5 integer                 | Accepted           | Validation  |
-| BR-301 | Rating outside range               | Rejected           | Negative    |
-| BR-300 | Edit within window                 | Allowed            | Functional  |
-| BR-300 | Edit after window                  | Rejected           | Boundary    |
-| BR-471 | Valid revision with text and images scanned | Runs created with independent channel statuses | Unit / Integration |
-| BR-471 | Revision with blank text and no images | Scan statuses marked not_applicable, no AI execution | Boundary / Validation |
-| BR-471 | Provider error or unsupported image | Marked failed/unsupported, not treated as passed | Error Handling |
-| BR-471 | Provider returns malformed schema output | Scan marked failed, invalid output rejected | Negative / Schema |
-| BR-471 | Quote does not match masked source text | Quote validation fails, run marked failed | Integrity / Validation |
-| BR-472 | Camper edits review with active flag | Old flag marked superseded, new revision scanned | Concurrency |
-| BR-472 | Concurrent edit with stale expectedRevision | 409 Conflict rejected | Concurrency |
-| BR-472 | Worker completes scan on obsolete revision | Flags saved with superseded status (no active flag on old rev) | Concurrency / Fencing |
-| BR-473 | Host hides review with active AI flag, ownership, and matching revision | Review hidden, images quarantined, audit logged | Integration |
-| BR-473 | Host attempts to hide review without active AI flag | 422 Unprocessable Entity rejected | Validation |
-| BR-473 | Host selects reason not matching active flag type | 422 Unprocessable Entity rejected | Validation |
-| BR-473 | Host attempts to hide review using stale revision | 409 Conflict rejected | Concurrency |
-| BR-473 | Host attempts to hide review on another Host's trip | 403 Forbidden rejected | Security |
-| BR-473 | Concurrent moderation decisions on same review | Row locked, second request rejected with 409 Conflict | Concurrency |
-| BR-474 | Host keeps review with active flag | Active flags resolved, review remains visible, no certification displayed | Functional |
-| BR-474 | Re-scanning revision already resolved (Kept) | Does not generate new active flags | Idempotency |
-| BR-475 | Host restores review with matching expectedRevision | Review restored, image state restore_pending | Functional |
-| BR-475 | Host attempts to restore review that is not hidden | 409 Conflict / rejected | Negative |
-| BR-475 | Host restores review with mismatched expectedRevision | 409 Conflict rejected | Concurrency |
-| BR-476 | Review hidden excluded from public queries (future) | Future public listings exclude hidden reviews; hiddenReviewsCount reported | Directional / Schema |
-| BR-476 | Camper retrieves own review summary (current) | Private review count unaffected | Functional |
+| BR-272 | Completed participation within 72h | Review allowed     | E2E         |
+| BR-272 | >72h                               | Rejected           | Boundary    |
+| BR-274 | Client chooses unrelated Host      | Not accepted       | Security    |
+| BR-276 | Duplicate submit                   | One review maximum | Idempotency |
+| BR-279 | Rating 1–5 integer                 | Accepted           | Validation  |
+| BR-279 | Rating outside range               | Rejected           | Negative    |
+| BR-276 | Edit within window                 | Allowed            | Functional  |
+| BR-276 | Edit after window                  | Rejected           | Boundary    |
+| BR-396 | Valid revision with text and images scanned | Runs created with independent channel statuses | Unit / Integration |
+| BR-396 | Revision with blank text and no images | Scan statuses marked not_applicable, no AI execution | Boundary / Validation |
+| BR-396 | Provider error or unsupported image | Marked failed/unsupported, not treated as passed | Error Handling |
+| BR-396 | Provider returns malformed schema output | Scan marked failed, invalid output rejected | Negative / Schema |
+| BR-396 | Quote does not match masked source text | Quote validation fails, run marked failed | Integrity / Validation |
+| BR-398 | Camper edits review with active flag | Old flag marked superseded, new revision scanned | Concurrency |
+| BR-398 | Concurrent edit with stale expectedRevision | 409 Conflict rejected | Concurrency |
+| BR-398 | Worker completes scan on obsolete revision | Flags saved with superseded status (no active flag on old rev) | Concurrency / Fencing |
+| BR-400 | Host hides review with active AI flag, ownership, and matching revision | Review hidden, images quarantined, audit logged | Integration |
+| BR-400 | Host attempts to hide review without active AI flag | 422 Unprocessable Entity rejected | Validation |
+| BR-400 | Host selects reason not matching active flag type | 422 Unprocessable Entity rejected | Validation |
+| BR-400 | Host attempts to hide review using stale revision | 409 Conflict rejected | Concurrency |
+| BR-400 | Host attempts to hide review on another Host's trip | 403 Forbidden rejected | Security |
+| BR-400 | Concurrent moderation decisions on same review | Row locked, second request rejected with 409 Conflict | Concurrency |
+| BR-402 | Host keeps review with active flag | Active flags resolved, review remains visible, no certification displayed | Functional |
+| BR-402 | Re-scanning revision already resolved (Kept) | Does not generate new active flags | Idempotency |
+| BR-404 | Host restores review with matching expectedRevision | Review restored, image state restore_pending | Functional |
+| BR-404 | Host attempts to restore review that is not hidden | 409 Conflict / rejected | Negative |
+| BR-404 | Host restores review with mismatched expectedRevision | 409 Conflict rejected | Concurrency |
+| BR-406 | Review hidden excluded from public queries (future) | Future public listings exclude hidden reviews; hiddenReviewsCount reported | Directional / Schema |
+| BR-406 | Camper retrieves own review summary (current) | Private review count unaffected | Functional |
 | BR-476 | Dashboard analytics query (current) | Hidden reviews excluded from dashboard calculations | Functional |
-| BR-476 | Trip review hidden | Host review from same Booking remains visible | Functional |
+| BR-406 | Trip review hidden | Host review from same Booking remains visible | Functional |
 
 ## 12. Open Decisions
 

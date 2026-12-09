@@ -89,7 +89,7 @@ Migration `1793270000000-CreateExternalSafetyFeatures` adds the following indepe
 | `external_safety_features` | UUID id; unique `(source, external_id)`; canonical source type, source reference and permission reference; hazard type/severity; nonempty valid geography Point/LineString/Polygon/MultiPolygon SRID 4326; geometry role; description; observed/issued/fetched/valid-from/valid-until/updated timestamptz; lifecycle/verification; optional accuracy meters; raw JSON. GiST geometry and validity indexes. |
 | `safety_import_rejections` | UUID id; source and permission reference; input record index; sanitized reason; raw JSON; rejection timestamptz. Quarantines invalid records without aborting valid siblings. Access remains server-side/Admin. |
 
-Freshness is calculated on read using the provider validity or configured age from observation/issue time. `fetched_at` cannot renew a historical/current event. The canonical analysis view merges these rows with `route_danger_zones` and authorized `trip_incidents` without creating copies. See `docs/business-rules/route-safety-v2.md` BR-472 through BR-481.
+Freshness is calculated on read using the provider validity or configured age from observation/issue time. `fetched_at` cannot renew a historical/current event. The canonical analysis view merges these rows with `route_danger_zones` and authorized `trip_incidents` without creating copies. See `docs/business-rules/route-safety-v2.md` BR-397, BR-399, BR-401, BR-403, BR-405, BR-407, BR-408, BR-409, BR-410, BR-411.
 
 ## Trip and Host reviews — CTMS-387
 

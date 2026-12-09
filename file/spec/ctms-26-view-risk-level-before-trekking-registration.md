@@ -61,9 +61,9 @@ Trip exists and is viewable.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                        |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-038 | Before a Camper registers, Trip Detail must retrieve the latest still-valid Weather Risk assessment for the Route version used by the Trip and display its level, assessment time, and permitted recommendations/reasons. The UI must not show only a color, and it does not need to expose Route Detail or raw Route data. |
-| BR-044 | Risk explanations returned by the UI/API must identify the main contributing factors/reasons and, where applicable, the relevant values and thresholds. Returning only a color or aggregate score is insufficient.                                                                                                          |
-| BR-045 | Risk information shown to users must include both the level and reasons specific enough to support an appropriate action. Color must never be the only signal.                                                                                                                                                              |
+| BR-034 | Before a Camper registers, Trip Detail must retrieve the latest still-valid Weather Risk assessment for the Route version used by the Trip and display its level, assessment time, and permitted recommendations/reasons. The UI must not show only a color, and it does not need to expose Route Detail or raw Route data. |
+| BR-040 | Risk explanations returned by the UI/API must identify the main contributing factors/reasons and, where applicable, the relevant values and thresholds. Returning only a color or aggregate score is insufficient. |
+| BR-041 | Risk information shown to users must include both the level and reasons specific enough to support an appropriate action. Color must never be the only signal. |
 
 ## 6. State & Lifecycle
 
@@ -113,10 +113,10 @@ TBD — Technical Design.
 
 | Source          | Scenario                  | Expected Result                 | Test Type                  |
 | --------------- | ------------------------- | ------------------------------- | -------------------------- |
-| PB AC-1, BR-038 | Open Trip with assessment | Applicable risk displayed       | Integration                |
-| PB AC-2, BR-044 | Assessment has factors    | Explanation available           | Integration                |
-| PB AC-2, BR-045 | Risk displayed            | Level + reason, not color alone | UI                         |
-| PB AC-3, BR-038 | Resolve assessment        | Correct Route/version used      | Integration                |
+| PB AC-1, BR-034 | Open Trip with assessment | Applicable risk displayed       | Integration                |
+| PB AC-2, BR-040 | Assessment has factors    | Explanation available           | Integration                |
+| PB AC-2, BR-041 | Risk displayed            | Level + reason, not color alone | UI                         |
+| PB AC-3, BR-034 | Resolve assessment        | Correct Route/version used      | Integration                |
 | PB AC-4         | Assessment missing        | No fabricated safe level        | Boundary                   |
 | PB AC-5         | Open risk view            | No second calculation performed | Architecture / Integration |
 

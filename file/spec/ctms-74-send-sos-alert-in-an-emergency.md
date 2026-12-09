@@ -63,10 +63,10 @@ SOS must be associated with an authorized applicable Trip context.
 
 | BR         | Rule                                                                                                                                                                                                                                                                     |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-254     | An SOS alert must record the sender, Trip, current/last known location, time, battery level when available, and emergency type. The emergency action must be easy to access during an active Trip.                                                                       |
-| BR-211     | Any request rejected for authorization failure or an unmet business precondition must terminate before any state-changing commit and must not create side effects such as data updates, capacity holds, charges/refunds, notifications, or false business audit records. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                    |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                             |
+| BR-229     | An SOS alert must record the sender, Trip, current/last known location, time, battery level when available, and emergency type. The emergency action must be easy to access during an active Trip. |
+| BR-187     | Any request rejected for authorization failure or an unmet business precondition must terminate before any state-changing commit and must not create side effects such as data updates, capacity holds, charges/refunds, notifications, or false business audit records. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -124,11 +124,11 @@ TBD — Technical Design.
 
 | Source | Scenario                 | Expected Result     | Test Type   |
 | ------ | ------------------------ | ------------------- | ----------- |
-| BR-254 | Valid active participant | SOS created         | E2E         |
-| BR-254 | Current GPS exists       | Location recorded   | Integration |
-| BR-254 | Battery unavailable      | SOS still created   | Boundary    |
-| BR-254 | Emergency type supplied  | Stored              | Functional  |
-| BR-211 | Unauthorized user        | No SOS/side effects | Security    |
+| BR-229 | Valid active participant | SOS created         | E2E         |
+| BR-229 | Current GPS exists       | Location recorded   | Integration |
+| BR-229 | Battery unavailable      | SOS still created   | Boundary    |
+| BR-229 | Emergency type supplied  | Stored              | Functional  |
+| BR-187 | Unauthorized user        | No SOS/side effects | Security    |
 
 ## 12. Open Decisions
 

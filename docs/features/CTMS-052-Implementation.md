@@ -18,7 +18,7 @@ Latest assessment, 2026-11-06: **NOT COMPLETE** — see [Final Technical Review]
 | Source-change impact and vN+1 | 119 spec | Watcher and publication policy | 119 | Consume generator internal impact request | No weather polling churn; immutable prior version |
 | Download/verify/render/warnings | Mobile GPS/sync references packageVersion; no package archive dependency | Client package implementation | 053/054/055/057 | Consume schema 1 and SHA-256; keep ongoing lock | Airplane mode, failed integrity, freshness |
 | Hotspot analytics | 116/117/118 specify GPS candidate review | Separate pipeline | 116/117/118 | Clarify no incident verification shortcut | CONFIRMED hotspot cannot verify a report |
-| Medical consent | Existing mobile medical store and sync invalidation | No medical data needed in shared artifact | 052 + existing consent consumers | Explicit field allowlist; retain BR-230 | Personal fields excluded/rejected |
+| Medical consent | Existing mobile medical store and sync invalidation | No medical data needed in shared artifact | 052 + existing consent consumers | Explicit field allowlist; retain BR-206 | Personal fields excluded/rejected |
 
 ## Upstream blockers
 
@@ -28,7 +28,7 @@ Consequently production jobs can demonstrate publication, claiming, gates and vi
 
 ## Spec changes
 
-052 retains BR-229/230/365/428/212/213 and their history. The 2026-11-06 amendment replaces the ambiguous interpretation of `route_hazard_areas` as every Host zone with an eligible normalized source snapshot, and replaces optional personal-medical inclusion with a shared artifact that excludes personal medical data. BR-230 continues to govern other existing copies and access paths.
+052 retains BR-205 / BR-206 / BR-341 / BR-364 / BR-188 / BR-189 and their history. The 2026-11-06 amendment replaces the ambiguous interpretation of `route_hazard_areas` as every Host zone with an eligible normalized source snapshot, and replaces optional personal-medical inclusion with a shared artifact that excludes personal medical data. BR-206 continues to govern other existing copies and access paths.
 
 Cross-story amendments add dependencies only: 010/Route Safety normalized source boundary; 049 permission gap; 086 proposed independent verification task; 050/051 proposed guidance approval task; 116–118 distinction from report verification; 119 impact triggers; 053/054/055/057 archive/integrity/freshness. Existing write permissions and incident lifecycle are retained. See `file/spec/ctms-52-upstream-safety-contracts.md` for proposed tasks and their acceptance criteria.
 
@@ -89,7 +89,7 @@ ZIP `application/zip` contains exactly `manifest.json`, `route.geojson`, `checkp
 - Guidance unit/document/chunk-set/chunk IDs and approval version. `guidance.json` also retains PDF checksum, page/item references, complete content, attribution and licensing references.
 - Each payload's SHA-256 and exact byte size. The ZIP's SHA-256 and total size are only in database/transport metadata, avoiding recursive self-hashing.
 
-The generation key includes semantic source/core/policy identity, not request IDs, collection `checkedAt` or mutable revision counters. Unordered upstream row sets are normalized for stable hashing. Final revalidation separately checks the full scope revision. Internal provenance retains field verification actors/evidence and PDF rights/approval records. The shared artifact contains opaque field decision ID/version/time and an evidence fingerprint, without raw reporter/verifier/Admin IDs or private evidence/PDF file locations. Arbitrary Trip/waypoint/geometry/source metadata is not serialized. Explicit personal-content flags fail G05; upstream still owns validation of the source content itself. BR-230 obligations elsewhere remain intact.
+The generation key includes semantic source/core/policy identity, not request IDs, collection `checkedAt` or mutable revision counters. Unordered upstream row sets are normalized for stable hashing. Final revalidation separately checks the full scope revision. Internal provenance retains field verification actors/evidence and PDF rights/approval records. The shared artifact contains opaque field decision ID/version/time and an evidence fingerprint, without raw reporter/verifier/Admin IDs or private evidence/PDF file locations. Arbitrary Trip/waypoint/geometry/source metadata is not serialized. Explicit personal-content flags fail G05; upstream still owns validation of the source content itself. BR-206 obligations elsewhere remain intact.
 
 ### Trusted handoff to 053/054/055/057/119
 
@@ -114,7 +114,7 @@ Set `OFFLINE_PACKAGE_WORKER_ENABLED=true` outside tests and configure `OFFLINE_P
 
 | Change group | Scope / BR / AC |
 | --- | --- |
-| `ctms-52-create-offline-package-for-each-trip.md` | 2026-11-06 operational amendment: BR-229/365/428 sources, content, immutability and gates; BR-230 shared-data minimization; BR-212/213 acceptance matrix. Original wording retained below the explicit superseding amendment. |
+| `ctms-52-create-offline-package-for-each-trip.md` | 2026-11-06 operational amendment: BR-205 / BR-341 / BR-364 sources, content, immutability and gates; BR-206 shared-data minimization; BR-188 / BR-189 acceptance matrix. Original wording retained below the explicit superseding amendment. |
 | `ctms-10`, `docs/business-rules/route-safety-v2.md` | Normalized official/verified-field upstream contract; existing preview sources retained. |
 | `ctms-49`, `ctms-86`, `ctms-116/117/118` | Reporter permission gap and independent Host verification; GPS hotspot review remains a separate workflow. Documentation only. |
 | `ctms-50/51` and `ctms-52-upstream-safety-contracts.md` | Proposed guidance approval/coverage policy and verified-report promotion tasks; no fake approvals or upstream implementation. |

@@ -59,8 +59,8 @@ Client has reconnected after an interruption.
 
 | BR     | Rule                                                                                                                                                                               |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-272 | After reconnecting, the client must retrieve eligible unread/missed alerts, avoid duplicate presentation, and preserve the original alert/event time.                              |
-| BR-263 | When a WebSocket connection drops, the client must reconnect using bounded backoff, restore authorized room subscriptions, and recover eligible missed events without duplication. |
+| BR-247 | After reconnecting, the client must retrieve eligible unread/missed alerts, avoid duplicate presentation, and preserve the original alert/event time. |
+| BR-238 | When a WebSocket connection drops, the client must reconnect using bounded backoff, restore authorized room subscriptions, and recover eligible missed events without duplication. |
 
 ## 6. State & Lifecycle
 
@@ -132,10 +132,10 @@ can therefore temporarily appear twice. Audit actors, notes and raw snapshots ar
 
 | Source | Scenario                     | Expected Result         | Test Type   |
 | ------ | ---------------------------- | ----------------------- | ----------- |
-| BR-272 | Reconnect after missed event | Alert recovered         | E2E         |
-| BR-272 | Same alert already received  | No duplicate            | Idempotency |
-| BR-272 | Recovered alert              | Original time preserved | Data        |
-| BR-272 | Ineligible alert             | Not exposed             | Security    |
+| BR-247 | Reconnect after missed event | Alert recovered         | E2E         |
+| BR-247 | Same alert already received  | No duplicate            | Idempotency |
+| BR-247 | Recovered alert              | Original time preserved | Data        |
+| BR-247 | Ineligible alert             | Not exposed             | Security    |
 
 ## 12. Open Decisions
 

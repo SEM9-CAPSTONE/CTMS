@@ -61,8 +61,8 @@ Relevant server-known alert/participant state exists.
 
 | BR     | Rule                                                                                                                                                                   |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-268 | The Host must be able to view members flagged as off-route or behind schedule, filter alerts by severity/status, and open the related location on the operational map. |
-| BR-267 | Location data must clearly display timestamp and state. Stale/offline data must be visually distinguishable and must not be presented as real-time.                    |
+| BR-243 | The Host must be able to view members flagged as off-route or behind schedule, filter alerts by severity/status, and open the related location on the operational map. |
+| BR-242 | Location data must clearly display timestamp and state. Stale/offline data must be visually distinguishable and must not be presented as real-time. |
 
 ## 6. State & Lifecycle
 
@@ -130,11 +130,11 @@ ongoing Trip. A missing or foreign Trip returns 404. An owned non-ongoing Trip r
 
 | Source | Scenario               | Expected Result    | Test Type  |
 | ------ | ---------------------- | ------------------ | ---------- |
-| BR-268 | OFF_ROUTE member       | Visible            | E2E        |
-| BR-268 | Behind-schedule member | Visible            | E2E        |
-| BR-268 | Filter severity/status | Correct subset     | Functional |
-| BR-268 | Select alert           | Map location opens | UI         |
-| BR-267 | Stale location         | Not shown as live  | Safety     |
+| BR-243 | OFF_ROUTE member       | Visible            | E2E        |
+| BR-243 | Behind-schedule member | Visible            | E2E        |
+| BR-243 | Filter severity/status | Correct subset     | Functional |
+| BR-243 | Select alert           | Map location opens | UI         |
+| BR-242 | Stale location         | Not shown as live  | Safety     |
 
 ## 12. Open Decisions
 

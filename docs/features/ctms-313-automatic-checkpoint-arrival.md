@@ -2,7 +2,7 @@
 
 Scope: backend preparation and synchronization logic for CTMS-061. No Web/Mobile
 changes, on-device detector, offline buffer, general sync engine, or Porter manual
-confirmation changes are included. BR-239 and the active CTMS-061 spec remain the
+confirmation changes are included. BR-215 and the active CTMS-061 spec remain the
 business authority.
 
 ## Active package dependency

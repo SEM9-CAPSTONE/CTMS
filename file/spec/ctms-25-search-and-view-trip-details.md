@@ -63,10 +63,10 @@ Trip must be eligible for public discovery/detail according to authoritative sta
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-073 | Camper discovery is Trip-centered. Only Trips with status = published that are not completed or cancelled may be searched or viewed as public Trips. If the Trip's Route version is closed or otherwise becomes ineligible before departure, the Trip may remain readable for already-related users, but it must no longer be presented as bookable and must not accept new Bookings. |
-| BR-074 | Trip search may expose only approved filters such as time range, trip_type, difficulty, price, province, and city. Area filtering must use the Trip's province_code/city_code snapshot. The Camper experience must not expose direct Route browsing or Route-level filters.                                                                                                           |
-| BR-075 | Camper-facing Trip Detail must show starts_at/ends_at, meeting_point, province/city, price, remaining capacity, itinerary/waypoints/overnight locations, inclusions/exclusions, media, and Weather Risk. It must not expose route_id, raw route_geom, or checkpoint/hazard administration data.                                                                                       |
-| BR-214 | Routes, checkpoints, hazard areas, and raw geometry are internal operational data for Host/Admin/System use. Camper APIs must not provide Route List/Route Detail or expose raw route_geom, checkpoint, or hazard-management data.                                                                                                                                                    |
+| BR-066 | Camper discovery is Trip-centered. Only Trips with status = published that are not completed or cancelled may be searched or viewed as public Trips. If the Trip's Route version is closed or otherwise becomes ineligible before departure, the Trip may remain readable for already-related users, but it must no longer be presented as bookable and must not accept new Bookings. |
+| BR-067 | Trip search may expose only approved filters such as time range, trip_type, difficulty, price, province, and city. Area filtering must use the Trip's province_code/city_code snapshot. The Camper experience must not expose direct Route browsing or Route-level filters. |
+| BR-068 | Camper-facing Trip Detail must show starts_at/ends_at, meeting_point, province/city, price, remaining capacity, itinerary/waypoints/overnight locations, inclusions/exclusions, media, and Weather Risk. It must not expose route_id, raw route_geom, or checkpoint/hazard administration data. |
+| BR-190 | Camper public discovery is Trip-centered. Public Route List and Route Detail do not expose raw Route geometry, checkpoint administration or hazard-management data. Authorized operational consumers may receive only the Route, checkpoint or hazard data required for their Trip scope, including a verified offline package or a valid Porter assignment. |
 
 ## 6. State & Lifecycle
 
@@ -120,12 +120,12 @@ TBD — Technical Design.
 
 | Source          | Scenario                               | Expected Result                       | Test Type            |
 | --------------- | -------------------------------------- | ------------------------------------- | -------------------- |
-| PB AC-1, BR-073 | Search public Trips                    | Only eligible Trips returned          | Integration          |
-| PB AC-2, BR-074 | Apply supported filters                | Matching Trips returned               | Search / Integration |
-| PB AC-3, BR-075 | Open eligible Trip                     | Approved detail returned              | E2E                  |
-| PB AC-4, BR-075 | View itinerary                         | Waypoints chronologically represented | Integration          |
-| PB AC-5, BR-214 | Public user requests internal geometry | Unauthorized data omitted/rejected    | Security             |
-| BR-073          | Cancelled/unpublished Trip             | Not presented as public eligible Trip | State                |
+| PB AC-1, BR-066 | Search public Trips                    | Only eligible Trips returned          | Integration          |
+| PB AC-2, BR-067 | Apply supported filters                | Matching Trips returned               | Search / Integration |
+| PB AC-3, BR-068 | Open eligible Trip                     | Approved detail returned              | E2E                  |
+| PB AC-4, BR-068 | View itinerary                         | Waypoints chronologically represented | Integration          |
+| PB AC-5, BR-190 | Public user requests internal geometry | Unauthorized data omitted/rejected    | Security             |
+| BR-066          | Cancelled/unpublished Trip             | Not presented as public eligible Trip | State                |
 
 ## 12. Open Decisions
 

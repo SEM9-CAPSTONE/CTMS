@@ -55,10 +55,10 @@ User has authentication credential/token.
 
 | BR         | Rule                                                                                                                                                                                                                                                                                                    |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-259     | A WebSocket connection must validate the JWT, reject invalid or expired tokens, and join the user only to rooms they are authorized to receive.                                                                                                                                                         |
-| BR-170     | Any function requiring authentication may execute only when the user has a valid authenticated session and the account is in active status.                                                                                                                                                             |
-| BR-171     | Any function requiring an active account must re-check account status on the backend at request time. pending_verification, suspended, or deleted accounts must be denied even when the client still holds an older access token/session, except for explicitly allowed verification or recovery flows. |
-| BR-172     | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization.                                                                                                                    |
+| BR-234     | A WebSocket connection must validate the JWT, reject invalid or expired tokens, and join the user only to rooms they are authorized to receive. |
+| BR-152     | Any function requiring authentication may execute only when the user has a valid authenticated session and the account is in active status. |
+| BR-153     | Any function requiring an active account must re-check account status on the backend at request time. pending_verification, suspended, or deleted accounts must be denied even when the client still holds an older access token/session, except for explicitly allowed verification or recovery flows. |
+| BR-154     | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
 
 ## 6. State & Lifecycle
 
@@ -133,11 +133,11 @@ Defined by CTMS-078-T01 (Jira CTMS-355), socket.io on the API origin:
 
 | Source | Scenario          | Expected Result          | Test Type     |
 | ------ | ----------------- | ------------------------ | ------------- |
-| BR-259 | Valid JWT         | Connection authenticated | Security      |
-| BR-259 | Invalid JWT       | Rejected                 | Security      |
-| BR-259 | Expired JWT       | Rejected                 | Security      |
-| BR-259 | Authorized room   | Joined                   | Authorization |
-| BR-259 | Unauthorized room | Not joined               | Authorization |
+| BR-234 | Valid JWT         | Connection authenticated | Security      |
+| BR-234 | Invalid JWT       | Rejected                 | Security      |
+| BR-234 | Expired JWT       | Rejected                 | Security      |
+| BR-234 | Authorized room   | Joined                   | Authorization |
+| BR-234 | Unauthorized room | Not joined               | Authorization |
 
 ## 12. Open Decisions
 
@@ -157,7 +157,7 @@ Backend only (`services/api/src/modules/realtime`). It builds on the handshake a
 
 **Changes**
 
-- **Role rooms (BR-172).** On connect the socket joins `user:{id}` plus `role:{role}` for each role from `UsersRepository.getGrantedRoles` (database). A token claiming `admin` for a camper account joins only `role:camper`. The resolved identity `{ userId, roles }` is kept in `socket.data.identity` and the session map for downstream delivery. `connected` lists the joined rooms.
+- **Role rooms (BR-154).** On connect the socket joins `user:{id}` plus `role:{role}` for each role from `UsersRepository.getGrantedRoles` (database). A token claiming `admin` for a camper account joins only `role:camper`. The resolved identity `{ userId, roles }` is kept in `socket.data.identity` and the session map for downstream delivery. `connected` lists the joined rooms.
 - **`trip.subscribe` / `trip.unsubscribe` (PB AC-4/AC-5).**
   - The Trip relationship is read from the database on every subscribe through the existing `GpsParticipationSource`. `RealtimeModule` now imports `GpsTrackingModule`, which does not import `RealtimeModule`, so there is no cycle.
   - Authorized: the Host of the Trip, a Camper `registered` or `joined`, an assigned Porter.
@@ -194,7 +194,7 @@ Backend only (`services/api/src/modules/realtime`). It builds on the handshake a
 - **Integration** (`test/websocket-auth.integration-spec.ts`, real Postgres + real socket.io server + `socket.io-client`, no mocks): 26 passed.
   - PB AC-1..AC-3: valid JWT, malformed token, foreign-signed token, expired token, and `suspended` / `pending_verification` / `deleted` accounts.
   - Anonymous socket joins no room.
-  - BR-172: a camper token claiming `admin` gets no `role:admin` and no admin review event, while the real Admin receives it.
+  - BR-154: a camper token claiming `admin` gets no `role:admin` and no admin review event, while the real Admin receives it.
   - PB AC-4/AC-5:
     - Host, `joined` and `registered` Camper, and assigned Porter can join;
     - Host of Trip B only, `left` Camper, unassigned Porter, unrelated user and Admin are refused;
@@ -216,7 +216,7 @@ Backend only (`services/api/src/modules/realtime`). It builds on the handshake a
 ### Logic Subtask DoD
 
 - [x] Logic implementation completed.
-- [x] Applicable business rules and invariants implemented (BR-259, BR-170, BR-171 at connect, BR-172).
+- [x] Applicable business rules and invariants implemented (BR-234, BR-152, BR-153 at connect, BR-154).
 - [x] Task-specific unit tests added or updated.
 - [x] Task-specific unit tests passed.
 - [x] Applicable backend or integration tests passed.

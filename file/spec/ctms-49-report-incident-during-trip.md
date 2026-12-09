@@ -2,7 +2,7 @@
 
 ## CTMS-052 dependency amendment — 2026-11-06
 
-BR-161/162/221/224 and current reporting permissions remain unchanged. Extending reports to Camper or another person at the scene requires a separately approved task and RBAC change. 052 grants no reporting permission. Receiving/resolving a report does not verify it for offline hazard use; the proposed Host verification and source-promotion tasks in [upstream contracts](ctms-52-upstream-safety-contracts.md) own that path. Acceptance: existing authorized reporting still succeeds; an unassigned/unauthorized actor remains rejected; a resolved report without an explicit Host decision is excluded from 052.
+BR-150 / BR-151 / BR-197 / BR-200 and current reporting permissions remain unchanged. Extending reports to Camper or another person at the scene requires a separately approved task and RBAC change. 052 grants no reporting permission. Receiving/resolving a report does not verify it for offline hazard use; the proposed Host verification and source-promotion tasks in [upstream contracts](ctms-52-upstream-safety-contracts.md) own that path. Acceptance: existing authorized reporting still succeeds; an unassigned/unauthorized actor remains rejected; a resolved report without an explicit Host decision is excluded from 052.
 
 ## 1. Overview
 
@@ -62,10 +62,10 @@ Porter has valid applicable Trip Assignment.
 
 | BR     | Rule                                                                                                                                                                                                                |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-161 | A Trip incident report must include trip_id, a valid reporter, category, description, and location. Media is optional; any attached media must pass upload verification.                                            |
-| BR-162 | When offline, incident, GPS, and safety events must be stored locally with a client-generated ID and idempotency metadata and later synchronized through sync_batches. Device-to-device relay is not supported.     |
-| BR-221 | Incident and safety events created offline must preserve their original event time, location, client-generated identifier, and local sync state. Once connectivity returns, they must be synchronized idempotently. |
-| BR-224 | Media attached to operational or safety records is optional. When present, it must comply with media type, size, and upload-verification rules. A media failure must not invalidate the parent business record.     |
+| BR-150 | Only an authorized Porter assigned to the Trip may report an incident. A report must identify the Trip and include a valid category, severity, non-empty description and original event time. When GPS is available, record its fix and capture time and distinguish stale fixes. When GPS is unavailable, record the location as unavailable without inventing coordinates. |
+| BR-151 | An incident captured offline must be stored durably on the originating device with a stable client-generated identifier. When connectivity returns and the app is running, retry through the incident endpoint until the report is acknowledged or reaches a terminal failure. Use the same identifier when retrying. |
+| BR-197 | Incident and safety events created offline must preserve their original event time, location, client-generated identifier, and local sync state. Once connectivity returns, they must be synchronized idempotently. |
+| BR-200 | Media attached to operational or safety records is optional. When present, it must comply with media type, size, and upload-verification rules. A media failure must not invalidate the parent business record. |
 
 ## 6. State & Lifecycle
 
@@ -80,7 +80,7 @@ Further handling belongs to CTMS-086.
 1. Porter selects assigned Trip.
 2. Backend/client validates assignment context.
 3. Porter enters incident information.
-4. Capture applicable event time/location.
+4. Capture the original event time. Record the device fix when available, or explicitly mark the location unavailable.
 5. If online, submit.
 6. If offline-supported, store stable local event for later sync.
 7. Backend verifies Trip/Porter relationship.
@@ -99,7 +99,7 @@ Further handling belongs to CTMS-086.
 
 ## 9. API / Integration Contract
 
-TBD — Technical Design.
+Submit or reconcile the report through `POST /trips/:tripId/incidents`. Reuse the client-generated incident ID on retries. See the [incident delivery contract](../../docs/features/ctms-49-trip-incidents.md).
 
 ## 10. Error & Edge Cases
 
@@ -115,11 +115,13 @@ TBD — Technical Design.
 
 | Source | Scenario                    | Expected Result      | Test Type   |
 | ------ | --------------------------- | -------------------- | ----------- |
-| BR-161 | Assigned Porter reports     | Incident accepted    | E2E         |
-| BR-161 | Unassigned Porter           | Rejected             | Security    |
-| BR-162 | Required incident data      | Persisted            | Integration |
-| BR-221 | Offline/stale location      | Correctly identified | Safety      |
-| BR-224 | Same offline event resynced | No duplicate         | Idempotency |
+| BR-150 | Assigned Porter reports     | Incident accepted    | E2E         |
+| BR-150 | Unassigned Porter           | Rejected             | Security    |
+| BR-150 | Required incident data      | Persisted            | Integration |
+| BR-150 / BR-197 | Offline/stale location      | Correctly identified | Safety      |
+| BR-151 / BR-197 | Same offline event resynced | No duplicate         | Idempotency |
+| BR-150 | No GPS fix is available | Incident persists with location recorded as unavailable. | Integration |
+| BR-200 | Optional photo upload fails | Incident remains recorded; media delivery can be retried separately. | Integration |
 
 ## 12. Open Decisions
 
@@ -128,4 +130,4 @@ Exact incident type/severity enums must follow the authoritative incident Data D
 
 ## Route Safety v2 read integration
 
-CTMS-010 may surface these existing records through Route Safety Analysis. The current actor, ownership, write validation, audit and authoritative lifecycle in this story remain unchanged. See `docs/business-rules/route-safety-v2.md` BR-477 and BR-479. No duplicate safety observation or additional reporting permission is created.
+CTMS-010 may surface these existing records through Route Safety Analysis. The current actor, ownership, write validation, audit and authoritative lifecycle in this story remain unchanged. See `docs/business-rules/route-safety-v2.md` BR-407 and BR-409. No duplicate safety observation or additional reporting permission is created.

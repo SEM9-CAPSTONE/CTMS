@@ -61,9 +61,9 @@ Network is unavailable or server cannot currently be reached.
 
 | BR     | Rule                                                                                                                                                                                        |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-256 | An SOS created offline must be stored locally at the highest synchronization priority, show safety guidance immediately, and be sent once connectivity returns without creating duplicates. |
-| BR-257 | Synchronization must prioritize SOS and hazard events ahead of ordinary GPS logs, using deterministic priority and idempotent processing.                                                   |
-| BR-244 | Every GPS log and safety event must have a client-generated UUID. The server must process repeated uploads with the same UUID idempotently and must not create duplicate records/events.    |
+| BR-231 | An SOS created offline must be stored locally at the highest synchronization priority, show safety guidance immediately, and be sent once connectivity returns without creating duplicates. |
+| BR-232 | Synchronization must prioritize SOS and hazard events ahead of ordinary GPS logs, using deterministic priority and idempotent processing. |
+| BR-220 | Every GPS log and safety event must have a client-generated UUID. The server must process repeated uploads with the same UUID idempotently and must not create duplicate records/events. |
 
 ## 6. State & Lifecycle
 
@@ -123,11 +123,11 @@ TBD — Technical Design.
 
 | Source     | Scenario          | Expected Result | Test Type   |
 | ---------- | ----------------- | --------------- | ----------- |
-| BR-256     | SOS offline       | Stored          | Offline     |
-| BR-256     | SOS offline       | Guidance shown  | Safety      |
-| BR-257     | SOS + GPS pending | SOS prioritized | Integration |
-| BR-244/256 | Same UUID retry   | No duplicate    | Idempotency |
-| BR-256     | Reconnect         | SOS sent        | E2E         |
+| BR-231     | SOS offline       | Stored          | Offline     |
+| BR-231     | SOS offline       | Guidance shown  | Safety      |
+| BR-232     | SOS + GPS pending | SOS prioritized | Integration |
+| BR-220 / BR-231 | Same UUID retry   | No duplicate    | Idempotency |
+| BR-231     | Reconnect         | SOS sent        | E2E         |
 
 ## 12. Open Decisions
 

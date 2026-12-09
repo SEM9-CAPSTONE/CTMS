@@ -55,10 +55,10 @@ A supported CTMS event produces an eligible notification.
 
 | BR         | Rule                                                                                                                                                                                  |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-271     | An in-app notification must be persisted with read/unread state and, when applicable, a valid link/reference to the relevant CTMS object or action.                                   |
-| BR-301     | Supported Trip review events include: new Trip submitted for Admin review, pending Trip review reminder before the 24-hour deadline, and automatic rejection after the 24-hour approval deadline. Admin review events must be delivered only to eligible Admin users; automatic rejection events must be delivered only to the owning Host. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.          |
+| BR-246     | An in-app notification must be persisted with read/unread state and, when applicable, a valid link/reference to the relevant CTMS object or action. Revalidate target visibility for the recipient before showing a link or opening the target. When access is no longer permitted, show the notification without an actionable link to that target. |
+| BR-278     | Supported Trip review events include: new Trip submitted for Admin review, pending Trip review reminder before the 24-hour deadline, and automatic rejection after the 24-hour approval deadline. Admin review events must be delivered only to eligible Admin users; automatic rejection events must be delivered only to the owning Host. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -137,15 +137,15 @@ for schemas, authorization, transactional outbox semantics, retries, and boundar
 
 | Source | Scenario                   | Expected Result        | Test Type   |
 | ------ | -------------------------- | ---------------------- | ----------- |
-| BR-271 | Eligible event             | Notification persisted | Integration |
-| BR-271 | New notification           | unread                 | State       |
-| BR-271 | Read action                | read                   | State       |
-| BR-271 | Applicable target          | Valid reference        | Integration |
-| BR-271 | Unauthorized target access | Rejected               | Security    |
-| BR-301 | Trip submitted for review | Eligible Admin users are notified | Integration / E2E |
-| BR-301 | Pending Trip near deadline | Eligible Admin users are reminded once | Unit / Integration |
-| BR-301 | Trip auto-rejected after 24 hours | Owning Host is notified | Unit / Integration / E2E |
-| BR-301 | User is not eligible for Trip review notification | Notification is not delivered and target access is rejected | Security |
+| BR-246 | Eligible event             | Notification persisted | Integration |
+| BR-246 | New notification           | unread                 | State       |
+| BR-246 | Read action                | read                   | State       |
+| BR-246 | Applicable target          | Valid reference        | Integration |
+| BR-246 | Unauthorized target access | Rejected               | Security    |
+| BR-278 | Trip submitted for review | Eligible Admin users are notified | Integration / E2E |
+| BR-278 | Pending Trip near deadline | Eligible Admin users are reminded once | Unit / Integration |
+| BR-278 | Trip auto-rejected after 24 hours | Owning Host is notified | Unit / Integration / E2E |
+| BR-278 | User is not eligible for Trip review notification | Notification is not delivered and target access is rejected | Security |
 
 ## 12. Open Decisions
 

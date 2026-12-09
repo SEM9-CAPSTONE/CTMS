@@ -59,9 +59,9 @@ Underlying booking, Trip, Porter, Route, SOS and Weather Risk sources are availa
 
 | BR         | Rule                                                                                                                                                                                  |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-270     | The Host dashboard must aggregate operational KPIs including today's Bookings, active Trips, Porter/Route context, SOS alerts, and Weather Risk using authorized data sources.        |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.          |
+| BR-245     | The Host dashboard must aggregate operational KPIs including today's Bookings, active Trips, Porter/Route context, SOS alerts, and Weather Risk using authorized data sources. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -124,11 +124,11 @@ are documented in
 
 | Source | Scenario               | Expected Result | Test Type   |
 | ------ | ---------------------- | --------------- | ----------- |
-| BR-270 | Today's bookings exist | Displayed       | Integration |
-| BR-270 | Active Trip exists     | Displayed       | Integration |
-| BR-270 | SOS exists             | Displayed       | Integration |
-| BR-270 | Weather Risk exists    | Displayed       | Integration |
-| BR-270 | Unauthorized data      | Excluded        | Security    |
+| BR-245 | Today's bookings exist | Displayed       | Integration |
+| BR-245 | Active Trip exists     | Displayed       | Integration |
+| BR-245 | SOS exists             | Displayed       | Integration |
+| BR-245 | Weather Risk exists    | Displayed       | Integration |
+| BR-245 | Unauthorized data      | Excluded        | Security    |
 
 ## 12. Open Decisions
 

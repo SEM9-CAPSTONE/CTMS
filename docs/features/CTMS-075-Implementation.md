@@ -31,13 +31,13 @@ The earlier scope restoration edits are still in the worktree. This implementati
 
 | Requirement | Implementation | Applicable Business Rules |
 | --- | --- | --- |
-| FR-01 | `SurvivalChatController._request` evaluates submit and retry. `AiAnswersService.ask` independently gates authenticated online requests. | BR-255, BR-551 |
-| FR-02 | Both engines normalize tokens and apply the canonical intent, temporal, person, signal and clarification policy. The previous assessment is part of the next decision. | BR-551, BR-553 |
-| FR-03 | Deterministic severity ordering, explicit incompleteness and unresolved-incident continuity. No generation on WARNING or EMERGENCY. | BR-216, BR-255, BR-552, BR-553 |
-| FR-04 | Generated mobile policy bundle and `SurvivalSafetyCard` deliver the essential path without network, package, GPS or model. Content loading checks approval and provenance. | BR-495, BR-554 |
-| FR-05 | Existing grounding, refusal and local output checks plus the shared configured restriction screen before saving or display, including replays. Approved fallback is available through the existing result or error path when present. | BR-249, BR-497, BR-499, BR-507, BR-554, BR-555 |
-| FR-06 | Existing GPS source and confirmation dialog, same participation check, independent actions and truthful SOS status labels. | BR-172, BR-186, BR-216, BR-244, BR-254, BR-255, BR-256, BR-257, BR-258, BR-261, BR-507 |
-| FR-07 | Canonical revision and protocol version, qualified-review metadata and evaluation reference required by the release check. Context is account-bound and new safety telemetry carries no raw sensitive data. | BR-186, BR-187, BR-192, BR-212, BR-213, BR-279, BR-282, BR-554 |
+| FR-01 | `SurvivalChatController._request` evaluates submit and retry. `AiAnswersService.ask` independently gates authenticated online requests. | BR-230, BR-471 |
+| FR-02 | Both engines normalize tokens and apply the canonical intent, temporal, person, signal and clarification policy. The previous assessment is part of the next decision. | BR-471, BR-473 |
+| FR-03 | Deterministic severity ordering, explicit incompleteness and unresolved-incident continuity. No generation on WARNING or EMERGENCY. | BR-191, BR-230, BR-472, BR-473 |
+| FR-04 | Generated mobile policy bundle and `SurvivalSafetyCard` deliver the essential path without network, package, GPS or model. Content loading checks approval and provenance. | BR-421, BR-474 |
+| FR-05 | Existing grounding, refusal and local output checks plus the shared configured restriction screen before saving or display, including replays. Approved fallback is available through the existing result or error path when present. | BR-225, BR-423, BR-424, BR-430, BR-474, BR-475 |
+| FR-06 | Existing GPS source and confirmation dialog, same participation check, independent actions and truthful SOS status labels. | BR-154, BR-167, BR-191, BR-220, BR-229, BR-230, BR-231, BR-232, BR-233, BR-236, BR-430 |
+| FR-07 | Canonical revision and protocol version, qualified-review metadata and evaluation reference required by the release check. Context is account-bound and new safety telemetry carries no raw sensitive data. | BR-167, BR-168, BR-173, BR-188, BR-189, BR-254, BR-257, BR-474 |
 
 UC-01 uses the existing Hybrid AI Chat workflow. UC-02 presents the warning and reassesses a follow-up. UC-03 interrupts for the emergency card and eligible SOS and location actions. UC-04 uses the same bundled assessment in disconnected and degraded conditions. The availability of medically reviewed guidance for UC-02, UC-03 and UC-04 remains a release dependency.
 
@@ -109,7 +109,7 @@ The existing consent dialog and API cover eligible Trip personnel and, in the we
 
 The new API and Dart adapters accept only current-purpose authorization plus account-bound, timestamped, requested fact codes. They check authorization before and after an eligible read, reject wrong-account, missing, stale, failed or late results, and limit processing to current self-reported warnings. Third-party and mixed-person messages do not read the Camper's profile. A reviewed match can only escalate to EMERGENCY and select an approved protocol. A credible serious signal takes the original immediate path. The continuation keeps the coarse emergency state and a general protocol reference. The authenticated app only displays an API-selected protocol when the installed version is approved and matches the version reported by the API. Neither profile values nor fact codes enter model/provider requests, logs, continuation, or Trip packages.
 
-FR-08 and AC-15/16 trace this behavior to the existing consent, account, minimum-disclosure, privacy, serious-signal and approved-content rules. BR-255 and BR-551–BR-555 retain their original text. A live source must cover the specific CTMS-075 purpose and reuse CTMS-009 ownership and revocation. Offline reads additionally require a previously existing secure source with acceptable consent and freshness evidence. Qualified clinical review is needed for any condition/signal relationship and any personalized protocol. The fixtures use arbitrary matching codes solely to verify the mechanism. A future reviewed set requires a new policy revision and regenerated bundle.
+FR-08 and AC-15/16 trace this behavior to the existing consent, account, minimum-disclosure, privacy, serious-signal and approved-content rules. BR-230 and BR-471–BR-475 retain their original text. A live source must cover the specific CTMS-075 purpose and reuse CTMS-009 ownership and revocation. Offline reads additionally require a previously existing secure source with acceptable consent and freshness evidence. Qualified clinical review is needed for any condition/signal relationship and any personalized protocol. The fixtures use arbitrary matching codes solely to verify the mechanism. A future reviewed set requires a new policy revision and regenerated bundle.
 
 The engineering implementation is gated on both authorization and reviewed content. Current deployments still use general emergency assessment. Production use of personalized guidance remains blocked.
 Verification after this amendment: 151 API tests passed across 9 Jest suites. All 61 tests in the CTMS-075 mobile classifier, personalization and Survival Chat suites passed using the local Flutter engine directly because the standard runner's loopback connection is unavailable in this environment. This includes the previously reported offline SOS confirmation case on the current develop baseline. The Dart tests exercise an in-memory authorized source to verify the offline mechanism. They do not establish secure-device storage, live consent or clinically approved rules. Policy validation, Biome and targeted Dart analysis passed.
@@ -117,7 +117,7 @@ Verification after this amendment: 151 API tests passed across 9 Jest suites. Al
 ## Account consent amendment — 3 December 2026
 
 This amendment supersedes per-message consent and resetting consent on each new
-conversation. Existing BR-255 and BR-551–BR-555 retain their identifiers and text.
+conversation. Existing BR-230 and BR-471–BR-475 retain their identifiers and text.
 The following named rules supplement them; these labels are local traceability
 references, not new allocations in the project's numbered BR catalogue.
 

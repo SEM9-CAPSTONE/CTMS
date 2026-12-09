@@ -60,9 +60,9 @@ Only Host authorized to manage the Trip may mutate its images.
 
 | BR     | Rule                                                                                                                                                                          |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-079 | The owning Host may add, remove, and reorder trip_media while the Trip is not ongoing or completed. sort_order must be explicitly defined.                                    |
-| BR-080 | Each trip_media record must reference a valid trip_id, use a verified/uploaded URL, have a valid media type, and have a non-negative sort_order.                              |
-| BR-081 | trip_media must not be updated when Trip status IN (ongoing, completed, cancelled) unless an administrative permission or explicitly specified flow allows it.                |
+| BR-072 | The owning Host may add, remove, and reorder trip_media only while the Trip state permits media changes under BR-074. sort_order must be explicitly defined. |
+| BR-073 | Each trip_media record must reference a valid trip_id, use a verified/uploaded URL, have a valid media type, and have a non-negative sort_order. |
+| BR-074 | trip_media must not be updated when Trip status IN (ongoing, completed, cancelled) unless an administrative permission or explicitly specified flow allows it. |
 
 ## 6. State & Lifecycle
 
@@ -116,11 +116,12 @@ TBD — Technical Design.
 
 | Source          | Scenario                     | Expected Result                    | Test Type              |
 | --------------- | ---------------------------- | ---------------------------------- | ---------------------- |
-| PB AC-1, BR-079 | Valid image upload           | Image associated with Trip         | Integration            |
-| PB AC-2, BR-080 | Owning Host removes image    | Authorized mutation succeeds       | E2E                    |
-| PB AC-3, BR-080 | Unrelated Host mutates image | Rejected                           | Security               |
-| PB AC-4, BR-081 | Storage fails                | No false authoritative success     | Integration            |
+| PB AC-1, BR-072 | Valid image upload           | Image associated with Trip         | Integration            |
+| PB AC-2, BR-072 / BR-074 | Owning Host removes image    | Authorized mutation succeeds       | E2E                    |
+| PB AC-3, BR-072 | Unrelated Host mutates image | Rejected                           | Security               |
+| PB AC-4, BR-073 / BR-159 | Storage fails                | No false authoritative success     | Integration            |
 | PB AC-5         | Public Trip image request    | Only permitted image state exposed | Security / Integration |
+| BR-074 | Owning Host attempts an ordinary image update on a cancelled Trip | Media and ordering remain unchanged. | Integration |
 
 ## 12. Implementation Decisions
 

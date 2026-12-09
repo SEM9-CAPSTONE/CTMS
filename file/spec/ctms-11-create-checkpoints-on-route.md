@@ -61,17 +61,6 @@ Preconditions:
 - Actor is authorized for the Route.
 - Route is in a state that permits checkpoint configuration.
 
-## 5. Business Rules
-
-| BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-028 | A Checkpoint must belong to an existing Route and must include location as Point(4326), a valid checkpoint_type, expected_arrival_offset >= 0, and instruction/guidance. In V3, the safety radius is fixed at 20 m. If the schema stores radius_m, it must equal 20 and no alternative configuration may change the CHECKPOINT_REACHED threshold. A Checkpoint referencing a different Route must be rejected. |
-| BR-174 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                                                                                                                                                                                                                                  |
-| BR-183 | Every data relationship must reference an existing, valid record. Child records must not be created for a resource outside the correct business scope.                                                                                                                                                                                                                                                         |
-| BR-188 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone.                                                                                                                                                         |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                                                          |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                                                   |
-
 ## 6. State & Lifecycle
 
 No Checkpoint
@@ -132,14 +121,13 @@ Exact DTO, coordinate representation and Checkpoint enum are not invented here.
 
 | Source           | Scenario                              | Expected Result       | Test Type |
 | ---------------- | ------------------------------------- | --------------------- | --------- |
-| PB AC-1 / BR-028 | Valid Checkpoint on authorized Route  | Created successfully. | E2E       |
-| BR-183           | Checkpoint references unrelated Route | Rejected.             | Security  |
-| BR-174           | Missing required data                 | Rejected.             | Boundary  |
-| BR-028           | Invalid Point geometry                | Rejected.             | Boundary  |
-| BR-188           | Invalid expected-arrival timing data  | Rejected.             | Boundary  |
+| PB AC-1          | Valid Checkpoint on authorized Route  | Created successfully. | E2E       |
+| UC acceptance | Checkpoint references unrelated Route | Rejected.             | Security  |
+| UC acceptance | Missing required data                 | Rejected.             | Boundary  |
+| UC acceptance | Invalid Point geometry                | Rejected.             | Boundary  |
+| UC acceptance | Invalid expected-arrival timing data  | Rejected.             | Boundary  |
 
 ## 12. Open Decisions
 
-BR-028 currently contains generated wording.
 
 The exact `checkpoint_type` enum, Point-coordinate contract and constraints on `expected_arrival_offset` must come from the approved Data Dictionary/Technical Design rather than being invented here.

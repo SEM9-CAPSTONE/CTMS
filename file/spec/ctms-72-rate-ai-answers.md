@@ -25,7 +25,7 @@ Acceptance Criteria:
 | Jira AC5 | Repeated synchronization or lost acknowledgments do not create duplicate authoritative feedback. |
 | Jira AC6 | Local feedback contains the exact selected question and answer, the local answer identity, and available model metadata. Unrelated chat turns are excluded. Online feedback uses the authoritative `answerId`. |
 | Jira AC7 | The Camper long-presses the rating icon to choose Useful or Not Useful. The answer displays only the chosen rating icon. There is no rating-success toast, confirmation text, draft, or extra Submit button. |
-| Trace AC-1 / BR-513 / BR-514 | Resolve the Online trace from the accepted `answerId`. For Local, carry only allowlisted missing trace facts from the evaluated turn when available. Accept legacy Local snapshots. |
+| Trace AC-1 / BR-433 / BR-434 | Resolve the Online trace from the accepted `answerId`. For Local, carry only allowlisted missing trace facts from the evaluated turn when available. Accept legacy Local snapshots. |
 
 ## 2. Scope
 
@@ -49,7 +49,7 @@ Acceptance Criteria:
 - Synchronization subsystem: sends committed feedback using the originating account.
 - Backend: checks role and ownership and protects review evidence.
 
-Apply BR-172 to all submissions. Resolve Online ownership from the server answer. For Local
+Apply BR-154 to all submissions. Resolve Online ownership from the server answer. For Local
 feedback, account-scoped storage binds the snapshot to the selected turn and installation.
 Client-reported Local provenance does not attest to the model's output.
 
@@ -63,19 +63,19 @@ Client-reported Local provenance does not attest to the model's output.
 
 | BR | Rule |
 | -- | ---- |
-| BR-252 | A Camper may rate a completed AI answer as Useful or Not Useful. |
-| BR-511 | A Camper may report a completed AI answer as Unsafe independently of its usefulness rating. |
-| BR-512 | Feedback requires a usefulness rating unless it explicitly reports the answer as Unsafe. |
-| BR-513 | Local feedback carries the exact question and displayed answer from the evaluated turn. |
-| BR-514 | A Local feedback upload is limited to the evaluated turn. |
-| BR-515 | Committed feedback remains durably pending until server acknowledgment or authoritative terminal rejection. |
-| BR-516 | Pending feedback synchronizes automatically when connectivity and the API are available. |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
+| BR-227 | A Camper may rate a completed AI answer as Useful or Not Useful. |
+| BR-431 | A Camper may report a completed AI answer as Unsafe independently of its usefulness rating. |
+| BR-432 | Feedback requires a usefulness rating unless it explicitly reports the answer as Unsafe. |
+| BR-433 | Local feedback carries the exact question and displayed answer from the evaluated turn. |
+| BR-434 | A Local feedback upload is limited to the evaluated turn. |
+| BR-435 | Committed feedback remains durably pending until server acknowledgment or authoritative terminal rejection. |
+| BR-436 | Pending feedback synchronizes automatically when connectivity and the API are available. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
-Reuse BR-172 (role and ownership), BR-178 (idempotency), BR-226 (delivery state),
-BR-251 (source provenance), BR-502 (account isolation) and BR-503 (local chat transcript).
-Use the existing BR-191 and BR-192 audit and sensitive-data practices for moderation;
+Reuse BR-154 (role and ownership), BR-160 (idempotency), BR-202 (delivery state),
+BR-226 (source provenance), BR-426 (account isolation) and BR-427 (local chat transcript).
+Use the existing BR-172 and BR-173 audit and sensitive-data practices for moderation;
 raw questions, answers and reasons are excluded from operational logs.
 
 ## 6. State & Lifecycle
@@ -169,17 +169,17 @@ as text.
 
 | Source | Scenario | Expected Result | Test Type |
 | ------ | -------- | --------------- | --------- |
-| BR-252 / AC7 | Long-press, choose either rating, change, dismiss | Two choices, only the selected icon, and no write on dismissal | Flutter widget |
-| BR-511 / BR-512 | Unsafe-only without reason or empty feedback | Accept Unsafe-only and reject empty or invalid feedback | Unit / HTTP E2E |
-| BR-513 / BR-514 / BR-503 | Local turn selected, unrelated turns, missing Q/A | Preserve the exact selected pair and reject missing evidence | HTTP E2E / Flutter |
-| BR-172 / BR-251 | Owned, expired, forged or unowned Online reference | Resolve server evidence only for an eligible owner | HTTP E2E |
-| BR-515 / BR-516 | Offline restart, reconnect, API retry and lost acknowledgment | Keep pending until acknowledgment and preserve mutation identity | Flutter integration / E2E |
-| BR-178 | Replay, conflict and out-of-order revisions | One authoritative row and no stale overwrite | PostgreSQL integration |
-| BR-502 / BR-226 | Account switch with an in-flight send | Account-isolated payload and delivery state | Flutter integration |
+| BR-227 / AC7 | Long-press, choose either rating, change, dismiss | Two choices, only the selected icon, and no write on dismissal | Flutter widget |
+| BR-431 / BR-432 | Unsafe-only without reason or empty feedback | Accept Unsafe-only and reject empty or invalid feedback | Unit / HTTP E2E |
+| BR-433 / BR-434 / BR-427 | Local turn selected, unrelated turns, missing Q/A | Preserve the exact selected pair and reject missing evidence | HTTP E2E / Flutter |
+| BR-154 / BR-226 | Owned, expired, forged or unowned Online reference | Resolve server evidence only for an eligible owner | HTTP E2E |
+| BR-435 / BR-436 | Offline restart, reconnect, API retry and lost acknowledgment | Keep pending until acknowledgment and preserve mutation identity | Flutter integration / E2E |
+| BR-160 | Replay, conflict and out-of-order revisions | One authoritative row and no stale overwrite | PostgreSQL integration |
+| BR-426 / BR-202 | Account switch with an in-flight send | Account-isolated payload and delivery state | Flutter integration |
 | CTMS-069 / CTMS-071 / CTMS-065 | Online RAG, Local inference, citation and safety sync | Existing behavior and safety priority preserved | Regression |
-| Trace AC-1 / BR-513 / BR-514 / BR-178 | Legacy or traced Local payload, model or package change, and retry or later rating for the same turn | Both payload shapes are accepted. The original selected-turn evidence is preserved. Changed or unrelated evidence is rejected. | HTTP E2E / PostgreSQL integration / Flutter |
-| §7 / BR-514 | Open the Local rating picker or Unsafe dialog | Disclose the question, answer and available technical metadata before the Camper commits feedback. | Flutter widget |
-| Trace AC-1 / BR-172 | Online feedback includes an owned answer or attempts to supply client-origin trace | Resolve the trace by answer ID. Reject client-supplied Online evidence. | HTTP E2E |
+| Trace AC-1 / BR-433 / BR-434 / BR-160 | Legacy or traced Local payload, model or package change, and retry or later rating for the same turn | Both payload shapes are accepted. The original selected-turn evidence is preserved. Changed or unrelated evidence is rejected. | HTTP E2E / PostgreSQL integration / Flutter |
+| §7 / BR-434 | Open the Local rating picker or Unsafe dialog | Disclose the question, answer and available technical metadata before the Camper commits feedback. | Flutter widget |
+| Trace AC-1 / BR-154 | Online feedback includes an owned answer or attempts to supply client-origin trace | Resolve the trace by answer ID. Reject client-supplied Online evidence. | HTTP E2E |
 
 ## 12. Open Decisions
 

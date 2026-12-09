@@ -69,23 +69,23 @@ Route must exist for Route qualification.
 
 | BR     | Rule                                                                                                                                                                                                                                                                   |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-139 | porter_profiles must store experience_years >= 0, certifications, languages, availability_status, rating_avg, and completed_trips according to schema. Porter Profile is an independent profile belonging to the Porter.                                               |
-| BR-140 | A Porter is an independent actor. Collaboration scope with a Host is determined per Trip through Porter Requests and Porter Assignments; no intermediate location-membership resource is maintained.                                                                   |
-| BR-152 | Porter Route qualification is managed independently by porter_id + route_id. Only an active Porter with a valid profile may have porter_routes created or updated, subject to the system's verification permissions.                                                   |
-| BR-153 | porter_routes.proficiency may be only learning, proficient, or expert. A Porter with learning proficiency is not eligible to act as lead.                                                                                                                              |
-| BR-154 | Proficiency verification must store times_led >= 0, verified_by, and verified_at. verified_by must be either an authenticated Host who owns/manages the corresponding Route or an authorized Admin. A Porter may have only one current qualification record per Route. |
-| BR-155 | A unique constraint on (porter_id, route_id) must prevent duplicate current proficiency records. Qualification history, if required, must be stored separately.                                                                                                        |
-| BR-172 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization.                                                                                   |
-| BR-173 | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data.                                                                                                                      |
-| BR-174 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                                                                                          |
-| BR-175 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively.                                                                       |
-| BR-183 | Every data relationship must reference an existing, valid record. Child records must not be created for a resource outside the correct business scope.                                                                                                                 |
-| BR-186 | Personal and health data must be returned only as the minimum fields necessary for the business purpose and only to authorized actors.                                                                                                                                 |
-| BR-189 | A valid time interval requires start_time < end_time. start_time = end_time is allowed only for a business case with an explicit rule permitting it.                                                                                                                   |
-| BR-199 | APIs must use consistent error semantics: 401 for authentication failures, 403 for insufficient authorization, 404 for not found, 409 for business conflicts, and 422 for invalid input.                                                                               |
-| BR-200 | Error messages must clearly describe the problem and the user action required, while never exposing stack traces, secrets, or resources the user is not authorized to see.                                                                                             |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                  |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                           |
+| BR-132 | porter_profiles must store experience_years >= 0, certifications, languages, availability_status, rating_avg, and completed_trips according to schema. Porter Profile is an independent profile belonging to the Porter. |
+| BR-133 | A Porter is an independent actor. Collaboration scope with a Host is determined per Trip through Porter Requests and Porter Assignments; no intermediate location-membership resource is maintained. |
+| BR-145 | Porter Route qualification is managed independently by porter_id + route_id. Only an active Porter with a valid profile may have porter_routes created or updated, subject to the system's verification permissions. |
+| BR-146 | porter_routes.proficiency may be only learning, proficient, or expert. A Porter with learning proficiency is not eligible to act as lead. |
+| BR-147 | Proficiency verification must store times_led >= 0, verified_by, and verified_at. verified_by must be either an authenticated Host who owns/manages the corresponding Route or an authorized Admin. A Porter may have only one current qualification record per Route. |
+| BR-148 | A unique constraint on (porter_id, route_id) must prevent duplicate current proficiency records. Qualification history, if required, must be stored separately. |
+| BR-154 | Access control must be enforced by the backend using role, ownership, and business scope. Hiding or disabling functionality in the UI is not a substitute for backend authorization. |
+| BR-155 | A user may view or modify only data they own unless the user's role and business relationship explicitly authorize access to another user's data. |
+| BR-156 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing. |
+| BR-157 | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively. |
+| BR-164 | Every data relationship must reference an existing, valid record. Child records must not be created for a resource outside the correct business scope. |
+| BR-167 | Personal and health data must be returned only as the minimum fields necessary for the business purpose and only to authorized actors. |
+| BR-170 | A valid time interval requires start_time < end_time. start_time = end_time is allowed only for a business case with an explicit rule permitting it. |
+| BR-180 | APIs must use consistent error semantics: 401 for authentication failures, 403 for insufficient authorization, 404 for not found, 409 for business conflicts, and 422 for invalid input. |
+| BR-181 | Error messages must clearly describe the problem and the user action required, while never exposing stack traces, secrets, or resources the user is not authorized to see. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -140,13 +140,13 @@ TBD — Technical Design.
 
 | Source | Scenario | Expected Result | Test Type |
 | --- | --- | --- | --- |
-| BR-139 | Valid profile | Persisted | E2E |
-| BR-140 | Porter collaboration | No membership dependency | Architecture |
-| BR-152 | Route qualification | Correct Porter/Route record | Integration |
-| BR-153 | learning Porter | Not lead-qualified | Boundary |
-| BR-154 | Authorized Route Host verifies | Accepted | Authorization |
-| BR-154 | Unrelated Host verifies | Rejected | Security |
-| BR-155 | Duplicate current record | Prevented | Constraint |
+| BR-132 | Valid profile | Persisted | E2E |
+| BR-133 | Porter collaboration | No membership dependency | Architecture |
+| BR-145 | Route qualification | Correct Porter/Route record | Integration |
+| BR-146 | learning Porter | Not lead-qualified | Boundary |
+| BR-147 | Authorized Route Host verifies | Accepted | Authorization |
+| BR-147 | Unrelated Host verifies | Rejected | Security |
+| BR-148 | Duplicate current record | Prevented | Constraint |
 
 ## 12. Open Decisions
 

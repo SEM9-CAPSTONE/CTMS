@@ -57,12 +57,12 @@ Trip context must exist when availability is evaluated for a specific Trip.
 
 | BR     | Rule                                                                                                                                                                                                                                          |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-141 | The available-Porter list for a Trip must filter by active account/profile status, current availability, experience, assignment conflicts, and Route qualification when the Trip/Route requires qualification under the qualification policy. |
-| BR-142 | A Porter with a held or accepted assignment whose work_range overlaps the Trip must not be considered available for the conflicting Trip. The backend must re-check conflicts at request and assignment time.                                 |
-| BR-220 | The Porter profile/availability screen may expose only fields required for operations. Eligibility must be computed from profile state, availability, applicable qualification, and assignment conflicts.                                     |
-| BR-201 | List-returning APIs must support pagination and enforce a maximum page size. Filtering and sorting are allowed only on documented fields.                                                                                                     |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                         |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                  |
+| BR-134 | The available-Porter list for a Trip must filter by active account/profile status, current availability, experience, assignment conflicts, and Route qualification when the Trip/Route requires qualification under the qualification policy. |
+| BR-135 | A Porter with a held or accepted assignment whose work_range overlaps the Trip must not be considered available for the conflicting Trip. The backend must re-check conflicts at request and assignment time. |
+| BR-195 | The Porter profile/availability screen may expose only fields required for operations. Eligibility must be computed from profile state, availability, applicable qualification, and assignment conflicts. |
+| BR-182 | List-returning APIs must support pagination and enforce a maximum page size. Filtering and sorting are allowed only on documented fields. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -110,11 +110,13 @@ The current Trip-Porter workflow supports one schedule-holding Porter per Trip. 
 
 | Source | Scenario                            | Expected Result                       | Test Type   |
 | ------ | ----------------------------------- | ------------------------------------- | ----------- |
-| BR-141 | Active available Porter             | Returned                              | Integration |
-| BR-141 | Inactive Porter                     | Excluded                              | Integration |
-| BR-142 | Overlapping assignment              | Excluded                              | Boundary    |
-| BR-141 | Required qualification missing      | Excluded                              | Integration |
-| BR-142 | Availability changes before Request | Revalidation prevents stale selection | Concurrency |
+| BR-134 | Active available Porter             | Returned                              | Integration |
+| BR-134 | Inactive Porter                     | Excluded                              | Integration |
+| BR-135 | Overlapping assignment              | Excluded                              | Boundary    |
+| BR-134 | Required qualification missing      | Excluded                              | Integration |
+| BR-135 | Availability changes before Request | Revalidation prevents stale selection | Concurrency |
+| BR-182 | Host requests a candidate list with an excessive page size or an unsupported filter | Enforce the documented page-size limit and allow only supported filters. | API contract |
+| BR-195 | Host requests a list of qualified available Porters | Return only the operationally required fields for eligible candidates. | Integration |
 
 ## 12. Open Decisions
 

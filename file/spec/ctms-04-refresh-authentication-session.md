@@ -34,7 +34,7 @@ Acceptance Criteria:
 - Validate rotation state.
 - Issue new access token.
 - Apply configured refresh-token rotation.
-- End an idle web session after the configured inactivity timeout (BR-471).
+- End an idle web session after the configured inactivity timeout (BR-395).
 
 ### Out of Scope
 
@@ -65,14 +65,14 @@ Refresh credential must:
 
 | BR     | Rule                                                                                                                                                                                                                                                   |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| BR-012 | A refresh token may issue a new access token only if it is unexpired, not revoked, associated with the correct user and device, and passes rotation checks. When refresh-token rotation is enabled, a successful refresh must rotate the token.        |
-| BR-013 | A refresh token that is expired, revoked, associated with the wrong user or device, or superseded by token rotation must be rejected and must not issue a new access token.                                                                            |
-| BR-185 | Passwords, OTPs, access tokens, and refresh tokens must not be stored as plaintext, and logs/API responses must not expose them.                                                                                                                       |
-| BR-188 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
-| BR-190 | OTP TTL, token TTL, attempt limits, rate limits, Booking hold duration, and retry deadlines must come from configuration and must not be hard-coded in business logic.                                                                                 |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                  |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                           |
-| BR-471 | The web client must end an authenticated session after the configured idle timeout (default 30 minutes) with no user interaction in any open CTMS tab: revoke the refresh token through logout, clear stored session data, and redirect to login. Any interaction resets the countdown; interaction after the deadline has passed must not revive the session. |
+| BR-012 | A refresh token may issue a new access token only if it is unexpired, not revoked, associated with the correct user and device, and passes rotation checks. When refresh-token rotation is enabled, a successful refresh must rotate the token. |
+| BR-013 | A refresh token that is expired, revoked, associated with the wrong user or device, or superseded by token rotation must be rejected and must not issue a new access token. |
+| BR-166 | Passwords, OTPs, access tokens and refresh tokens must not be stored in plaintext or written to logs. Only the authorized authentication flow may return newly issued tokens to the intended client. Passwords, OTPs and existing token values must not appear in unrelated API responses. |
+| BR-169 | Absolute timestamps must be stored as timestamptz. Pure calendar dates use date, and time-of-day values use time where defined by schema. APIs must transmit timezone/offset explicitly, and the UI must display values using the configured timezone. |
+| BR-171 | OTP TTL, token TTL, attempt limits, rate limits, Booking hold duration, and retry deadlines must come from configuration and must not be hard-coded in business logic. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
+| BR-395 | The web client must end an authenticated session after the configured idle timeout (default 30 minutes) with no user interaction in any open CTMS tab: revoke the refresh token through logout, clear stored session data, and redirect to login. Any interaction resets the countdown; interaction after the deadline has passed must not revive the session. |
 
 ## 6. State & Lifecycle
 
@@ -120,7 +120,7 @@ Active web session
 - Replaced token cannot be reused.
 - Token TTL is configuration-driven.
 - Token secrets must not be exposed.
-- Idle timeout is configuration-driven (BR-190); default 30 minutes.
+- Idle timeout is configuration-driven (BR-171); default 30 minutes.
 - The last-interaction timestamp is not a secret and contains no token data.
 - An idle-expired session cannot be revived by later interaction; the user must log in again.
 
@@ -151,11 +151,11 @@ TBD — Technical Design.
 | BR-013           | Expired token         | Rejected.                       | Boundary                  |
 | BR-013           | Revoked token         | Rejected.                       | Integration               |
 | BR-013           | Replaced token reused | Rejected.                       | Concurrency / Integration |
-| BR-190           | Change configured TTL | Behavior follows configuration. | Configuration             |
-| BR-471           | No interaction for the idle timeout | Logged out, refresh token revoked, redirected to login. | Unit / E2E |
-| BR-471           | Interaction before the idle timeout | Countdown resets; session stays active. | Unit |
-| BR-471           | Interaction after the deadline (device slept) | Session not revived; logged out. | Unit |
-| BR-471           | Activity in another tab | Session stays active in all tabs. | Unit / E2E |
+| BR-171           | Change configured TTL | Behavior follows configuration. | Configuration             |
+| BR-395           | No interaction for the idle timeout | Logged out, refresh token revoked, redirected to login. | Unit / E2E |
+| BR-395           | Interaction before the idle timeout | Countdown resets; session stays active. | Unit |
+| BR-395           | Interaction after the deadline (device slept) | Session not revived; logged out. | Unit |
+| BR-395           | Activity in another tab | Session stays active in all tabs. | Unit / E2E |
 
 ## 12. Open Decisions
 

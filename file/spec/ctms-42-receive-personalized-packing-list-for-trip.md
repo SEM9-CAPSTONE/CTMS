@@ -65,11 +65,10 @@ Booking and Trip context must exist.
 
 | BR         | Rule                                                                                                                                                                                                                                                          |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-137     | A packing list must be generated from Trip/Booking context, weather, duration, difficulty, permitted member context, and rented equipment. The source context used for generation must be stored in generated_from for traceability.                          |
-| BR-138     | A packing list must distinguish required from recommended items using the defined category/metadata. Medical data must not be included unless consent is present.                                                                                             |
-| BR-219     | A personalized packing list must be generated from the current Trip, weather data, difficulty, duration, and rented equipment. Required and recommended items must be clearly separated, and the list must be regenerated when material source inputs change. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                         |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                  |
+| BR-130     | A packing list must be generated from Trip/Booking context, weather, duration, difficulty, permitted member context, and rented equipment. The source context used for generation must be stored in generated_from for traceability. Regenerate the list when a material source input changes and reuse the current generation when the source inputs match. Any AI-generated suggestion remains advisory and must pass the deterministic safety and required-item rules. |
+| BR-131     | A packing list must distinguish required from recommended items using the defined category/metadata. Medical data must not be included unless consent is present. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -119,28 +118,30 @@ TBD — Technical Design.
 
 | Source  | Scenario                      | Expected Result                       | Test Type   |
 | ------- | ----------------------------- | ------------------------------------- | ----------- |
-| BR-137  | Valid Trip context            | Packing list generated                | Integration |
-| BR-137  | Rented equipment exists       | Considered in list                    | Integration |
-| BR-138  | Generated items               | Mandatory/recommended distinguishable | UI          |
-| BR-138  | No medical consent            | Medical context excluded              | Security    |
-| BR-219  | AI conflicts with safety rule | Safety rule wins                      | AI Safety   |
+| BR-130  | Valid Trip context            | Packing list generated                | Integration |
+| BR-130  | Rented equipment exists       | Considered in list                    | Integration |
+| BR-131  | Generated items               | Mandatory/recommended distinguishable | UI          |
+| BR-131  | No medical consent            | Medical context excluded              | Security    |
+| BR-130 | Material inputs change | Regenerate using current permitted Trip, weather, and equipment inputs. | Integration |
+| BR-130 | Inputs remain unchanged | Reuse the existing generation. | Integration |
 | PB AC-5 | Inspect generated list        | Source traceable                      | Audit       |
+| BR-130 | AI suggests omitting a required safety item | The item remains required and the suggestion cannot override the applicable rule. | Rule evaluation |
 
 ## 12. Open Decisions
 
 Exact packing-list taxonomy/content library belongs to the approved packing/survival knowledge contract.
 
-**Resolved (2026-10-14, confirmed by the team leader):** BR-137 requires the generation source to be stored in `generated_from`. The first implementation computed the list on demand and returned its context but stored nothing; this is corrected below.
+**Resolved (2026-10-14, confirmed by the team leader):** BR-130 requires the generation source to be stored in `generated_from`. The first implementation computed the list on demand and returned its context but stored nothing; this is corrected below.
 
-## 13. Implementation Record — generated_from (BR-137)
+## 13. Implementation Record — generated_from (BR-130)
 
 - **New table `packing_list_generations`** (migration `1787230000000-CreatePackingListGenerations`): `id`, `booking_id` (FK to `bookings`, `ON DELETE CASCADE`), `generated_from` (jsonb), `input_fingerprint` (sha256 of `generated_from`), `created_at`; unique on (`booking_id`, `input_fingerprint`).
 - **`generated_from` contents:** `rulesVersion` (`packing-list-rules-v1`, bumped whenever the deterministic rules change), `tripId`, `durationNights`, `tripType`, `difficulty`, `memberCount`, the Weather Risk assessment used (`id`, `riskLevel`), rented equipment (`equipmentCatalogItemId`, `quantity`, sorted), and `healthProfile: { considered, updatedAt }`.
-- **No health data is stored** (BR-186, BR-192, BR-138): only whether consented health data was used and the profile's `updatedAt` version. Allergy, condition and dietary content never leaves the health profile.
-- **Regeneration (BR-219):** every `GET /bookings/:bookingId/packing-list` builds `generated_from` from the current inputs. Unchanged inputs reuse the existing generation; changed inputs (new weather assessment, rented equipment, health consent, rules version…) create a new traceable row. The write is one `INSERT … ON CONFLICT DO NOTHING` statement, so concurrent requests with the same inputs store one row.
+- **No health data is stored** (BR-167, BR-173, BR-131): only whether consented health data was used and the profile's `updatedAt` version. Allergy, condition and dietary content never leaves the health profile.
+- **Regeneration (BR-130):** every `GET /bookings/:bookingId/packing-list` builds `generated_from` from the current inputs. Unchanged inputs reuse the existing generation; changed inputs (new weather assessment, rented equipment, health consent, rules version…) create a new traceable row. The write is one `INSERT … ON CONFLICT DO NOTHING` statement, so concurrent requests with the same inputs store one row.
 - **API:** the response adds `generationId` and `generatedAt`. Existing fields and the web UI are unchanged.
 
-## 14. Test Evidence — generated_from (BR-137)
+## 14. Test Evidence — generated_from (BR-130)
 
 - Unit (`bookings.packing-list.service.spec.ts`): stored inputs and returned generation id; same inputs give the same fingerprint, changed weather gives a new one; health content never stored, `considered` only with consent.
 - Integration (real Postgres, `bookings.packing-list.integration-spec.ts`): repeated calls store one generation; stored `generated_from` matches the real Trip, Route and weather assessment; renting equipment creates a second generation listing it; six concurrent requests store one row with one id; health content (allergy, dietary note) absent from the stored JSON.

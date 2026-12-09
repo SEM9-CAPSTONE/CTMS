@@ -68,18 +68,18 @@ Preconditions:
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                              |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-001 | After normalizing the email address and/or phone number, the system must not create an account if either value already belongs to a non-deleted user. Uniqueness must be enforced by the backend and protected by a database unique constraint or unique index.                                                   |
-| BR-002 | For email-based registration, the email address must be trimmed and converted to lowercase before comparison or storage. It must contain no whitespace, exactly one @ character, a valid local part and domain, and must not exceed 254 characters in total.                                                      |
-| BR-003 | For registration with a Vietnamese phone number, the system may accept only a 10-digit mobile number beginning with 03, 05, 07, 08, or 09, or the equivalent +84 format. The number must be normalized to E.164 (+84xxxxxxxxx) before comparison or storage.                                                      |
-| BR-004 | Passwords must never be stored in plaintext. Before persistence, each password must be hashed using an appropriate salted password-hashing algorithm and configuration. The original password must never be written to application logs, audit logs, or API responses.                                            |
+| BR-001 | After normalizing the email address and/or phone number, the system must not create an account if either value already belongs to a non-deleted user. Uniqueness must be enforced by the backend and protected by a database unique constraint or unique index. |
+| BR-002 | For email-based registration, the email address must be trimmed and converted to lowercase before comparison or storage. It must contain no whitespace, exactly one @ character, a valid local part and domain, and must not exceed 254 characters in total. |
+| BR-003 | For registration with a Vietnamese phone number, the system may accept only a 10-digit mobile number beginning with 03, 05, 07, 08, or 09, or the equivalent +84 format. The number must be normalized to E.164 (+84xxxxxxxxx) before comparison or storage. |
+| BR-004 | Passwords must never be stored in plaintext. Before persistence, each password must be hashed using an appropriate salted password-hashing algorithm and configuration. The original password must never be written to application logs, audit logs, or API responses. |
 | BR-005 | Registration succeeds only when at least one of email or phone is provided, every supplied field passes validation, uniqueness checks succeed, and the user-creation transaction completes successfully. A newly created account remains in pending_verification status until the verification flow is completed. |
-| BR-174 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                                                                                                                                     |
-| BR-184 | Email addresses must be normalized before comparison and storage. Phone numbers must be normalized to a consistent format, preferably E.164.                                                                                                                                                                      |
-| BR-185 | Passwords, OTPs, access tokens, and refresh tokens must not be stored as plaintext, and logs/API responses must not expose them.                                                                                                                                                                                  |
-| BR-199 | APIs must use consistent error semantics: 401 for authentication failures, 403 for insufficient authorization, 404 for not found, 409 for business conflicts, and 422 for invalid input.                                                                                                                          |
-| BR-200 | Error messages must clearly describe the problem and the user action required, while never exposing stack traces, secrets, or resources the user is not authorized to see.                                                                                                                                        |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                             |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                      |
+| BR-156 | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing. |
+| BR-165 | Email addresses must be normalized before comparison and storage. Phone numbers must be normalized to a consistent format, preferably E.164. |
+| BR-166 | Passwords, OTPs, access tokens and refresh tokens must not be stored in plaintext or written to logs. Only the authorized authentication flow may return newly issued tokens to the intended client. Passwords, OTPs and existing token values must not appear in unrelated API responses. |
+| BR-180 | APIs must use consistent error semantics: 401 for authentication failures, 403 for insufficient authorization, 404 for not found, 409 for business conflicts, and 422 for invalid input. |
+| BR-181 | Error messages must clearly describe the problem and the user action required, while never exposing stack traces, secrets, or resources the user is not authorized to see. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -148,14 +148,14 @@ Technical Design must not change the business behavior defined by this spec with
 
 | Source                    | Scenario                                     | Expected Result                    | Test Type         |
 | ------------------------- | -------------------------------------------- | ---------------------------------- | ----------------- |
-| PB AC-1 / BR-002 / BR-003 | Register with valid email or phone           | Registration proceeds.             | Integration       |
+| PB AC-1, BR-002 / BR-003 / BR-165 | Register with valid email or phone           | Registration proceeds.             | Integration       |
 | PB AC-2 / BR-001          | Register using duplicate normalized identity | Rejected; no duplicate account.    | Integration       |
 | PB AC-3 / BR-005          | Valid registration succeeds                  | Account is `pending_verification`. | Integration       |
 | PB AC-4 / BR-004          | Inspect persisted credentials                | No plaintext password exists.      | Integration       |
 | BR-001                    | Concurrent duplicate registration            | At most one account is created.    | Concurrency / E2E |
 | BR-002                    | Invalid email                                | Rejected.                          | Boundary          |
 | BR-003                    | Invalid Vietnamese phone                     | Rejected.                          | Boundary          |
-| BR-185                    | Inspect logs/responses                       | Raw credentials are absent.        | Security          |
+| BR-166                    | Inspect logs/responses                       | Raw credentials are absent.        | Security          |
 
 ## 12. Open Decisions
 

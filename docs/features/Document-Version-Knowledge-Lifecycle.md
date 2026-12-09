@@ -90,7 +90,7 @@ Partial example: V1 ABCD → V2 ABED → V3 ABEF. Replacing E with historical C 
 
 Full example: V1 ABCD → V2 ABED → restore V1 into V3 ABCD. V3 has its own source/version and chunk identities; retained C vectors can be reused. Rights and medical approval are not inherited. If C's retained vector has been cleaned up, it is regenerated.
 
-BR-483's ordinary upload/import duplicate checks remain global. Only an internally authorized full restoration or a confirmed composition containing historical content can ignore matching SUPERSEDED rows of the same document. Current publications, other drafts, archived records and unrelated documents still participate in duplicate detection. An identical current publication cannot be recreated as a no-op. Partial-editor confirmation also rejects identical ordered content despite changed source identifiers.
+BR-413's ordinary upload/import duplicate checks remain global. Only an internally authorized full restoration or a confirmed composition containing historical content can ignore matching SUPERSEDED rows of the same document. Current publications, other drafts, archived records and unrelated documents still participate in duplicate detection. An identical current publication cannot be recreated as a no-op. Partial-editor confirmation also rejects identical ordered content despite changed source identifiers.
 
 ## Database and deployment
 

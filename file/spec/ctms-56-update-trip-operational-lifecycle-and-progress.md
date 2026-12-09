@@ -51,9 +51,10 @@ Checkpoint belongs to applicable Route/Trip context.
 
 | BR         | Rule                                                                                                                                                                                                                                                                                                                       |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-234     | A Porter may confirm checkpoint arrival only for a Trip where the Porter has a valid assignment and for a valid Checkpoint. The system must upsert checkpoint visits for joined members with arrival time and GPS metadata when available, support offline capture with later sync, and prevent duplicate arrival records. |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                      |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                               |
+| BR-210     | A Porter may confirm checkpoint arrival only for a Trip where the Porter has a valid assignment and for a valid Checkpoint. The system must upsert checkpoint visits for joined members with arrival time and GPS metadata when available, support offline capture with later sync, and prevent duplicate arrival records. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
+| BR-497 | Only the assigned Porter may explicitly start or end a Trip. Start requires a published Trip and validated departure prerequisites, including the offline package when required. End requires an ongoing Trip. Each successful transition records the actual server timestamp and actor with the audit entry in the same transaction. Repeated requests must retain those values and must not duplicate audit entries. The schedule worker must not start or end an assigned Trip. |
 
 ## 6. State & Lifecycle
 
@@ -150,13 +151,21 @@ the existing checkpoint flow.
 
 ## 11. Acceptance & Test Matrix
 
-| Scenario                 | Expected        |
-| ------------------------ | --------------- |
-| Assigned Porter confirms | Visits recorded |
-| Unassigned Porter        | Rejected        |
-| Duplicate confirmation   | No duplicate    |
-| Joined members           | Correct visits  |
-| Offline then reconnect   | Idempotent sync |
+| Source | Scenario                 | Expected        |
+| --- | ------------------------ | --------------- |
+| BR-210 | Assigned Porter confirms | Visits recorded |
+| BR-210 | Unassigned Porter        | Rejected        |
+| BR-210 | Duplicate confirmation   | No duplicate    |
+| BR-210 | Joined members           | Correct visits  |
+| BR-210 | Offline then reconnect   | Idempotent sync |
+
+| Source | Lifecycle scenario | Expected result |
+| --- | --- | --- |
+| BR-497 | Assigned Porter starts a published Trip with valid prerequisites | Trip becomes ongoing; actual start and actor are recorded with the audit. |
+| BR-497 | Assigned Porter ends an ongoing Trip | Trip becomes completed; actual end and actor are recorded with the audit. |
+| BR-497 | Departure prerequisite fails or the caller is unassigned | Transition is rejected without any state or audit write. |
+| BR-497 | A successful transition is retried | The stored timestamp and audit history are preserved. |
+| BR-497 | Schedule worker runs for an assigned Trip | The worker leaves the Porter-controlled lifecycle unchanged. |
 
 ## 12. Open Decisions
 

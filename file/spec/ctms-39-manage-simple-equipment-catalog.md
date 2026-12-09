@@ -63,14 +63,14 @@ Actor must be authorized for the equipment business scope.
 
 | BR         | Rule                                                                                                                                                                                                                                                                                                          |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-124     | A Host may create or edit a simple equipment catalog only within that Host's own business scope. Admin intervention is allowed only under administrative permissions. quantity_total, rental_price_per_day, and status must be validated by the backend.                                                      |
-| BR-125     | The MVP uses only equipment catalog statuses active/inactive/retired together with the reservation/handover/return states required for rental operations. Per-asset physical-state modeling is not required.                                                                                                  |
-| BR-126     | The MVP equipment catalog must store, at minimum, a valid host_id, name/category, quantity_total >= 0, rental_price_per_day >= 0, and status. maintenance_schedule, repair lifecycle, depreciation, and per-asset maintenance are not required MVP data.                                                      |
-| BR-131     | The MVP manages equipment inventory by quantity at the catalog/reservation level and does not require equipment_items or equipment_reservation_items for individual assets. If per-item tracking is added later, it must be implemented as a separate extension rather than as a prerequisite for MVP rental. |
-| BR-174     | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing.                                                                                                                                                                 |
-| BR-175     | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively.                                                                                                              |
-| BR-212     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                         |
-| BR-213     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                  |
+| BR-117     | A Host may create or edit a simple equipment catalog only within that Host's own business scope. Admin intervention is allowed only under administrative permissions. quantity_total, rental_price_per_day, and status must be validated by the backend. |
+| BR-118     | The MVP uses only equipment catalog statuses active/inactive/retired together with the reservation/handover/return states required for rental operations. Per-asset physical-state modeling is not required. |
+| BR-119     | The MVP equipment catalog must store, at minimum, a valid host_id, name/category, quantity_total >= 0, rental_price_per_day >= 0, and status. maintenance_schedule, repair lifecycle, depreciation, and per-asset maintenance are not required MVP data. |
+| BR-124     | The MVP manages equipment inventory by quantity at the catalog/reservation level and does not require equipment_items or equipment_reservation_items for individual assets. If per-item tracking is added later, it must be implemented as a separate extension rather than as a prerequisite for MVP rental. |
+| BR-156     | All input must be validated for required fields, data type, format, length, enum membership, and cross-field relationships before processing. |
+| BR-157     | The backend is the authoritative source for authorization, state, pricing, capacity, inventory, risk level, and transaction outcome. The client must not establish these values authoritatively. |
+| BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -133,12 +133,12 @@ TBD — Technical Design.
 
 | Source          | Scenario                      | Expected Result                          | Test Type    |
 | --------------- | ----------------------------- | ---------------------------------------- | ------------ |
-| PB AC-1, BR-124 | Host creates own catalog item | Accepted                                 | E2E          |
+| PB AC-1, BR-117 | Host creates own catalog item | Accepted                                 | E2E          |
 | PB AC-1         | Cross-Host edit               | Rejected                                 | Security     |
-| PB AC-2, BR-126 | Required fields valid         | Persisted                                | Integration  |
+| PB AC-2, BR-119 | Required fields valid         | Persisted                                | Integration  |
 | PB AC-3         | Negative quantity/price       | Rejected                                 | Boundary     |
-| PB AC-4, BR-125 | Approved status               | Accepted                                 | State        |
-| PB AC-5, BR-126 | MVP catalog created           | No mandatory per-asset maintenance model | Architecture |
+| PB AC-4, BR-118 | Approved status               | Accepted                                 | State        |
+| PB AC-5, BR-119 / BR-124 | MVP catalog created           | No mandatory per-asset maintenance model | Architecture |
 
 ## 12. Open Decisions
 

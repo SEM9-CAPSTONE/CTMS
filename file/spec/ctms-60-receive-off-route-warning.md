@@ -62,18 +62,18 @@ Trip is ongoing and active Offline Safety Package is available.
 
 | BR     | Rule                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-238 | During an ongoing Trip, the client must calculate distance_to_route on-device from each VALID GPS sample to the Route geometry in the active package/version.                                                                                                                                                                                                                                             |
-| BR-375 | The fixed V3 OFF_ROUTE distance threshold is 50 m from the GPS location to the nearest segment of the Route geometry in the active package/version.                                                                                                                                                                                                                                                       |
-| BR-377 | OFF_ROUTE is confirmed only after three consecutive VALID GPS samples satisfy the BR-375 OFF_ROUTE threshold. If a VALID sample fails the threshold before three qualifying samples are reached, the OFF_ROUTE counter must reset to 0.                                                                                                                                                                  |
-| BR-378 | In V3, any INVALID/low-confidence sample must reset the consecutive OFF_ROUTE, ON_ROUTE, and Checkpoint counters to 0; counters are not paused.                                                                                                                                                                                                                                                           |
-| BR-382 | Recovery from OFF_ROUTE uses a fixed ON_ROUTE threshold of <20 m. The 20-50 m range is a buffer zone intended to prevent state oscillation near the OFF_ROUTE threshold.                                                                                                                                                                                                                                 |
-| BR-383 | A member in OFF_ROUTE may transition back to ON_ROUTE only after three consecutive VALID GPS samples satisfy the BR-382 recovery threshold. If a VALID sample fails the recovery threshold before three qualifying samples are reached, the recovery counter must reset to 0.                                                                                                                              |
-| BR-384 | When OFF_ROUTE is confirmed, a local warning must be issued regardless of network connectivity. The warning must clearly indicate that the user may be off-route and provide an appropriate safe action consistent with the approved UX/safety instructions.                                                                                                                                               |
-| BR-386 | The local safety event must be persisted before, or within the same local transaction as, marking OFF_ROUTE as confirmed so an app crash or restart cannot lose an unsynchronized confirmed event.                                                                                                                                                                                                        |
-| BR-387 | If no VALID GPS sample is available continuously for >=2 minutes while a Trip is ongoing, the Mobile Safety Engine must transition tracking state to GPS_DEGRADED and warn the Camper that GPS signal quality is insufficient to determine Route status reliably. GPS_DEGRADED must not be inferred as OFF_ROUTE. The client must continue GPS sampling according to the active sampling rule.             |
-| BR-388 | When tracking state = GPS_DEGRADED and a VALID GPS sample is received again, tracking state must transition to NORMAL. Consecutive counters from before the degraded period must not be restored.                                                                                                                                                                                                         |
-| BR-212 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done.                                                                                                                                                                                                                     |
-| BR-213 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage.                                                                                                                                                                                                                              |
+| BR-214 | During an ongoing Trip, the client must calculate distance_to_route on-device from each VALID GPS sample to the Route geometry in the active package/version. |
+| BR-343 | The fixed V3 OFF_ROUTE distance threshold is 50 m from the GPS location to the nearest segment of the Route geometry in the active package/version. |
+| BR-344 | OFF_ROUTE is confirmed only after three consecutive VALID GPS samples satisfy the BR-343 OFF_ROUTE threshold. If a VALID sample fails the threshold before three qualifying samples are reached, the OFF_ROUTE counter must reset to 0. |
+| BR-345 | In V3, any INVALID/low-confidence sample must reset the consecutive OFF_ROUTE, ON_ROUTE, and Checkpoint counters to 0; counters are not paused. A sample with horizontal accuracy greater than 20 m is invalid for live detection. |
+| BR-346 | Recovery from OFF_ROUTE uses a fixed ON_ROUTE threshold of <20 m. The 20-50 m range is a buffer zone intended to prevent state oscillation near the OFF_ROUTE threshold. |
+| BR-347 | A member in OFF_ROUTE may transition back to ON_ROUTE only after three consecutive VALID GPS samples satisfy the BR-346 recovery threshold. If a VALID sample fails the recovery threshold before three qualifying samples are reached, the recovery counter must reset to 0. |
+| BR-348 | When OFF_ROUTE is confirmed, a local warning must be issued regardless of network connectivity. The warning must clearly indicate that the user may be off-route and provide an appropriate safe action consistent with the approved UX/safety instructions. |
+| BR-349 | The local safety event must be persisted before, or within the same local transaction as, marking OFF_ROUTE as confirmed so an app crash or restart cannot lose an unsynchronized confirmed event. |
+| BR-350 | If no VALID GPS sample is available continuously for >=2 minutes while a Trip is ongoing, the Mobile Safety Engine must transition tracking state to GPS_DEGRADED and warn the Camper that GPS signal quality is insufficient to determine Route status reliably. GPS_DEGRADED must not be inferred as OFF_ROUTE. The client must continue GPS sampling according to the active sampling rule. |
+| BR-351 | When tracking state = GPS_DEGRADED and a VALID GPS sample is received again, tracking state must transition to NORMAL. Consecutive counters from before the degraded period must not be restored. |
+| BR-188 | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
+| BR-189 | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 
 ## 6. State & Lifecycle
 
@@ -186,20 +186,20 @@ Safety-event synchronization belongs to synchronization stories.
 
 | Source | Valid path | Violation path | Test type |
 | --- | --- | --- | --- |
-| BR-238 | Verified locked geometry drives detection after going offline. | Independent cached geometry, absent/invalid active archive or lock mismatch cannot start package-backed monitoring. | Flutter |
-| BR-360 | Buffered event retains its actual package version and geometry fingerprint after reconnection. | Mismatched package/route pairing is rejected. | Flutter, unit, PostgreSQL |
+| BR-214 | Verified locked geometry drives detection after going offline. | Independent cached geometry, absent/invalid active archive or lock mismatch cannot start package-backed monitoring. | Flutter |
+| BR-337 | Buffered event retains its actual package version and geometry fingerprint after reconnection. | Mismatched package/route pairing is rejected. | Flutter, unit, PostgreSQL |
 
-| Scenario                           | Expected                      |
-| ---------------------------------- | ----------------------------- |
-| 3 VALID >50m                       | OFF_ROUTE                     |
-| 2 VALID >50m                       | Remain current state          |
-| INVALID sample interrupts sequence | Counter reset                 |
-| 3 VALID <20m while OFF_ROUTE       | ON_ROUTE                      |
-| 20–50m                             | No new transition             |
-| accuracy >20m                      | INVALID                       |
-| No VALID GPS >=2m                  | GPS_DEGRADED                  |
-| Valid GPS returns                  | NORMAL                        |
-| Offline OFF_ROUTE                  | Warning + event still created |
+| Source | Scenario                           | Expected                      |
+| --- | ---------------------------------- | ----------------------------- |
+| BR-343 / BR-344 | 3 VALID >50m                       | OFF_ROUTE                     |
+| BR-344 | 2 VALID >50m                       | Remain current state          |
+| BR-345 | INVALID sample interrupts sequence | Counter reset                 |
+| BR-346 / BR-347 | 3 VALID <20m while OFF_ROUTE       | ON_ROUTE                      |
+| BR-346 | 20–50m                             | No new transition             |
+| BR-345 | accuracy >20m                      | INVALID                       |
+| BR-350 | No VALID GPS >=2m                  | GPS_DEGRADED                  |
+| BR-351 | Valid GPS returns                  | NORMAL                        |
+| BR-348 / BR-349 | Offline OFF_ROUTE                  | Warning + event still created |
 
 ## 12. Open Decisions
 
@@ -207,18 +207,18 @@ None for V3 detection thresholds: the PB already fixes the applicable values. Do
 
 Pending Decisions (raised during CTMS-060-T01, not resolved by any PB/BR value):
 
-- **Participants who may report.** The spec names only the Camper. The implementation also accepts events from an assigned Porter, reusing the CTMS-059 participation rules (BR-363 "participant identity"). Confirm or narrow this when the Host dashboard (CTMS-085) consumes the events.
+- **Participants who may report.** The spec names only the Camper. The implementation also accepts events from an assigned Porter, reusing the CTMS-059 participation rules (BR-340 "participant identity"). Confirm or narrow this when the Host dashboard (CTMS-085) consumes the events.
 - **Retention period for `safety_events`.** No retention period has been approved. Rows are append-only and kept indefinitely, same as `gps_logs`.
 
 Pending Decisions (raised during CTMS-060-T02, not resolved by any PB/BR value):
 
-- **Wording of the OFF_ROUTE safe action (BR-384).** No approved UX/safety text exists. The app shows: "Bạn có thể đã đi lệch tuyến (cách tuyến khoảng X m). Dừng lại, kiểm tra xung quanh và quay về đoạn tuyến gần nhất. Nếu không chắc chắn, liên hệ Host/Porter hoặc dùng SOS." Replace it when the approved text exists. Directions back to the Route stay in CTMS-062.
+- **Wording of the OFF_ROUTE safe action (BR-348).** No approved UX/safety text exists. The app shows: "Bạn có thể đã đi lệch tuyến (cách tuyến khoảng X m). Dừng lại, kiểm tra xung quanh và quay về đoạn tuyến gần nhất. Nếu không chắc chắn, liên hệ Host/Porter hoặc dùng SOS." Replace it when the approved text exists. Directions back to the Route stay in CTMS-062.
 - **Restart behaviour.** After the app is reopened, the confirmed OFF_ROUTE / GPS_DEGRADED states are restored from the local record, but the consecutive counters start from 0. The spec does not say whether partial counts survive a restart; restarting them avoids confirming a transition from stale samples.
 - **Detection lifecycle.** Detection runs exactly while GPS breadcrumbs are recorded (CTMS-059: Trip ongoing, participant eligible, location permission granted, app open). Without permission the GPS panel already explains the problem, so detection shows "Tạm dừng" instead of raising GPS_DEGRADED. Background execution belongs to Technical Design.
 
 ## 13. Implementation Record
 
-CTMS-060-T01 (Jira CTMS-311): system-side Preparation and Logic. Detection itself stays on the device (BR-238). The server supplies the data needed to detect offline and accepts the resulting events.
+CTMS-060-T01 (Jira CTMS-311): system-side Preparation and Logic. Detection itself stays on the device (BR-214). The server supplies the data needed to detect offline and accepts the resulting events.
 
 - **New `safety-events` API module** with migration `1792713600000-CreateSafetyEventsTable`, which creates `safety_events`:
   - client UUID as primary key, plus `trip_id`, `user_id`, `participant_role`;
@@ -229,10 +229,10 @@ CTMS-060-T01 (Jira CTMS-311): system-side Preparation and Logic. Detection itsel
 
   Rows are append-only. CHECK constraints repeat the fixed V3 thresholds per type, so no row can claim a transition that its own context does not support, even when written outside the API.
 - **`GET /api/trips/:tripId/route-deviation/context` (Preparation).** Returns:
-  - eligibility, using the same BR-237 live rule as GPS tracking;
+  - eligibility, using the same BR-213 live rule as GPS tracking;
   - the Trip's Route id, legacy `routeVersion` and GeoJSON geometry, plus `lockedPackageId` when recorded;
   - the fixed V3 thresholds as constants, not configuration (Section 8): accuracy ≤ 20 m, OFF_ROUTE > 50 m, recovery < 20 m, 3 consecutive samples, GPS_DEGRADED after 120 s, config version `v3`.
-- **`POST /api/trips/:tripId/safety-events` (Logic).** Accepts at most 100 events and returns a per-event outcome: `accepted`, `duplicate` or `rejected` with a reason. Repeated or concurrent uploads of one UUID store one row and keep the first stored context (BR-244). A UUID owned by another user or Trip is rejected with `ID_CONFLICT`.
+- **`POST /api/trips/:tripId/safety-events` (Logic).** Accepts at most 100 events and returns a per-event outcome: `accepted`, `duplicate` or `rejected` with a reason. Repeated or concurrent uploads of one UUID store one row and keep the first stored context (BR-220). A UUID owned by another user or Trip is rejected with `ID_CONFLICT`.
 - **Event integrity without re-detection.** The server does not recompute distance or detection state from GPS data; the device result is kept as reported. It checks only that the reported context supports the transition:
   - the event matches the Trip's immutable package geometry for package-backed evidence, or the Trip's legacy Route fingerprint for legacy evidence (`ROUTE_VERSION_MISMATCH` otherwise);
   - OFF_ROUTE has accuracy ≤ 20, distance > 50 and ≥ 3 samples;
@@ -243,9 +243,9 @@ CTMS-060-T01 (Jira CTMS-311): system-side Preparation and Logic. Detection itsel
 
   Participation and time-window rejections are the same as for GPS logs.
 - **Audit.** Each newly accepted event writes one `audit_logs` row (`safety_event.received`) in the same SQL statement as the insert. A duplicate upload writes no second audit row.
-- **Synced vs local state (BR-226).** `received_at` and the per-event outcomes are the only server-confirmed state; local detection state stays on the device. The device sync status (CTMS-067) `serverConfirmedSafetyCount` / `lastReceivedAt` and the Host member health now count `safety_events` together with `trip_incidents`. The DTO already described the count as "safety events/incidents"; this change was approved with the plan.
+- **Synced vs local state (BR-202).** `received_at` and the per-event outcomes are the only server-confirmed state; local detection state stays on the device. The device sync status (CTMS-067) `serverConfirmedSafetyCount` / `lastReceivedAt` and the Host member health now count `safety_events` together with `trip_incidents`. The DTO already described the count as "safety events/incidents"; this change was approved with the plan.
 - **Shared participation rules.** The CTMS-059 participant resolution, live eligibility and participation-window checks moved unchanged from `GpsTrackingService` into `gps-tracking/gps-participant.ts`, so GPS logs and safety events apply identical rules. The existing GPS tests pass unchanged.
-- `docs/report4/DATABASE-TABLE-DESCRIPTIONS.md` lists the new `safety_events` table (BR-212).
+- `docs/report4/DATABASE-TABLE-DESCRIPTIONS.md` lists the new `safety_events` table (BR-188).
 
 Judgment calls (the spec is silent; approved with the plan):
 
@@ -256,9 +256,9 @@ Judgment calls (the spec is silent; approved with the plan):
 ## 14. Test Evidence
 
 - **Unit:** 36 new tests, all passed: `safety-events.service.spec.ts` (23) and `dto/create-safety-events.dto.spec.ts` (13). They cover a valid path and a violation path for:
-  - BR-375/377/378: 50 m boundary, 2 samples, accuracy 25 m vs exactly 20 m;
-  - BR-382/383: 30 m buffer, exactly 20 m, 1 sample;
-  - BR-387/388: 120 s vs 119 s, restored with accuracy 15 vs 25;
+  - BR-343 / BR-344 / BR-345: 50 m boundary, 2 samples, accuracy 25 m vs exactly 20 m;
+  - BR-346 / BR-347: 30 m buffer, exactly 20 m, 1 sample;
+  - BR-350 / BR-351: 120 s vs 119 s, restored with accuracy 15 vs 25;
   - Route version mismatch, participation window, Trip status, Porter assigned/unassigned, idempotency and ID conflict.
 
   Full suite: `pnpm --filter @ctms/api test` → 1467/1467 passed (125/125 suites).
@@ -288,26 +288,26 @@ Judgment calls (the spec is silent; approved with the plan):
 ## 15. Implementation Record — CTMS-060-T02 (Jira CTMS-312), mobile UI
 
 - **New `apps/mobile/lib/features/route_deviation` feature.**
-  - `domain/route_geometry.dart`: `distanceToRouteMeters` computes the distance to the nearest Route segment on the device, by projecting each segment onto a local metric plane around the position (BR-238, BR-375).
+  - `domain/route_geometry.dart`: `distanceToRouteMeters` computes the distance to the nearest Route segment on the device, by projecting each segment onto a local metric plane around the position (BR-214, BR-343).
   - `domain/route_deviation_detector.dart`: a pure, synchronous state machine with the fixed V3 thresholds as constants (Section 8).
-    - Accuracy > 20 m is INVALID and resets all counters (BR-378).
-    - OFF_ROUTE after 3 consecutive VALID samples > 50 m; ON_ROUTE after 3 consecutive VALID samples < 20 m. Any VALID sample failing the active threshold, including the 20–50 m buffer, resets that counter and causes no transition (BR-377, BR-382, BR-383).
-    - GPS_DEGRADED after ≥ 120 s without a VALID sample; INVALID samples do not count as signal and GPS_DEGRADED never changes the navigation state (BR-387). The next VALID sample returns to NORMAL with counters restarted (BR-388).
+    - Accuracy > 20 m is INVALID and resets all counters (BR-345).
+    - OFF_ROUTE after 3 consecutive VALID samples > 50 m; ON_ROUTE after 3 consecutive VALID samples < 20 m. Any VALID sample failing the active threshold, including the 20–50 m buffer, resets that counter and causes no transition (BR-344, BR-346, BR-347).
+    - GPS_DEGRADED after ≥ 120 s without a VALID sample; INVALID samples do not count as signal and GPS_DEGRADED never changes the navigation state (BR-350). The next VALID sample returns to NORMAL with counters restarted (BR-351).
     - Each transition produces an `OFF_ROUTE`, `ON_ROUTE_RECOVERED`, `GPS_DEGRADED` or `GPS_RESTORED` event with its confirming context.
-  - `data/route_deviation_store.dart`: one JSON file per account and Trip, written to a flushed temporary file and then renamed. It holds the cached Route context, the confirmed navigation and GPS-quality states, and the safety events. **A confirmed transition and its event are written in the same atomic write, before the warning is shown or anything is uploaded** (BR-386).
-  - `application/safety_event_sync.dart`: uploads due events to `POST /trips/:tripId/safety-events` in batches of 100. `accepted` / `duplicate` → synced; `rejected` → failed with the server reason; transport errors → pending with bounded exponential backoff (BR-244, BR-245).
+  - `data/route_deviation_store.dart`: one JSON file per account and Trip, written to a flushed temporary file and then renamed. It holds the cached Route context, the confirmed navigation and GPS-quality states, and the safety events. **A confirmed transition and its event are written in the same atomic write, before the warning is shown or anything is uploaded** (BR-349).
+  - `application/safety_event_sync.dart`: uploads due events to `POST /trips/:tripId/safety-events` in batches of 100. `accepted` / `duplicate` → synced; `rejected` → failed with the server reason; transport errors → pending with bounded exponential backoff (BR-220, BR-221).
   - `application/route_deviation_controller.dart`:
     - Consumes the samples already taken by the CTMS-059 `GpsTrackingController` (no second GPS stream) and processes only new fixes (a repeated `capturedAt` is ignored).
     - Evaluates the GPS_DEGRADED rule every 5 s and serializes detection steps.
     - Records `detectedOffline` from `connectivity_plus`.
-    - Plays the local warning with Flutter's built-in `HapticFeedback` and `SystemSound`, so no new package is needed (BR-384).
+    - Plays the local warning with Flutter's built-in `HapticFeedback` and `SystemSound`, so no new package is needed (BR-348).
     - A new `routeVersion` resets states detected against the old geometry; events already confirmed are kept.
     - A sync request made while an upload is running runs again right after it, so an event confirmed during an upload is not left waiting.
   - `presentation/route_deviation_panel.dart` ("Cảnh báo lệch tuyến"):
     - Built from the shared `CtmsSectionCard`, `CtmsStatusBadge`, `CtmsAlertBanner` and `CtmsButton`, with theme-aware colours for the light and dark themes.
     - Shows the navigation and GPS-quality states, the distance to the Route, whether the last sample was VALID, confirmation progress ("2/3 mẫu…") and the buffer zone. When the last sample is INVALID, it never shows the previous distance as current.
     - On OFF_ROUTE: an alert dialog plus a persistent danger banner while OFF_ROUTE. GPS_DEGRADED shows a warning banner that does not claim off-route.
-    - Safety events are labelled "Chờ đồng bộ" / "Đã đồng bộ" / rejection reason, never as server-confirmed before the server answered (BR-226), and marked "phát hiện khi offline" when applicable.
+    - Safety events are labelled "Chờ đồng bộ" / "Đã đồng bộ" / rejection reason, never as server-confirmed before the server answered (BR-202), and marked "phát hiện khi offline" when applicable.
 - **Screens.**
   - Camper trip detail: `RouteDeviationPanel` added right after `GpsTrackingPanel` (one insertion).
   - Porter "Bản đồ" tab: the panel is added inside `PorterGpsTrackingSection` (CTMS-059 file), so `porter_map_screen.dart` is unchanged.
@@ -319,7 +319,7 @@ Judgment calls (the spec is silent; approved with the plan):
 
 - **Unit / widget** (`flutter test`), 41 new tests:
   - `route_deviation_detector_test.dart` (15): distance geometry, plus every Section 10/11 case — accuracy 25 m vs exactly 20 m, INVALID between qualifying samples, 55/60/65 m, 2 samples only, 55/60/30 m, 18/15/12 m, 18/30/15 m, 30 m buffer, GPS_DEGRADED at 119 s vs 120 s, INVALID samples not counting as signal, VALID return restarting counters.
-  - `route_deviation_store_sync_test.dart` (8): payload with offsets (BR-188), atomic per-account file store, 20 concurrent writes with no lost event, accepted/duplicate/rejected outcomes, offline backoff, 422 final.
+  - `route_deviation_store_sync_test.dart` (8): payload with offsets (BR-169), atomic per-account file store, 20 concurrent writes with no lost event, accepted/duplicate/rejected outcomes, offline backoff, 422 final.
   - `route_deviation_controller_test.dart` (9): detection only while GPS recording, offline OFF_ROUTE persisted with state + alert + pending, online sync, repeated fix not double-counted, GPS_DEGRADED/RESTORED with no off-route alert, cached context offline, unavailable without context, new route version resets state, ineligible / unsupported config.
   - `route_deviation_panel_test.dart` (7): light and dark themes, progress → dialog → banner → pending event, buffer zone, degraded banner with INVALID sample, synced/rejected labels and paused state, unavailable state.
   - `device_sync_test.dart` (+2): pending safety events counted, retry uploads them.

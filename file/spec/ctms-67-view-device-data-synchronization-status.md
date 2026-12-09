@@ -56,8 +56,8 @@ Dependency:
 
 | BR     | Rule                                                                                                                                                                                                            |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-247 | The device must expose synchronization status including pending GPS-log count, pending safety-event count, last synchronization time, current/last error when present, and a retry action for failed sync data. |
-| BR-226 | Offline-capable features must clearly distinguish local pending data from server-confirmed synchronized data and must not present unsynced local data as authoritative server state.                            |
+| BR-223 | The device must expose synchronization status including pending GPS-log count, pending safety-event count, last synchronization time, current/last error when present, and a retry action for failed sync data. |
+| BR-202 | Offline-capable features must clearly distinguish local pending data from server-confirmed synchronized data and must not present unsynced local data as authoritative server state. |
 
 ## 6. State & Lifecycle
 
@@ -107,12 +107,12 @@ TBD — Technical Design.
 
 | Source | Scenario                    | Expected Result              | Test Type |
 | ------ | --------------------------- | ---------------------------- | --------- |
-| BR-247 | Pending GPS exists          | Count displayed              | UI        |
-| BR-247 | Pending safety event exists | Count displayed              | UI        |
-| BR-247 | Successful sync occurred    | Last sync shown              | UI        |
-| BR-247 | Failure exists              | Error shown                  | UI        |
-| BR-247 | Retry                       | Sync workflow invoked        | E2E       |
-| BR-226 | Pending item                | Not labeled server-confirmed | UX/Data   |
+| BR-223 | Pending GPS exists          | Count displayed              | UI        |
+| BR-223 | Pending safety event exists | Count displayed              | UI        |
+| BR-223 | Successful sync occurred    | Last sync shown              | UI        |
+| BR-223 | Failure exists              | Error shown                  | UI        |
+| BR-223 | Retry                       | Sync workflow invoked        | E2E       |
+| BR-202 | Pending item                | Not labeled server-confirmed | UX/Data   |
 
 ## 12. Open Decisions
 

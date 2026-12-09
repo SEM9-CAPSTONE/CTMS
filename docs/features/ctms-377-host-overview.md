@@ -1,6 +1,6 @@
 # CTMS-377 / CTMS-087-T01 — Host operational overview
 
-Read-only implementation of BR-270. `GET /api/host/monitoring/overview?page=1&limit=20`
+Read-only implementation of BR-245. `GET /api/host/monitoring/overview?page=1&limit=20`
 requires an active account with the Host role. JWT verification re-reads account/roles;
 all source queries derive `host_id` from the authenticated actor. No client-supplied
 Host/Trip scope is accepted. Responses are private/no-store. No migrations, seed,

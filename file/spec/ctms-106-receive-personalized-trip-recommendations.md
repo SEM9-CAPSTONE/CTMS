@@ -21,7 +21,7 @@ Acceptance Criteria:
 | PB AC-1 | Candidate Trips must be published, before booking deadline, not started/completed, have capacity, valid Route, and pass Weather Risk hard rules. |
 | PB AC-2 | Hard business-rule filtering occurs before AI ranking.                                                                                           |
 | PB AC-3 | Only permitted preference/product behavior signals are used.                                                                                     |
-| PB AC-4 | Health-profile analysis requires the Camper's persisted sharing consent. Health data stays on the server and is not sent to the external AI ranker. |
+| PB AC-4 | Generation and explanation require an existing Camper health profile with persisted sharing consent. Health data stays on the server and is not sent to the external AI ranker. |
 | PB AC-5 | Cold start uses explicit/non-sensitive signals rather than invented preferences.                                                                 |
 | PB AC-6 | Recommendation is advisory and cannot reserve, book, change price, or change Trip state.                                                         |
 | PB AC-7 | Booking a recommended Trip revalidates authoritative rules.                                                                                      |
@@ -58,15 +58,15 @@ Eligible published Trip data exists.
 
 | BR     | Rule                                                                                                                                                                                                                                                        |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| BR-288 | The candidate set for Personalized Trip Recommendation may include only Trips that are published, before their booking deadline, not yet started or ended, have remaining capacity, use an eligible Route, and are not blocked by a Weather Risk hard rule. |
-| BR-289 | Hard business-rule filtering must run before AI ranking. AI must not add an ineligible Trip to the candidate set or override publish, deadline, capacity, weather, or access-control state.                                                                 |
-| BR-290 | Recommendations use explicit preferences and permitted product behavior such as Booking history, trip type, difficulty and location/price preferences, plus consented health-profile analysis under BR-291. Process only information necessary for the recommendation purpose. |
-| BR-291 | Before generating or explaining suggestions, require the requesting Camper's existing health profile with sharing consent enabled. Read current fitness from that profile for server-side suitability ranking and current profile entries for explanation. Never send health details to the external AI ranker or use SOS/emergency history, raw GPS trails, authentication secrets, or payment credentials. |
-| BR-292 | When behavior history is insufficient, the system must use a cold-start strategy based on explicit preferences and appropriate non-sensitive/aggregate signals rather than fabricating a preference profile.                                                |
-| BR-293 | Recommendation output is advisory ranking only. It must not reserve a seat, create a Booking, change price, or change Trip state automatically.                                                                                                             |
-| BR-294 | When a Camper opens or books a recommended Trip, the backend must still revalidate all authoritative Business Rules at the time of the operation. A prior recommendation does not guarantee current availability.                                           |
-| BR-295 | The system must store the model/ranking version, generated_at, and sufficient metadata to evaluate/debug recommendations without retaining unnecessary sensitive prompts or data.                                                                           |
-| BR-296 | Camper-facing recommendations must be distinguishable from ordinary search results. The system may provide an explanation for the recommendation only when doing so does not expose sensitive data.                                                         |
+| BR-263 | The candidate set for Personalized Trip Recommendation may include only Trips that are published, before their booking deadline, not yet started or ended, have remaining capacity, use an eligible Route, and are not blocked by a Weather Risk hard rule. |
+| BR-264 | Hard business-rule filtering must run before AI ranking. AI must not add an ineligible Trip to the candidate set or override publish, deadline, capacity, weather, or access-control state. |
+| BR-265 | Recommendations use explicit preferences and permitted product behavior such as Booking history, trip type, difficulty and location/price preferences, plus consented health-profile analysis under BR-266. Process only information necessary for the recommendation purpose. |
+| BR-266 | Before generating or explaining suggestions, require the requesting Camper's existing health profile with sharing consent enabled. Read current fitness from that profile for server-side suitability ranking and current profile entries for explanation. Never send health details to the external AI ranker or use SOS/emergency history, raw GPS trails, authentication secrets, or payment credentials. |
+| BR-267 | When behavior history is insufficient, the system must use a cold-start strategy based on explicit preferences and appropriate non-sensitive/aggregate signals rather than fabricating a preference profile. |
+| BR-268 | Recommendation output is advisory ranking only. It must not reserve a seat, create a Booking, change price, or change Trip state automatically. |
+| BR-269 | When a Camper opens or books a recommended Trip, the backend must still revalidate all authoritative Business Rules at the time of the operation. A prior recommendation does not guarantee current availability. |
+| BR-270 | The system must store the model/ranking version, generated_at, and sufficient metadata to evaluate/debug recommendations without retaining unnecessary sensitive prompts or data. |
+| BR-271 | Camper-facing recommendations must be distinguishable from ordinary search results. The system may provide an explanation for the recommendation only when doing so does not expose sensitive data. |
 
 ## 6. State & Lifecycle
 
@@ -134,12 +134,14 @@ Health data must remain server-side and may be used only while sharing consent i
 
 | Source     | Scenario                      | Expected Result           | Test Type  |
 | ---------- | ----------------------------- | ------------------------- | ---------- |
-| BR-288/289 | Ineligible Trip               | Excluded before ranking   | Safety     |
-| BR-291     | Health sharing disabled       | No generation or explanation; no health data sent externally | Privacy |
-| BR-292     | New Camper                    | Cold-start works          | Functional |
-| BR-293     | Recommendation generated      | No Booking/state mutation | Integrity  |
-| BR-294     | Recommended Trip booked later | Revalidated               | E2E        |
-| BR-295     | Result generated              | Version metadata retained | Audit      |
+| BR-263 / BR-264 | Ineligible Trip               | Excluded before ranking   | Safety     |
+| BR-266     | Health sharing disabled       | No generation or explanation; no health data sent externally | Privacy |
+| BR-267     | New Camper                    | Cold-start works          | Functional |
+| BR-268     | Recommendation generated      | No Booking/state mutation | Integrity  |
+| BR-269     | Recommended Trip booked later | Revalidated               | E2E        |
+| BR-270     | Result generated              | Version metadata retained | Audit      |
+| BR-265 / BR-266 | Curated explicit preferences and authorized behavioral data are available | Rank from permitted signals only and prevent raw health details from reaching the external ranker. | Integration |
+| BR-271 | Camper switches between recommendations and normal search | Recommendations are visibly identifiable and explanations are returned only for authorized eligible suggestions. | UI / API contract |
 
 ## 12. Open Decisions
 

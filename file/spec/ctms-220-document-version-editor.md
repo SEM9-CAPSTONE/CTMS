@@ -1,6 +1,6 @@
 # CTMS-220 — Document Version Editor
 
-This contract names the existing editor already described in CTMS-050, and incorporates the approved pre-publication lifecycle amendment. It does not introduce another editor or ingestion service. Existing rules BR-227, BR-482–BR-484, BR-534–BR-545, BR-172 and BR-191 remain applicable; no new BR numbers are allocated.
+This contract names the existing editor already described in CTMS-050, and incorporates the approved pre-publication lifecycle amendment. It does not introduce another editor or ingestion service. Existing rules BR-203, BR-412–BR-414, BR-454–BR-465, BR-154 and BR-172 remain applicable; no new BR numbers are allocated.
 
 ## Functional requirements
 
@@ -36,7 +36,7 @@ complete source sections under a versioned coverage and applicability policy. Ad
 manage source verification, publication and distribution rights through the existing document
 workflow. Individual Trips and packages require no additional administrative approval.
 
-BR-227, BR-484, BR-535 through BR-538 and BR-546 remain applicable. Publication alone
+BR-203, BR-414, BR-455–BR-458 and BR-466 remain applicable. Publication alone
 does not grant offline redistribution. Active READY publication pointers, checksum and version
 consistency, textual integrity, complete ordered instructions, warnings, page provenance,
 configured source restrictions and confirmed applicability remain mandatory.
