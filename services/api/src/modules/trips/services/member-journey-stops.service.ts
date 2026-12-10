@@ -8,6 +8,7 @@ import type {
 	HandOverMemberDto,
 	JourneyStopDto,
 	JourneyStopStatus,
+	MemberAwaitingRescueDto,
 	StopMemberJourneyDto,
 } from "../dto/member-journey-stop.dto";
 import { TripStatus } from "../entities/trip.entity";
@@ -31,6 +32,10 @@ export class MemberJourneyStopsService {
 		private readonly stops: MemberJourneyStopsRepository,
 		private readonly notifications: InAppNotificationsService
 	) {}
+
+	listAwaitingRescue(hostId: string): Promise<MemberAwaitingRescueDto[]> {
+		return this.stops.listAwaitingRescue(this.db.manager, hostId);
+	}
 
 	/** Idempotent by client id, and one waiting stop per member. */
 	async stop(porterId: string, tripId: string, dto: StopMemberJourneyDto): Promise<JourneyStopDto> {

@@ -130,7 +130,7 @@ class _InjuryFormState extends State<InjuryForm> {
         const Padding(
           padding: EdgeInsets.only(top: AppSpacing.sm),
           child: Text(
-            'Thành viên này sẽ chờ cứu trợ, đoàn vẫn có thể đi tiếp. Chuyến đi chỉ kết thúc được sau khi bạn bàn giao. Nếu nguy hiểm tính mạng, hãy gửi SOS ngay.',
+            'Hãy ở lại cùng thành viên này đến khi bàn giao cho người cứu trợ. Vị trí của bạn sẽ được gửi cho chủ chuyến. Nếu nguy hiểm tính mạng, hãy gọi 115 hoặc 112 ngay.',
           ),
         ),
       const SizedBox(height: AppSpacing.lg),

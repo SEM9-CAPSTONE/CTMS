@@ -184,6 +184,7 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 			tripId,
 			tripId,
 		]);
+		await db.query("DELETE FROM gps_logs WHERE trip_id = $1", [tripId]);
 		await db.query("DELETE FROM in_app_notifications WHERE trip_id = $1", [tripId]);
 		await db.query(
 			"DELETE FROM incident_actions WHERE incident_id IN (SELECT id FROM trip_incidents WHERE trip_id = $1)",
@@ -290,6 +291,59 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 		expect(
 			group.body.members.find((item: { memberId: string }) => item.memberId === injured)
 		).toMatchObject({ memberStatus: "joined", journeyStop: { id: stopId, status: "waiting" } });
+	});
+
+	it("lists who is waiting for rescue, with the Porter's position, to the owning Host only", async () => {
+		const list = (id: string, role: string) =>
+			request(app.getHttpServer())
+				.get("/api/host/members-awaiting-rescue")
+				.set("Authorization", `Bearer ${jwt.sign({ sub: id, roles: [role], status: "active" })}`);
+		const capturedAt = new Date(Date.now() - 1000).toISOString();
+		const stopId = await stopJourney({
+			incidentId: await incident({
+				location: { latitude: 16.11, longitude: 108.23, accuracyMeters: 8, capturedAt },
+			}),
+		});
+		const waiting = await list(hostId, "host").expect(200);
+		expect(waiting.body).toEqual([
+			expect.objectContaining({
+				id: stopId,
+				tripId,
+				tripTitle: "Khám phá rừng Sơn Trà",
+				memberName: "Phạm Thu Trang",
+				severity: "high",
+				reportedByName: "Nguyễn Minh Sơn",
+				location: expect.objectContaining({
+					latitude: 16.11,
+					longitude: 108.23,
+					accuracyMeters: 8,
+				}),
+			}),
+		]);
+		await list(porterId, "porter").expect(403);
+		await handover(stopId).expect(200);
+		expect((await list(hostId, "host").expect(200)).body).toEqual([]);
+	});
+
+	it("falls back to the Porter's latest position, and never invents one", async () => {
+		const list = async () =>
+			(
+				await request(app.getHttpServer())
+					.get("/api/host/members-awaiting-rescue")
+					.set(
+						"Authorization",
+						`Bearer ${jwt.sign({ sub: hostId, roles: ["host"], status: "active" })}`
+					)
+					.expect(200)
+			).body;
+		await stopJourney();
+		expect((await list())[0].location).toBeNull();
+		await db.query(
+			`INSERT INTO gps_logs(id,trip_id,user_id,participant_role,event_time,location,accuracy_meters,config_version,received_at)
+			 VALUES($1,$2,$3,'porter',now(),ST_GeogFromText('POINT(108.24 16.12)'),5,'v3',now())`,
+			[randomUUID(), tripId, porterId]
+		);
+		expect((await list())[0].location).toMatchObject({ latitude: 16.12, longitude: 108.24 });
 	});
 
 	it("raises no behind-schedule warning for someone waiting for rescue", async () => {

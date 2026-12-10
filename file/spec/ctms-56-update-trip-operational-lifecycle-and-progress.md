@@ -262,6 +262,9 @@ Findings and the decision are in [`docs/features/injured-camper.md`](../../docs/
 - Mobile Porter: injury report, journey stop, handover and resume in
   `apps/mobile/lib/features/group_status`. The report and the stop are queued in that order, so a stop
   never reaches the server before its incident. Resume needs signal.
+- Web Host: the rescue page lists members waiting across all the Host's Trips
+  (`GET /api/host/members-awaiting-rescue`), with the Porter's position when reporting, else the Porter's
+  latest synchronized position. They stay separate from SOS alerts.
 - The report form on the group card names the member; the existing general incident form is unchanged.
 - Web: rescue state on the Host's last-location card, the member's name on the incident, a new
   notification label; the Porter's checkpoint picker leaves out a member whose journey has stopped.
