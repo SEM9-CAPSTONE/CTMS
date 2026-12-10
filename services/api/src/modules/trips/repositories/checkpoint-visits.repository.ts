@@ -106,8 +106,8 @@ export class CheckpointVisitsRepository extends Repository<CheckpointVisit> {
 
 		for (const item of items) {
 			const locationSql = item.location
-				? "ST_SetSRID(ST_GeomFromGeoJSON($6), 4326)::geography"
-				: "NULL";
+				? "ST_SetSRID(ST_GeomFromGeoJSON($6::text), 4326)::geography"
+				: "NULL::geography";
 			const params = [
 				item.tripId,
 				item.checkpointId,
@@ -134,10 +134,16 @@ export class CheckpointVisitsRepository extends Repository<CheckpointVisit> {
 						"trip_id", "checkpoint_id", "member_id", "confirmed_by_id",
 						"arrived_at", "location", "captured_offline", "sync_id",
 						"confirmation_source", "device_loss_id", "created_at", "updated_at"
-					) VALUES (
-						$1, $2, $3, $4, $5, ${locationSql}, ${offlineParamIndex}, ${syncIdParamIndex},
+					) SELECT
+						$1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::timestamptz, ${locationSql},
+						${offlineParamIndex}::boolean, ${syncIdParamIndex}::varchar,
 						CASE WHEN EXISTS (SELECT 1 FROM loss) THEN 'porter_proxy' ELSE 'porter_group' END,
 						(SELECT id FROM loss), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+					-- BR-500: later checkpoints do not apply to a member whose journey has stopped.
+					WHERE NOT EXISTS (
+						SELECT 1 FROM trip_member_journey_stops
+						WHERE trip_id = $1 AND member_id = $3 AND stopped_at <= $5
+						  AND (outcome IS DISTINCT FROM 'resumed' OR resolved_at > $5)
 					)
 					ON CONFLICT ("trip_id", "checkpoint_id", "member_id") DO NOTHING
 					RETURNING *
@@ -167,7 +173,7 @@ export class CheckpointVisitsRepository extends Repository<CheckpointVisit> {
 		)) as RouteCheckpointRow[];
 
 		const joinedMembers = await this.findJoinedMembersForTrip(tripId);
-		const totalJoinedCount = joinedMembers.length;
+		const joinedIds = new Set(joinedMembers.map((member) => member.id));
 
 		const visits = (await this.query(
 			`SELECT v."checkpoint_id" AS "checkpointId", v."member_id" AS "memberId",
@@ -231,7 +237,8 @@ export class CheckpointVisitsRepository extends Repository<CheckpointVisit> {
 				arrivedAt: arrivedAtIso,
 				confirmedById: latestVisit?.confirmedById ?? null,
 				visitedMembersCount: cpVisits.length,
-				totalJoinedMembersCount: totalJoinedCount,
+				// A member handed over later (BR-500) still counts where they had arrived.
+				totalJoinedMembersCount: new Set([...joinedIds, ...cpVisits.map((v) => v.memberId)]).size,
 				visits: memberVisits,
 			};
 		});

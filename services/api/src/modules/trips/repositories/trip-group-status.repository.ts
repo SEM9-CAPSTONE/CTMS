@@ -10,6 +10,12 @@ import type {
 } from "../dto/member-device-loss.dto";
 import type { TripStatus } from "../entities/trip.entity";
 
+import {
+	// biome-ignore lint/style/useImportType: Nest runtime injection metadata
+	MemberJourneyStopsRepository,
+	journeyStopView,
+} from "./member-journey-stops.repository";
+
 export interface GroupTrip {
 	id: string;
 	hostId: string;
@@ -29,16 +35,21 @@ interface MemberArrivalRow extends GroupMemberArrivalDto {
 const LOSS_COLUMNS = `l.id, l.trip_id AS "tripId", l.member_id AS "memberId", l.reason, l.note,
 	l.reported_at AS "reportedAt", l.recovered_at AS "recoveredAt", reporter.full_name AS "reportedByName"`;
 
-/** Members the Porter is responsible for: not removed, not a no-show, on a live Booking. */
-export const ACCOUNTABLE_MEMBERS_SQL = `
+const TRIP_MEMBERS_SQL = `
 	FROM booking_members m JOIN bookings b ON b.id = m.booking_id
 	LEFT JOIN users u ON u.id = m.user_id
-	WHERE b.trip_id = $1 AND b.status IN ('confirmed', 'pending_reconfirmation', 'completed')
+	WHERE b.trip_id = $1 AND b.status IN ('confirmed', 'pending_reconfirmation', 'completed')`;
+
+/** Members the Porter is responsible for: not removed, not a no-show, not handed over. */
+export const ACCOUNTABLE_MEMBERS_SQL = `${TRIP_MEMBERS_SQL}
 	  AND m.member_status IN ('registered', 'joined')`;
 
 @Injectable()
 export class TripGroupStatusRepository {
-	constructor(private readonly db: DataSource) {}
+	constructor(
+		private readonly db: DataSource,
+		private readonly stops: MemberJourneyStopsRepository
+	) {}
 
 	async findTrip(tripId: string, manager: EntityManager, lock = false): Promise<GroupTrip | null> {
 		const rows: GroupTrip[] = await manager.query(
@@ -154,7 +165,8 @@ export class TripGroupStatusRepository {
 			const members: Array<Pick<GroupMemberDto, "memberId" | "displayName" | "memberStatus">> =
 				await manager.query(
 					`SELECT m.id AS "memberId", u.full_name AS "displayName", m.member_status AS "memberStatus"
-					 ${ACCOUNTABLE_MEMBERS_SQL} ORDER BY m.created_at, m.id`,
+					 ${TRIP_MEMBERS_SQL} AND m.member_status IN ('registered', 'joined', 'left')
+					 ORDER BY m.created_at, m.id`,
 					[trip.id]
 				);
 			// The Camper's own device evidence takes precedence over a Porter confirmation.
@@ -175,14 +187,17 @@ export class TripGroupStatusRepository {
 				[trip.id]
 			);
 			const losses = await this.findOpenLosses(trip.id, manager);
+			const stops = await this.stops.listCurrent(manager, trip.id);
 			return {
 				openSosCount: sos.count,
 				checkpoints,
 				members: members.map((member) => {
 					const loss = losses.find((item) => item.memberId === member.memberId);
+					const stop = stops.find((item) => item.memberId === member.memberId);
 					return {
 						...member,
 						deviceLoss: loss ? deviceLossView(loss) : null,
+						journeyStop: stop ? journeyStopView(stop) : null,
 						arrivals: arrivals
 							.filter((arrival) => arrival.memberId === member.memberId)
 							.map(({ checkpointId, source, arrivedAt, confirmedByName, hasLocation }) => ({

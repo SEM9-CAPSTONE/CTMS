@@ -124,6 +124,13 @@ export class IncidentsService {
 			this.assertNotInFuture(Date.parse(dto.location.capturedAt), now, "location.capturedAt");
 		}
 		this.assertAcceptedByTrip(trip, occurredAt, now);
+		if (dto.memberId && !(await this.incidents.isTripMember(tripId, dto.memberId))) {
+			throw new UnprocessableEntityException({
+				statusCode: 422,
+				error: "Unprocessable Entity",
+				message: [{ field: "memberId", errors: ["memberId is not a member of this Trip"] }],
+			});
+		}
 
 		const newIncident = toNewIncident(dto, tripId, reporterId, occurredAt);
 		const inserted = await this.incidents.insertIfAbsent(newIncident);
@@ -443,6 +450,7 @@ function toNewIncident(
 		locationCapturedAt: location?.capturedAt ?? null,
 		locationStatus: classifyLocation(location, occurredAt),
 		capturedOffline: dto.capturedOffline ?? false,
+		memberId: dto.memberId ?? null,
 	};
 }
 
@@ -462,6 +470,8 @@ export function toIncidentResponse(row: IncidentRow): IncidentResponseDto {
 		tripId: row.tripId,
 		reporterId: row.reporterId,
 		reporterName: row.reporterName,
+		memberId: row.memberId ?? null,
+		memberName: row.memberName ?? null,
 		assignedTo: row.assignedTo,
 		assignedToName: row.assignedToName,
 		category: row.category,

@@ -97,4 +97,9 @@ export class ReportIncidentDto {
 	@IsOptional()
 	@IsBoolean()
 	capturedOffline?: boolean;
+
+	@ApiPropertyOptional({ format: "uuid", description: "The Trip member affected, if any" })
+	@IsOptional()
+	@IsUUID()
+	memberId?: string;
 }

@@ -1,0 +1,57 @@
+# T05 – Camper bị thương, không thể đi tiếp
+
+## 1. Kết luận
+
+- **Trước khi sửa:** Porter báo được sự cố chấn thương, nhưng sự cố không gắn với Camper nào. Không có cách ghi nhận Camper dừng hành trình, nên người bị thương vẫn bị tính là đang đi.
+- **Sau khi sửa (API):** Porter dừng hành trình riêng người bị thương; đoàn vẫn đi tiếp. Chuyến **không kết thúc được khi còn người chờ cứu trợ**.
+
+## 2. Kết quả khảo sát hệ thống cũ
+
+| Nội dung | Hiện trạng | Vấn đề |
+| --- | --- | --- |
+| Luồng cứu trợ | Porter báo sự cố, Host phân công và xử lý | Không biết Camper nào bị thương, không ghi được đã bàn giao cho ai |
+| Camper không đi tiếp | Có trạng thái “Rời đoàn” | Không chức năng nào chuyển sang trạng thái này |
+| Checkpoint còn lại | Porter xác nhận cho mọi người đã điểm danh | Người bị thương bị ghi là đã đến nơi họ không đến |
+| Kết thúc chuyến | Chỉ cần chuyến đang diễn ra | Kết thúc được khi người bị thương chưa được bàn giao |
+
+## 3. Luồng xử lý mới
+
+1. **Báo sự cố:** Porter báo chấn thương hoặc ốm và chọn Camper bị ảnh hưởng.
+2. **Dừng hành trình:** Camper ở trạng thái “Đang chờ cứu trợ”. Host nhận thông báo. Camper vẫn thuộc chuyến nên GPS vẫn hoạt động.
+3. **Checkpoint còn lại:** không áp dụng cho Camper này. Cảnh báo chậm hơn đoàn cũng dừng. Checkpoint đã qua trước đó được giữ nguyên.
+4. **Bàn giao:** Porter ghi người tiếp nhận (Host, y tế, cứu hộ hoặc người nhà) và giờ bàn giao. Lúc này Camper chuyển sang “Rời đoàn”.
+5. **Nếu Camper hồi phục:** Porter chọn cho đi tiếp, các checkpoint sau lại được ghi nhận.
+
+### Điều kiện kết thúc chuyến (phối hợp T04)
+
+| Tình trạng | Kết thúc được? |
+| --- | --- |
+| Còn người chờ cứu trợ | Không, kể cả khi Porter điểm danh là an toàn |
+| Đã bàn giao | Được; không cần điểm danh lại người này |
+| Sự cố chưa đóng | Được, vì việc điều trị có thể kéo dài |
+| SOS chưa đóng | Không (T04) |
+
+## 4. Kết quả kiểm thử
+
+Kiểm thử qua HTTP với PostgreSQL thật: `services/api/test/trips.injured-camper.integration-spec.ts`. Tất cả đều đạt.
+
+| Tình huống | Kết quả |
+| --- | --- |
+| Báo sự cố có chọn Camper | Host thấy tên Camper |
+| Sự cố không chọn Camper hoặc không phải chấn thương, ốm | Không cho dừng hành trình |
+| Porter không được phân công, Host, Camper | Từ chối |
+| Gửi trùng hoặc gửi đồng thời | Một bản ghi, Host nhận một thông báo |
+| Đoàn đến checkpoint tiếp theo | Ghi nhận cho người còn lại, không ghi cho người bị thương |
+| Checkpoint qua trước khi dừng, đồng bộ muộn | Vẫn ghi nhận |
+| Bàn giao thiếu người tiếp nhận hoặc sai giờ | Từ chối |
+| Bàn giao hai lần | Giữ thông tin lần đầu |
+| Hồi phục và đi tiếp | Checkpoint lại được ghi nhận |
+| Kết thúc khi còn người chờ cứu trợ | Chặn |
+| Kết thúc sau bàn giao, sự cố còn mở | Cho phép, đơn đặt chỗ hoàn tất |
+
+## 5. Lưu ý và phần còn lại
+
+- Hệ thống không tự hoàn tiền. Camper dùng “Hoàn tiền sau chuyến đi”.
+- Camper đã bàn giao hiện không gửi được đánh giá chuyến đi, vì quy tắc đánh giá chỉ dành cho người đi hết chuyến. Cần nhóm quyết định nếu muốn đổi.
+- Dừng hành trình và bàn giao chỉ nhận khi chuyến đang diễn ra.
+- Giao diện mobile cho Porter, trạng thái cho Host và dữ liệu seed nằm ở nhánh `chore/injured-camper-ui`.

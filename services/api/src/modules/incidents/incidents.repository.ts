@@ -35,6 +35,7 @@ export interface NewIncident {
 	locationCapturedAt: string | null;
 	locationStatus: IncidentLocationStatus;
 	capturedOffline: boolean;
+	memberId: string | null;
 }
 
 export interface IncidentMedia {
@@ -48,6 +49,8 @@ export interface IncidentRow {
 	tripId: string;
 	reporterId: string;
 	reporterName: string | null;
+	memberId: string | null;
+	memberName: string | null;
 	assignedTo: string | null;
 	assignedToName: string | null;
 	category: IncidentCategory;
@@ -90,6 +93,7 @@ const INCIDENT_AUDIT_TARGET = "trip_incident";
 const INCIDENT_SELECT = `
 	SELECT incident."id", incident."trip_id" AS "tripId", incident."reporter_id" AS "reporterId",
 	       reporter."full_name" AS "reporterName",
+	       incident."member_id" AS "memberId", member_user."full_name" AS "memberName",
 	       incident."assigned_to" AS "assignedTo",
 	       assignee."full_name" AS "assignedToName",
 	       incident."category", incident."severity",
@@ -106,6 +110,8 @@ const INCIDENT_SELECT = `
 	       incident."received_at" AS "receivedAt"
 	FROM "trip_incidents" incident
 	LEFT JOIN "users" reporter ON reporter."id" = incident."reporter_id"
+	LEFT JOIN "booking_members" member ON member."id" = incident."member_id"
+	LEFT JOIN "users" member_user ON member_user."id" = member."user_id"
 	LEFT JOIN "users" assignee ON assignee."id" = incident."assigned_to"`;
 
 @Injectable()
@@ -141,6 +147,18 @@ export class IncidentsRepository {
 		return rows.length > 0;
 	}
 
+	/** A member who has actually been on the Trip. */
+	async isTripMember(tripId: string, memberId: string): Promise<boolean> {
+		const rows = (await this.dataSource.query(
+			`SELECT 1 FROM "booking_members" member
+			 INNER JOIN "bookings" booking ON booking."id" = member."booking_id"
+			 WHERE booking."trip_id" = $1 AND member."id" = $2
+			   AND member."member_status" IN ('joined', 'left')`,
+			[tripId, memberId]
+		)) as unknown[];
+		return rows.length > 0;
+	}
+
 	/**
 	 * Stores the incident and its audit entry in one transaction. `ON CONFLICT DO NOTHING`
 	 * turns a repeated or concurrent sync of the same id into a no-op, so the caller can
@@ -152,12 +170,12 @@ export class IncidentsRepository {
 				`INSERT INTO "trip_incidents" (
 					"id", "trip_id", "reporter_id", "category", "severity", "description", "occurred_at",
 					"location", "location_accuracy_meters", "location_captured_at", "location_status",
-					"captured_offline"
+					"captured_offline", "member_id"
 				 ) VALUES (
 					$1, $2, $3, $4, $5, $6, $7,
 					CASE WHEN $8::double precision IS NULL THEN NULL
 					     ELSE ST_SetSRID(ST_MakePoint($9, $8), 4326)::geography END,
-					$10, $11, $12, $13
+					$10, $11, $12, $13, $14
 				 )
 				 ON CONFLICT ("id") DO NOTHING
 				 RETURNING "id"`,
@@ -175,6 +193,7 @@ export class IncidentsRepository {
 					incident.locationCapturedAt,
 					incident.locationStatus,
 					incident.capturedOffline,
+					incident.memberId,
 				]
 			)) as Array<{ id: string }>;
 			if (inserted.length === 0) {
@@ -211,6 +230,7 @@ export class IncidentsRepository {
 						severity: incident.severity,
 						locationStatus: incident.locationStatus,
 						capturedOffline: incident.capturedOffline,
+						memberId: incident.memberId,
 					}),
 				]
 			);
