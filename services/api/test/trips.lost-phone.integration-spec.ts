@@ -247,6 +247,19 @@ describe("Camper loses their phone (HTTP and real PostgreSQL)", () => {
 			]);
 		});
 
+		it.each(["lost", "damaged", "out_of_battery", "no_gps"])(
+			"accepts %s as the reason the phone cannot record the checkpoint",
+			async (reason) => {
+				await post("device-losses", lossBody({ reason })).expect(200);
+				await arrive({ memberIds: [lostMember] }).expect(201);
+				expect(await visits()).toMatchObject([{ confirmation_source: "porter_proxy" }]);
+			}
+		);
+
+		it("rejects an unknown reason", async () => {
+			await post("device-losses", lossBody({ reason: "forgot" })).expect(422);
+		});
+
 		it("does not call it a proxy confirmation without a report", async () => {
 			await arrive({ memberIds: [lostMember] }).expect(201);
 			expect(await visits()).toMatchObject([{ confirmation_source: "porter_group" }]);

@@ -7,7 +7,8 @@ List<GroupJson> _list(Object? value) =>
 enum DeviceLossReason {
   lost('lost', 'Mất điện thoại'),
   damaged('damaged', 'Điện thoại hỏng'),
-  outOfBattery('out_of_battery', 'Hết pin');
+  outOfBattery('out_of_battery', 'Hết pin'),
+  noGps('no_gps', 'Không bắt được GPS');
 
   const DeviceLossReason(this.code, this.label);
   final String code;

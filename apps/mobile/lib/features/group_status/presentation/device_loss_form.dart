@@ -39,12 +39,12 @@ class _DeviceLossFormState extends State<DeviceLossForm> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Báo mất điện thoại: ${widget.memberName}',
+            'Sự cố điện thoại: ${widget.memberName}',
             style: AppTypography.h2,
           ),
           const SizedBox(height: AppSpacing.sm),
           const Text(
-            'Chủ chuyến sẽ được báo rằng vị trí của thành viên này không còn cập nhật. Bạn có thể xác nhận điểm kiểm tra thay.',
+            'Dùng khi điện thoại của thành viên không tự ghi nhận được điểm kiểm tra. Chủ chuyến sẽ được báo rằng vị trí của họ có thể không còn đúng, và bạn có thể xác nhận điểm kiểm tra thay.',
           ),
           const SizedBox(height: AppSpacing.lg),
           Wrap(
@@ -78,7 +78,7 @@ class _DeviceLossFormState extends State<DeviceLossForm> {
           ),
           const SizedBox(height: AppSpacing.md),
           GroupSubmitButton(
-            label: 'Báo mất điện thoại',
+            label: 'Gửi báo cáo',
             onPressed: _reason == null || !_met
                 ? null
                 : () => Navigator.pop(context, (

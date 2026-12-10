@@ -16,6 +16,8 @@ export enum DeviceLossReason {
 	LOST = "lost",
 	DAMAGED = "damaged",
 	OUT_OF_BATTERY = "out_of_battery",
+	/** The phone works but cannot obtain a position. */
+	NO_GPS = "no_gps",
 }
 
 export class ReportDeviceLossDto {
