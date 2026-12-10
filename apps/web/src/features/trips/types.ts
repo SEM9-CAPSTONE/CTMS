@@ -628,6 +628,7 @@ export interface MemberCheckpointVisit {
 	displayName: string | null;
 	arrivedAt: string;
 	capturedOffline: boolean;
+	confirmationSource?: "porter_group" | "porter_proxy";
 }
 
 export interface CheckpointProgressItem {

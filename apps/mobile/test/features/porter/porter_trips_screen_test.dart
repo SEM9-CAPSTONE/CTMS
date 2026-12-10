@@ -8,6 +8,7 @@ import 'package:mobile/features/trip_operations/application/trip_operations_prov
 import 'package:mobile/features/trip_operations/data/trip_operations_api.dart';
 import 'package:mobile/features/trip_operations/domain/operational_trip.dart';
 import 'package:mobile/features/trip_operations/presentation/porter_trips_screen.dart';
+import '../group_status/group_status_fakes.dart';
 import 'porter_trip_test_support.dart';
 
 const account = 'porter-account';
@@ -57,6 +58,7 @@ class WorkspaceApi implements TripOperationsApi {
     String accountId,
     String tripId, {
     required bool start,
+    List<Map<String, Object?>>? members,
   }) async {
     transitions.add(tripId);
     statuses[tripId] = start ? 'ongoing' : 'completed';
@@ -111,7 +113,7 @@ void main() {
     await tester.scrollUntilVisible(find.byType(GpsTrackingPanel), 400);
     await tester.pumpAndSettle();
     expect(gps[tripOne], isNotNull);
-    await confirm(tester, 'Kết thúc chuyến đi');
+    await endTripWithEveryoneSafe(tester);
     expect(find.byType(TripMemberLocationsPanel), findsNothing);
     expect(find.byType(GpsTrackingPanel), findsNothing);
     expect(gps[tripOne]!.wasDisposed, isTrue);

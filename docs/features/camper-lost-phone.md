@@ -3,7 +3,7 @@
 ## 1. Kết luận
 
 - **Trước khi sửa:** Porter kết thúc được chuyến khi Camper mất điện thoại, nhưng hệ thống không kiểm tra an toàn. Porter xác nhận checkpoint thay được trên web, nhưng không có lý do và dấu vết.
-- **Sau khi sửa (API):** Porter xác nhận thay có lý do, có lưu vết. Muốn kết thúc chuyến, Porter phải điểm danh đủ đoàn và không còn SOS chưa đóng.
+- **Sau khi sửa:** Porter xác nhận thay có lý do, có lưu vết. Muốn kết thúc chuyến, Porter phải điểm danh đủ đoàn và không còn SOS chưa đóng.
 - **Không bắt buộc đủ checkpoint**, nên mất điện thoại không làm kẹt chuyến.
 
 ## 2. Kết quả khảo sát hệ thống cũ
@@ -47,7 +47,24 @@ Kiểm thử qua HTTP với PostgreSQL thật: `services/api/test/trips.lost-pho
 | SOS chưa đóng | Chặn; Host đóng SOS xong thì kết thúc được |
 | Hai yêu cầu kết thúc cùng lúc | Điểm danh chỉ ghi một lần |
 
-## 5. Còn lại
+## 5. Giao diện
 
-- Giao diện Porter trên mobile, nhãn “Mất thiết bị” cho Host và dữ liệu seed nằm ở nhánh `chore/porter-lost-phone-ui`.
+| Nơi | Chức năng |
+| --- | --- |
+| Mobile Porter, tab Chuyến đi | Thẻ “Tình trạng đoàn”: báo mất điện thoại, xác nhận điểm kiểm tra thay, ghi nhận có lại điện thoại |
+| Mobile Porter, nút Kết thúc chuyến đi | Màn “Điểm danh trước khi kết thúc” |
+| Web Porter, tab Tuyến đường | Chọn người có mặt tại điểm kiểm soát; bổ sung được người đến sau |
+| Web Host, tab Điểm danh & Hoàn tất | Nhãn mất điện thoại, người báo, giờ báo; thông báo trong chuông |
+
+Khi mất mạng, báo mất điện thoại và xác nhận thay được lưu trên máy Porter, có mạng thì tự gửi theo thứ tự. Kết thúc chuyến cần có mạng và phải gửi hết nội dung đã lưu.
+
+Đã chạy thử trên ứng dụng thật (API, web, bản web của app mobile) với tài khoản `porter@ctms.local`, `host@ctms.local`: xác nhận thay khi có mạng, khi mất mạng rồi có lại, và kết thúc chuyến với một người rời đoàn sớm.
+
+### Lỗi có sẵn phát hiện khi chạy thật
+
+Bản build của API từ chối (lỗi 422) mọi lượt Porter xác nhận điểm kiểm soát, kể cả trên web, vì controller dùng `import type` cho DTO kiểm tra tham số. Đã sửa.
+
+## 6. Lưu ý phát hành
+
+- Dữ liệu trình diễn: `pnpm --filter @ctms/api seed:porter-lifecycle` tạo chuyến “Ngắm biển từ đỉnh Bàn Cờ” đang diễn ra với hai Camper, trong đó một người đã mất điện thoại.
 - API và bản mobile mới phải phát hành cùng lúc: bản mobile cũ không gửi điểm danh nên sẽ không kết thúc được chuyến.

@@ -29,7 +29,8 @@ import { UserRole } from "../../users/entities/user.entity";
 import { PaginatedAvailablePortersResponseDto } from "../dto/available-porter-response.dto";
 // biome-ignore lint/style/useImportType: decorated NestJS parameter needs runtime metadata
 import { AvailablePortersQueryDto } from "../dto/available-porters-query.dto";
-import type { CheckpointArrivalParamDto } from "../dto/checkpoint-arrival-param.dto";
+// biome-ignore lint/style/useImportType: ValidationPipe runtime metadata
+import { CheckpointArrivalParamDto } from "../dto/checkpoint-arrival-param.dto";
 // biome-ignore lint/style/useImportType: decorated NestJS parameter needs runtime metadata
 import { ConfirmCheckpointArrivalDto } from "../dto/confirm-checkpoint-arrival.dto";
 // biome-ignore lint/style/useImportType: decorated NestJS parameter needs runtime metadata

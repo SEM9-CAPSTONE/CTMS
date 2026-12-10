@@ -210,8 +210,21 @@ Leader feedback after the first defence. Findings and the decision are in
   would escape the roll call.
 - A missing member is handled by the existing incident report and the Trip stays ongoing.
 
+### Implementation Record (UI)
+
+- Mobile Porter: group status card, phone report, on-behalf confirmation and final roll call in
+  `apps/mobile/lib/features/group_status`. Reports and confirmations are stored on the phone first and
+  sent in order; a saved action the server refuses is shown, not dropped silently. Ending needs signal
+  and is refused while saved actions are still waiting.
+- Web Porter: the checkpoint confirmation asks who is present and stays available for late arrivals.
+- Web Host: the last-location card marks a member whose phone is unusable; new notification label.
+- Fixed while verifying: `CheckpointArrivalParamDto` was imported as a type, so the built API rejected
+  every checkpoint confirmation with 422. Member and checkpoint ids now accept any UUID version.
+
 ### Test Evidence
 
+- Mobile: `test/features/group_status/`, `test/features/trip_operations/`, `test/features/porter/`.
+- Web: `CheckpointProgressCard.test.tsx`, `MemberLastLocationsCard.test.tsx`.
 - `test/trips.lost-phone.integration-spec.ts` covers the valid and violation paths of both rules,
   concurrency, idempotency, access and late synchronization.
 

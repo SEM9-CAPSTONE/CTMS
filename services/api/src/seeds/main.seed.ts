@@ -10730,11 +10730,12 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 			`SELECT id,email FROM users WHERE status='active'
 			 AND ((email='host@ctms.local' AND role='host')
 			 OR (email='porter@ctms.local' AND role='porter')
-			 OR (email='camper@ctms.local' AND role='camper'))`
+			 OR (email IN ('camper@ctms.local','camper2@ctms.local') AND role='camper'))`
 		);
 		const host = users.find((user) => user.email === "host@ctms.local");
 		const porter = users.find((user) => user.email === "porter@ctms.local");
 		const camper = users.find((user) => user.email === "camper@ctms.local");
+		const secondCamper = users.find((user) => user.email === "camper2@ctms.local");
 		if (!host || !porter || !camper) {
 			throw new Error("Cần có tài khoản host, porter và camper chính trước khi bổ sung chuyến đi.");
 		}
@@ -10896,6 +10897,31 @@ export async function seedPorterTripLifecycle(ds: DataSource = dataSource): Prom
 					initialMemberStatus,
 				]
 			);
+			// The ongoing Trip has a second member whose phone was lost, so the Porter can confirm
+			// checkpoints for them while the first member's phone still works (BR-498).
+			if (scenario.key === "return" && secondCamper) {
+				const bookingId = porterLifecycleFixtureId(`${key}:booking-2`);
+				const memberId = porterLifecycleFixtureId(`${key}:member-2`);
+				await manager.query(
+					`INSERT INTO bookings(id,trip_id,user_id,num_people,status,payment_status,base_price,total_amount,
+					 trip_starts_at_snapshot,trip_ends_at_snapshot,created_at)
+					 SELECT $1::uuid,id,$2,1,'confirmed','not_required',0,0,starts_at,ends_at,starts_at - interval '2 days'
+					 FROM trips WHERE id=$3`,
+					[bookingId, secondCamper.id, tripId]
+				);
+				await manager.query(
+					`INSERT INTO booking_members(id,booking_id,user_id,is_primary,member_status,checked_in_at)
+					 VALUES($1::uuid,$2::uuid,$3,true,'joined',now() - interval '4 hours')`,
+					[memberId, bookingId, secondCamper.id]
+				);
+				await manager.query("UPDATE trips SET seats_taken=2 WHERE id=$1", [tripId]);
+				await manager.query(
+					`INSERT INTO trip_member_device_losses(id,trip_id,member_id,reason,note,reported_by_id,reported_at)
+					 VALUES($1::uuid,$2,$3::uuid,'lost','Điện thoại rơi xuống khe đá khi qua suối, đã tìm nhưng không thấy.',
+					 $4,now() - interval '90 minutes')`,
+					[porterLifecycleFixtureId(`${key}:device-loss`), tripId, memberId, porter.id]
+				);
+			}
 		}
 	});
 	console.log(
