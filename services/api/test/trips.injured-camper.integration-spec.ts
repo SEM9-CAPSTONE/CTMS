@@ -400,6 +400,56 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 		await post("lifecycle/end", safe(injured, other)).expect(200);
 	});
 
+	describe("the Host's incident", () => {
+		const only = async () => (await call("get", "incidents", {}, hostId).expect(200)).body.items[0];
+		const history = async (): Promise<Array<Record<string, unknown>>> =>
+			db.query(
+				`SELECT action, from_status, to_status, note FROM incident_actions
+				 WHERE incident_id IN (SELECT id FROM trip_incidents WHERE trip_id = $1) ORDER BY created_at`,
+				[tripId]
+			);
+
+		it("is resolved once when the member resumes, and the Host is told", async () => {
+			const stopId = await stopJourney();
+			await db.query("UPDATE trip_incidents SET status = 'investigating' WHERE trip_id = $1", [
+				tripId,
+			]);
+			await post(`journey-stops/${stopId}/resume`).expect(200);
+			await post(`journey-stops/${stopId}/resume`).expect(200);
+			expect((await only()).status).toBe("resolved");
+			expect((await history()).slice(1)).toEqual([
+				{
+					action: "status_changed",
+					from_status: "investigating",
+					to_status: "resolved",
+					note: "Thành viên đã ổn, tiếp tục hành trình",
+				},
+			]);
+			const inbox = await app.get(InAppNotificationsService).list(hostId, { limit: 20 });
+			expect(
+				inbox.items.filter((item) => item.eventType === "trip.member_journey_resumed")
+			).toHaveLength(1);
+		});
+
+		it("that the Host already closed stays closed", async () => {
+			const stopId = await stopJourney();
+			await db.query("UPDATE trip_incidents SET status = 'closed' WHERE trip_id = $1", [tripId]);
+			await post(`journey-stops/${stopId}/resume`).expect(200);
+			expect((await only()).status).toBe("closed");
+			expect((await history()).at(-1)).toMatchObject({ action: "note_added", to_status: null });
+		});
+
+		it("keeps its status on handover but records who took over", async () => {
+			const stopId = await stopJourney();
+			await handover(stopId, { note: "Đã nẹp cổ chân" }).expect(200);
+			expect((await only()).status).toBe("open");
+			expect((await history()).at(-1)).toMatchObject({
+				action: "note_added",
+				note: "Đã bàn giao cho Trạm y tế phường Thọ Quang. Đã nẹp cổ chân",
+			});
+		});
+	});
+
 	it("blocks ending while a member waits for rescue, even if declared safe", async () => {
 		await stopJourney();
 		const result = await post("lifecycle/end", safe(injured, other)).expect(409);

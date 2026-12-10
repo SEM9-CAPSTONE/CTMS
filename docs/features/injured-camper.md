@@ -20,7 +20,8 @@
 2. **Dừng hành trình:** Camper ở trạng thái “Đang chờ cứu trợ”. Host nhận thông báo. Camper vẫn thuộc chuyến nên GPS vẫn hoạt động.
 3. **Checkpoint còn lại:** không áp dụng cho Camper này. Cảnh báo chậm hơn đoàn cũng dừng. Checkpoint đã qua trước đó được giữ nguyên.
 4. **Bàn giao:** Porter ghi người tiếp nhận (Host, y tế, cứu hộ hoặc người nhà) và giờ bàn giao. Lúc này Camper chuyển sang “Rời đoàn”.
-5. **Nếu Camper hồi phục:** Porter chọn cho đi tiếp, các checkpoint sau lại được ghi nhận.
+5. **Nếu Camper hồi phục:** Porter chọn cho đi tiếp, các checkpoint sau lại được ghi nhận. Sự cố tự chuyển sang “Đã giải quyết” và Host được báo để dừng cứu trợ. Sự cố Host đã đóng thì giữ nguyên.
+6. **Lịch sử sự cố:** bàn giao và đi tiếp đều được ghi lại. Bàn giao không đổi trạng thái sự cố; Host tự đóng khi điều trị xong.
 
 ### Điều kiện kết thúc chuyến (phối hợp T04)
 
@@ -45,7 +46,7 @@ Kiểm thử qua HTTP với PostgreSQL thật: `services/api/test/trips.injured-
 | Checkpoint qua trước khi dừng, đồng bộ muộn | Vẫn ghi nhận |
 | Bàn giao thiếu người tiếp nhận hoặc sai giờ | Từ chối |
 | Bàn giao hai lần | Giữ thông tin lần đầu |
-| Hồi phục và đi tiếp | Checkpoint lại được ghi nhận |
+| Hồi phục và đi tiếp | Checkpoint lại được ghi nhận, sự cố thành “Đã giải quyết”, Host nhận thông báo |
 | Kết thúc khi còn người chờ cứu trợ | Chặn |
 | Kết thúc sau bàn giao, sự cố còn mở | Cho phép, đơn đặt chỗ hoàn tất |
 | Camper đã bàn giao đánh giá chuyến đi và Porter | Nhận sau khi chuyến kết thúc, tính vào uy tín Porter |

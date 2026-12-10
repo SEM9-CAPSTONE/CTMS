@@ -1,11 +1,18 @@
 import { Injectable } from "@nestjs/common";
 import type { EntityManager } from "typeorm";
+import { IncidentActionType, IncidentStatus } from "../../incidents/incidents.enums";
 import type {
 	HandOverMemberDto,
 	JourneyStopDto,
 	MemberAwaitingRescueDto,
 	StopMemberJourneyDto,
 } from "../dto/member-journey-stop.dto";
+
+export interface JourneyIncident {
+	id: string;
+	status: IncidentStatus;
+	assignedTo: string | null;
+}
 
 export interface StoredJourneyStop extends JourneyStopDto {
 	tripId: string;
@@ -144,6 +151,56 @@ export class MemberJourneyStopsRepository {
 				dto.note?.trim() || null,
 			]
 		);
+	}
+
+	/**
+	 * Writes what the Porter reported into the incident history. With `resolve`, an incident the Host
+	 * has not settled yet becomes resolved; the Host can still reopen or close it (BR-500).
+	 */
+	async recordOnIncident(
+		manager: EntityManager,
+		incidentId: string,
+		porterId: string,
+		note: string,
+		resolve: boolean
+	): Promise<JourneyIncident> {
+		const [incident]: JourneyIncident[] = await manager.query(
+			`SELECT id, status, assigned_to AS "assignedTo" FROM trip_incidents WHERE id = $1 FOR UPDATE`,
+			[incidentId]
+		);
+		const resolves =
+			resolve &&
+			(incident.status === IncidentStatus.OPEN || incident.status === IncidentStatus.INVESTIGATING);
+		const status = resolves ? IncidentStatus.RESOLVED : incident.status;
+		if (resolves) {
+			await manager.query("UPDATE trip_incidents SET status = $2 WHERE id = $1", [
+				incidentId,
+				status,
+			]);
+			await manager.query(
+				`INSERT INTO audit_logs (actor_id, action, target_type, target_id, "before", "after")
+				 VALUES ($1, 'incident.status_change', 'trip_incident', $2, $3::jsonb, $4::jsonb)`,
+				[
+					porterId,
+					incidentId,
+					JSON.stringify({ status: incident.status }),
+					JSON.stringify({ status, note }),
+				]
+			);
+		}
+		await manager.query(
+			`INSERT INTO incident_actions (id, incident_id, actor_id, action, from_status, to_status, note)
+			 VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6)`,
+			[
+				incidentId,
+				porterId,
+				resolves ? IncidentActionType.STATUS_CHANGED : IncidentActionType.NOTE_ADDED,
+				resolves ? incident.status : null,
+				resolves ? status : null,
+				note,
+			]
+		);
+		return { ...incident, status };
 	}
 
 	async resume(manager: EntityManager, stopId: string, porterId: string): Promise<void> {

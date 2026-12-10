@@ -4,6 +4,8 @@ import { DataSource, type EntityManager } from "typeorm";
 import { InAppNotificationType } from "../../in-app-notifications/in-app-notification.entity";
 // biome-ignore lint/style/useImportType: Nest runtime injection metadata
 import { InAppNotificationsService } from "../../in-app-notifications/in-app-notifications.service";
+// biome-ignore lint/style/useImportType: Nest runtime injection metadata
+import { EventsGateway } from "../../realtime/events.gateway";
 import type {
 	HandOverMemberDto,
 	JourneyStopDto,
@@ -14,12 +16,16 @@ import type {
 import { TripStatus } from "../entities/trip.entity";
 import {
 	// biome-ignore lint/style/useImportType: Nest runtime injection metadata
+	type JourneyIncident,
 	MemberJourneyStopsRepository,
 	type StoredJourneyStop,
 	journeyStopView,
 } from "../repositories/member-journey-stops.repository";
 // biome-ignore lint/style/useImportType: Nest runtime injection metadata
-import { TripGroupStatusRepository } from "../repositories/trip-group-status.repository";
+import {
+	type GroupTrip,
+	TripGroupStatusRepository,
+} from "../repositories/trip-group-status.repository";
 
 const CLOCK_SKEW_MS = 60_000;
 
@@ -30,7 +36,8 @@ export class MemberJourneyStopsService {
 		private readonly db: DataSource,
 		private readonly trips: TripGroupStatusRepository,
 		private readonly stops: MemberJourneyStopsRepository,
-		private readonly notifications: InAppNotificationsService
+		private readonly notifications: InAppNotificationsService,
+		private readonly events: EventsGateway
 	) {}
 
 	listAwaitingRescue(hostId: string): Promise<MemberAwaitingRescueDto[]> {
@@ -40,7 +47,7 @@ export class MemberJourneyStopsService {
 	/** Idempotent by client id, and one waiting stop per member. */
 	async stop(porterId: string, tripId: string, dto: StopMemberJourneyDto): Promise<JourneyStopDto> {
 		return this.db.transaction(async (manager) => {
-			const status = await this.lockForPorter(manager, porterId, tripId);
+			const { status } = await this.lockForPorter(manager, porterId, tripId);
 			const stored = await this.stops.find(manager, dto.id);
 			if (stored) {
 				if (stored.tripId !== tripId || stored.incidentId !== dto.incidentId) {
@@ -82,13 +89,35 @@ export class MemberJourneyStopsService {
 				throw new ConflictException({ code: "JOURNEY_STOP_TIME_INVALID" });
 			}
 			await this.stops.handOver(manager, stopId, porterId, dto, handedOverAt);
+			const note = dto.note?.trim() ? `. ${dto.note.trim()}` : "";
+			return this.stops.recordOnIncident(
+				manager,
+				stop.incidentId,
+				porterId,
+				`Đã bàn giao cho ${dto.receiverName.trim()}${note}`,
+				false
+			);
 		});
 	}
 
 	resume(porterId: string, tripId: string, stopId: string): Promise<JourneyStopDto> {
-		return this.resolve(porterId, tripId, stopId, "resumed", (manager) =>
-			this.stops.resume(manager, stopId, porterId)
-		);
+		return this.resolve(porterId, tripId, stopId, "resumed", async (manager, stop) => {
+			await this.stops.resume(manager, stopId, porterId);
+			await this.notifications.enqueueHostMemberEvent(
+				manager,
+				InAppNotificationType.MEMBER_JOURNEY_RESUMED,
+				tripId,
+				stopId,
+				new Date()
+			);
+			return this.stops.recordOnIncident(
+				manager,
+				stop.incidentId,
+				porterId,
+				"Thành viên đã ổn, tiếp tục hành trình",
+				true
+			);
+		});
 	}
 
 	private async resolve(
@@ -96,32 +125,48 @@ export class MemberJourneyStopsService {
 		tripId: string,
 		stopId: string,
 		target: JourneyStopStatus,
-		apply: (manager: EntityManager, stop: StoredJourneyStop) => Promise<void>
+		apply: (manager: EntityManager, stop: StoredJourneyStop) => Promise<JourneyIncident>
 	): Promise<JourneyStopDto> {
-		return this.db.transaction(async (manager) => {
-			const status = await this.lockForPorter(manager, porterId, tripId);
+		const outcome = await this.db.transaction(async (manager) => {
+			const trip = await this.lockForPorter(manager, porterId, tripId);
 			const stop = await this.requireStop(manager, tripId, stopId);
 			// A repeated request keeps the original time and receiver.
-			if (stop.status === target) return journeyStopView(stop);
+			if (stop.status === target) return { stop };
 			if (stop.status !== "waiting") {
 				throw new ConflictException({ code: "JOURNEY_STOP_ALREADY_RESOLVED" });
 			}
-			this.assertOngoing(status);
-			await apply(manager, stop);
-			return journeyStopView(await this.requireStop(manager, tripId, stopId));
+			this.assertOngoing(trip.status);
+			const incident = await apply(manager, stop);
+			return {
+				stop: await this.requireStop(manager, tripId, stopId),
+				incident,
+				hostId: trip.hostId,
+			};
 		});
+		// Screens showing the incident reload it; nothing is announced for a repeated request.
+		if (outcome.incident) {
+			this.events.emitTripIncidentUpdated({
+				incidentId: outcome.incident.id,
+				tripId,
+				hostId: outcome.hostId,
+				status: outcome.incident.status,
+				assignedTo: outcome.incident.assignedTo,
+				updatedAt: new Date().toISOString(),
+			});
+		}
+		return journeyStopView(outcome.stop);
 	}
 
 	private async lockForPorter(
 		manager: EntityManager,
 		porterId: string,
 		tripId: string
-	): Promise<TripStatus> {
+	): Promise<GroupTrip> {
 		const trip = await this.trips.findTrip(tripId, manager, true);
 		if (!trip || !(await this.trips.isAssignedPorter(tripId, porterId, manager))) {
 			throw new NotFoundException({ code: "TRIP_NOT_ACCESSIBLE" });
 		}
-		return trip.status;
+		return trip;
 	}
 
 	private async requireStop(

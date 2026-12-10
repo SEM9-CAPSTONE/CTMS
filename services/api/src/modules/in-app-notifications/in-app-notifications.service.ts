@@ -57,6 +57,7 @@ const TRIP_VIEW_EVENTS = new Set<InAppNotificationType>([
 	InAppNotificationType.AUTO_REJECTED,
 	InAppNotificationType.MEMBER_DEVICE_LOST,
 	InAppNotificationType.MEMBER_JOURNEY_STOPPED,
+	InAppNotificationType.MEMBER_JOURNEY_RESUMED,
 ]);
 
 // Match UsersRepository.getGrantedRoles: explicit assignments override the legacy role.
@@ -79,7 +80,8 @@ const SELECT_NOTIFICATION = `SELECT n.id, n.event_type, n.occurred_at, n.created
 		) THEN tr.id IS NOT NULL AND t.host_id = u.id AND ${HAS_HOST_ROLE}
 		WHEN n.event_type = 'trip.review.moderation_escalated' THEN tr.id IS NOT NULL AND ${HAS_ADMIN_ROLE}
 		WHEN n.event_type IN (
-			'trip.review.auto_rejected', 'trip.member_device_lost', 'trip.member_journey_stopped'
+			'trip.review.auto_rejected', 'trip.member_device_lost', 'trip.member_journey_stopped',
+			'trip.member_journey_resumed'
 		) THEN t.host_id = u.id AND ${HAS_HOST_ROLE}
 		ELSE ${HAS_ADMIN_ROLE} END) AS accessible
 	FROM in_app_notifications n JOIN users u ON u.id = n.recipient_id
@@ -113,7 +115,8 @@ export class InAppNotificationsService {
 		manager: EntityManager,
 		eventType:
 			| InAppNotificationType.MEMBER_DEVICE_LOST
-			| InAppNotificationType.MEMBER_JOURNEY_STOPPED,
+			| InAppNotificationType.MEMBER_JOURNEY_STOPPED
+			| InAppNotificationType.MEMBER_JOURNEY_RESUMED,
 		tripId: string,
 		sourceId: string,
 		occurredAt: Date
