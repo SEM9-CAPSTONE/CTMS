@@ -67,7 +67,7 @@ export class TripLifecycleService {
 		return outcome.result;
 	}
 
-	/** BR-499: no open SOS, and the Porter states an outcome for exactly the current members. */
+	/** BR-499, BR-500: no open SOS, nobody waiting for rescue, and the Porter states an outcome for exactly the current members. */
 	private async accountForMembers(
 		manager: EntityManager,
 		tripId: string,
@@ -76,6 +76,9 @@ export class TripLifecycleService {
 	): Promise<void> {
 		if (await this.repository.hasOpenSos(manager, tripId)) {
 			throw new ConflictException({ code: TripLifecycleBlock.SOS_OPEN });
+		}
+		if (await this.repository.hasMemberAwaitingRescue(manager, tripId)) {
+			throw new ConflictException({ code: TripLifecycleBlock.MEMBER_AWAITING_RESCUE });
 		}
 		const members = await this.repository.accountableMembers(manager, tripId);
 		const byId = new Map(checks.map((check) => [check.memberId, check]));

@@ -180,6 +180,7 @@ export class BookingCompletionService {
 				const allMembersHandled = activeMembers.every(
 					(m: BookingMember) =>
 						m.memberStatus === BookingMemberStatus.JOINED ||
+						m.memberStatus === BookingMemberStatus.LEFT ||
 						m.memberStatus === BookingMemberStatus.NO_SHOW
 				);
 
@@ -234,6 +235,7 @@ export class BookingCompletionService {
 			(m) =>
 				m.memberStatus !== BookingMemberStatus.REMOVED &&
 				m.memberStatus !== BookingMemberStatus.JOINED &&
+				m.memberStatus !== BookingMemberStatus.LEFT &&
 				m.memberStatus !== BookingMemberStatus.NO_SHOW
 		);
 

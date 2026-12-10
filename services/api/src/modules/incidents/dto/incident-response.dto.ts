@@ -48,6 +48,12 @@ export class IncidentResponseDto {
 	@ApiPropertyOptional({ nullable: true })
 	reporterName!: string | null;
 
+	@ApiPropertyOptional({ format: "uuid", nullable: true, description: "Affected member" })
+	memberId!: string | null;
+
+	@ApiPropertyOptional({ nullable: true })
+	memberName!: string | null;
+
 	@ApiPropertyOptional({ format: "uuid", nullable: true })
 	assignedTo!: string | null;
 

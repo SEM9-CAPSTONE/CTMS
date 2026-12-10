@@ -65,6 +65,14 @@ export class TripLifecycleRepository {
 		return rows.length > 0;
 	}
 
+	async hasMemberAwaitingRescue(manager: EntityManager, tripId: string): Promise<boolean> {
+		const rows: unknown[] = await manager.query(
+			"SELECT 1 FROM trip_member_journey_stops WHERE trip_id=$1 AND outcome IS NULL LIMIT 1",
+			[tripId]
+		);
+		return rows.length > 0;
+	}
+
 	async accountableMembers(
 		manager: EntityManager,
 		tripId: string

@@ -57,6 +57,7 @@ Checkpoint belongs to applicable Route/Trip context.
 | BR-497 | Only the assigned Porter may explicitly start or end a Trip. Start requires a published Trip and validated departure prerequisites, including the offline package when required. End requires an ongoing Trip. Each successful transition records the actual server timestamp and actor with the audit entry in the same transaction. Repeated requests must retain those values and must not duplicate audit entries. The schedule worker must not start or end an assigned Trip. |
 | BR-498 | When a joined member's phone is lost, damaged or out of battery during an ongoing Trip, the assigned Porter may record it after verifying the member in person. While the report is open, a checkpoint the Porter confirms for that member is stored as a confirmation on the member's behalf, linked to the report and audited. It never overwrites an existing arrival, and evidence later synchronized from the member's own phone is kept alongside it. The Host is notified once per report. |
 | BR-499 | Ending a Trip requires the Porter to state an outcome for every registered or joined member: safe, left early (reason required), or absent (reason required, only for a member who never checked in). Ending is blocked while any member is unaccounted for or any SOS alert of the Trip is active or acknowledged. Unvisited checkpoints never block ending. The outcomes, the transition and the audit commit together. |
+| BR-500 | When an injury or illness incident names a joined member who cannot continue, the assigned Porter may stop that member's journey while the group continues. From then on checkpoints do not apply to the member, who stays on the Trip with location tracking until the Porter hands them over to a named receiver (Host, medical, rescue or family) or records that they resumed. Handover sets the member to left. Ending the Trip is blocked while any member waits for rescue; an open incident alone does not block it. No refund is created automatically. |
 
 ## 6. State & Lifecycle
 
@@ -235,3 +236,35 @@ Leader feedback after the first defence. Findings and the decision are in
 | BR-498 | Unassigned Porter, no in-person check, member not on the Trip | Rejected, nothing stored. |
 | BR-499 | Every member accounted for, no checkpoint visited | Trip ends. |
 | BR-499 | Member missing from the roll call, or SOS open | 409, Trip stays ongoing, nothing stored. |
+
+## 15. Injured member (BR-500)
+
+Findings and the decision are in [`docs/features/injured-camper.md`](../../docs/features/injured-camper.md)
+(Vietnamese).
+
+### Implementation Record (API)
+
+- Migration `1800000000000-AddMemberJourneyStops`: `trip_member_journey_stops`, `trip_incidents.member_id`.
+- `POST /api/trips/:tripId/incidents` accepts an optional `memberId`; incident responses return
+  `memberId` and `memberName`.
+- `POST /api/trips/:tripId/journey-stops` `{id, incidentId, stoppedAt?, capturedOffline?}`, then
+  `POST .../journey-stops/:stopId/handover` `{receiverType, receiverName, note?, handedOverAt?}` or
+  `POST .../journey-stops/:stopId/resume`. Assigned Porter only; repeats keep the original result.
+- `GET /api/trips/:tripId/group-status` returns `journeyStop` per member and includes members who left.
+- `lifecycle/end` returns 409 `TRIP_MEMBER_AWAITING_RESCUE`.
+- A waiting member is excluded from behind-schedule warnings (CTMS-63), and a member who left no
+  longer blocks Booking completion (CTMS-38).
+- A member who was handed over may review the Trip, Host and Porter after the Trip ends (CTMS-92,
+  CTMS-93), and those ratings count towards reputation. Other members who left still cannot.
+
+### Test Evidence
+
+- `test/trips.injured-camper.integration-spec.ts`.
+
+| Source | Scenario | Expected result |
+| --- | --- | --- |
+| BR-500 | Stop, group reaches the next checkpoint, handover, end | Member not recorded at that checkpoint; Trip ends. |
+| BR-500 | Resume after a stop | Checkpoints apply again. |
+| BR-500 | Incident without a member, wrong caller, Trip not ongoing | Rejected, nothing stored. |
+| BR-500 | Handed-over member reviews after the Trip ends; a member who merely left tries to | Accepted and counted; the other is rejected. |
+| BR-500 | End while a member waits for rescue | 409, Trip stays ongoing. |

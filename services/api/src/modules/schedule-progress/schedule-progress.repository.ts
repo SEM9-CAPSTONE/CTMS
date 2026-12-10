@@ -100,6 +100,11 @@ export class ScheduleProgressRepository {
 			   AND booking."status"::text = ANY($2)
 			   AND member."member_status"::text = 'joined'
 			   AND member."user_id" IS NOT NULL
+			   -- BR-500: a member waiting for rescue is not "behind" the group.
+			   AND NOT EXISTS (
+			     SELECT 1 FROM "trip_member_journey_stops" stop
+			     WHERE stop."trip_id" = $1 AND stop."member_id" = member."id" AND stop."outcome" IS NULL
+			   )
 			 ORDER BY member."user_id"`,
 			[tripId, PARTICIPATING_BOOKING_STATUSES]
 		)) as TripCamper[];

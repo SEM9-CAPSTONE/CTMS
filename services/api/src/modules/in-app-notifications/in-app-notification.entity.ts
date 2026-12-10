@@ -10,6 +10,7 @@ export enum InAppNotificationType {
 	REVIEW_MODERATION_REMINDER = "trip.review.moderation_reminder",
 	REVIEW_MODERATION_ESCALATED = "trip.review.moderation_escalated",
 	MEMBER_DEVICE_LOST = "trip.member_device_lost",
+	MEMBER_JOURNEY_STOPPED = "trip.member_journey_stopped",
 	TREKKING_ROUTE_APPROVED = "trekking_route.approved",
 }
 

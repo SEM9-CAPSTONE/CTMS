@@ -2,6 +2,7 @@ import { ConflictException, Injectable, NotFoundException } from "@nestjs/common
 // biome-ignore lint/style/useImportType: Nest runtime injection metadata
 import { DataSource, type EntityManager } from "typeorm";
 import type { AuthenticatedUser } from "../../auth/jwt.strategy";
+import { InAppNotificationType } from "../../in-app-notifications/in-app-notification.entity";
 // biome-ignore lint/style/useImportType: Nest runtime injection metadata
 import { InAppNotificationsService } from "../../in-app-notifications/in-app-notifications.service";
 import { UserRole } from "../../users/entities/user.entity";
@@ -78,7 +79,13 @@ export class TripGroupStatusService {
 				if (!existing) throw new ConflictException({ code: "DEVICE_LOSS_ID_CONFLICT" });
 				return deviceLossView(existing);
 			}
-			await this.notifications.enqueueMemberDeviceLost(manager, tripId, dto.id, reportedAt);
+			await this.notifications.enqueueHostMemberEvent(
+				manager,
+				InAppNotificationType.MEMBER_DEVICE_LOST,
+				tripId,
+				dto.id,
+				reportedAt
+			);
 			return deviceLossView(await this.requireLoss(manager, tripId, dto.id));
 		});
 	}
