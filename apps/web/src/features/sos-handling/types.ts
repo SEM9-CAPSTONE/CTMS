@@ -47,3 +47,22 @@ export interface HostSosFilterParams {
 	page?: number;
 	limit?: number;
 }
+
+/** A member a Porter reported as unable to continue (BR-500); separate from SOS. */
+export interface MemberAwaitingRescue {
+	id: string;
+	tripId: string;
+	tripTitle: string;
+	memberName: string | null;
+	category: "injury" | "illness";
+	severity: "low" | "medium" | "high" | "critical";
+	description: string;
+	stoppedAt: string;
+	reportedByName: string | null;
+	location: {
+		latitude: number;
+		longitude: number;
+		accuracyMeters: number | null;
+		capturedAt: string;
+	} | null;
+}

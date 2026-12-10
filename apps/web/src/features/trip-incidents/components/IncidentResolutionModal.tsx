@@ -63,12 +63,25 @@ export function IncidentResolutionModal({
 	useEffect(() => {
 		if (isOpen && incident) {
 			setActiveIncident(incident);
-			setTargetStatus(DEFAULT_NEXT_STATUS[incident.status] ?? "open");
-			setActionNote("");
-			setErrorMessage(null);
 			void loadHistory();
 		}
 	}, [isOpen, incident, loadHistory]);
+
+	// Keep what the Host is typing when the same incident is refreshed underneath.
+	const incidentId = incident?.id;
+	const incidentStatus = incident?.status;
+	useEffect(() => {
+		if (isOpen && incidentStatus) {
+			setTargetStatus(DEFAULT_NEXT_STATUS[incidentStatus] ?? "open");
+		}
+	}, [isOpen, incidentStatus]);
+
+	useEffect(() => {
+		if (isOpen && incidentId) {
+			setActionNote("");
+			setErrorMessage(null);
+		}
+	}, [isOpen, incidentId]);
 
 	if (!incident || !activeIncident) return null;
 

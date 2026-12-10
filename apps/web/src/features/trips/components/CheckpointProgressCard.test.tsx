@@ -16,6 +16,7 @@ function groupMember(memberId: string, displayName: string, lost = false) {
 		displayName,
 		memberStatus: "joined" as const,
 		arrivals: [],
+		journeyStop: null,
 		deviceLoss: lost ? { reason: "lost" as const } : null,
 	};
 }
@@ -202,6 +203,21 @@ describe("CheckpointProgressCard (CTMS-056 / BR-234)", () => {
 		fireEvent.click(screen.getByRole("button", { name: /Xác nhận người đến sau/ }));
 		expect(screen.getAllByRole("checkbox")).toHaveLength(1);
 		expect(screen.getByLabelText(/m-3/)).toBeInTheDocument();
+	});
+
+	it("does not offer a checkpoint to someone waiting for rescue", () => {
+		mockGroup({
+			data: {
+				members: [
+					{ ...groupMember("m-1", "Phạm Thu Trang"), journeyStop: { status: "waiting" } },
+					groupMember("m-2", "Vũ Đức Anh"),
+				],
+			},
+		});
+		render(<CheckpointProgressCard tripId="trip-1" />, { wrapper });
+		fireEvent.click(screen.getByRole("button", { name: /Xác nhận đến/ }));
+		expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+		expect(screen.getByLabelText(/Vũ Đức Anh/)).toBeInTheDocument();
 	});
 
 	it("does not confirm blindly when the group cannot be loaded", () => {

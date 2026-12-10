@@ -175,6 +175,8 @@ The 401, 403 and 422 rules below also apply to this endpoint.
 
 - Creation requires a completed booking, a linked member in `joined` status,
   a check-in no later than completion, no departure, and non-future completion.
+  Exception (BR-500): a member handed over because of an injury or illness has status
+  `left` and may still review, so the Porter's first aid and support can be rated.
 - Only `trip_porters.status = assigned` on this exact Trip qualifies for a new
   review. Pending reconfirmation, unassigned rows and request-only records do not.
   The current data model has no authoritative historical assignment intervals.

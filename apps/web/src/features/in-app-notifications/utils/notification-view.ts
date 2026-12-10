@@ -14,6 +14,8 @@ const EVENT_LABELS = {
 	[NOTIFICATION_EVENTS.REVIEW_MODERATION_REMINDER]: "Nhắc xem xét đánh giá quá hạn",
 	[NOTIFICATION_EVENTS.REVIEW_MODERATION_ESCALATED]: "Đánh giá cần quản trị viên kiểm tra",
 	[NOTIFICATION_EVENTS.MEMBER_DEVICE_LOST]: "Thành viên mất liên lạc qua điện thoại",
+	[NOTIFICATION_EVENTS.MEMBER_JOURNEY_STOPPED]: "Thành viên không thể đi tiếp, đang chờ cứu trợ",
+	[NOTIFICATION_EVENTS.MEMBER_JOURNEY_RESUMED]: "Thành viên đã ổn, không cần cứu trợ nữa",
 	[NOTIFICATION_EVENTS.TREKKING_ROUTE_APPROVED]: "Tuyến trekking đã được phê duyệt",
 } as const;
 

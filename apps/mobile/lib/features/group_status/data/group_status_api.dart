@@ -8,6 +8,7 @@ abstract interface class GroupStatusApi {
   Future<GroupStatus> fetch(String accountId, String tripId);
   Future<void> send(String accountId, String tripId, GroupAction action);
   Future<void> recoverDevice(String accountId, String tripId, String lossId);
+  Future<void> resumeJourney(String accountId, String tripId, String stopId);
 }
 
 class HttpGroupStatusApi implements GroupStatusApi {
@@ -24,23 +25,37 @@ class HttpGroupStatusApi implements GroupStatusApi {
   }
 
   @override
-  Future<void> send(String accountId, String tripId, GroupAction action) =>
-      client.post<Object?>(
-        switch (action.kind) {
-          GroupActionKind.deviceLoss => ApiEndpoints.trips.deviceLosses(tripId),
-          GroupActionKind.arrival => ApiEndpoints.trips.checkpointArrival(
-            tripId,
-            action.checkpointId!,
-          ),
-        },
-        data: action.payload,
-        expectedUserId: accountId,
-      );
+  Future<void> send(
+    String accountId,
+    String tripId,
+    GroupAction action,
+  ) => client.post<Object?>(
+    switch (action.kind) {
+      GroupActionKind.deviceLoss => ApiEndpoints.trips.deviceLosses(tripId),
+      GroupActionKind.arrival => ApiEndpoints.trips.checkpointArrival(
+        tripId,
+        action.checkpointId!,
+      ),
+      GroupActionKind.incident => ApiEndpoints.trips.incidents(tripId),
+      GroupActionKind.journeyStop => ApiEndpoints.trips.journeyStops(tripId),
+      GroupActionKind.handover =>
+        '${ApiEndpoints.trips.journeyStops(tripId)}/${action.stopId}/handover',
+    },
+    data: action.payload,
+    expectedUserId: accountId,
+  );
 
   @override
   Future<void> recoverDevice(String accountId, String tripId, String lossId) =>
       client.post<Object?>(
         '${ApiEndpoints.trips.deviceLosses(tripId)}/$lossId/recover',
+        expectedUserId: accountId,
+      );
+
+  @override
+  Future<void> resumeJourney(String accountId, String tripId, String stopId) =>
+      client.post<Object?>(
+        '${ApiEndpoints.trips.journeyStops(tripId)}/$stopId/resume',
         expectedUserId: accountId,
       );
 }

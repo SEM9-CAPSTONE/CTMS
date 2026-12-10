@@ -44,6 +44,10 @@ export function TripIncidentsPanel({
 	const [detailedIncident, setDetailedIncident] = useState<IncidentListItem | null>(null);
 	const [resolvingIncident, setResolvingIncident] = useState<IncidentListItem | null>(null);
 
+	// An open window follows the list, so a change made elsewhere shows without reopening it.
+	const latest = (incident: IncidentListItem) =>
+		incidents.items.find((item) => item.id === incident.id) ?? incident;
+
 	const canReport = incidents.canReport && tripStatus === REPORTABLE_TRIP_STATUS;
 
 	const handleSubmit = async (input: NewIncidentInput) => {
@@ -226,7 +230,7 @@ export function TripIncidentsPanel({
 				<IncidentDetailModal
 					isOpen={detailedIncident !== null}
 					onClose={() => setDetailedIncident(null)}
-					incident={detailedIncident}
+					incident={latest(detailedIncident)}
 					canManage={canManage}
 					onOpenResolution={(item) => {
 						setDetailedIncident(null);
@@ -240,7 +244,7 @@ export function TripIncidentsPanel({
 				<IncidentResolutionModal
 					isOpen={resolvingIncident !== null}
 					onClose={() => setResolvingIncident(null)}
-					incident={resolvingIncident}
+					incident={latest(resolvingIncident)}
 					tripId={tripId}
 					onIncidentUpdated={handleIncidentUpdated}
 					api={api}

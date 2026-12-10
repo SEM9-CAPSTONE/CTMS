@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import type { EntityManager } from "typeorm";
+import { HANDED_OVER_SQL, TOOK_PART_SQL } from "../bookings/review-participation";
 import type { ReviewParticipation, TripReviewRecord } from "./trip-reviews.types";
 
 const REVIEW_COLUMNS = `id, booking_id AS "bookingId", member_id AS "memberId",
@@ -20,7 +21,7 @@ export class TripReviewsRepository {
 		return manager.query(
 			`SELECT b.id AS "bookingId", count(r.id)::int AS count,
 		 (b.completed_at <= clock_timestamp() AND b.completed_at + interval '72 hours' > clock_timestamp()
-		 AND m.member_status = 'joined' AND m.checked_in_at <= b.completed_at AND m.left_at IS NULL) IS TRUE AS "canCreate"
+		 AND ${TOOK_PART_SQL} AND m.checked_in_at <= b.completed_at) IS TRUE AS "canCreate"
 		 FROM bookings b JOIN booking_members m ON m.booking_id = b.id AND m.user_id = $1
 		 LEFT JOIN trip_reviews r ON r.member_id = m.id AND r.reviewer_id = $1
 		 WHERE b.status = 'completed' GROUP BY b.id, m.id`,
@@ -38,7 +39,7 @@ export class TripReviewsRepository {
 			`SELECT b.id AS "bookingId",
 			m.id AS "memberId", m.user_id AS "reviewerId", b.trip_id AS "tripId", t.host_id AS "hostId",
 			b.status AS "bookingStatus", b.completed_at AS "completedAt", m.member_status AS "memberStatus",
-			m.checked_in_at AS "checkedInAt", m.left_at AS "leftAt"
+			m.checked_in_at AS "checkedInAt", m.left_at AS "leftAt", ${HANDED_OVER_SQL} AS "handedOver"
 			FROM bookings b JOIN booking_members m ON m.booking_id = b.id JOIN trips t ON t.id = b.trip_id
 			WHERE b.id = $1 AND m.user_id = $2 ORDER BY m.id FOR UPDATE OF b, m FOR SHARE OF t`,
 			[bookingId, userId]

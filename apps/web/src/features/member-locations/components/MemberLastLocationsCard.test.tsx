@@ -95,6 +95,7 @@ describe("MemberLastLocationsCard (CTMS-066-T02)", () => {
 					displayName: "Camper",
 					memberStatus: "joined",
 					arrivals: [],
+					journeyStop: null,
 					deviceLoss: {
 						id: "loss",
 						memberId: "m",
@@ -109,6 +110,52 @@ describe("MemberLastLocationsCard (CTMS-066-T02)", () => {
 		renderCard(async () => response([member()]));
 		expect(await screen.findByText("Hết pin")).toBeInTheDocument();
 		expect(screen.getByText(/Nguyễn Minh Sơn đã gặp trực tiếp/)).toBeInTheDocument();
+	});
+
+	it("shows who is waiting for rescue and who took them over", async () => {
+		const stop = {
+			id: "stop",
+			stoppedAt: ago(600),
+			reportedByName: "Nguyễn Minh Sơn",
+			resolvedAt: null,
+			receiverName: null,
+		};
+		vi.mocked(groupStatusService.get).mockResolvedValue({
+			tripId: TRIP_ID,
+			status: "ongoing",
+			openSosCount: 0,
+			members: [
+				{
+					memberId: "a",
+					displayName: "An",
+					memberStatus: "joined",
+					arrivals: [],
+					deviceLoss: null,
+					journeyStop: { ...stop, status: "waiting" },
+				},
+				{
+					memberId: "b",
+					displayName: "Bình",
+					memberStatus: "left",
+					arrivals: [],
+					deviceLoss: null,
+					journeyStop: {
+						...stop,
+						status: "handed_over",
+						resolvedAt: ago(60),
+						receiverName: "Trạm y tế Thọ Quang",
+					},
+				},
+			],
+		});
+		renderCard(async () =>
+			response([
+				member({ id: "a", name: "An" }),
+				member({ id: "b", name: "Bình", memberStatus: "left" }),
+			])
+		);
+		expect(await screen.findByText("Đang chờ cứu trợ")).toBeInTheDocument();
+		expect(screen.getByText(/Đã bàn giao cho Trạm y tế Thọ Quang/)).toBeInTheDocument();
 	});
 
 	it("orders members by attention needed and shows last seen, coordinates, checkpoint and flags", async () => {

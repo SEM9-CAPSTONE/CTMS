@@ -23,7 +23,16 @@ import {
 	TripGroupStatusDto,
 } from "../dto/member-device-loss.dto";
 // biome-ignore lint/style/useImportType: ValidationPipe runtime metadata
+import {
+	HandOverMemberDto,
+	JourneyStopDto,
+	JourneyStopParamDto,
+	StopMemberJourneyDto,
+} from "../dto/member-journey-stop.dto";
+// biome-ignore lint/style/useImportType: ValidationPipe runtime metadata
 import { TripIdParamDto } from "../dto/trip-id-param.dto";
+// biome-ignore lint/style/useImportType: Nest runtime injection metadata
+import { MemberJourneyStopsService } from "../services/member-journey-stops.service";
 // biome-ignore lint/style/useImportType: Nest runtime injection metadata
 import { TripGroupStatusService } from "../services/trip-group-status.service";
 
@@ -33,7 +42,10 @@ import { TripGroupStatusService } from "../services/trip-group-status.service";
 @UseGuards(JwtAuthGuard, RolesGuard)
 @ApiResponse({ status: 404, description: "Trip is not accessible to the caller" })
 export class TripGroupStatusController {
-	constructor(private readonly group: TripGroupStatusService) {}
+	constructor(
+		private readonly group: TripGroupStatusService,
+		private readonly stops: MemberJourneyStopsService
+	) {}
 
 	@Get("group-status")
 	@Roles(UserRole.PORTER, UserRole.HOST)
@@ -65,5 +77,42 @@ export class TripGroupStatusController {
 	@ApiResponse({ status: 200, type: DeviceLossDto })
 	recover(@Req() req: { user: AuthenticatedUser }, @Param() params: DeviceLossParamDto) {
 		return this.group.recover(req.user.userId, params.tripId, params.lossId);
+	}
+
+	@Post("journey-stops")
+	@HttpCode(200)
+	@Roles(UserRole.PORTER)
+	@ApiOperation({ summary: "Stop an injured member's journey, idempotent by id (BR-500)" })
+	@ApiResponse({ status: 200, type: JourneyStopDto })
+	@ApiResponse({ status: 409, description: "Trip is not ongoing or the id is already used" })
+	stop(
+		@Req() req: { user: AuthenticatedUser },
+		@Param() params: TripIdParamDto,
+		@Body() dto: StopMemberJourneyDto
+	) {
+		return this.stops.stop(req.user.userId, params.tripId, dto);
+	}
+
+	@Post("journey-stops/:stopId/handover")
+	@HttpCode(200)
+	@Roles(UserRole.PORTER)
+	@ApiOperation({ summary: "Hand the member over; they leave the Trip (BR-500)" })
+	@ApiResponse({ status: 200, type: JourneyStopDto })
+	@ApiResponse({ status: 409, description: "Already resolved, or an invalid handover time" })
+	handOver(
+		@Req() req: { user: AuthenticatedUser },
+		@Param() params: JourneyStopParamDto,
+		@Body() dto: HandOverMemberDto
+	) {
+		return this.stops.handOver(req.user.userId, params.tripId, params.stopId, dto);
+	}
+
+	@Post("journey-stops/:stopId/resume")
+	@HttpCode(200)
+	@Roles(UserRole.PORTER)
+	@ApiOperation({ summary: "The member recovered and continues the journey (BR-500)" })
+	@ApiResponse({ status: 200, type: JourneyStopDto })
+	resume(@Req() req: { user: AuthenticatedUser }, @Param() params: JourneyStopParamDto) {
+		return this.stops.resume(req.user.userId, params.tripId, params.stopId);
 	}
 }

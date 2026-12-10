@@ -30,7 +30,12 @@ class _RollCallScreenState extends State<RollCallScreen> {
   final Map<String, _Outcome> _outcomes = {};
   final Map<String, String> _reasons = {};
 
-  List<GroupMember> get _members => widget.group.accountable;
+  late final List<GroupMember> _awaiting = widget.group.members
+      .where((member) => member.awaitingRescue)
+      .toList();
+  late final List<GroupMember> _members = widget.group.accountable
+      .where((member) => !member.awaitingRescue)
+      .toList();
 
   bool _done(GroupMember member) {
     final outcome = _outcomes[member.id];
@@ -43,9 +48,13 @@ class _RollCallScreenState extends State<RollCallScreen> {
     if (widget.group.openSosCount > 0) {
       return 'Còn yêu cầu SOS chưa xử lý xong. Hãy liên hệ chủ chuyến để đóng SOS.';
     }
+    if (_awaiting.isNotEmpty) return 'Chưa bàn giao người chờ cứu trợ.';
     final missing = _members.where((member) => !_done(member)).length;
     return missing == 0 ? null : 'Còn $missing thành viên chưa rõ tình trạng.';
   }
+
+  String get _awaitingMessage =>
+      '${_awaiting.map((member) => member.name).join(', ')} đang chờ cứu trợ. Hãy bàn giao trong phần Tình trạng đoàn trước khi kết thúc.';
 
   Future<void> _submit() async {
     final confirmed = await showDialog<bool>(
@@ -99,8 +108,16 @@ class _RollCallScreenState extends State<RollCallScreen> {
                   'Còn yêu cầu SOS chưa xử lý xong. Hãy liên hệ chủ chuyến để đóng SOS.',
             ),
           ],
+          if (_awaiting.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.lg),
+            CtmsAlertBanner(
+              severity: CtmsAlertSeverity.danger,
+              title: 'Còn thành viên chờ cứu trợ',
+              message: _awaitingMessage,
+            ),
+          ],
           const SizedBox(height: AppSpacing.lg),
-          if (_members.isEmpty)
+          if (_members.isEmpty && _awaiting.isEmpty)
             const Text('Không có thành viên nào cần điểm danh.'),
           for (final member in _members) _card(member),
           const SizedBox(height: AppSpacing.sm),

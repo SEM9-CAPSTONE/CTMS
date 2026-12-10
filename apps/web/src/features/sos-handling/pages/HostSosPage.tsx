@@ -3,6 +3,7 @@ import { useState } from "react";
 import { HostSosDetailModal } from "../components/HostSosDetailModal";
 import { HostSosFilterBar, type SosStatusFilter } from "../components/HostSosFilterBar";
 import { HostSosTable } from "../components/HostSosTable";
+import { MembersAwaitingRescue } from "../components/MembersAwaitingRescue";
 import { SosRealtimeStatus } from "../components/SosRealtimeStatus";
 import { SosResolutionModal } from "../components/SosResolutionModal";
 import { useHostSos } from "../hooks/useHostSos";
@@ -68,6 +69,8 @@ export function HostSosPage() {
 					<SosRealtimeStatus />
 				</div>
 			</div>
+
+			<MembersAwaitingRescue />
 
 			{/* Filter Bar */}
 			<HostSosFilterBar

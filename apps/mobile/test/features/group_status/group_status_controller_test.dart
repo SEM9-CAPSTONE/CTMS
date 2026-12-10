@@ -135,6 +135,25 @@ void main() {
     expect(controller.refusals, isEmpty);
   });
 
+  test('a handover saved without signal never carries an unknown field', () {
+    final handover = GroupAction.handover(
+      stopId: 'stop',
+      memberId: 'member-1',
+      receiver: JourneyStopReceiver.medical,
+      receiverName: 'Trạm y tế',
+      note: '',
+      at: at,
+    );
+    final restored = GroupAction.fromJson(handover.offline().toJson());
+    expect(restored.id, 'handover-stop');
+    expect(restored.stopId, 'stop');
+    expect(restored.payload, {
+      'receiverType': 'medical',
+      'receiverName': 'Trạm y tế',
+      'handedOverAt': '2026-12-10T03:00:00.000Z',
+    });
+  });
+
   test('never claims success when the phone cannot save', () async {
     final controller = open();
     await controller.ready;

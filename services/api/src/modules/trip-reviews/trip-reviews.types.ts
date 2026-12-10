@@ -48,6 +48,8 @@ export interface ReviewParticipation {
 	memberStatus: BookingMemberStatus;
 	checkedInAt: Date | null;
 	leftAt: Date | null;
+	/** Left because of an injury or illness and was handed over (BR-500). */
+	handedOver?: boolean;
 	completedAt: Date | null;
 }
 

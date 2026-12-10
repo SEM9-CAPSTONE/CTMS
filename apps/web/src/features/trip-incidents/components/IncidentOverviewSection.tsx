@@ -45,6 +45,7 @@ export function IncidentOverviewSection({ incident }: IncidentOverviewSectionPro
 			<p className="mt-2 text-sm text-[#33463a]">{incident.description}</p>
 
 			<div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#667a6d]">
+				{incident.memberName && <span>Người bị ảnh hưởng: {incident.memberName}</span>}
 				{incident.reporterName && <span>Báo cáo bởi: {incident.reporterName}</span>}
 				{incident.location && (
 					<span>

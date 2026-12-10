@@ -8,6 +8,7 @@ import { PorterProfile } from "../profiles/entities/porter-profile.entity";
 import { RealtimeModule } from "../realtime/realtime.module";
 import { UploadsModule } from "../uploads/uploads.module";
 import { WeatherModule } from "../weather/weather.module";
+import { HostRescueController } from "./controllers/host-rescue.controller";
 import { TripFormDraftsController } from "./controllers/trip-form-drafts.controller";
 import { TripGroupStatusController } from "./controllers/trip-group-status.controller";
 import { TripImagesController } from "./controllers/trip-images.controller";
@@ -18,6 +19,7 @@ import { PorterRequest } from "./entities/porter-request.entity";
 import { Trip } from "./entities/trip.entity";
 import { AvailablePortersRepository } from "./repositories/available-porters.repository";
 import { CheckpointVisitsRepository } from "./repositories/checkpoint-visits.repository";
+import { MemberJourneyStopsRepository } from "./repositories/member-journey-stops.repository";
 import { PorterRequestsRepository } from "./repositories/porter-requests.repository";
 import { PorterScheduleConflictSource } from "./repositories/porter-schedule-conflict-source";
 import { TripGroupStatusRepository } from "./repositories/trip-group-status.repository";
@@ -25,6 +27,7 @@ import { TripLifecycleRepository } from "./repositories/trip-lifecycle.repositor
 import { TripsRepository } from "./repositories/trips.repository";
 import { AvailablePortersService } from "./services/available-porters.service";
 import { CheckpointVisitsService } from "./services/checkpoint-visits.service";
+import { MemberJourneyStopsService } from "./services/member-journey-stops.service";
 import { PorterRequestExpiryWorker } from "./services/porter-request-expiry.worker";
 import { PorterRequestsService } from "./services/porter-requests.service";
 import { TripAutoCancelService } from "./services/trip-auto-cancel.service";
@@ -58,6 +61,7 @@ import { TripWeatherDecisionsRepository } from "./weather-decisions/trip-weather
 	controllers: [
 		TripLifecycleController,
 		TripGroupStatusController,
+		HostRescueController,
 		TripsController,
 		TripImagesController,
 		TripFormDraftsController,
@@ -69,6 +73,8 @@ import { TripWeatherDecisionsRepository } from "./weather-decisions/trip-weather
 		TripLifecycleRepository,
 		TripGroupStatusService,
 		TripGroupStatusRepository,
+		MemberJourneyStopsService,
+		MemberJourneyStopsRepository,
 		TripFormDraftsService,
 		TripImagesService,
 		TripImageCleanupWorker,

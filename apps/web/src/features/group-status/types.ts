@@ -16,11 +16,22 @@ export interface DeviceLoss {
 	reportedByName: string | null;
 }
 
+/** A member who cannot continue (BR-500). */
+export interface JourneyStop {
+	id: string;
+	status: "waiting" | "handed_over";
+	stoppedAt: string;
+	reportedByName: string | null;
+	resolvedAt: string | null;
+	receiverName: string | null;
+}
+
 export interface GroupMember {
 	memberId: string;
 	displayName: string | null;
 	memberStatus: "registered" | "joined" | "left";
 	deviceLoss: DeviceLoss | null;
+	journeyStop: JourneyStop | null;
 	arrivals: Array<{
 		checkpointId: string;
 		source: "automatic" | "porter_group" | "porter_proxy";

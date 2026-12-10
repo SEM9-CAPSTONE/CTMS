@@ -9,6 +9,7 @@ import { getStoredAuthUser } from "../../auth/utils/tokenStorage";
 import type { CamperProfileData } from "../../camper-profile/types";
 import { HostNotifications } from "../../offline-package-policy/components/HostNotifications";
 import { useHostSos } from "../../sos-handling/hooks/useHostSos";
+import { useMembersAwaitingRescue } from "../../sos-handling/hooks/useMembersAwaitingRescue";
 import { useMyPorterRequests } from "../../trips/hooks/usePorterRequests";
 import { WeatherChangeNotices } from "../../weather/components/WeatherChangeNotices";
 import { roleLabels } from "../constants";
@@ -82,7 +83,10 @@ export function Sidebar({
 		{ status: "active", limit: 10 },
 		{ enabled: activeRole === "host" }
 	);
-	const activeSosCount = hostSosQuery.data?.total ?? hostSosQuery.data?.items?.length ?? 0;
+	const rescueQuery = useMembersAwaitingRescue(activeRole === "host");
+	const activeSosCount =
+		(hostSosQuery.data?.total ?? hostSosQuery.data?.items?.length ?? 0) +
+		(rescueQuery.data?.length ?? 0);
 	const navigate = (path: string) => {
 		guardedNavigation(() => {
 			setPorterMenuAnchor(undefined);

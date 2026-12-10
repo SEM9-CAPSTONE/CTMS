@@ -190,4 +190,29 @@ describe("IncidentResolutionModal (CTMS-086)", () => {
 			expect(screen.getByRole("alert")).toHaveTextContent("Trạng thái bị xung đột");
 		});
 	});
+
+	it("follows a status changed elsewhere without losing what the Host is typing", async () => {
+		const api = createMockApi();
+		const view = (incident: IncidentListItem) => (
+			<IncidentResolutionModal
+				isOpen={true}
+				onClose={vi.fn()}
+				incident={incident}
+				tripId="trip-1"
+				onIncidentUpdated={vi.fn()}
+				api={api}
+			/>
+		);
+		const { rerender } = render(view(mockIncident));
+		const note = document.getElementById("incident-action-note") as HTMLTextAreaElement;
+		fireEvent.change(note, { target: { value: "Xe đang đến" } });
+
+		rerender(view({ ...mockIncident, status: "resolved" }));
+
+		expect(
+			await screen.findByRole("button", { name: /Chuyển sang "Đã đóng"/i })
+		).toBeInTheDocument();
+		expect(note).toHaveValue("Xe đang đến");
+		expect(api.listHistory).toHaveBeenCalledTimes(2);
+	});
 });

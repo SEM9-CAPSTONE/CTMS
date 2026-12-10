@@ -76,6 +76,12 @@ export function IncidentDetailModal({
 					</p>
 				</div>
 
+				{incident.memberName && (
+					<p className="text-sm text-[#33463a]">
+						Người bị ảnh hưởng: <span className="font-semibold">{incident.memberName}</span>
+					</p>
+				)}
+
 				{/* Reporter & Location info */}
 				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 					<div className="rounded-xl border border-[#dfe8df] p-3">

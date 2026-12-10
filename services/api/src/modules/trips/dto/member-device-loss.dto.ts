@@ -9,6 +9,7 @@ import {
 	IsUUID,
 	MaxLength,
 } from "class-validator";
+import { JourneyStopDto } from "./member-journey-stop.dto";
 import { TripIdParamDto } from "./trip-id-param.dto";
 
 export enum DeviceLossReason {
@@ -106,11 +107,18 @@ export class GroupMemberDto {
 	@ApiProperty({ type: String, nullable: true })
 	displayName!: string | null;
 
-	@ApiProperty({ enum: ["registered", "joined"] })
-	memberStatus!: "registered" | "joined";
+	@ApiProperty({ enum: ["registered", "joined", "left"] })
+	memberStatus!: "registered" | "joined" | "left";
 
 	@ApiProperty({ type: DeviceLossDto, nullable: true, description: "The open report, if any" })
 	deviceLoss!: DeviceLossDto | null;
+
+	@ApiProperty({
+		type: JourneyStopDto,
+		nullable: true,
+		description: "Set while waiting for rescue or after handover; later checkpoints do not apply",
+	})
+	journeyStop!: JourneyStopDto | null;
 
 	@ApiProperty({ type: [GroupMemberArrivalDto] })
 	arrivals!: GroupMemberArrivalDto[];

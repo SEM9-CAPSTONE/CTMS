@@ -8,6 +8,8 @@ export type NotificationEventType =
 	| "trip.review.moderation_reminder"
 	| "trip.review.moderation_escalated"
 	| "trip.member_device_lost"
+	| "trip.member_journey_stopped"
+	| "trip.member_journey_resumed"
 	| "trekking_route.approved";
 
 export type NotificationTarget =

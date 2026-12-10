@@ -49,6 +49,8 @@ export interface TripIncident {
 	tripId: string;
 	reporterId: string;
 	reporterName: string | null;
+	/** The Trip member the incident happened to, if named. */
+	memberName?: string | null;
 	assignedTo?: string | null;
 	assignedToName?: string | null;
 	category: IncidentCategory;
@@ -144,6 +146,7 @@ export interface IncidentListItem {
 	id: string;
 	tripId?: string;
 	reporterName?: string | null;
+	memberName?: string | null;
 	assignedTo?: string | null;
 	assignedToName?: string | null;
 	category: IncidentCategory;

@@ -26,7 +26,9 @@ export function CheckpointProgressCard({ tripId, onArrivalSuccess }: CheckpointP
 	} = useConfirmCheckpointArrival(tripId);
 
 	const group = useGroupStatus(tripId);
-	const joinedMembers = group.data?.members.filter((member) => member.memberStatus === "joined");
+	const joinedMembers = group.data?.members.filter(
+		(member) => member.memberStatus === "joined" && !member.journeyStop
+	);
 	const [pickingId, setPickingId] = useState<string | null>(null);
 	const [activeConfirmingId, setActiveConfirmingId] = useState<string | null>(null);
 	const [feedbackMsg, setFeedbackMsg] = useState<{
