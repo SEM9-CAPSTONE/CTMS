@@ -1,0 +1,214 @@
+typedef GroupJson = Map<String, Object?>;
+
+GroupJson _json(Object? value) => Map<String, Object?>.from(value! as Map);
+List<GroupJson> _list(Object? value) =>
+    (value as List? ?? const []).map(_json).toList();
+
+enum DeviceLossReason {
+  lost('lost', 'Mất điện thoại'),
+  damaged('damaged', 'Điện thoại hỏng'),
+  outOfBattery('out_of_battery', 'Hết pin');
+
+  const DeviceLossReason(this.code, this.label);
+  final String code;
+  final String label;
+
+  static DeviceLossReason parse(Object? value) =>
+      values.firstWhere((reason) => reason.code == value, orElse: () => lost);
+}
+
+class DeviceLoss {
+  const DeviceLoss({
+    required this.id,
+    required this.reason,
+    required this.reportedAt,
+    this.pending = false,
+  });
+
+  factory DeviceLoss.fromJson(GroupJson json) => DeviceLoss(
+    id: json['id'] as String,
+    reason: DeviceLossReason.parse(json['reason']),
+    reportedAt: json['reportedAt'] as String,
+  );
+
+  final String id;
+  final DeviceLossReason reason;
+  final String reportedAt;
+
+  /// Saved on this phone, not yet received by the server.
+  final bool pending;
+}
+
+class GroupCheckpoint {
+  GroupCheckpoint.fromJson(GroupJson json)
+    : id = json['checkpointId'] as String,
+      name = json['name'] as String;
+  final String id;
+  final String name;
+}
+
+enum ArrivalSource {
+  automatic('Điện thoại tự ghi nhận'),
+  porterGroup('Porter xác nhận'),
+  porterProxy('Porter xác nhận thay'),
+  pending('Chờ gửi');
+
+  const ArrivalSource(this.label);
+  final String label;
+
+  static ArrivalSource parse(Object? value) => switch (value) {
+    'automatic' => automatic,
+    'porter_proxy' => porterProxy,
+    _ => porterGroup,
+  };
+}
+
+class GroupMember {
+  const GroupMember({
+    required this.id,
+    required this.name,
+    required this.status,
+    required this.arrivals,
+    this.deviceLoss,
+  });
+
+  factory GroupMember.fromJson(GroupJson json) {
+    final name = (json['displayName'] as String?)?.trim() ?? '';
+    return GroupMember(
+      id: json['memberId'] as String,
+      name: name.isEmpty ? 'Thành viên đi cùng đoàn' : name,
+      status: json['memberStatus'] as String,
+      deviceLoss: json['deviceLoss'] == null
+          ? null
+          : DeviceLoss.fromJson(_json(json['deviceLoss'])),
+      arrivals: {
+        for (final arrival in _list(json['arrivals']))
+          arrival['checkpointId'] as String: ArrivalSource.parse(
+            arrival['source'],
+          ),
+      },
+    );
+  }
+
+  final String id;
+  final String name;
+  final String status;
+  final DeviceLoss? deviceLoss;
+
+  /// Checkpoint id to how the arrival is known.
+  final Map<String, ArrivalSource> arrivals;
+
+  bool get joined => status == 'joined';
+
+  GroupMember withPending({
+    DeviceLoss? deviceLoss,
+    Iterable<String> checkpointIds = const [],
+  }) => GroupMember(
+    id: id,
+    name: name,
+    status: status,
+    deviceLoss: this.deviceLoss ?? deviceLoss,
+    arrivals: {
+      for (final id in checkpointIds) id: ArrivalSource.pending,
+      ...arrivals,
+    },
+  );
+}
+
+class GroupStatus {
+  GroupStatus.fromJson(this.source)
+    : openSosCount = (source['openSosCount'] as num?)?.toInt() ?? 0,
+      checkpoints = _list(
+        source['checkpoints'],
+      ).map(GroupCheckpoint.fromJson).toList(),
+      members = _list(source['members']).map(GroupMember.fromJson).toList();
+
+  final GroupJson source;
+  final int openSosCount;
+  final List<GroupCheckpoint> checkpoints;
+  final List<GroupMember> members;
+
+  /// Members the Porter must account for before ending the Trip.
+  List<GroupMember> get accountable => members
+      .where((member) => member.joined || member.status == 'registered')
+      .toList();
+}
+
+enum GroupActionKind { deviceLoss, arrival }
+
+/// A Porter action kept on the phone until the server accepts it.
+class GroupAction {
+  const GroupAction({
+    required this.kind,
+    required this.memberId,
+    required this.payload,
+    this.checkpointId,
+  });
+
+  factory GroupAction.deviceLoss({
+    required String id,
+    required String memberId,
+    required DeviceLossReason reason,
+    required String note,
+    required DateTime at,
+  }) => GroupAction(
+    kind: GroupActionKind.deviceLoss,
+    memberId: memberId,
+    payload: {
+      'id': id,
+      'memberId': memberId,
+      'reason': reason.code,
+      if (note.trim().isNotEmpty) 'note': note.trim(),
+      'verifiedInPerson': true,
+      'reportedAt': at.toUtc().toIso8601String(),
+    },
+  );
+
+  /// [coordinates] is `[longitude, latitude]` of the Porter, absent when unknown.
+  factory GroupAction.arrival({
+    required String id,
+    required String memberId,
+    required String checkpointId,
+    required DateTime at,
+    List<double>? coordinates,
+  }) => GroupAction(
+    kind: GroupActionKind.arrival,
+    memberId: memberId,
+    checkpointId: checkpointId,
+    payload: {
+      'syncId': id,
+      'memberIds': [memberId],
+      'arrivedAt': at.toUtc().toIso8601String(),
+      if (coordinates != null)
+        'location': {'type': 'Point', 'coordinates': coordinates},
+    },
+  );
+
+  factory GroupAction.fromJson(GroupJson json) => GroupAction(
+    kind: GroupActionKind.values.byName(json['kind'] as String),
+    memberId: json['memberId'] as String,
+    checkpointId: json['checkpointId'] as String?,
+    payload: _json(json['payload']),
+  );
+
+  final GroupActionKind kind;
+  final String memberId;
+  final String? checkpointId;
+  final GroupJson payload;
+
+  String get id => (payload['id'] ?? payload['syncId'])! as String;
+
+  GroupAction offline() => GroupAction(
+    kind: kind,
+    memberId: memberId,
+    checkpointId: checkpointId,
+    payload: {...payload, 'capturedOffline': true},
+  );
+
+  GroupJson toJson() => {
+    'kind': kind.name,
+    'memberId': memberId,
+    'checkpointId': checkpointId,
+    'payload': payload,
+  };
+}

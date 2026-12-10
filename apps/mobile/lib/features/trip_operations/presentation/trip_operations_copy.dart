@@ -9,6 +9,10 @@ String lifecycleReason(String? code) => switch (code) {
   'TRIP_ROUTE_UNAVAILABLE' => 'Tuyến đường hiện chưa cho phép khởi hành.',
   'TRIP_INSUFFICIENT_PARTICIPANTS' =>
     'Chưa đủ số khách đã xác nhận để khởi hành.',
+  'TRIP_SOS_OPEN' =>
+    'Còn yêu cầu SOS chưa xử lý xong. Hãy liên hệ chủ chuyến để đóng SOS trước khi kết thúc.',
+  'TRIP_MEMBERS_UNACCOUNTED' =>
+    'Danh sách đoàn đã thay đổi. Vui lòng điểm danh lại trước khi kết thúc.',
   'TRIP_LIFECYCLE_INVALID_STATE' =>
     'Trạng thái chuyến đã thay đổi. Vui lòng tải lại.',
   _ => packageReasonLabel(code),

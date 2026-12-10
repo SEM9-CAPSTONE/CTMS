@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/api/api_exception.dart';
 import 'package:mobile/features/trip_operations/presentation/porter_trips_screen.dart';
 import '../porter/porter_trip_test_support.dart';
+import '../group_status/group_status_fakes.dart';
 import 'package:mobile/features/trip_operations/application/trip_operations_providers.dart';
 import 'package:mobile/features/trip_operations/data/trip_operations_api.dart';
 import 'package:mobile/features/trip_operations/domain/operational_trip.dart';
@@ -17,6 +18,7 @@ class _Api implements TripOperationsApi {
   String status = 'published';
   String? block;
   int transitions = 0;
+  List<Map<String, Object?>>? sentMembers;
   Object? failure;
   Completer<void>? pending;
 
@@ -49,8 +51,10 @@ class _Api implements TripOperationsApi {
     String accountId,
     String tripId, {
     required bool start,
+    List<Map<String, Object?>>? members,
   }) async {
     transitions++;
+    sentMembers = members;
     if (pending != null) await pending!.future;
     if (failure != null) throw failure!;
     status = start ? 'ongoing' : 'completed';
@@ -62,13 +66,14 @@ Future<void> _mount(
   WidgetTester tester,
   _Api api, {
   bool schedule = false,
+  FakeGroupStatusApi? group,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         porterOperationsAccountProvider.overrideWithValue(_key.accountId),
         tripOperationsApiProvider.overrideWithValue(api),
-        ...trackingOverrides(),
+        ...trackingOverrides(group: group),
       ],
       child: MaterialApp(
         home: schedule
@@ -108,8 +113,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Kết thúc chuyến đi'), findsOneWidget);
       expect(find.textContaining('Bắt đầu thực tế:'), findsOneWidget);
-      await _confirm(tester, 'Kết thúc chuyến đi');
-      await tester.pumpAndSettle();
+      await endTripWithEveryoneSafe(tester);
+      expect(api.sentMembers, [
+        {'memberId': 'member-1', 'outcome': 'safe'},
+        {'memberId': 'member-2', 'outcome': 'safe'},
+      ]);
       expect(find.text('Đã kết thúc'), findsOneWidget);
       expect(find.textContaining('Kết thúc thực tế:'), findsOneWidget);
       expect(find.text('Bắt đầu chuyến đi'), findsNothing);
@@ -118,6 +126,52 @@ void main() {
       expect(find.textContaining(_key.tripId), findsNothing);
     },
   );
+
+  testWidgets('ending stays on the roll call until everyone is accounted for', (
+    tester,
+  ) async {
+    final api = _Api()..status = 'ongoing';
+    await _mount(tester, api);
+    await tester.tap(find.text('Kết thúc chuyến đi'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kết thúc chuyến đi'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(
+      find.text('Còn 2 thành viên chưa rõ tình trạng.'),
+      findsOneWidget,
+    );
+    expect(api.transitions, 0);
+  });
+
+  testWidgets('an unreachable server shows a Vietnamese error, not a roll call', (
+    tester,
+  ) async {
+    final api = _Api()..status = 'ongoing';
+    await _mount(
+      tester,
+      api,
+      group: FakeGroupStatusApi()..fetchFailure = networkFailure,
+    );
+    await tester.tap(find.text('Kết thúc chuyến đi'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Cần kết nối mạng'), findsOneWidget);
+    expect(find.text('Điểm danh trước khi kết thúc'), findsNothing);
+  });
+
+  testWidgets('a member added meanwhile is explained by the server code', (
+    tester,
+  ) async {
+    final api = _Api()..status = 'ongoing';
+    await _mount(tester, api);
+    api.failure = ApiException(
+      'Conflict',
+      statusCode: 409,
+      errorData: {'code': 'TRIP_MEMBERS_UNACCOUNTED'},
+    );
+    await endTripWithEveryoneSafe(tester);
+    expect(find.textContaining('Vui lòng điểm danh lại'), findsOneWidget);
+  });
 
   testWidgets('blocked departure has an explanation and cannot be tapped', (
     tester,

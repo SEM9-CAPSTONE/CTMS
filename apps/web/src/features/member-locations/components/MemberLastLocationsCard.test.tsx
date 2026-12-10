@@ -2,8 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../../../core/api/httpClient";
+import { groupStatusService } from "../../group-status/services/group-status.service";
 import type { MemberLocationsService } from "../services/member-locations.service";
 import type { MemberLocation, TripMemberLocations } from "../types";
 import { MemberLastLocationsCard } from "./MemberLastLocationsCard";
@@ -60,6 +61,15 @@ function renderCard(get: MemberLocationsService["get"], now: () => Date = () => 
 	});
 }
 
+beforeEach(() => {
+	vi.spyOn(groupStatusService, "get").mockResolvedValue({
+		tripId: TRIP_ID,
+		status: "ongoing",
+		openSosCount: 0,
+		members: [],
+	});
+});
+
 afterEach(() => {
 	cleanup();
 	vi.useRealTimers();
@@ -72,6 +82,33 @@ describe("MemberLastLocationsCard (CTMS-066-T02)", () => {
 		expect(
 			screen.queryByText(/Vị trí server đã nhận gần nhất, không phải vị trí trực tiếp/)
 		).not.toBeInTheDocument();
+	});
+
+	it("warns that the position of a member without a phone may be wrong", async () => {
+		vi.mocked(groupStatusService.get).mockResolvedValue({
+			tripId: TRIP_ID,
+			status: "ongoing",
+			openSosCount: 0,
+			members: [
+				{
+					memberId: "m",
+					displayName: "Camper",
+					memberStatus: "joined",
+					arrivals: [],
+					deviceLoss: {
+						id: "loss",
+						memberId: "m",
+						reason: "out_of_battery",
+						note: null,
+						reportedAt: ago(120),
+						reportedByName: "Nguyễn Minh Sơn",
+					},
+				},
+			],
+		});
+		renderCard(async () => response([member()]));
+		expect(await screen.findByText("Hết pin")).toBeInTheDocument();
+		expect(screen.getByText(/Nguyễn Minh Sơn đã gặp trực tiếp/)).toBeInTheDocument();
 	});
 
 	it("orders members by attention needed and shows last seen, coordinates, checkpoint and flags", async () => {

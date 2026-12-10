@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile/features/emergency_broadcasts/application/emergency_broadcasts_controller.dart';
 import 'package:mobile/features/emergency_broadcasts/data/emergency_broadcast_seen_store.dart';
 import 'package:mobile/features/emergency_broadcasts/data/emergency_broadcasts_api.dart';
+import 'package:mobile/features/group_status/application/group_status_controller.dart';
+import 'package:mobile/features/group_status/data/group_status_api.dart';
 import 'package:mobile/features/gps_tracking/application/gps_tracking_controller.dart';
 import 'package:mobile/features/member_locations/application/member_locations_controller.dart';
 import 'package:mobile/features/member_locations/data/member_locations_api.dart';
@@ -12,6 +14,7 @@ import 'package:mobile/features/offline_packages/application/package_download_co
 import 'package:mobile/features/route_deviation/application/route_deviation_controller.dart';
 import 'package:mobile/features/schedule_progress/application/schedule_progress_controller.dart';
 import 'package:mobile/features/schedule_progress/data/schedule_progress_api.dart';
+import '../group_status/group_status_fakes.dart';
 import '../gps_tracking/gps_fakes.dart' as gps;
 import '../route_deviation/route_deviation_fakes.dart' as deviation;
 
@@ -103,8 +106,13 @@ class _Seen implements EmergencyBroadcastSeenStore {
   Future<void> save(String tripId, Set<String> ids) async {}
 }
 
-List<Override> trackingOverrides({Map<String, RecordingGps>? createdGps}) => [
+List<Override> trackingOverrides({
+  Map<String, RecordingGps>? createdGps,
+  FakeGroupStatusApi? group,
+}) => [
   dangerZoneReportQueueProvider.overrideWith((ref) => null),
+  groupStatusControllerProvider.overrideWith((ref, key) => null),
+  groupStatusApiProvider.overrideWithValue(group ?? FakeGroupStatusApi()),
   packageDownloadControllerProvider.overrideWith((ref, id) => IdleDownload(id)),
   offlineMapControllerProvider.overrideWith((ref, id) => IdleMap(id)),
   gpsTrackingControllerProvider.overrideWith((ref, id) {

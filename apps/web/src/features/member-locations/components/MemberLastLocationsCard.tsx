@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { HttpError } from "../../../core/api/httpClient";
 import { Button } from "../../../shared/components/Button";
 import { StatusBadge, type StatusBadgeTone } from "../../../shared/components/StatusBadge";
+import { useGroupStatus } from "../../group-status/hooks/useGroupStatus";
+import { DEVICE_LOSS_LABELS, type DeviceLoss } from "../../group-status/types";
 import { useMemberLocations } from "../hooks/useMemberLocations";
 import {
 	currentFreshness,
@@ -44,8 +46,10 @@ function MemberRow({
 	member,
 	maxAgeSeconds,
 	now,
+	deviceLoss,
 }: {
 	member: MemberLocation;
+	deviceLoss: DeviceLoss | null;
 	maxAgeSeconds: number;
 	now: Date;
 }) {
@@ -73,8 +77,11 @@ function MemberRow({
 				</p>
 				<StatusBadge tone={view.tone}>{view.label}</StatusBadge>
 			</div>
-			{(left || offRoute || gpsWeak || behindView) && (
+			{(left || offRoute || gpsWeak || behindView || deviceLoss) && (
 				<div className="flex flex-wrap gap-1.5">
+					{deviceLoss && (
+						<StatusBadge tone="warning">{DEVICE_LOSS_LABELS[deviceLoss.reason]}</StatusBadge>
+					)}
 					{left && <StatusBadge tone="neutral">Đã rời đoàn</StatusBadge>}
 					{offRoute && (
 						<StatusBadge tone="danger">{formatOffRouteLabel(member.safety.route)}</StatusBadge>
@@ -87,6 +94,12 @@ function MemberRow({
 						</StatusBadge>
 					)}
 				</div>
+			)}
+			{deviceLoss && (
+				<p className="text-xs font-semibold text-amber-800">
+					{deviceLoss.reportedByName ?? "Porter"} đã gặp trực tiếp và báo lúc{" "}
+					{formatClock(deviceLoss.reportedAt)}. Vị trí dưới đây có thể không còn đúng.
+				</p>
 			)}
 			{member.location && member.lastSeenAt ? (
 				<>
@@ -141,6 +154,7 @@ export function MemberLastLocationsCard({
 	now?: () => Date;
 }) {
 	const query = useMemberLocations(tripId, service);
+	const group = useGroupStatus(tripId);
 	const current = useNow(now);
 	const data = query.data;
 
@@ -189,6 +203,12 @@ export function MemberLastLocationsCard({
 								member={member}
 								maxAgeSeconds={data.freshnessMaxAgeSeconds}
 								now={current}
+								deviceLoss={
+									member.role === "camper"
+										? (group.data?.members.find((item) => item.memberId === member.id)
+												?.deviceLoss ?? null)
+										: null
+								}
 							/>
 						))}
 					</ul>

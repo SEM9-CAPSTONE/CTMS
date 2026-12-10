@@ -2,11 +2,39 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useGroupStatus } from "../../group-status/hooks/useGroupStatus";
 import * as hookModule from "../hooks/useConfirmCheckpointArrival";
 import type { TripOperationalProgress } from "../types";
 import { CheckpointProgressCard } from "./CheckpointProgressCard";
 
 vi.mock("../hooks/useConfirmCheckpointArrival");
+vi.mock("../../group-status/hooks/useGroupStatus");
+
+function groupMember(memberId: string, displayName: string, lost = false) {
+	return {
+		memberId,
+		displayName,
+		memberStatus: "joined" as const,
+		arrivals: [],
+		deviceLoss: lost ? { reason: "lost" as const } : null,
+	};
+}
+
+function mockGroup(value: object) {
+	vi.mocked(useGroupStatus).mockReturnValue({
+		refetch: vi.fn(),
+		isError: false,
+		...value,
+	} as unknown as ReturnType<typeof useGroupStatus>);
+}
+
+const visit = (memberId: string) => ({
+	memberId,
+	userId: null,
+	displayName: null,
+	arrivedAt: "2026-10-24T10:00:00.000Z",
+	capturedOffline: false,
+});
 
 function wrapper({ children }: { children: ReactNode }) {
 	const queryClient = new QueryClient({
@@ -37,9 +65,9 @@ const sampleProgress: TripOperationalProgress = {
 			status: "arrival_confirmed",
 			arrivedAt: "2026-10-24T10:00:00.000Z",
 			confirmedById: "porter-1",
-			visitedMembersCount: 4,
-			totalJoinedMembersCount: 4,
-			visits: [],
+			visitedMembersCount: 2,
+			totalJoinedMembersCount: 2,
+			visits: [visit("m-1"), visit("m-2")],
 		},
 		{
 			checkpointId: "cp-2",
@@ -64,6 +92,11 @@ describe("CheckpointProgressCard (CTMS-056 / BR-234)", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockGroup({
+			data: {
+				members: [groupMember("m-1", "Phạm Thu Trang", true), groupMember("m-2", "Vũ Đức Anh")],
+			},
+		});
 		vi.mocked(hookModule.useConfirmCheckpointArrival).mockReturnValue({
 			progress: sampleProgress,
 			isProgressLoading: false,
@@ -136,7 +169,7 @@ describe("CheckpointProgressCard (CTMS-056 / BR-234)", () => {
 		expect(screen.getByRole("button", { name: "Thử lại" })).toBeInTheDocument();
 	});
 
-	it("confirms checkpoint arrival when button is clicked", async () => {
+	it("confirms only the members the Porter ticked", async () => {
 		mockConfirmArrival.mockResolvedValueOnce({
 			success: true,
 			offline: false,
@@ -147,11 +180,35 @@ describe("CheckpointProgressCard (CTMS-056 / BR-234)", () => {
 
 		const confirmBtn = screen.getByRole("button", { name: /Xác nhận đến/i });
 		fireEvent.click(confirmBtn);
+		expect(screen.getByRole("button", { name: "Xác nhận 0 người" })).toBeDisabled();
+		expect(screen.getByText(/sẽ ghi là xác nhận thay/)).toBeInTheDocument();
+		fireEvent.click(screen.getByLabelText(/Phạm Thu Trang/));
+		fireEvent.click(screen.getByRole("button", { name: "Xác nhận 1 người" }));
 
 		expect(mockConfirmArrival).toHaveBeenCalledWith({
 			checkpointId: "cp-2",
 			checkpointName: "Đỉnh Núi",
+			payload: { memberIds: ["m-1"] },
 		});
+	});
+
+	it("still offers a visited checkpoint to a member who arrives later", () => {
+		mockGroup({
+			data: {
+				members: ["m-1", "m-2", "m-3"].map((id) => groupMember(id, `Thành viên ${id}`)),
+			},
+		});
+		render(<CheckpointProgressCard tripId="trip-1" />, { wrapper });
+		fireEvent.click(screen.getByRole("button", { name: /Xác nhận người đến sau/ }));
+		expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+		expect(screen.getByLabelText(/m-3/)).toBeInTheDocument();
+	});
+
+	it("does not confirm blindly when the group cannot be loaded", () => {
+		mockGroup({ data: undefined, isError: true });
+		render(<CheckpointProgressCard tripId="trip-1" />, { wrapper });
+		expect(screen.getByRole("alert")).toHaveTextContent("Chưa tải được danh sách đoàn");
+		expect(screen.getByRole("button", { name: /Xác nhận đến/ })).toBeDisabled();
 	});
 
 	it("displays offline banner and triggers sync when pending offline items exist", () => {

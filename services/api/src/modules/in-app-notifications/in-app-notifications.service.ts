@@ -53,6 +53,11 @@ const HOST_REVIEW_MODERATION_EVENTS = new Set<InAppNotificationType>([
 	InAppNotificationType.REVIEW_MODERATION_REMINDER,
 ]);
 
+const TRIP_VIEW_EVENTS = new Set<InAppNotificationType>([
+	InAppNotificationType.AUTO_REJECTED,
+	InAppNotificationType.MEMBER_DEVICE_LOST,
+]);
+
 // Match UsersRepository.getGrantedRoles: explicit assignments override the legacy role.
 const HAS_ADMIN_ROLE = `(EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role = 'admin')
 	OR (NOT EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id) AND u.role = 'admin'))`;
@@ -72,7 +77,7 @@ const SELECT_NOTIFICATION = `SELECT n.id, n.event_type, n.occurred_at, n.created
 			'trip.review.moderation_reminder'
 		) THEN tr.id IS NOT NULL AND t.host_id = u.id AND ${HAS_HOST_ROLE}
 		WHEN n.event_type = 'trip.review.moderation_escalated' THEN tr.id IS NOT NULL AND ${HAS_ADMIN_ROLE}
-		WHEN n.event_type = 'trip.review.auto_rejected' THEN t.host_id = u.id AND ${HAS_HOST_ROLE}
+		WHEN n.event_type IN ('trip.review.auto_rejected', 'trip.member_device_lost') THEN t.host_id = u.id AND ${HAS_HOST_ROLE}
 		ELSE ${HAS_ADMIN_ROLE} END) AS accessible
 	FROM in_app_notifications n JOIN users u ON u.id = n.recipient_id
 	LEFT JOIN trips t ON t.id = n.trip_id
@@ -97,6 +102,23 @@ export class InAppNotificationsService {
 			 WHERE route.id = $1 AND u.status = 'active' AND ${HAS_HOST_ROLE}
 			 ON CONFLICT (source_key, recipient_id) DO NOTHING`,
 			[routeId, eventType, `${eventType}:${approval.id}`, approval.createdAt]
+		);
+	}
+
+	/** BR-498: tells the Host that a member's GPS position is no longer reliable. */
+	async enqueueMemberDeviceLost(
+		manager: EntityManager,
+		tripId: string,
+		deviceLossId: string,
+		occurredAt: Date
+	): Promise<void> {
+		const eventType = InAppNotificationType.MEMBER_DEVICE_LOST;
+		await manager.query(
+			`INSERT INTO in_app_notifications (recipient_id, trip_id, event_type, source_key, occurred_at)
+			 SELECT u.id, t.id, $2, $3, $4 FROM trips t JOIN users u ON u.id = t.host_id
+			 WHERE t.id = $1 AND u.status = 'active' AND ${HAS_HOST_ROLE}
+			 ON CONFLICT (source_key, recipient_id) DO NOTHING`,
+			[tripId, eventType, `${eventType}:${deviceLossId}`, occurredAt]
 		);
 	}
 
@@ -277,7 +299,7 @@ function notificationView(row: NotificationRow): NotificationView {
 				type: "trip",
 				tripId: row.trip_id,
 				title: row.title,
-				action: row.event_type === InAppNotificationType.AUTO_REJECTED ? "view" : "review",
+				action: TRIP_VIEW_EVENTS.has(row.event_type) ? "view" : "review",
 			};
 		}
 	}

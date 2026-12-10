@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ctms_section_card.dart';
+import '../../group_status/presentation/group_status_panel.dart';
 import '../../gps_tracking/presentation/porter_gps_tracking_section.dart';
 import '../../danger_zone_proposals/presentation/danger_zone_reports_panel.dart';
 import '../../offline_packages/presentation/package_policy_copy.dart';
@@ -69,6 +70,11 @@ class _PorterTripWorkspaceState extends ConsumerState<PorterTripWorkspace> {
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
+        if (status == OperationalTripStatus.ongoing)
+          GroupStatusPanel(
+            key: ValueKey('group-${widget.accountId}-${trip.id}'),
+            tripKey: key,
+          ),
         if (status == OperationalTripStatus.ongoing ||
             status == OperationalTripStatus.completed) ...[
           DangerZoneReportsPanel(

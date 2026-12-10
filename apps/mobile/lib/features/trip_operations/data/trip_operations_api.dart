@@ -10,6 +10,7 @@ abstract interface class TripOperationsApi {
     String accountId,
     String tripId, {
     required bool start,
+    List<Map<String, Object?>>? members,
   });
 }
 
@@ -45,9 +46,11 @@ class HttpTripOperationsApi implements TripOperationsApi {
     String accountId,
     String tripId, {
     required bool start,
+    List<Map<String, Object?>>? members,
   }) async {
     final response = await client.post<Map<String, Object?>>(
       start ? ApiEndpoints.trips.start(tripId) : ApiEndpoints.trips.end(tripId),
+      data: members == null ? null : {'members': members},
       expectedUserId: accountId,
     );
     return TripLifecycle.fromJson(response.data!);

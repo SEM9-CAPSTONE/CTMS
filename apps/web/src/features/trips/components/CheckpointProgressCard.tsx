@@ -1,8 +1,10 @@
 import { CheckCircle2, Clock, Loader2, MapPin, RefreshCw, WifiOff } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../../../shared/components/Button";
+import { useGroupStatus } from "../../group-status/hooks/useGroupStatus";
 import { useConfirmCheckpointArrival } from "../hooks/useConfirmCheckpointArrival";
 import type { CheckpointProgressItem } from "../types";
+import { CheckpointMemberPicker } from "./CheckpointMemberPicker";
 
 export interface CheckpointProgressCardProps {
 	tripId: string;
@@ -23,6 +25,9 @@ export function CheckpointProgressCard({ tripId, onArrivalSuccess }: CheckpointP
 		syncError,
 	} = useConfirmCheckpointArrival(tripId);
 
+	const group = useGroupStatus(tripId);
+	const joinedMembers = group.data?.members.filter((member) => member.memberStatus === "joined");
+	const [pickingId, setPickingId] = useState<string | null>(null);
 	const [activeConfirmingId, setActiveConfirmingId] = useState<string | null>(null);
 	const [feedbackMsg, setFeedbackMsg] = useState<{
 		id: string;
@@ -30,14 +35,17 @@ export function CheckpointProgressCard({ tripId, onArrivalSuccess }: CheckpointP
 		isOffline?: boolean;
 	} | null>(null);
 
-	const handleConfirm = async (checkpoint: CheckpointProgressItem) => {
+	const handleConfirm = async (checkpoint: CheckpointProgressItem, memberIds: string[]) => {
 		setActiveConfirmingId(checkpoint.checkpointId);
 		setFeedbackMsg(null);
 		try {
 			const res = await confirmArrival({
 				checkpointId: checkpoint.checkpointId,
 				checkpointName: checkpoint.name,
+				payload: { memberIds },
 			});
+			setPickingId(null);
+			void group.refetch();
 			if (res.offline) {
 				setFeedbackMsg({
 					id: checkpoint.checkpointId,
@@ -147,6 +155,18 @@ export function CheckpointProgressCard({ tripId, onArrivalSuccess }: CheckpointP
 				</div>
 			</div>
 
+			{group.isError && !group.data && (
+				<div
+					role="alert"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900"
+				>
+					<span>Chưa tải được danh sách đoàn nên chưa xác nhận đến được.</span>
+					<Button variant="outline" size="sm" onClick={() => void group.refetch()}>
+						Thử lại
+					</Button>
+				</div>
+			)}
+
 			{/* Checkpoint list */}
 			<div className="space-y-2">
 				<h3 className="text-sm font-extrabold text-[#10221b]">
@@ -158,6 +178,8 @@ export function CheckpointProgressCard({ tripId, onArrivalSuccess }: CheckpointP
 						const isVisited = checkpoint.status === "arrival_confirmed";
 						const isConfirmingCurrent =
 							isConfirming && activeConfirmingId === checkpoint.checkpointId;
+						const confirmedIds = new Set(checkpoint.visits.map((visit) => visit.memberId));
+						const remaining = joinedMembers?.filter((member) => !confirmedIds.has(member.memberId));
 						const feedback = feedbackMsg?.id === checkpoint.checkpointId ? feedbackMsg : null;
 
 						return (
@@ -207,11 +229,11 @@ export function CheckpointProgressCard({ tripId, onArrivalSuccess }: CheckpointP
 										</div>
 									</div>
 
-									{!isVisited && (
+									{(remaining ? remaining.length > 0 : !isVisited) && (
 										<Button
 											size="sm"
-											onClick={() => void handleConfirm(checkpoint)}
-											disabled={isConfirming}
+											onClick={() => setPickingId(checkpoint.checkpointId)}
+											disabled={isConfirming || !remaining}
 											className="shrink-0 rounded-full bg-[#164027] text-white hover:bg-[#12331f] text-xs"
 										>
 											{isConfirmingCurrent ? (
@@ -220,12 +242,24 @@ export function CheckpointProgressCard({ tripId, onArrivalSuccess }: CheckpointP
 												</>
 											) : (
 												<>
-													<MapPin className="size-3 mr-1" /> Xác nhận đến
+													<MapPin className="size-3 mr-1" />{" "}
+													{isVisited ? "Xác nhận người đến sau" : "Xác nhận đến"}
 												</>
 											)}
 										</Button>
 									)}
 								</div>
+
+								{pickingId === checkpoint.checkpointId && remaining && (
+									<CheckpointMemberPicker
+										checkpointId={checkpoint.checkpointId}
+										checkpointName={checkpoint.name}
+										members={remaining}
+										isConfirming={isConfirming}
+										onConfirm={(memberIds) => void handleConfirm(checkpoint, memberIds)}
+										onCancel={() => setPickingId(null)}
+									/>
+								)}
 
 								{feedback && (
 									<p

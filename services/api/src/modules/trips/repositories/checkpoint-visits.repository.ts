@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { Repository } from "typeorm";
 import type { CheckpointType } from "../../trekking-routes/entities/checkpoint.entity";
 import type {
+	CheckpointConfirmationSource,
 	CheckpointProgressItemDto,
 	LastVisitedCheckpointDto,
 	MemberCheckpointVisitDto,
@@ -50,6 +51,7 @@ interface RecordedVisitRow {
 	arrivedAt: Date;
 	confirmedById: string;
 	capturedOffline: boolean;
+	confirmationSource: CheckpointConfirmationSource;
 }
 
 @Injectable()
@@ -120,22 +122,33 @@ export class CheckpointVisitsRepository extends Repository<CheckpointVisit> {
 			const syncIdParamIndex = item.location ? "$8" : "$7";
 
 			await this.query(
-				`INSERT INTO "checkpoint_visits" (
-					"trip_id", "checkpoint_id", "member_id", "confirmed_by_id",
-					"arrived_at", "location", "captured_offline", "sync_id",
-					"created_at", "updated_at"
-				) VALUES (
-					$1, $2, $3, $4, $5, ${locationSql}, ${offlineParamIndex}, ${syncIdParamIndex},
-					CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+				// First write wins. A member whose phone was reported unusable at that time is a proxy
+				// confirmation (BR-498): it points to the report and is audited.
+				`WITH loss AS (
+					SELECT id FROM trip_member_device_losses
+					WHERE trip_id = $1 AND member_id = $3 AND reported_at <= $5
+					  AND (recovered_at IS NULL OR recovered_at > $5)
+					ORDER BY reported_at DESC LIMIT 1
+				), inserted AS (
+					INSERT INTO "checkpoint_visits" (
+						"trip_id", "checkpoint_id", "member_id", "confirmed_by_id",
+						"arrived_at", "location", "captured_offline", "sync_id",
+						"confirmation_source", "device_loss_id", "created_at", "updated_at"
+					) VALUES (
+						$1, $2, $3, $4, $5, ${locationSql}, ${offlineParamIndex}, ${syncIdParamIndex},
+						CASE WHEN EXISTS (SELECT 1 FROM loss) THEN 'porter_proxy' ELSE 'porter_group' END,
+						(SELECT id FROM loss), CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+					)
+					ON CONFLICT ("trip_id", "checkpoint_id", "member_id") DO NOTHING
+					RETURNING *
 				)
-				ON CONFLICT ("trip_id", "checkpoint_id", "member_id")
-				DO UPDATE SET
-					"arrived_at" = EXCLUDED."arrived_at",
-					"location" = COALESCE(EXCLUDED."location", "checkpoint_visits"."location"),
-					"confirmed_by_id" = EXCLUDED."confirmed_by_id",
-					"captured_offline" = EXCLUDED."captured_offline",
-					"sync_id" = COALESCE(EXCLUDED."sync_id", "checkpoint_visits"."sync_id"),
-					"updated_at" = CURRENT_TIMESTAMP`,
+				INSERT INTO audit_logs (actor_id, action, target_type, target_id, "after", reason)
+				SELECT confirmed_by_id, 'checkpoint_visit.proxy_confirmed', 'checkpoint_visit', id,
+					jsonb_build_object('tripId', trip_id, 'checkpointId', checkpoint_id,
+						'memberId', member_id, 'deviceLossId', device_loss_id, 'arrivedAt', arrived_at,
+						'hasLocation', location IS NOT NULL, 'capturedOffline', captured_offline),
+					'member_device_unusable'
+				FROM inserted WHERE confirmation_source = 'porter_proxy'`,
 				params
 			);
 		}
@@ -159,7 +172,7 @@ export class CheckpointVisitsRepository extends Repository<CheckpointVisit> {
 		const visits = (await this.query(
 			`SELECT v."checkpoint_id" AS "checkpointId", v."member_id" AS "memberId",
 			        v."arrived_at" AS "arrivedAt", v."confirmed_by_id" AS "confirmedById",
-			        v."captured_offline" AS "capturedOffline",
+			        v."captured_offline" AS "capturedOffline", v."confirmation_source" AS "confirmationSource",
 			        m."user_id" AS "userId", camper."full_name" AS "displayName"
 			 FROM "checkpoint_visits" v
 			 JOIN "booking_members" m ON m."id" = v."member_id"
@@ -190,6 +203,7 @@ export class CheckpointVisitsRepository extends Repository<CheckpointVisit> {
 				displayName: v.displayName,
 				arrivedAt: new Date(v.arrivedAt).toISOString(),
 				capturedOffline: v.capturedOffline,
+				confirmationSource: v.confirmationSource,
 			}));
 
 			const latestVisit = cpVisits[cpVisits.length - 1];

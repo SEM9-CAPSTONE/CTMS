@@ -206,6 +206,7 @@ export const queryKeys = {
 		list: (filters?: Record<string, unknown>) => ["trips", "list", filters] as const,
 		detail: (id: string) => ["trips", "detail", id] as const,
 		progress: (tripId: string) => ["trips", tripId, "progress"] as const,
+		groupStatus: (tripId: string) => ["trips", tripId, "group-status"] as const,
 	},
 	weather: {
 		risk: (routeId?: string) => ["weather", "risk", { routeId }] as const,

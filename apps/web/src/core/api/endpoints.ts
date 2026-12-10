@@ -238,6 +238,7 @@ export const API_ENDPOINTS = {
 			`/trips/${tripId}/checkpoints/${checkpointId}/arrival`,
 		CHECKPOINTS_SYNC: (tripId: string) => `/trips/${tripId}/checkpoints/sync`,
 		PROGRESS: (tripId: string) => `/trips/${tripId}/progress`,
+		GROUP_STATUS: (tripId: string) => `/trips/${tripId}/group-status`,
 	},
 	WEATHER: {
 		RISK_ASSESSMENT: "/weather/risk-assessment",

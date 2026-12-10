@@ -4,6 +4,6 @@ import { TripIdParamDto } from "./trip-id-param.dto";
 
 export class CheckpointArrivalParamDto extends TripIdParamDto {
 	@ApiProperty({ format: "uuid" })
-	@IsUUID("4")
+	@IsUUID()
 	checkpointId!: string;
 }

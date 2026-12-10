@@ -4,6 +4,7 @@ import { DataSource, type EntityManager } from "typeorm";
 // biome-ignore lint/style/useImportType: Nest runtime injection metadata
 import { PackageActivationService } from "../../offline-packages/package-activation.service";
 import { TrekkingRouteStatus } from "../../trekking-routes/entities/trekking-route.entity";
+import { type MemberEndCheckDto, MemberEndOutcome } from "../dto/end-trip.dto";
 import {
 	TripLifecycleBlock,
 	type TripLifecycleResponseDto,
@@ -35,7 +36,8 @@ export class TripLifecycleService {
 	async transition(
 		porterId: string,
 		tripId: string,
-		target: TripStatus.ONGOING | TripStatus.COMPLETED
+		target: TripStatus.ONGOING | TripStatus.COMPLETED,
+		endChecks: MemberEndCheckDto[] = []
 	): Promise<TripLifecycleResponseDto> {
 		const outcome = await this.db.transaction(async (manager) => {
 			const trip = await this.repository.assignedTrip(manager, porterId, tripId, true);
@@ -53,6 +55,9 @@ export class TripLifecycleService {
 				// Commit blocked-departure diagnostics without changing Trip state.
 				if (!departure.ready) return { blocked: departure.reasonCode };
 			}
+			if (target === TripStatus.COMPLETED) {
+				await this.accountForMembers(manager, tripId, porterId, endChecks);
+			}
 			await this.repository.recordTransition(manager, trip, porterId, target);
 			const changed = await this.repository.assignedTrip(manager, porterId, tripId, false);
 			return { result: await this.project(manager, changed) };
@@ -60,6 +65,29 @@ export class TripLifecycleService {
 		if (outcome.blocked) throw new ConflictException({ code: outcome.blocked });
 		if (!outcome.result) throw new Error("Lifecycle transition returned no result");
 		return outcome.result;
+	}
+
+	/** BR-499: no open SOS, and the Porter states an outcome for exactly the current members. */
+	private async accountForMembers(
+		manager: EntityManager,
+		tripId: string,
+		porterId: string,
+		checks: MemberEndCheckDto[]
+	): Promise<void> {
+		if (await this.repository.hasOpenSos(manager, tripId)) {
+			throw new ConflictException({ code: TripLifecycleBlock.SOS_OPEN });
+		}
+		const members = await this.repository.accountableMembers(manager, tripId);
+		const byId = new Map(checks.map((check) => [check.memberId, check]));
+		const complete = members.every((member) => {
+			const check = byId.get(member.memberId);
+			// A member who checked in cannot be written off as never having come.
+			return check && !(member.joined && check.outcome === MemberEndOutcome.ABSENT);
+		});
+		if (!complete || byId.size !== members.length) {
+			throw new ConflictException({ code: TripLifecycleBlock.MEMBERS_UNACCOUNTED });
+		}
+		await this.repository.recordEndChecks(manager, tripId, porterId, checks);
 	}
 
 	private async startBlock(manager: EntityManager, trip: OperationalTrip): Promise<string | null> {

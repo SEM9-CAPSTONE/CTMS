@@ -9,7 +9,7 @@ export class SyncCheckpointArrivalItemDto extends ConfirmCheckpointArrivalDto {
 		type: String,
 		format: "uuid",
 	})
-	@IsUUID("4")
+	@IsUUID()
 	checkpointId!: string;
 }
 
