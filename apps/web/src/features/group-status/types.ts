@@ -1,10 +1,11 @@
 /** `GET /trips/:tripId/group-status` (BR-498): assigned Porter or owning Host. */
-export type DeviceLossReason = "lost" | "damaged" | "out_of_battery";
+export type DeviceLossReason = "lost" | "damaged" | "out_of_battery" | "no_gps";
 
 export const DEVICE_LOSS_LABELS: Record<DeviceLossReason, string> = {
 	lost: "Mất điện thoại",
 	damaged: "Điện thoại hỏng",
 	out_of_battery: "Hết pin",
+	no_gps: "Không bắt được GPS",
 };
 
 export interface DeviceLoss {

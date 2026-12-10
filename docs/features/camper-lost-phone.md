@@ -16,7 +16,7 @@
 
 ## 3. Luồng xử lý mới
 
-1. Porter gặp trực tiếp Camper và báo mất thiết bị: mất, hỏng hoặc hết pin. Host nhận thông báo.
+1. Porter gặp trực tiếp Camper và báo sự cố điện thoại: mất, hỏng, hết pin hoặc không bắt được GPS. Host nhận thông báo.
 2. Tại checkpoint, Porter xác nhận cho Camper. Hệ thống lưu là “xác nhận thay”: người xác nhận, lý do, giờ, có hay không có vị trí GPS.
 3. Nếu tìm lại được máy, Porter đánh dấu đã có lại máy. Dữ liệu tự động trên máy vẫn đồng bộ và được ưu tiên hiển thị; bản ghi của Porter vẫn giữ.
 4. Trước khi kết thúc, Porter chọn tình trạng từng người.
@@ -36,6 +36,7 @@ Kiểm thử qua HTTP với PostgreSQL thật: `services/api/test/trips.lost-pho
 | Tình huống | Kết quả |
 | --- | --- |
 | Báo mất thiết bị rồi xác nhận checkpoint | Lưu là xác nhận thay, có audit |
+| Điện thoại còn nhưng không bắt được GPS | Porter xác nhận thay được, không phải báo sai là hỏng |
 | Chưa báo mất thiết bị | Lưu là xác nhận thường, không tính xác nhận thay |
 | Porter không được phân công, Host, hoặc chưa gặp trực tiếp Camper | Từ chối |
 | Gửi trùng hoặc gửi đồng thời | Chỉ một bản ghi |
@@ -51,7 +52,7 @@ Kiểm thử qua HTTP với PostgreSQL thật: `services/api/test/trips.lost-pho
 
 | Nơi | Chức năng |
 | --- | --- |
-| Mobile Porter, tab Chuyến đi | Thẻ “Tình trạng đoàn”: báo mất điện thoại, xác nhận điểm kiểm tra thay, ghi nhận có lại điện thoại |
+| Mobile Porter, tab Chuyến đi | Thẻ “Tình trạng đoàn”: báo sự cố điện thoại, xác nhận điểm kiểm tra thay, ghi nhận điện thoại dùng lại được |
 | Mobile Porter, nút Kết thúc chuyến đi | Màn “Điểm danh trước khi kết thúc” |
 | Web Porter, tab Tuyến đường | Chọn người có mặt tại điểm kiểm soát; bổ sung được người đến sau |
 | Web Host, tab Điểm danh & Hoàn tất | Nhãn mất điện thoại, người báo, giờ báo; thông báo trong chuông |

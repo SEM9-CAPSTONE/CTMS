@@ -278,9 +278,9 @@ class _MemberTile extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Đã có lại điện thoại'),
+        title: const Text('Điện thoại dùng lại được'),
         content: Text(
-          'Xác nhận ${member.name} đã dùng lại được điện thoại? Sau đó điện thoại sẽ tự ghi nhận các điểm kiểm tra.',
+          'Xác nhận điện thoại của ${member.name} đã hoạt động bình thường? Sau đó điện thoại sẽ tự ghi nhận các điểm kiểm tra.',
         ),
         actions: [
           TextButton(
@@ -299,7 +299,7 @@ class _MemberTile extends ConsumerWidget {
     if (!context.mounted) return;
     _notify(
       context,
-      failure ?? 'Đã ghi nhận ${member.name} có lại điện thoại.',
+      failure ?? 'Đã ghi nhận điện thoại của ${member.name} dùng lại được.',
       failed: failure != null,
     );
   }
@@ -378,7 +378,7 @@ class _MemberTile extends ConsumerWidget {
           const SizedBox(height: AppSpacing.sm),
           if (loss == null)
             CtmsButton(
-              label: 'Báo mất điện thoại',
+              label: 'Báo sự cố điện thoại',
               icon: Icons.phonelink_erase_outlined,
               variant: CtmsButtonVariant.secondary,
               onPressed: () => _report(context),
@@ -400,7 +400,7 @@ class _MemberTile extends ConsumerWidget {
             ),
             if (!loss.pending)
               CtmsButton(
-                label: 'Đã có lại điện thoại',
+                label: 'Điện thoại dùng lại được',
                 variant: CtmsButtonVariant.ghost,
                 onPressed: () => _recover(context),
               ),

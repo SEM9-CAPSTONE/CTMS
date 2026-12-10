@@ -63,20 +63,33 @@ void main() {
     final api = FakeGroupStatusApi();
     await _panel(tester, api);
     expect(find.text('Xác nhận điểm kiểm tra thay'), findsNothing);
-    await tester.tap(find.text('Báo mất điện thoại').first);
+    await tester.tap(find.text('Báo sự cố điện thoại').first);
     await tester.pumpAndSettle();
-    expect(_button(tester, 'Báo mất điện thoại').onPressed, isNull);
+    expect(_button(tester, 'Gửi báo cáo').onPressed, isNull);
     await tester.tap(find.text('Hết pin'));
     await tester.pumpAndSettle();
-    expect(_button(tester, 'Báo mất điện thoại').onPressed, isNull);
+    expect(_button(tester, 'Gửi báo cáo').onPressed, isNull);
     await tester.tap(find.byType(CheckboxListTile));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(CtmsButton, 'Báo mất điện thoại').last,
-    );
+    await tester.tap(find.widgetWithText(CtmsButton, 'Gửi báo cáo').last);
     await tester.pumpAndSettle();
     expect(api.sent.single.payload['reason'], 'out_of_battery');
     expect(find.text('Đã báo cho chủ chuyến: Phạm Thu Trang.'), findsOneWidget);
+  });
+
+  testWidgets('a phone that cannot get a position is reported as such', (
+    tester,
+  ) async {
+    final api = FakeGroupStatusApi();
+    await _panel(tester, api);
+    await tester.tap(find.text('Báo sự cố điện thoại').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Không bắt được GPS'));
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+    expect(api.sent.single.payload['reason'], 'no_gps');
   });
 
   testWidgets('confirms only the unvisited checkpoint on the member behalf', (
@@ -116,7 +129,7 @@ void main() {
       groupJson(members: [groupMember('m', 'Phạm Thu Trang', lost: true)]),
     );
     await _panel(tester, api);
-    await tester.tap(find.text('Đã có lại điện thoại'));
+    await tester.tap(find.text('Điện thoại dùng lại được'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
