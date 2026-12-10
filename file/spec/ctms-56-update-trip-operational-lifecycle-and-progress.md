@@ -257,8 +257,19 @@ Findings and the decision are in [`docs/features/injured-camper.md`](../../docs/
 - A member who was handed over may review the Trip, Host and Porter after the Trip ends (CTMS-92,
   CTMS-93), and those ratings count towards reputation. Other members who left still cannot.
 
+### Implementation Record (UI)
+
+- Mobile Porter: injury report, journey stop, handover and resume in
+  `apps/mobile/lib/features/group_status`. The report and the stop are queued in that order, so a stop
+  never reaches the server before its incident. Resume needs signal.
+- The report form on the group card names the member; the existing general incident form is unchanged.
+- Web: rescue state on the Host's last-location card, the member's name on the incident, a new
+  notification label; the Porter's checkpoint picker leaves out a member whose journey has stopped.
+
 ### Test Evidence
 
+- Mobile `test/features/group_status/`; web `CheckpointProgressCard.test.tsx`,
+  `MemberLastLocationsCard.test.tsx`.
 - `test/trips.injured-camper.integration-spec.ts`.
 
 | Source | Scenario | Expected result |

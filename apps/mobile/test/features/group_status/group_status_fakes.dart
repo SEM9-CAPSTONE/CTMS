@@ -15,6 +15,7 @@ Map<String, Object?> groupMember(
   String name, {
   String status = 'joined',
   bool lost = false,
+  String? stop,
   Map<String, String> arrivals = const {},
 }) => {
   'memberId': id,
@@ -28,6 +29,15 @@ Map<String, Object?> groupMember(
           'reportedAt': '2026-12-10T03:00:00Z',
         }
       : null,
+  'journeyStop': stop == null
+      ? null
+      : {
+          'id': 'stop-$id',
+          'status': stop,
+          'stoppedAt': '2026-12-10T03:00:00Z',
+          'receiverName': stop == 'handed_over' ? 'Trạm y tế Thọ Quang' : null,
+          'resolvedAt': stop == 'handed_over' ? '2026-12-10T04:00:00Z' : null,
+        },
   'arrivals': [
     for (final entry in arrivals.entries)
       {'checkpointId': entry.key, 'source': entry.value},
@@ -78,6 +88,15 @@ class FakeGroupStatusApi implements GroupStatusApi {
     String tripId,
     String lossId,
   ) async => recovered.add(lossId);
+
+  final resumed = <String>[];
+
+  @override
+  Future<void> resumeJourney(
+    String accountId,
+    String tripId,
+    String stopId,
+  ) async => resumed.add(stopId);
 }
 
 class MemoryGroupStatusStore implements GroupStatusStore {

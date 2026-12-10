@@ -3,7 +3,7 @@
 ## 1. Kết luận
 
 - **Trước khi sửa:** Porter báo được sự cố chấn thương, nhưng sự cố không gắn với Camper nào. Không có cách ghi nhận Camper dừng hành trình, nên người bị thương vẫn bị tính là đang đi.
-- **Sau khi sửa (API):** Porter dừng hành trình riêng người bị thương; đoàn vẫn đi tiếp. Chuyến **không kết thúc được khi còn người chờ cứu trợ**.
+- **Sau khi sửa:** Porter dừng hành trình riêng người bị thương; đoàn vẫn đi tiếp. Chuyến **không kết thúc được khi còn người chờ cứu trợ**.
 
 ## 2. Kết quả khảo sát hệ thống cũ
 
@@ -51,9 +51,24 @@ Kiểm thử qua HTTP với PostgreSQL thật: `services/api/test/trips.injured-
 | Camper đã bàn giao đánh giá chuyến đi và Porter | Nhận sau khi chuyến kết thúc, tính vào uy tín Porter |
 | Người rời đoàn không qua bàn giao gửi đánh giá | Từ chối |
 
-## 5. Lưu ý và phần còn lại
+## 5. Giao diện
+
+| Nơi | Chức năng |
+| --- | --- |
+| Mobile Porter, thẻ “Tình trạng đoàn” | Báo bị thương hoặc ốm, chọn không thể đi tiếp, bàn giao, ghi nhận đi tiếp được |
+| Mobile Porter, màn điểm danh | Cảnh báo và khóa nút kết thúc khi còn người chờ cứu trợ |
+| Web Host, tab Điểm danh & Hoàn tất | Nhãn “Đang chờ cứu trợ” hoặc “Đã bàn giao”, người báo, người tiếp nhận; thông báo trong chuông |
+| Web Host, chi tiết sự cố | Tên người bị ảnh hưởng |
+| Web Porter, tab Tuyến đường | Không hiện người chờ cứu trợ khi xác nhận điểm kiểm soát |
+
+Báo sự cố, dừng hành trình và bàn giao lưu được khi mất mạng, có mạng thì tự gửi theo thứ tự. “Đi tiếp được” cần có mạng. Báo cáo chờ lấy vị trí tối đa 10 giây; không lấy được thì vẫn gửi và ghi rõ không có GPS.
+
+Đã chạy thử trên ứng dụng thật (API, web, bản web của app mobile): báo bị thương, bị chặn kết thúc, bàn giao, kết thúc chuyến; Camper đã bàn giao được hệ thống cho phép đánh giá chuyến đi và Porter.
+
+Để trình diễn: chạy `pnpm --filter @ctms/api seed:porter-lifecycle`, đăng nhập `porter@ctms.local`, mở chuyến “Ngắm biển từ đỉnh Bàn Cờ” và báo bị thương cho một Camper. Seed không tạo sẵn người chờ cứu trợ vì sẽ khóa nút kết thúc của phần trình diễn T04.
+
+## 6. Lưu ý
 
 - Hệ thống không tự hoàn tiền. Camper dùng “Hoàn tiền sau chuyến đi”.
 - Camper đã bàn giao **được đánh giá** chuyến đi, Host và Porter sau khi chuyến kết thúc. Nhờ đó nhóm thấy được Porter hỗ trợ, sơ cứu chuyên nghiệp thế nào. Điểm này tính vào uy tín. Người rời đoàn vì lý do khác vẫn không được đánh giá.
 - Dừng hành trình và bàn giao chỉ nhận khi chuyến đang diễn ra.
-- Giao diện mobile cho Porter, trạng thái cho Host và dữ liệu seed nằm ở nhánh `chore/injured-camper-ui`.

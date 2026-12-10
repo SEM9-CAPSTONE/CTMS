@@ -33,14 +33,16 @@ class _ProxyArrivalSheetState extends ConsumerState<ProxyArrivalSheet> {
       _busyCheckpoint = checkpoint.id;
       _message = null;
     });
-    final coordinates = await ref.read(porterCoordinatesProvider)();
+    final position = await ref.read(porterPositionProvider)();
     final (result, refusal) = await widget.controller.submit(
       GroupAction.arrival(
         id: newIncidentId(),
         memberId: widget.memberId,
         checkpointId: checkpoint.id,
         at: at,
-        coordinates: coordinates,
+        coordinates: position == null
+            ? null
+            : [position.longitude, position.latitude],
       ),
     );
     if (!mounted) return;
@@ -49,7 +51,7 @@ class _ProxyArrivalSheetState extends ConsumerState<ProxyArrivalSheet> {
       _failed = result == GroupActionResult.refused;
       _message = switch (result) {
         GroupActionResult.sent =>
-          coordinates == null
+          position == null
               ? 'Đã xác nhận thay, không kèm vị trí vì chưa có GPS.'
               : 'Đã xác nhận thay tại ${checkpoint.name}.',
         GroupActionResult.saved =>

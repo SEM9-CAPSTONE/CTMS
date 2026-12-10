@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../gps_tracking/application/gps_location_source.dart';
+import '../../gps_tracking/domain/gps_tracking_models.dart';
 import '../../trip_operations/application/trip_operations_providers.dart';
 import '../data/group_status_api.dart';
 import '../data/group_status_store.dart';
@@ -34,7 +35,11 @@ String groupStatusError(Object error) {
         'Thành viên này chưa điểm danh hoặc không còn trong đoàn.',
       'TRIP_NOT_ACCESSIBLE' =>
         'Bạn không còn được phân công phụ trách chuyến này.',
-      'DEVICE_LOSS_TIME_INVALID' =>
+      'INJURED_MEMBER_NOT_FOUND' =>
+        'Chưa ghi nhận được dừng hành trình. Thành viên phải đã điểm danh và có sự cố được ghi nhận.',
+      'JOURNEY_STOP_ALREADY_RESOLVED' =>
+        'Tình trạng của thành viên này đã được cập nhật trước đó.',
+      'DEVICE_LOSS_TIME_INVALID' || 'JOURNEY_STOP_TIME_INVALID' =>
         'Giờ trên điện thoại chưa đúng. Hãy chỉnh lại giờ rồi thử lại.',
       _ => null,
     };
@@ -116,6 +121,7 @@ class GroupStatusController extends ChangeNotifier with WidgetsBindingObserver {
               ),
             )
             .firstOrNull,
+        journeyStop: _pendingStop(member),
         checkpointIds: pending
             .where(
               (action) =>
@@ -125,6 +131,32 @@ class GroupStatusController extends ChangeNotifier with WidgetsBindingObserver {
             .map((action) => action.checkpointId!),
       ),
   ];
+
+  /// The member's journey stop once the actions saved on this phone are counted.
+  JourneyStop? _pendingStop(GroupMember member) {
+    JourneyStop? result;
+    for (final action in pending.where((item) => item.memberId == member.id)) {
+      if (action.kind == GroupActionKind.journeyStop) {
+        result = JourneyStop(
+          id: action.id,
+          waiting: true,
+          stoppedAt: action.payload['stoppedAt']! as String,
+          pending: true,
+        );
+      } else if (action.kind == GroupActionKind.handover) {
+        final at = action.payload['handedOverAt']! as String;
+        result = JourneyStop(
+          id: action.stopId!,
+          waiting: false,
+          stoppedAt: (result ?? member.journeyStop)?.stoppedAt ?? at,
+          receiverName: action.payload['receiverName'] as String?,
+          resolvedAt: at,
+          pending: true,
+        );
+      }
+    }
+    return result;
+  }
 
   void _changed() {
     if (!_disposed) notifyListeners();
@@ -212,9 +244,15 @@ class GroupStatusController extends ChangeNotifier with WidgetsBindingObserver {
     return (GroupActionResult.saved, null);
   }
 
-  Future<String?> recoverDevice(String lossId) async {
+  Future<String?> recoverDevice(String lossId) =>
+      _online(() => api.recoverDevice(accountId, tripId, lossId));
+
+  Future<String?> resumeJourney(String stopId) =>
+      _online(() => api.resumeJourney(accountId, tripId, stopId));
+
+  Future<String?> _online(Future<void> Function() request) async {
     try {
-      await api.recoverDevice(accountId, tripId, lossId);
+      await request();
       await refresh();
       return null;
     } catch (failure) {
@@ -249,8 +287,8 @@ final groupStatusControllerProvider = ChangeNotifierProvider.autoDispose
       );
     });
 
-/// The Porter's `[longitude, latitude]`, or null when the phone cannot tell.
-final porterCoordinatesProvider = Provider<Future<List<double>?> Function()>(
+/// Where the Porter is, or null when the phone cannot tell.
+final porterPositionProvider = Provider<Future<GpsSample?> Function()>(
   (ref) => () async {
     try {
       const source = GeolocatorLocationSource();
@@ -259,10 +297,7 @@ final porterCoordinatesProvider = Provider<Future<List<double>?> Function()>(
         permission = await source.requestPermission();
       }
       if (permission != GpsPermissionState.granted) return null;
-      final sample = await source.currentSample(
-        timeLimit: const Duration(seconds: 10),
-      );
-      return [sample.longitude, sample.latitude];
+      return await source.currentSample(timeLimit: const Duration(seconds: 10));
     } catch (_) {
       return null;
     }

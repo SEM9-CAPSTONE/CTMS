@@ -86,6 +86,11 @@ export function IncidentCard({
 				)}
 			</div>
 
+			{item.memberName && (
+				<p className="text-sm font-semibold text-[#10221b]">
+					Người bị ảnh hưởng: {item.memberName}
+				</p>
+			)}
 			<p className="text-sm text-[#33463a]">{item.description}</p>
 
 			<div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#667a6d]">

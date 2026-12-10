@@ -39,6 +39,48 @@ class DeviceLoss {
   final bool pending;
 }
 
+enum JourneyStopReceiver {
+  medical('medical', 'Y tế'),
+  rescue('rescue', 'Cứu hộ'),
+  host('host', 'Chủ chuyến'),
+  family('family', 'Người nhà');
+
+  const JourneyStopReceiver(this.code, this.label);
+  final String code;
+  final String label;
+}
+
+/// A member who cannot continue (BR-500).
+class JourneyStop {
+  const JourneyStop({
+    required this.id,
+    required this.waiting,
+    required this.stoppedAt,
+    this.receiverName,
+    this.resolvedAt,
+    this.pending = false,
+  });
+
+  factory JourneyStop.fromJson(GroupJson json) => JourneyStop(
+    id: json['id'] as String,
+    waiting: json['status'] == 'waiting',
+    stoppedAt: json['stoppedAt'] as String,
+    receiverName: json['receiverName'] as String?,
+    resolvedAt: json['resolvedAt'] as String?,
+  );
+
+  final String id;
+
+  /// Waiting for rescue; otherwise already handed over.
+  final bool waiting;
+  final String stoppedAt;
+  final String? receiverName;
+  final String? resolvedAt;
+
+  /// Saved on this phone, not yet received by the server.
+  final bool pending;
+}
+
 class GroupCheckpoint {
   GroupCheckpoint.fromJson(GroupJson json)
     : id = json['checkpointId'] as String,
@@ -70,6 +112,7 @@ class GroupMember {
     required this.status,
     required this.arrivals,
     this.deviceLoss,
+    this.journeyStop,
   });
 
   factory GroupMember.fromJson(GroupJson json) {
@@ -81,6 +124,9 @@ class GroupMember {
       deviceLoss: json['deviceLoss'] == null
           ? null
           : DeviceLoss.fromJson(_json(json['deviceLoss'])),
+      journeyStop: json['journeyStop'] == null
+          ? null
+          : JourneyStop.fromJson(_json(json['journeyStop'])),
       arrivals: {
         for (final arrival in _list(json['arrivals']))
           arrival['checkpointId'] as String: ArrivalSource.parse(
@@ -94,20 +140,24 @@ class GroupMember {
   final String name;
   final String status;
   final DeviceLoss? deviceLoss;
+  final JourneyStop? journeyStop;
 
   /// Checkpoint id to how the arrival is known.
   final Map<String, ArrivalSource> arrivals;
 
   bool get joined => status == 'joined';
+  bool get awaitingRescue => journeyStop?.waiting ?? false;
 
   GroupMember withPending({
     DeviceLoss? deviceLoss,
+    JourneyStop? journeyStop,
     Iterable<String> checkpointIds = const [],
   }) => GroupMember(
     id: id,
     name: name,
     status: status,
     deviceLoss: this.deviceLoss ?? deviceLoss,
+    journeyStop: journeyStop ?? this.journeyStop,
     arrivals: {
       for (final id in checkpointIds) id: ArrivalSource.pending,
       ...arrivals,
@@ -134,7 +184,7 @@ class GroupStatus {
       .toList();
 }
 
-enum GroupActionKind { deviceLoss, arrival }
+enum GroupActionKind { deviceLoss, arrival, incident, journeyStop, handover }
 
 /// A Porter action kept on the phone until the server accepts it.
 class GroupAction {
@@ -143,6 +193,7 @@ class GroupAction {
     required this.memberId,
     required this.payload,
     this.checkpointId,
+    this.stopId,
   });
 
   factory GroupAction.deviceLoss({
@@ -184,31 +235,98 @@ class GroupAction {
     },
   );
 
+  /// An injury or illness report naming the member.
+  factory GroupAction.incident({
+    required String id,
+    required String memberId,
+    required String category,
+    required String severity,
+    required String description,
+    required DateTime at,
+    GroupJson? location,
+  }) => GroupAction(
+    kind: GroupActionKind.incident,
+    memberId: memberId,
+    payload: {
+      'id': id,
+      'memberId': memberId,
+      'category': category,
+      'severity': severity,
+      'description': description.trim(),
+      'occurredAt': at.toUtc().toIso8601String(),
+      'location': location,
+    },
+  );
+
+  /// Must be queued after the [GroupAction.incident] it refers to.
+  factory GroupAction.journeyStop({
+    required String id,
+    required String memberId,
+    required String incidentId,
+    required DateTime at,
+  }) => GroupAction(
+    kind: GroupActionKind.journeyStop,
+    memberId: memberId,
+    payload: {
+      'id': id,
+      'incidentId': incidentId,
+      'stoppedAt': at.toUtc().toIso8601String(),
+    },
+  );
+
+  factory GroupAction.handover({
+    required String stopId,
+    required String memberId,
+    required JourneyStopReceiver receiver,
+    required String receiverName,
+    required String note,
+    required DateTime at,
+  }) => GroupAction(
+    kind: GroupActionKind.handover,
+    memberId: memberId,
+    stopId: stopId,
+    payload: {
+      'receiverType': receiver.code,
+      'receiverName': receiverName.trim(),
+      if (note.trim().isNotEmpty) 'note': note.trim(),
+      'handedOverAt': at.toUtc().toIso8601String(),
+    },
+  );
+
   factory GroupAction.fromJson(GroupJson json) => GroupAction(
     kind: GroupActionKind.values.byName(json['kind'] as String),
     memberId: json['memberId'] as String,
     checkpointId: json['checkpointId'] as String?,
+    stopId: json['stopId'] as String?,
     payload: _json(json['payload']),
   );
 
   final GroupActionKind kind;
   final String memberId;
   final String? checkpointId;
+
+  /// The journey stop a [GroupActionKind.handover] resolves.
+  final String? stopId;
   final GroupJson payload;
 
-  String get id => (payload['id'] ?? payload['syncId'])! as String;
+  String get id =>
+      (payload['id'] ?? payload['syncId'] ?? 'handover-$stopId') as String;
 
-  GroupAction offline() => GroupAction(
-    kind: kind,
-    memberId: memberId,
-    checkpointId: checkpointId,
-    payload: {...payload, 'capturedOffline': true},
-  );
+  /// A handover carries only its own time; the API has no offline marker for it.
+  GroupAction offline() => kind == GroupActionKind.handover
+      ? this
+      : GroupAction(
+          kind: kind,
+          memberId: memberId,
+          checkpointId: checkpointId,
+          payload: {...payload, 'capturedOffline': true},
+        );
 
   GroupJson toJson() => {
     'kind': kind.name,
     'memberId': memberId,
     'checkpointId': checkpointId,
+    'stopId': stopId,
     'payload': payload,
   };
 }

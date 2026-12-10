@@ -4,7 +4,7 @@ import { HttpError } from "../../../core/api/httpClient";
 import { Button } from "../../../shared/components/Button";
 import { StatusBadge, type StatusBadgeTone } from "../../../shared/components/StatusBadge";
 import { useGroupStatus } from "../../group-status/hooks/useGroupStatus";
-import { DEVICE_LOSS_LABELS, type DeviceLoss } from "../../group-status/types";
+import { DEVICE_LOSS_LABELS, type GroupMember } from "../../group-status/types";
 import { useMemberLocations } from "../hooks/useMemberLocations";
 import {
 	currentFreshness,
@@ -46,10 +46,10 @@ function MemberRow({
 	member,
 	maxAgeSeconds,
 	now,
-	deviceLoss,
+	groupMember,
 }: {
 	member: MemberLocation;
-	deviceLoss: DeviceLoss | null;
+	groupMember: GroupMember | null;
 	maxAgeSeconds: number;
 	now: Date;
 }) {
@@ -62,6 +62,8 @@ function MemberRow({
 			: null;
 	const offRoute = member.safety.route?.type === "OFF_ROUTE";
 	const gpsWeak = member.safety.gps?.type === "GPS_DEGRADED";
+	const deviceLoss = groupMember?.deviceLoss ?? null;
+	const journeyStop = groupMember?.journeyStop ?? null;
 	const left = member.memberStatus === "left";
 	const roleLabel = member.role === "porter" ? "Porter" : "Camper";
 	return (
@@ -77,8 +79,13 @@ function MemberRow({
 				</p>
 				<StatusBadge tone={view.tone}>{view.label}</StatusBadge>
 			</div>
-			{(left || offRoute || gpsWeak || behindView || deviceLoss) && (
+			{(left || offRoute || gpsWeak || behindView || deviceLoss || journeyStop) && (
 				<div className="flex flex-wrap gap-1.5">
+					{journeyStop && (
+						<StatusBadge tone={journeyStop.status === "waiting" ? "danger" : "neutral"}>
+							{journeyStop.status === "waiting" ? "Đang chờ cứu trợ" : "Đã bàn giao"}
+						</StatusBadge>
+					)}
 					{deviceLoss && (
 						<StatusBadge tone="warning">{DEVICE_LOSS_LABELS[deviceLoss.reason]}</StatusBadge>
 					)}
@@ -94,6 +101,15 @@ function MemberRow({
 						</StatusBadge>
 					)}
 				</div>
+			)}
+			{journeyStop && (
+				<p
+					className={`text-xs font-semibold ${journeyStop.status === "waiting" ? "text-rose-800" : "text-[#627769]"}`}
+				>
+					{journeyStop.status === "waiting"
+						? `Dừng hành trình lúc ${formatClock(journeyStop.stoppedAt)} do ${journeyStop.reportedByName ?? "Porter"} báo. Xem tab Sự cố chuyến đi để hỗ trợ.`
+						: `Đã bàn giao cho ${journeyStop.receiverName ?? "người tiếp nhận"} lúc ${formatClock(journeyStop.resolvedAt)}.`}
+				</p>
 			)}
 			{deviceLoss && (
 				<p className="text-xs font-semibold text-amber-800">
@@ -203,10 +219,9 @@ export function MemberLastLocationsCard({
 								member={member}
 								maxAgeSeconds={data.freshnessMaxAgeSeconds}
 								now={current}
-								deviceLoss={
+								groupMember={
 									member.role === "camper"
-										? (group.data?.members.find((item) => item.memberId === member.id)
-												?.deviceLoss ?? null)
+										? (group.data?.members.find((item) => item.memberId === member.id) ?? null)
 										: null
 								}
 							/>

@@ -129,6 +129,7 @@ class TripEndpoints {
   String end(String tripId) => '${lifecycle(tripId)}/end';
   String incidents(String tripId) => '/trips/$tripId/incidents';
   String groupStatus(String tripId) => '/trips/$tripId/group-status';
+  String journeyStops(String tripId) => '/trips/$tripId/journey-stops';
   String deviceLosses(String tripId) => '/trips/$tripId/device-losses';
   String checkpointArrival(String tripId, String checkpointId) =>
       '/trips/$tripId/checkpoints/$checkpointId/arrival';

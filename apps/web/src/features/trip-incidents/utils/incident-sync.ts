@@ -170,6 +170,7 @@ function fromServer(incident: TripIncident): IncidentListItem {
 		id: incident.id,
 		tripId: incident.tripId,
 		reporterName: incident.reporterName,
+		memberName: incident.memberName,
 		assignedTo: incident.assignedTo,
 		assignedToName: incident.assignedToName,
 		category: incident.category,

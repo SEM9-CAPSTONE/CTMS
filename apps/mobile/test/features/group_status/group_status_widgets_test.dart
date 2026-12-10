@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/core/api/api_exception.dart';
 import 'package:mobile/core/widgets/ctms_button.dart';
+import 'package:mobile/features/gps_tracking/domain/gps_tracking_models.dart';
 import 'package:mobile/features/group_status/application/group_status_controller.dart';
 import 'package:mobile/features/group_status/data/group_status_api.dart';
 import 'package:mobile/features/group_status/data/group_status_store.dart';
@@ -12,14 +16,28 @@ import 'package:mobile/features/trip_operations/application/trip_operations_prov
 
 import 'group_status_fakes.dart';
 
-Future<void> _panel(WidgetTester tester, FakeGroupStatusApi api) async {
+Future<void> _panel(
+  WidgetTester tester,
+  FakeGroupStatusApi api, {
+  Future<GpsSample?> Function()? position,
+}) async {
+  tester.view.physicalSize = const Size(1500, 3000);
+  addTearDown(tester.view.resetPhysicalSize);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         porterOperationsAccountProvider.overrideWithValue('porter'),
         groupStatusApiProvider.overrideWithValue(api),
         groupStatusStoreProvider.overrideWithValue(MemoryGroupStatusStore()),
-        porterCoordinatesProvider.overrideWithValue(() async => [108.22, 16.1]),
+        porterPositionProvider.overrideWithValue(
+          position ??
+              () async => GpsSample(
+                capturedAt: DateTime.utc(2026, 12, 10, 3),
+                latitude: 16.1,
+                longitude: 108.22,
+                accuracyMeters: 6,
+              ),
+        ),
       ],
       child: const MaterialApp(
         home: Scaffold(
@@ -116,6 +134,150 @@ void main() {
     expect(find.text('Phạm Thu Trang'), findsOneWidget);
   });
 
+  group('an injured member', () {
+    Future<void> report(WidgetTester tester, {required String canWalk}) async {
+      await tester.tap(find.text('Báo bị thương hoặc ốm').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cao'));
+      await tester.enterText(
+        find.byType(TextField),
+        ' Trật cổ chân, đã nẹp cố định ',
+      );
+      await tester.pumpAndSettle();
+      expect(_button(tester, 'Gửi báo cáo').onPressed, isNull);
+      await tester.tap(find.text(canWalk));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gửi báo cáo'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('who cannot continue is reported first, then stopped', (
+      tester,
+    ) async {
+      final api = FakeGroupStatusApi();
+      await _panel(tester, api);
+      await report(tester, canWalk: 'Không thể đi tiếp');
+      expect(api.sent.map((action) => action.kind), [
+        GroupActionKind.incident,
+        GroupActionKind.journeyStop,
+      ]);
+      final incident = api.sent.first.payload;
+      expect(incident, containsPair('memberId', 'member-1'));
+      expect(incident, containsPair('category', 'injury'));
+      expect(incident, containsPair('severity', 'high'));
+      expect(
+        incident,
+        containsPair('description', 'Trật cổ chân, đã nẹp cố định'),
+      );
+      expect(incident['location'], containsPair('latitude', 16.1));
+      expect(api.sent.last.payload['incidentId'], incident['id']);
+      expect(find.textContaining('đang chờ cứu trợ'), findsOneWidget);
+    });
+
+    testWidgets('is reported without a location when the phone cannot tell', (
+      tester,
+    ) async {
+      final api = FakeGroupStatusApi();
+      await _panel(tester, api, position: () => Completer<GpsSample?>().future);
+      await report(tester, canWalk: 'Không thể đi tiếp');
+      expect(api.sent, isEmpty);
+      expect(find.textContaining('Đang lấy vị trí'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(api.sent.first.payload['location'], isNull);
+      expect(api.sent, hasLength(2));
+    });
+
+    testWidgets('who can walk is only reported', (tester) async {
+      final api = FakeGroupStatusApi();
+      await _panel(tester, api);
+      await report(tester, canWalk: 'Vẫn đi tiếp được');
+      expect(api.sent.single.kind, GroupActionKind.incident);
+    });
+
+    testWidgets('is not stopped when the report itself is refused', (
+      tester,
+    ) async {
+      final api = FakeGroupStatusApi()
+        ..sendFailure = ApiException('Unprocessable', statusCode: 422);
+      await _panel(tester, api);
+      await report(tester, canWalk: 'Không thể đi tiếp');
+      expect(find.textContaining('Thông tin chưa hợp lệ'), findsOneWidget);
+      expect(find.text('Đang chờ cứu trợ'), findsNothing);
+    });
+
+    testWidgets('waits on this phone without signal and can be handed over', (
+      tester,
+    ) async {
+      final api = FakeGroupStatusApi();
+      await _panel(tester, api);
+      api
+        ..sendFailure = networkFailure
+        ..fetchFailure = networkFailure;
+      await report(tester, canWalk: 'Không thể đi tiếp');
+      expect(find.text('Đang chờ cứu trợ'), findsOneWidget);
+      expect(find.text('Đã ổn, đi tiếp được'), findsNothing);
+      await tester.tap(find.text('Bàn giao người bị thương'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cứu hộ'));
+      await tester.enterText(
+        find.byKey(const ValueKey('receiver-name')),
+        'Đội cứu hộ Sơn Trà',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Xác nhận bàn giao'));
+      await tester.pumpAndSettle();
+      expect(find.text('Đã bàn giao'), findsOneWidget);
+      expect(
+        find.textContaining('Bàn giao cho Đội cứu hộ Sơn Trà'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('can resume, and cannot be reported twice meanwhile', (
+      tester,
+    ) async {
+      final api = FakeGroupStatusApi(
+        groupJson(
+          members: [groupMember('m', 'Phạm Thu Trang', stop: 'waiting')],
+        ),
+      );
+      await _panel(tester, api);
+      expect(find.text('Báo bị thương hoặc ốm'), findsNothing);
+      await tester.tap(find.text('Đã ổn, đi tiếp được'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Xác nhận'));
+      await tester.pumpAndSettle();
+      expect(api.resumed, ['stop-m']);
+    });
+
+    testWidgets('stays listed after handover without further actions', (
+      tester,
+    ) async {
+      await _panel(
+        tester,
+        FakeGroupStatusApi(
+          groupJson(
+            members: [
+              groupMember(
+                'm',
+                'Phạm Thu Trang',
+                status: 'left',
+                stop: 'handed_over',
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(
+        find.textContaining('Bàn giao cho Trạm y tế Thọ Quang'),
+        findsOneWidget,
+      );
+      expect(find.byType(CtmsButton), findsNothing);
+      expect(find.text('Chưa điểm danh'), findsNothing);
+    });
+  });
+
   group('roll call', () {
     Object? popped;
 
@@ -145,6 +307,18 @@ void main() {
     testWidgets('an open SOS blocks ending', (tester) async {
       await open(tester, groupJson(openSos: 1, members: []));
       expect(find.text('Chưa thể kết thúc chuyến đi'), findsOneWidget);
+      expect(_button(tester, 'Kết thúc chuyến đi').onPressed, isNull);
+    });
+
+    testWidgets('someone waiting for rescue blocks ending', (tester) async {
+      await open(
+        tester,
+        groupJson(
+          members: [groupMember('m', 'Phạm Thu Trang', stop: 'waiting')],
+        ),
+      );
+      expect(find.text('Còn thành viên chờ cứu trợ'), findsOneWidget);
+      expect(find.text('Có mặt an toàn'), findsNothing);
       expect(_button(tester, 'Kết thúc chuyến đi').onPressed, isNull);
     });
 
