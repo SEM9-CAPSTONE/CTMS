@@ -1,6 +1,8 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import type { EntityManager } from "typeorm";
+import { type MemberEndCheckDto, MemberEndOutcome } from "../dto/end-trip.dto";
 import { TripStatus } from "../entities/trip.entity";
+import { ACCOUNTABLE_MEMBERS_SQL } from "./trip-group-status.repository";
 
 export interface OperationalTrip {
 	tripId: string;
@@ -53,6 +55,51 @@ export class TripLifecycleRepository {
 		);
 		if (!trips[0]) throw new NotFoundException({ code: "TRIP_NOT_ACCESSIBLE" });
 		return trips[0];
+	}
+
+	async hasOpenSos(manager: EntityManager, tripId: string): Promise<boolean> {
+		const rows: unknown[] = await manager.query(
+			"SELECT 1 FROM sos_alerts WHERE trip_id=$1 AND status IN ('active','acknowledged') LIMIT 1",
+			[tripId]
+		);
+		return rows.length > 0;
+	}
+
+	async accountableMembers(
+		manager: EntityManager,
+		tripId: string
+	): Promise<Array<{ memberId: string; joined: boolean }>> {
+		return manager.query(
+			`SELECT m.id AS "memberId", m.member_status='joined' AS joined
+			 ${ACCOUNTABLE_MEMBERS_SQL} FOR SHARE OF m`,
+			[tripId]
+		);
+	}
+
+	async recordEndChecks(
+		manager: EntityManager,
+		tripId: string,
+		porterId: string,
+		checks: MemberEndCheckDto[]
+	): Promise<void> {
+		for (const check of checks) {
+			await manager.query(
+				`WITH saved AS (
+				 INSERT INTO trip_member_end_checks(trip_id,member_id,outcome,reason,confirmed_by_id)
+				 VALUES($1,$2,$3,$4,$5) RETURNING *
+				) INSERT INTO audit_logs(actor_id,action,target_type,target_id,"after",reason)
+				 SELECT confirmed_by_id,'trip_member.end_checked','booking_member',member_id,
+				 jsonb_build_object('tripId',trip_id,'outcome',outcome,'reason',reason),
+				 'Porter điểm danh trước khi kết thúc chuyến đi' FROM saved`,
+				[
+					tripId,
+					check.memberId,
+					check.outcome,
+					check.outcome === MemberEndOutcome.SAFE ? null : check.reason?.trim(),
+					porterId,
+				]
+			);
+		}
 	}
 
 	async recordTransition(

@@ -2,6 +2,7 @@ import { ApiProperty } from "@nestjs/swagger";
 import { CheckpointType } from "../../trekking-routes/entities/checkpoint.entity";
 import { TripStatus } from "../entities/trip.entity";
 
+export type CheckpointConfirmationSource = "porter_group" | "porter_proxy";
 export type CheckpointArrivalStatus = "not_visited" | "arrival_confirmed";
 
 export class MemberCheckpointVisitDto {
@@ -19,6 +20,12 @@ export class MemberCheckpointVisitDto {
 
 	@ApiProperty({ type: Boolean })
 	capturedOffline!: boolean;
+
+	@ApiProperty({
+		enum: ["porter_group", "porter_proxy"],
+		description: "porter_proxy: confirmed on behalf of a member whose phone is unusable (BR-498)",
+	})
+	confirmationSource!: CheckpointConfirmationSource;
 }
 
 export class CheckpointProgressItemDto {

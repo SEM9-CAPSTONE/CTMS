@@ -55,6 +55,8 @@ Checkpoint belongs to applicable Route/Trip context.
 | BR-188     | Any change to a Business Rule, enum, state transition, or API contract must be reflected in the specification, test cases, and data documentation before the work is considered Done. |
 | BR-189     | Every Business Rule must have at least one valid-path test and one violation-path test. Concurrency, idempotency, and transaction rules require integration or E2E coverage. |
 | BR-497 | Only the assigned Porter may explicitly start or end a Trip. Start requires a published Trip and validated departure prerequisites, including the offline package when required. End requires an ongoing Trip. Each successful transition records the actual server timestamp and actor with the audit entry in the same transaction. Repeated requests must retain those values and must not duplicate audit entries. The schedule worker must not start or end an assigned Trip. |
+| BR-498 | When a joined member's phone is lost, damaged or out of battery during an ongoing Trip, the assigned Porter may record it after verifying the member in person. While the report is open, a checkpoint the Porter confirms for that member is stored as a confirmation on the member's behalf, linked to the report and audited. It never overwrites an existing arrival, and evidence later synchronized from the member's own phone is kept alongside it. The Host is notified once per report. |
+| BR-499 | Ending a Trip requires the Porter to state an outcome for every registered or joined member: safe, left early (reason required), or absent (reason required, only for a member who never checked in). Ending is blocked while any member is unaccounted for or any SOS alert of the Trip is active or acknowledged. Unvisited checkpoints never block ending. The outcomes, the transition and the audit commit together. |
 
 ## 6. State & Lifecycle
 
@@ -95,6 +97,7 @@ Repeated confirmation does not create duplicate visit.
 - Porter must be assigned.
 - Checkpoint valid for Trip context.
 - Only joined members receive applicable visit records.
+- The first stored arrival of a member at a checkpoint is never rewritten.
 - One logical arrival must not become duplicate visits.
 - Offline sync preserves original event context.
 
@@ -106,7 +109,10 @@ All endpoints require an authenticated, active Porter with a current `assigned` 
 | --- | --- | --- |
 | GET | `/api/trips/:tripId/lifecycle` | Current status, planned/actual times, `canStart`, `canEnd`, `startBlockedReason`; private/no-store |
 | POST | `/api/trips/:tripId/lifecycle/start` | Confirm departure; no client-supplied time or state |
-| POST | `/api/trips/:tripId/lifecycle/end` | Confirm completion; no client-supplied time or state |
+| POST | `/api/trips/:tripId/lifecycle/end` | Confirm completion; body `members: [{memberId, outcome, reason?}]` (BR-499); no client-supplied time or state |
+| GET | `/api/trips/:tripId/group-status` | Members, open phone reports, arrivals with their source, open SOS count; assigned Porter or owning Host |
+| POST | `/api/trips/:tripId/device-losses` | Record an unusable phone; idempotent by client `id`; `verifiedInPerson: true` required (BR-498) |
+| POST | `/api/trips/:tripId/device-losses/:lossId/recover` | Record that the phone works again |
 
 Start requires server time at/after `starts_at` and before `ends_at`, active Route,
 no weather pause, and confirmed Booking participation at least `capacity_min`.
@@ -183,3 +189,36 @@ this implementation; offline checkpoint events retain their original context.
   navigation, both confirmations, cancel, disabled departure, in-flight operation and errors.
 - Main seed: `pnpm --filter @ctms/api seed:porter-lifecycle`; additive daily fixtures reuse
   primary accounts and preserve all already-operated Trip/Booking records.
+
+## 14. Lost phone and final roll call (BR-498, BR-499)
+
+Leader feedback after the first defence. Findings and the decision are in
+[`docs/features/camper-lost-phone.md`](../../docs/features/camper-lost-phone.md) (Vietnamese).
+
+### Implementation Record (API)
+
+- Migration `1799900000000-AddPorterLostDeviceHandling`: `trip_member_device_losses`,
+  `trip_member_end_checks`, and `checkpoint_visits.confirmation_source` / `device_loss_id`.
+- Confirming uses the existing checkpoint arrival and sync endpoints. The server decides the source:
+  `porter_proxy` when a report covered the member at the arrival time, otherwise `porter_group`.
+- `lifecycle/end` returns 409 `TRIP_MEMBERS_UNACCOUNTED` or `TRIP_SOS_OPEN`. Repeating it on a completed
+  Trip still returns the current state. An older client without a roll call is blocked, so the API and the
+  new mobile app must be released together.
+- A report captured offline is accepted after the Trip ended only if it was made before the actual end.
+- A missing location does not block a confirmation; it is recorded as missing.
+- `absent` was added because a Trip may start with members who were never checked in; otherwise they
+  would escape the roll call.
+- A missing member is handled by the existing incident report and the Trip stays ongoing.
+
+### Test Evidence
+
+- `test/trips.lost-phone.integration-spec.ts` covers the valid and violation paths of both rules,
+  concurrency, idempotency, access and late synchronization.
+
+| Source | Scenario | Expected result |
+| --- | --- | --- |
+| BR-498 | Porter reports a phone, then confirms a checkpoint | Stored as on behalf, linked to the report, audited. |
+| BR-498 | Confirmation without a report, or after recovery | Ordinary group confirmation. |
+| BR-498 | Unassigned Porter, no in-person check, member not on the Trip | Rejected, nothing stored. |
+| BR-499 | Every member accounted for, no checkpoint visited | Trip ends. |
+| BR-499 | Member missing from the roll call, or SOS open | 409, Trip stays ongoing, nothing stored. |

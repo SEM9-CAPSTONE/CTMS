@@ -63,6 +63,12 @@ export class CheckpointVisit {
 	@Column({ name: "sync_id", type: "varchar", length: 128, nullable: true })
 	syncId!: string | null;
 
+	@Column({ name: "confirmation_source", type: "varchar", length: 20, default: "porter_group" })
+	confirmationSource!: "porter_group" | "porter_proxy";
+
+	@Column({ name: "device_loss_id", type: "uuid", nullable: true })
+	deviceLossId!: string | null;
+
 	@CreateDateColumn({ name: "created_at", type: "timestamptz" })
 	createdAt!: Date;
 
