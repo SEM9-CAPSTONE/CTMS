@@ -48,10 +48,12 @@ Kiểm thử qua HTTP với PostgreSQL thật: `services/api/test/trips.injured-
 | Hồi phục và đi tiếp | Checkpoint lại được ghi nhận |
 | Kết thúc khi còn người chờ cứu trợ | Chặn |
 | Kết thúc sau bàn giao, sự cố còn mở | Cho phép, đơn đặt chỗ hoàn tất |
+| Camper đã bàn giao đánh giá chuyến đi và Porter | Nhận sau khi chuyến kết thúc, tính vào uy tín Porter |
+| Người rời đoàn không qua bàn giao gửi đánh giá | Từ chối |
 
 ## 5. Lưu ý và phần còn lại
 
 - Hệ thống không tự hoàn tiền. Camper dùng “Hoàn tiền sau chuyến đi”.
-- Camper đã bàn giao hiện không gửi được đánh giá chuyến đi, vì quy tắc đánh giá chỉ dành cho người đi hết chuyến. Cần nhóm quyết định nếu muốn đổi.
+- Camper đã bàn giao **được đánh giá** chuyến đi, Host và Porter sau khi chuyến kết thúc. Nhờ đó nhóm thấy được Porter hỗ trợ, sơ cứu chuyên nghiệp thế nào. Điểm này tính vào uy tín. Người rời đoàn vì lý do khác vẫn không được đánh giá.
 - Dừng hành trình và bàn giao chỉ nhận khi chuyến đang diễn ra.
 - Giao diện mobile cho Porter, trạng thái cho Host và dữ liệu seed nằm ở nhánh `chore/injured-camper-ui`.

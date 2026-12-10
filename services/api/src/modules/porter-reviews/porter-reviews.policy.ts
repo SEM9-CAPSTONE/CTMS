@@ -1,4 +1,4 @@
-import { BookingMemberStatus } from "../bookings/booking-member-status.enum";
+import { tookPart } from "../bookings/review-participation";
 import { BookingStatus } from "../profiles/entities/booking.entity";
 import {
 	PORTER_REVIEW_WINDOW_MS,
@@ -8,14 +8,13 @@ import {
 } from "./porter-reviews.types";
 
 export function porterReviewEligibility(participation: PorterReviewParticipation, now: Date) {
-	const { completedAt, checkedInAt, leftAt } = participation;
+	const { completedAt, checkedInAt } = participation;
 	const expiresAt = completedAt ? new Date(completedAt.getTime() + PORTER_REVIEW_WINDOW_MS) : null;
 	if (
 		participation.bookingStatus !== BookingStatus.COMPLETED ||
-		participation.memberStatus !== BookingMemberStatus.JOINED ||
+		!tookPart(participation) ||
 		!completedAt ||
 		!checkedInAt ||
-		leftAt !== null ||
 		checkedInAt > completedAt ||
 		completedAt > now
 	) {

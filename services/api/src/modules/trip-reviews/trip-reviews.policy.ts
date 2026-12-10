@@ -1,4 +1,4 @@
-import { BookingMemberStatus } from "../bookings/booking-member-status.enum";
+import { tookPart } from "../bookings/review-participation";
 import { BookingStatus } from "../profiles/entities/booking.entity";
 import {
 	REVIEW_WINDOW_MS,
@@ -7,13 +7,12 @@ import {
 } from "./trip-reviews.types";
 
 export function reviewEligibility(participation: ReviewParticipation, now: Date) {
-	const { completedAt, checkedInAt, leftAt } = participation;
+	const { completedAt, checkedInAt } = participation;
 	const expiresAt = completedAt ? new Date(completedAt.getTime() + REVIEW_WINDOW_MS) : null;
 	const completed =
 		participation.bookingStatus === BookingStatus.COMPLETED &&
-		participation.memberStatus === BookingMemberStatus.JOINED &&
+		tookPart(participation) &&
 		checkedInAt !== null &&
-		leftAt === null &&
 		completedAt !== null &&
 		checkedInAt <= completedAt &&
 		completedAt <= now;

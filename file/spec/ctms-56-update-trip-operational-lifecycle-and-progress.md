@@ -241,7 +241,8 @@ Findings and the decision are in [`docs/features/injured-camper.md`](../../docs/
 - `lifecycle/end` returns 409 `TRIP_MEMBER_AWAITING_RESCUE`.
 - A waiting member is excluded from behind-schedule warnings (CTMS-63), and a member who left no
   longer blocks Booking completion (CTMS-38).
-- Open question: a member who was handed over cannot review the Trip under the current review policy.
+- A member who was handed over may review the Trip, Host and Porter after the Trip ends (CTMS-92,
+  CTMS-93), and those ratings count towards reputation. Other members who left still cannot.
 
 ### Test Evidence
 
@@ -252,4 +253,5 @@ Findings and the decision are in [`docs/features/injured-camper.md`](../../docs/
 | BR-500 | Stop, group reaches the next checkpoint, handover, end | Member not recorded at that checkpoint; Trip ends. |
 | BR-500 | Resume after a stop | Checkpoints apply again. |
 | BR-500 | Incident without a member, wrong caller, Trip not ongoing | Rejected, nothing stored. |
+| BR-500 | Handed-over member reviews after the Trip ends; a member who merely left tries to | Accepted and counted; the other is rejected. |
 | BR-500 | End while a member waits for rescue | 409, Trip stays ongoing. |

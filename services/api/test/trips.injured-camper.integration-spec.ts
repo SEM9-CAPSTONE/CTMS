@@ -6,6 +6,7 @@ import request from "supertest";
 import { DataSource } from "typeorm";
 import { AppModule } from "../src/modules/app.module";
 import { InAppNotificationsService } from "../src/modules/in-app-notifications/in-app-notifications.service";
+import { readReviewReputations } from "../src/modules/review-reputation/review-reputation";
 import { ScheduleProgressRepository } from "../src/modules/schedule-progress/schedule-progress.repository";
 import { validationExceptionFactory } from "../src/shared/pipes/validation-exception-factory";
 import { assertSafeTestDatabase } from "./support/assert-safe-test-database";
@@ -36,6 +37,15 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 		return method === "get" ? req : req.send(body);
 	}
 	const post = (path: string, body: object = {}, id = porterId) => call("post", path, body, id);
+
+	/** Both reviews open when the Trip ends and the Booking completes. */
+	function asCamper(method: "get" | "post", path: string, body: object = {}) {
+		const token = jwt.sign({ sub: camperId, roles: ["camper"], status: "active" });
+		const req = request(app.getHttpServer())
+			[method](`/api/bookings/${bookingId}/${path}`)
+			.set("Authorization", `Bearer ${token}`);
+		return method === "get" ? req : req.send(body);
+	}
 
 	async function incident(over: object = {}): Promise<string> {
 		const id = randomUUID();
@@ -180,6 +190,13 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 			[tripId]
 		);
 		await db.query("DELETE FROM trip_incidents WHERE trip_id = $1", [tripId]);
+		for (const table of ["porter_review", "trip_review"]) {
+			await db.query(
+				`DELETE FROM ${table}_revisions WHERE review_id IN (SELECT id FROM ${table}s WHERE trip_id = $1)`,
+				[tripId]
+			);
+			await db.query(`DELETE FROM ${table}s WHERE trip_id = $1`, [tripId]);
+		}
 		await db.query("DELETE FROM bookings WHERE id = $1", [bookingId]);
 		await db.query("DELETE FROM trips WHERE id = $1", [tripId]);
 	});
@@ -188,7 +205,9 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 		if (db?.isInitialized) {
 			await db.query("DELETE FROM checkpoints WHERE route_id = $1", [routeId]);
 			await db.query("DELETE FROM trekking_routes WHERE id = $1", [routeId]);
-			await db.query("DELETE FROM audit_logs WHERE actor_id = ANY($1)", [[hostId, porterId]]);
+			await db.query("DELETE FROM audit_logs WHERE actor_id = ANY($1)", [
+				[hostId, porterId, camperId],
+			]);
 			await db.query("DELETE FROM users WHERE id = ANY($1)", [
 				[hostId, porterId, outsiderId, camperId, secondCamperId],
 			]);
@@ -342,6 +361,47 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 		expect(row.status).toBe("open");
 		const [booking] = await db.query("SELECT status FROM bookings WHERE id = $1", [bookingId]);
 		expect(booking.status).toBe("completed");
+	});
+
+	it("lets a handed-over member review the Trip and the Porter, and counts both ratings", async () => {
+		await handover(await stopJourney()).expect(200);
+		expect((await asCamper("get", "porter-reviews/context").expect(200)).body.eligible).toBe(false);
+		await post("lifecycle/end", safe(other)).expect(200);
+		const context = await asCamper("get", "porter-reviews/context").expect(200);
+		expect(context.body).toMatchObject({ eligible: true, reason: null });
+		await asCamper("post", "porter-reviews", {
+			porterId,
+			rating: 5,
+			comment: "Porter sơ cứu rất bình tĩnh và đưa mình xuống trạm y tế an toàn.",
+		}).expect(201);
+		await asCamper("post", "reviews", {
+			target: "trip",
+			rating: 4,
+			comment: "Chuyến đi được chuẩn bị tốt, hỗ trợ kịp thời khi có sự cố.",
+		}).expect(201);
+		const ratings = await readReviewReputations(db.manager, "porter", [porterId]);
+		expect(ratings.get(porterId)).toEqual({ ratingAverage: 5, ratingCount: 1 });
+		const token = jwt.sign({ sub: camperId, roles: ["camper"], status: "active" });
+		const own = await request(app.getHttpServer())
+			.get("/api/porter-reviews/participations")
+			.set("Authorization", `Bearer ${token}`)
+			.expect(200);
+		expect(own.body.items).toEqual([expect.objectContaining({ bookingId })]);
+		const summary = await request(app.getHttpServer())
+			.get("/api/trip-reviews/summary")
+			.set("Authorization", `Bearer ${token}`)
+			.expect(200);
+		expect(summary.body).toEqual([expect.objectContaining({ bookingId, canCreate: true })]);
+	});
+
+	it("still refuses a review from a member who left without being handed over", async () => {
+		await post("lifecycle/end", safe(injured, other)).expect(200);
+		await db.query(
+			"UPDATE booking_members SET member_status = 'left', left_at = now() WHERE id = $1",
+			[injured]
+		);
+		await asCamper("post", "porter-reviews", { porterId, rating: 5 }).expect(409);
+		await asCamper("post", "reviews", { target: "trip", rating: 4 }).expect(409);
 	});
 
 	it("lets the Host complete a Booking whose member was handed over", async () => {
