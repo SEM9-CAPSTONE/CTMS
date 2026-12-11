@@ -34,13 +34,14 @@ type PorterReportRow = Omit<
 	acknowledgedAt: Date | null;
 };
 
-const REPORT_EMERGENCY_TYPE = "CASE i.category WHEN 'illness' THEN 'medical' ELSE 'injury' END";
+export const REPORT_EMERGENCY_TYPE =
+	"CASE i.category WHEN 'illness' THEN 'medical' ELSE 'injury' END";
 
 /** Only the Porter settles a report; a Host handling the incident merely acknowledges it. */
-const REPORT_STATUS = `CASE WHEN s.outcome IS NOT NULL THEN 'closed'
+export const REPORT_STATUS = `CASE WHEN s.outcome IS NOT NULL THEN 'closed'
 	WHEN i.status <> 'open' THEN 'acknowledged' ELSE 'active' END`;
 
-const REPORT_JOINS = `FROM trip_member_journey_stops s
+export const REPORT_JOINS = `FROM trip_member_journey_stops s
 	JOIN trips t ON t.id = s.trip_id
 	JOIN trip_incidents i ON i.id = s.incident_id
 	JOIN booking_members m ON m.id = s.member_id

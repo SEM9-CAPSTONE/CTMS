@@ -1,13 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { toast } from "../../../shared/components/Toast";
 import { HostSosDetailModal } from "../components/HostSosDetailModal";
 import { HostSosFilterBar, type SosStatusFilter } from "../components/HostSosFilterBar";
 import { HostSosTable } from "../components/HostSosTable";
 import { SosRealtimeStatus } from "../components/SosRealtimeStatus";
 import { SosResolutionModal } from "../components/SosResolutionModal";
 import { useHostSos } from "../hooks/useHostSos";
-import { rescueReportService } from "../services/rescue-report.service";
+import { acknowledgeRescueReport } from "../services/rescue-report.service";
 import type { SosAlertItem } from "../types";
 
 export function HostSosPage() {
@@ -61,12 +60,7 @@ export function HostSosPage() {
 			setResolutionItem(item);
 			return;
 		}
-		try {
-			await rescueReportService.acknowledge(item.tripId, item.incidentId);
-			toast.success("Đã tiếp nhận yêu cầu cứu trợ");
-		} catch {
-			toast.error("Chưa tiếp nhận được. Yêu cầu có thể đã được xử lý, vui lòng kiểm tra lại.");
-		}
+		await acknowledgeRescueReport(item.tripId, item.incidentId);
 		handleUpdated();
 	};
 

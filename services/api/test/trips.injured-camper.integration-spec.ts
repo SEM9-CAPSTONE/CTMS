@@ -391,6 +391,33 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 			expect((await items())[0].location).toMatchObject({ latitude: 16.12, longitude: 108.24 });
 		});
 
+		it("counts on the Host overview until the Porter settles it", async () => {
+			const overview = async () =>
+				(
+					await request(app.getHttpServer())
+						.get("/api/host/monitoring/overview")
+						.set(
+							"Authorization",
+							`Bearer ${jwt.sign({ sub: hostId, roles: ["host"], status: "active" })}`
+						)
+						.expect(200)
+				).body;
+			const stopId = await stopJourney();
+			const waiting = await overview();
+			expect(waiting.kpis.unresolvedSos).toBe(1);
+			expect(waiting.sos.data.items).toEqual([
+				expect.objectContaining({
+					id: stopId,
+					source: "porter_report",
+					status: "active",
+					affectedName: "Phạm Thu Trang",
+					tripTitle: "Khám phá rừng Sơn Trà",
+				}),
+			]);
+			await handover(stopId).expect(200);
+			expect((await overview()).kpis.unresolvedSos).toBe(0);
+		});
+
 		it("hides another Host's reports", async () => {
 			await stopJourney();
 			await db.query("UPDATE users SET role = 'host' WHERE id = $1", [outsiderId]);

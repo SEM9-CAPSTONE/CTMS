@@ -66,6 +66,9 @@ export interface OverviewSos {
 	status: "active" | "acknowledged" | "cancelled" | "closed";
 	emergencyType: "medical" | "injury" | "lost" | "natural_hazard" | "other";
 	location?: { latitude: number; longitude: number } | null;
+	source?: "sos" | "porter_report";
+	incidentId?: string | null;
+	affectedName?: string | null;
 	eventTime: string;
 	receivedAt: string;
 	updatedAt: string;

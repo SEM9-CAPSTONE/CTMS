@@ -3,6 +3,7 @@ import { useState } from "react";
 import { RoutePath } from "../../../routes/routes.config";
 import { MapLink } from "../../../shared/components/MapLink";
 import type { OverviewSos, OverviewTrip } from "../../host-overview/types";
+import { acknowledgeRescueReport } from "../services/rescue-report.service";
 import { SosResolutionModal } from "./SosResolutionModal";
 
 export const EMERGENCY_LABELS: Record<string, string> = {
@@ -39,7 +40,16 @@ export function EmergencyAlertBanner({
 	const emergencyLabel = EMERGENCY_LABELS[latest.emergencyType] || "Yêu cầu cứu trợ";
 	const trip = trips.find((t) => t.id === latest.tripId);
 	const tripTitle = latest.tripTitle || trip?.title;
-	const senderName = latest.senderName;
+	const senderName = latest.affectedName ?? latest.senderName;
+
+	const handleAcknowledge = async (item: OverviewSos) => {
+		if (item.source !== "porter_report" || !item.incidentId) {
+			setActiveSosToHandle(item);
+			return;
+		}
+		await acknowledgeRescueReport(item.tripId, item.incidentId);
+		onUpdated?.();
+	};
 
 	const handleOpenSosCenter = () => {
 		if (onNavigateToSosCenter) {
@@ -77,6 +87,9 @@ export function EmergencyAlertBanner({
 									<>
 										{" · "}
 										<span className="font-medium text-red-950">{senderName}</span>
+										{latest.source === "porter_report" &&
+											latest.senderName &&
+											` (Porter ${latest.senderName} báo)`}
 									</>
 								)}
 								{" · "}
@@ -89,7 +102,7 @@ export function EmergencyAlertBanner({
 						{latest.location && <MapLink point={latest.location} />}
 						<button
 							type="button"
-							onClick={() => setActiveSosToHandle(latest)}
+							onClick={() => void handleAcknowledge(latest)}
 							className="inline-flex items-center justify-center rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-red-700 focus:outline-none"
 						>
 							Tiếp nhận ngay

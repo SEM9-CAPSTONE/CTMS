@@ -86,6 +86,9 @@ export const HOST_OVERVIEW_SCHEMA: SchemaObject = object({
 		tripId: uuid,
 		tripTitle: { ...text, nullable: true },
 		senderName: { ...text, nullable: true },
+		source: enumeration(["sos", "porter_report"]),
+		incidentId: { ...uuid, nullable: true },
+		affectedName: { ...text, nullable: true },
 		status: enumeration(Object.values(SosStatus)),
 		emergencyType: enumeration(Object.values(EmergencyType)),
 		location: {

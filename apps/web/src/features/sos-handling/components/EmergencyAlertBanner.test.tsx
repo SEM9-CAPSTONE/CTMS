@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { OverviewSos } from "../../host-overview/types";
+import { rescueReportService } from "../services/rescue-report.service";
 import { EmergencyAlertBanner } from "./EmergencyAlertBanner";
 
 const mockActiveSos: OverviewSos = {
@@ -60,5 +61,31 @@ describe("EmergencyAlertBanner", () => {
 	it("returns null when no active SOS is present", () => {
 		const { container } = render(<EmergencyAlertBanner alerts={[]} />);
 		expect(container.firstChild).toBeNull();
+	});
+
+	it("acknowledges a Porter's report directly and names who needs help", async () => {
+		const acknowledge = vi.spyOn(rescueReportService, "acknowledge").mockResolvedValue({});
+		const onUpdated = vi.fn();
+		render(
+			<EmergencyAlertBanner
+				alerts={[
+					{
+						...mockActiveSos,
+						source: "porter_report",
+						incidentId: "incident",
+						senderName: "Nguyễn Minh Sơn",
+						affectedName: "Nguyễn Văn An",
+					},
+				]}
+				onUpdated={onUpdated}
+			/>
+		);
+		expect(screen.getByText("Nguyễn Văn An")).toBeInTheDocument();
+		expect(screen.getByText(/Porter Nguyễn Minh Sơn báo/)).toBeInTheDocument();
+
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp nhận ngay" }));
+
+		await waitFor(() => expect(onUpdated).toHaveBeenCalled());
+		expect(acknowledge).toHaveBeenCalledWith("trip-1", "incident");
 	});
 });

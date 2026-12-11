@@ -64,6 +64,10 @@ export interface OverviewSos {
 	tripId: string;
 	tripTitle?: string | null;
 	senderName?: string | null;
+	/** `porter_report`: an injured or ill member reported by a Porter (BR-500). */
+	source: "sos" | "porter_report";
+	incidentId: string | null;
+	affectedName: string | null;
 	status: SosStatus;
 	emergencyType: EmergencyType;
 	location: { latitude: number; longitude: number } | null;
