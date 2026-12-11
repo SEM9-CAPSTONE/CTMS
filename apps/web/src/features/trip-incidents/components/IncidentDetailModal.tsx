@@ -156,6 +156,16 @@ export function IncidentDetailModal({
 					</div>
 				)}
 
+				{canManage && incident.handledAsRescue && (
+					<p className="rounded-xl border border-[#dfe8df] bg-[#f8faf7] p-3 text-xs text-[#33463a]">
+						Xử lý tại trang{" "}
+						<a href="/host/sos" className="font-bold text-[#164027] hover:underline">
+							Cứu trợ khẩn cấp
+						</a>
+						. Trạng thái tự đổi khi Porter bàn giao hoặc báo đã ổn.
+					</p>
+				)}
+
 				{/* Action Footer */}
 				<div className="flex items-center justify-end gap-2 border-t border-[#edf3ed] pt-4">
 					{incident.status === "closed" && (
@@ -165,18 +175,22 @@ export function IncidentDetailModal({
 						<X className="mr-1 size-3.5" />
 						<span>Đóng</span>
 					</Button>
-					{canManage && isSynced && incident.status !== "closed" && onOpenResolution && (
-						<Button
-							size="sm"
-							onClick={() => {
-								onClose();
-								onOpenResolution(incident);
-							}}
-						>
-							<Edit3 className="mr-1 size-3.5" />
-							<span>Xử lý sự cố</span>
-						</Button>
-					)}
+					{canManage &&
+						isSynced &&
+						!incident.handledAsRescue &&
+						incident.status !== "closed" &&
+						onOpenResolution && (
+							<Button
+								size="sm"
+								onClick={() => {
+									onClose();
+									onOpenResolution(incident);
+								}}
+							>
+								<Edit3 className="mr-1 size-3.5" />
+								<span>Xử lý sự cố</span>
+							</Button>
+						)}
 				</div>
 			</div>
 		</Modal>

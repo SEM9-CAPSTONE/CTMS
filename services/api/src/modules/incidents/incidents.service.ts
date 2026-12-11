@@ -472,6 +472,7 @@ export function toIncidentResponse(row: IncidentRow): IncidentResponseDto {
 		reporterName: row.reporterName,
 		memberId: row.memberId ?? null,
 		memberName: row.memberName ?? null,
+		handledAsRescue: row.handledAsRescue ?? false,
 		assignedTo: row.assignedTo,
 		assignedToName: row.assignedToName,
 		category: row.category,

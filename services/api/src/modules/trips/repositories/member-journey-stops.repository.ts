@@ -118,23 +118,21 @@ export class MemberJourneyStopsRepository {
 	}
 
 	/**
-	 * Writes what the Porter reported into the incident history. With `resolve`, an incident the Host
-	 * has not settled yet becomes resolved; the Host can still reopen or close it (BR-500).
+	 * The Porter's outcome settles the incident: unless it already was, it becomes resolved. Either way
+	 * the outcome is written into the incident history (BR-500).
 	 */
 	async recordOnIncident(
 		manager: EntityManager,
 		incidentId: string,
 		porterId: string,
-		note: string,
-		resolve: boolean
+		note: string
 	): Promise<JourneyIncident> {
 		const [incident]: JourneyIncident[] = await manager.query(
 			`SELECT id, status, assigned_to AS "assignedTo" FROM trip_incidents WHERE id = $1 FOR UPDATE`,
 			[incidentId]
 		);
 		const resolves =
-			resolve &&
-			(incident.status === IncidentStatus.OPEN || incident.status === IncidentStatus.INVESTIGATING);
+			incident.status === IncidentStatus.OPEN || incident.status === IncidentStatus.INVESTIGATING;
 		const status = resolves ? IncidentStatus.RESOLVED : incident.status;
 		if (resolves) {
 			await manager.query("UPDATE trip_incidents SET status = $2 WHERE id = $1", [

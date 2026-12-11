@@ -497,6 +497,11 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 			).toHaveLength(1);
 		});
 
+		it("that is not a rescue is left to the Host", async () => {
+			await incident();
+			expect(await only()).toMatchObject({ handledAsRescue: false, status: "open" });
+		});
+
 		it("that the Host already closed stays closed", async () => {
 			const stopId = await stopJourney();
 			await db.query("UPDATE trip_incidents SET status = 'closed' WHERE trip_id = $1", [tripId]);
@@ -505,12 +510,14 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 			expect((await history()).at(-1)).toMatchObject({ action: "note_added", to_status: null });
 		});
 
-		it("keeps its status on handover but records who took over", async () => {
+		it("is resolved on handover, recording who took over", async () => {
 			const stopId = await stopJourney();
+			expect((await only()).handledAsRescue).toBe(true);
 			await handover(stopId, { note: "Đã nẹp cổ chân" }).expect(200);
-			expect((await only()).status).toBe("open");
+			expect((await only()).status).toBe("resolved");
 			expect((await history()).at(-1)).toMatchObject({
-				action: "note_added",
+				action: "status_changed",
+				to_status: "resolved",
 				note: "Đã bàn giao cho Trạm y tế phường Thọ Quang. Đã nẹp cổ chân",
 			});
 		});
@@ -523,12 +530,12 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 		expect(await tripStatus()).toBe("ongoing");
 	});
 
-	it("ends after handover with the incident still open, completing the Booking", async () => {
+	it("ends after handover, completing the Booking", async () => {
 		await handover(await stopJourney()).expect(200);
 		await post("lifecycle/end", safe(other)).expect(200);
 		expect(await tripStatus()).toBe("completed");
 		const [row] = await db.query("SELECT status FROM trip_incidents WHERE trip_id = $1", [tripId]);
-		expect(row.status).toBe("open");
+		expect(row.status).toBe("resolved");
 		const [booking] = await db.query("SELECT status FROM bookings WHERE id = $1", [bookingId]);
 		expect(booking.status).toBe("completed");
 	});

@@ -107,7 +107,7 @@ function MemberRow({
 					className={`text-xs font-semibold ${journeyStop.status === "waiting" ? "text-rose-800" : "text-[#627769]"}`}
 				>
 					{journeyStop.status === "waiting"
-						? `Dừng hành trình lúc ${formatClock(journeyStop.stoppedAt)} do ${journeyStop.reportedByName ?? "Porter"} báo. Xem tab Sự cố chuyến đi để hỗ trợ.`
+						? `Dừng hành trình lúc ${formatClock(journeyStop.stoppedAt)} do ${journeyStop.reportedByName ?? "Porter"} báo. Xem trang Cứu trợ khẩn cấp để hỗ trợ.`
 						: `Đã bàn giao cho ${journeyStop.receiverName ?? "người tiếp nhận"} lúc ${formatClock(journeyStop.resolvedAt)}.`}
 				</p>
 			)}

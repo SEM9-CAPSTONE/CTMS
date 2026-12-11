@@ -98,8 +98,7 @@ export class MemberJourneyStopsService {
 				manager,
 				stop.incidentId,
 				porterId,
-				`Đã bàn giao cho ${dto.receiverName.trim()}${note}`,
-				false
+				`Đã bàn giao cho ${dto.receiverName.trim()}${note}`
 			);
 		});
 	}
@@ -118,8 +117,7 @@ export class MemberJourneyStopsService {
 				manager,
 				stop.incidentId,
 				porterId,
-				"Thành viên đã ổn, tiếp tục hành trình",
-				true
+				"Thành viên đã ổn, tiếp tục hành trình"
 			);
 		});
 	}
