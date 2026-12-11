@@ -1,5 +1,6 @@
 import { HttpError } from "../../../core/api/httpClient";
 import { Button } from "../../../shared/components/Button";
+import { MapLink } from "../../../shared/components/MapLink";
 import { type useMapParticipant, usePositionClock } from "../hooks/useActiveTripMap";
 import type { MapParticipant } from "../types/active-trip-map";
 import type { TripAlert } from "../types/trip-alert";
@@ -80,10 +81,13 @@ export function HostMapParticipantDetail({
 							` · ${formatTime.format(new Date(current.lastSeenAt))} · ${relativePositionTime(current.lastSeenAt, now)}`}
 					</p>
 					{current.location && (
-						<p>
-							Tọa độ đã đồng bộ: {current.location.latitude.toFixed(5)},{" "}
-							{current.location.longitude.toFixed(5)}
-						</p>
+						<>
+							<p>
+								Tọa độ đã đồng bộ: {current.location.latitude.toFixed(5)},{" "}
+								{current.location.longitude.toFixed(5)}
+							</p>
+							<MapLink point={current.location} />
+						</>
 					)}
 					{current.safety.route &&
 						!(

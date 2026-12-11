@@ -57,7 +57,7 @@ Checkpoint belongs to applicable Route/Trip context.
 | BR-497 | Only the assigned Porter may explicitly start or end a Trip. Start requires a published Trip and validated departure prerequisites, including the offline package when required. End requires an ongoing Trip. Each successful transition records the actual server timestamp and actor with the audit entry in the same transaction. Repeated requests must retain those values and must not duplicate audit entries. The schedule worker must not start or end an assigned Trip. |
 | BR-498 | When a joined member's phone is lost, damaged, out of battery or unable to obtain a position during an ongoing Trip, the assigned Porter may record it after verifying the member in person. While the report is open, a checkpoint the Porter confirms for that member is stored as a confirmation on the member's behalf, linked to the report and audited. It never overwrites an existing arrival, and evidence later synchronized from the member's own phone is kept alongside it. The Host is notified once per report. |
 | BR-499 | Ending a Trip requires the Porter to state an outcome for every registered or joined member: safe, left early (reason required), or absent (reason required, only for a member who never checked in). Ending is blocked while any member is unaccounted for or any SOS alert of the Trip is active or acknowledged. Unvisited checkpoints never block ending. The outcomes, the transition and the audit commit together. |
-| BR-500 | When an injury or illness incident names a joined member who cannot continue, the assigned Porter may stop that member's journey while the group continues. From then on checkpoints do not apply to the member, who stays on the Trip with location tracking until the Porter hands them over to a named receiver (Host, medical, rescue or family) or records that they resumed. Handover sets the member to left. Ending the Trip is blocked while any member waits for rescue; an open incident alone does not block it. When the Porter records that the member resumed, an open or investigating incident becomes resolved and the Host is notified; this is the only case where an incident changes status without the Host (BR-244), who may still reopen it. Handover only adds to the incident history. No refund is created automatically. |
+| BR-500 | When an injury or illness incident names a joined member who cannot continue, the assigned Porter may stop that member's journey while the group continues. From then on checkpoints do not apply to the member, who stays on the Trip with location tracking until the Porter hands them over to a named receiver (Host, medical, rescue or family) or records that they resumed. Handover sets the member to left. Ending the Trip is blocked while any member waits for rescue; an open incident alone does not block it. When the Porter hands the member over or records that they resumed, an open or investigating incident becomes resolved; these are the only cases where an incident changes status without the Host (BR-244). The Host is notified when the member resumed. No refund is created automatically. |
 
 ## 6. State & Lifecycle
 
@@ -264,9 +264,12 @@ Findings and the decision are in [`docs/features/injured-camper.md`](../../docs/
 - Mobile Porter: injury report, journey stop, handover and resume in
   `apps/mobile/lib/features/group_status`. The report and the stop are queued in that order, so a stop
   never reaches the server before its incident. Resume needs signal.
-- Web Host: the rescue page lists members waiting across all the Host's Trips
-  (`GET /api/host/members-awaiting-rescue`), with the Porter's position when reporting, else the Porter's
-  latest synchronized position. They stay separate from SOS alerts.
+- Web Host: the rescue page shows Porter reports and SOS alerts in one list. `GET /api/host/sos-alerts`
+  returns both, told apart by `source` (`sos` or `porter_report`), so filters, search and paging cover
+  both. A report is `active` until the Host handles its incident (`acknowledged`) and `closed` only when
+  the Porter hands the member over or records that they resumed. Its location is the Porter's when
+  reporting, else the Porter's latest synchronized position. The stored records stay separate: a report
+  is not an SOS alert. Its incident is read-only on the Trip's incident tab. A new report sends the Host a `rescue.requested` real-time event.
 - The report form on the group card names the member; the existing general incident form is unchanged.
 - Web: rescue state on the Host's last-location card, the member's name on the incident, a new
   notification label; the Porter's checkpoint picker leaves out a member whose journey has stopped.

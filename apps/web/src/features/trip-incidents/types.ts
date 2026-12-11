@@ -51,6 +51,8 @@ export interface TripIncident {
 	reporterName: string | null;
 	/** The Trip member the incident happened to, if named. */
 	memberName?: string | null;
+	/** Handled on the rescue page instead of here (BR-500). */
+	handledAsRescue?: boolean;
 	assignedTo?: string | null;
 	assignedToName?: string | null;
 	category: IncidentCategory;
@@ -147,6 +149,8 @@ export interface IncidentListItem {
 	tripId?: string;
 	reporterName?: string | null;
 	memberName?: string | null;
+	/** Handled on the rescue page instead of here (BR-500). */
+	handledAsRescue?: boolean;
 	assignedTo?: string | null;
 	assignedToName?: string | null;
 	category: IncidentCategory;

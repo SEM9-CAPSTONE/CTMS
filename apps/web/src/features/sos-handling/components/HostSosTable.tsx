@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Eye, ShieldAlert } from "lucide-react";
 import { Button } from "../../../shared/components/Button";
+import { MapLink } from "../../../shared/components/MapLink";
 import type { EmergencyType, SosAlertItem, SosStatus } from "../types";
 
 export interface HostSosTableProps {
@@ -75,6 +76,7 @@ export function HostSosTable({
 							<th className="py-3.5 pr-3 pl-4">Thời gian</th>
 							<th className="px-3 py-3.5">Phân loại</th>
 							<th className="px-3 py-3.5">Người gửi</th>
+							<th className="px-3 py-3.5">Người cần cứu</th>
 							<th className="px-3 py-3.5">Chuyến đi</th>
 							<th className="px-3 py-3.5">Trạng thái</th>
 							<th className="py-3.5 pr-4 pl-3 text-right">Thao tác</th>
@@ -105,12 +107,22 @@ export function HostSosTable({
 										{emergency}
 									</td>
 									<td className="px-3 py-3">
-										<p className="font-bold line-clamp-1">{item.senderName || "Camper"}</p>
+										<p className="font-bold line-clamp-1">
+											{item.senderName || "Camper"}
+											{item.source === "porter_report" && (
+												<span className="ml-1.5 rounded-md bg-[#edf4ea] px-1.5 py-0.5 text-[10px] font-bold text-[#164027]">
+													Porter
+												</span>
+											)}
+										</p>
 										{item.senderEmail && (
 											<p className="text-[11px] text-[#627769] font-mono line-clamp-1">
 												{item.senderEmail}
 											</p>
 										)}
+									</td>
+									<td className="px-3 py-3 font-semibold">
+										{item.affectedName || item.senderName || "Thành viên đi cùng đoàn"}
 									</td>
 									<td className="px-3 py-3 max-w-[200px]">
 										<p className="font-semibold line-clamp-1">
@@ -125,7 +137,8 @@ export function HostSosTable({
 										</span>
 									</td>
 									<td className="py-3 pr-4 pl-3 text-right whitespace-nowrap">
-										<div className="flex items-center justify-end">
+										<div className="flex items-center justify-end gap-2">
+											{item.location && <MapLink point={item.location} />}
 											<Button
 												size="sm"
 												variant="ghost"

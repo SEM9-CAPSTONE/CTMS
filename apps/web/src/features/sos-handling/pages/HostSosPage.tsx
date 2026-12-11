@@ -3,10 +3,10 @@ import { useState } from "react";
 import { HostSosDetailModal } from "../components/HostSosDetailModal";
 import { HostSosFilterBar, type SosStatusFilter } from "../components/HostSosFilterBar";
 import { HostSosTable } from "../components/HostSosTable";
-import { MembersAwaitingRescue } from "../components/MembersAwaitingRescue";
 import { SosRealtimeStatus } from "../components/SosRealtimeStatus";
 import { SosResolutionModal } from "../components/SosResolutionModal";
 import { useHostSos } from "../hooks/useHostSos";
+import { acknowledgeRescueReport } from "../services/rescue-report.service";
 import type { SosAlertItem } from "../types";
 
 export function HostSosPage() {
@@ -55,6 +55,15 @@ export function HostSosPage() {
 		void client.invalidateQueries({ queryKey: ["host-overview"] });
 	};
 
+	const handleAcknowledge = async (item: SosAlertItem) => {
+		if (item.source !== "porter_report" || !item.incidentId) {
+			setResolutionItem(item);
+			return;
+		}
+		await acknowledgeRescueReport(item.tripId, item.incidentId);
+		handleUpdated();
+	};
+
 	return (
 		<div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
 			{/* Minimalist Header */}
@@ -69,8 +78,6 @@ export function HostSosPage() {
 					<SosRealtimeStatus />
 				</div>
 			</div>
-
-			<MembersAwaitingRescue />
 
 			{/* Filter Bar */}
 			<HostSosFilterBar
@@ -97,7 +104,7 @@ export function HostSosPage() {
 				isOpen={detailItem !== null}
 				onClose={() => setDetailItem(null)}
 				sos={detailItem}
-				onAcknowledge={setResolutionItem}
+				onAcknowledge={handleAcknowledge}
 				onCloseSos={setResolutionItem}
 			/>
 

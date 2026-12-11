@@ -67,7 +67,7 @@ export class IncidentsController {
 	constructor(private readonly incidents: IncidentsService) {}
 
 	@Post()
-	@Roles(UserRole.PORTER, UserRole.HOST)
+	@Roles(UserRole.PORTER)
 	@HttpCode(HttpStatus.OK)
 	@ApiOperation({
 		summary: "Report (or re-synchronize) a Trip incident; a repeated id returns the stored one",
@@ -75,7 +75,7 @@ export class IncidentsController {
 	@ApiResponse({ status: 200, type: ReportIncidentResponseDto })
 	@ApiResponse({
 		status: 403,
-		description: "Caller is not a Porter assigned to the Trip or the Trip's Host",
+		description: "Caller is not a Porter assigned to the Trip",
 	})
 	@ApiResponse({
 		status: 409,
@@ -88,7 +88,7 @@ export class IncidentsController {
 		@Param("tripId", UUID_PIPE) tripId: string,
 		@Body() dto: ReportIncidentDto
 	): Promise<ReportIncidentResponseDto> {
-		return this.incidents.reportIncident(request.user.userId, tripId, dto, request.user.roles);
+		return this.incidents.reportIncident(request.user.userId, tripId, dto);
 	}
 
 	@Get()

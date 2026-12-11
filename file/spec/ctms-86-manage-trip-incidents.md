@@ -47,7 +47,7 @@ Acceptance Criteria:
 
 Primary actors:
 
-- **Authorized Host**: Owning Host of the Trip or Administrator. Has full management access: report, assign, update status, and view audit history.
+- **Authorized Host**: Owning Host of the Trip or Administrator. Has full management access: assign, update status, and view audit history.
 - **Lead Porter**: Assigned to the Trip. Can report incidents and update assigned status.
 - **Unauthorized users**: Forbidden (403 Forbidden) from mutating incident state or viewing unassigned Trip operational incidents.
 
@@ -147,7 +147,7 @@ Primary actors:
 
 ### 1. Report Incident
 - **POST** `/trips/:tripId/incidents`
-- **Auth**: Bearer Token (Host or Assigned Porter)
+- **Auth**: Bearer Token (Assigned Porter)
 - **Body**:
   ```json
   {
@@ -196,7 +196,8 @@ Primary actors:
 
 | Case                                 | Expected Behavior                                          |
 | ------------------------------------ | ---------------------------------------------------------- |
-| Authorized Host creates              | Incident created with status `OPEN` and `REPORTED` action  |
+| Assigned Porter reports              | Incident created with status `OPEN` and `REPORTED` action  |
+| Host attempts to report              | `403 Forbidden`; the Host only receives and handles reports |
 | Unauthorized user mutation           | `403 Forbidden`                                            |
 | Valid assignment                     | Responsibility updated and `ASSIGNED` action recorded      |
 | Assign to non-existent user          | `404 Not Found`                                            |
@@ -211,7 +212,7 @@ Primary actors:
 
 | Source | Scenario                   | Expected Result                         | Test Type   |
 | ------ | -------------------------- | --------------------------------------- | ----------- |
-| PB AC-1, BR-244 | Create incident by Host    | Persisted with `OPEN` status            | Unit/Integ  |
+| PB AC-1, BR-244 | Receive a Porter's incident | Persisted with `OPEN` status           | Unit/Integ  |
 | PB AC-2, BR-244 | Assign handler             | `assignedTo` saved, action logged       | Unit/Integ  |
 | PB AC-3, BR-244 | Valid transitions          | Status updated, action logged           | Unit/State  |
 | PB AC-3, BR-244 | Invalid/terminal transitions| `INVALID_STATUS_TRANSITION` error      | Negative    |
@@ -224,3 +225,9 @@ Primary actors:
 
 - **Decision 1 (Status Lifecycle)**: Standardized on 4 states: `OPEN` -> `INVESTIGATING` -> `RESOLVED` -> `CLOSED`. `CLOSED` is final/terminal.
 - **Decision 2 (Action Logging)**: Audit records stored in `incident_actions` table, capturing `action_type`, `previous_status`, `new_status`, `note`, `performed_by`, and timestamp.
+
+## Reporting is for Porters only — 2026-12-11
+
+After the first defence the team removed reporting by the Host: the Host is not with the group, and BR-150
+already limits reporting to the assigned Porter. PB AC-1 ("create or receive") is met by receiving.
+`POST /trips/:tripId/incidents` accepts assigned Porters only.

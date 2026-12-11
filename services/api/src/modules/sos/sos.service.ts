@@ -452,7 +452,7 @@ export class SosService {
 		});
 
 		return {
-			items: items.map(toSosAlertResponseDto),
+			items,
 			total,
 			page,
 			limit,

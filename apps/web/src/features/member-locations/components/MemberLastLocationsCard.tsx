@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { HttpError } from "../../../core/api/httpClient";
 import { Button } from "../../../shared/components/Button";
+import { MapLink } from "../../../shared/components/MapLink";
 import { StatusBadge, type StatusBadgeTone } from "../../../shared/components/StatusBadge";
 import { useGroupStatus } from "../../group-status/hooks/useGroupStatus";
 import { DEVICE_LOSS_LABELS, type GroupMember } from "../../group-status/types";
@@ -107,7 +108,7 @@ function MemberRow({
 					className={`text-xs font-semibold ${journeyStop.status === "waiting" ? "text-rose-800" : "text-[#627769]"}`}
 				>
 					{journeyStop.status === "waiting"
-						? `Dừng hành trình lúc ${formatClock(journeyStop.stoppedAt)} do ${journeyStop.reportedByName ?? "Porter"} báo. Xem tab Sự cố chuyến đi để hỗ trợ.`
+						? `Dừng hành trình lúc ${formatClock(journeyStop.stoppedAt)} do ${journeyStop.reportedByName ?? "Porter"} báo. Xem trang Cứu trợ khẩn cấp để hỗ trợ.`
 						: `Đã bàn giao cho ${journeyStop.receiverName ?? "người tiếp nhận"} lúc ${formatClock(journeyStop.resolvedAt)}.`}
 				</p>
 			)}
@@ -123,7 +124,7 @@ function MemberRow({
 						Ghi lúc <span className="font-semibold">{formatClock(member.lastSeenAt)}</span> (
 						{formatAgo(member.lastSeenAt, now)})
 					</p>
-					<p className="text-xs text-[#627769]">{formatCoordinates(member.location)}</p>
+					<MapLink point={member.location} label={formatCoordinates(member.location)} />
 				</>
 			) : (
 				<p className="text-xs text-[#627769]">

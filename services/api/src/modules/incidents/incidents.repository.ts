@@ -51,6 +51,8 @@ export interface IncidentRow {
 	reporterName: string | null;
 	memberId: string | null;
 	memberName: string | null;
+	/** Reported as a rescue (BR-500): settled by the Porter, not by changing the status here. */
+	handledAsRescue: boolean;
 	assignedTo: string | null;
 	assignedToName: string | null;
 	category: IncidentCategory;
@@ -94,6 +96,8 @@ const INCIDENT_SELECT = `
 	SELECT incident."id", incident."trip_id" AS "tripId", incident."reporter_id" AS "reporterId",
 	       reporter."full_name" AS "reporterName",
 	       incident."member_id" AS "memberId", member_user."full_name" AS "memberName",
+	       EXISTS (SELECT 1 FROM "trip_member_journey_stops" stop
+	               WHERE stop."incident_id" = incident."id") AS "handledAsRescue",
 	       incident."assigned_to" AS "assignedTo",
 	       assignee."full_name" AS "assignedToName",
 	       incident."category", incident."severity",

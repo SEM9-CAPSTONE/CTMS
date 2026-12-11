@@ -54,6 +54,12 @@ export class IncidentResponseDto {
 	@ApiPropertyOptional({ nullable: true })
 	memberName!: string | null;
 
+	@ApiProperty({
+		description:
+			"Shown on the Host's rescue page; its status follows the Porter's outcome (BR-500)",
+	})
+	handledAsRescue!: boolean;
+
 	@ApiPropertyOptional({ format: "uuid", nullable: true })
 	assignedTo!: string | null;
 

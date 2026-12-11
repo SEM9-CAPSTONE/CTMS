@@ -1,7 +1,9 @@
-import { Battery, Clock, Compass, ExternalLink, MapPin, ShieldAlert, User } from "lucide-react";
+import { Activity, Battery, Clock, Compass, HeartPulse, ShieldAlert, User } from "lucide-react";
 import { Button } from "../../../shared/components/Button";
 import { Modal } from "../../../shared/components/Modal";
+import { incidentSeverityLabels } from "../../trip-incidents/constants";
 import type { EmergencyType, SosAlertItem, SosStatus } from "../types";
+import { RescueLocation } from "./RescueLocation";
 
 export interface HostSosDetailModalProps {
 	isOpen: boolean;
@@ -50,9 +52,7 @@ export function HostSosDetailModal({
 	};
 	const emergencyLabel = EMERGENCY_LABELS[sos.emergencyType] || "Khẩn cấp khác";
 
-	const mapUrl = sos.location
-		? `https://www.google.com/maps?q=${sos.location.latitude},${sos.location.longitude}`
-		: null;
+	const isReport = sos.source === "porter_report";
 
 	return (
 		<Modal
@@ -81,11 +81,24 @@ export function HostSosDetailModal({
 							<User className="size-4" />
 							<span>Người gửi tín hiệu</span>
 						</div>
-						<p className="mt-1 font-bold">{sos.senderName || "Không xác định"}</p>
+						<p className="mt-1 font-bold">
+							{isReport ? "Porter " : ""}
+							{sos.senderName || "Không xác định"}
+						</p>
 						{sos.senderEmail && (
 							<p className="text-xs text-[#627769] font-mono">{sos.senderEmail}</p>
 						)}
 					</div>
+
+					{isReport && (
+						<div className="rounded-2xl border border-[#dfe8df] p-3">
+							<div className="flex items-center gap-2 text-xs font-semibold text-[#627769]">
+								<HeartPulse className="size-4" />
+								<span>Người cần cứu</span>
+							</div>
+							<p className="mt-1 font-bold">{sos.affectedName || "Thành viên đi cùng đoàn"}</p>
+						</div>
+					)}
 
 					<div className="rounded-2xl border border-[#dfe8df] p-3">
 						<div className="flex items-center gap-2 text-xs font-semibold text-[#627769]">
@@ -95,6 +108,12 @@ export function HostSosDetailModal({
 						<p className="mt-1 font-bold line-clamp-1">
 							{sos.tripTitle || "Chưa cập nhật tên chuyến đi"}
 						</p>
+						<a
+							href={`/trips/${encodeURIComponent(sos.tripId)}`}
+							className="text-xs font-bold text-[#164027] hover:underline"
+						>
+							Mở chuyến đi
+						</a>
 					</div>
 
 					<div className="rounded-2xl border border-[#dfe8df] p-3">
@@ -105,42 +124,37 @@ export function HostSosDetailModal({
 						<p className="mt-1 font-semibold">{new Date(sos.eventTime).toLocaleString("vi-VN")}</p>
 					</div>
 
-					<div className="rounded-2xl border border-[#dfe8df] p-3">
-						<div className="flex items-center gap-2 text-xs font-semibold text-[#627769]">
-							<Battery className="size-4" />
-							<span>Pin thiết bị</span>
+					{isReport ? (
+						<div className="rounded-2xl border border-[#dfe8df] p-3">
+							<div className="flex items-center gap-2 text-xs font-semibold text-[#627769]">
+								<Activity className="size-4" />
+								<span>Mức độ</span>
+							</div>
+							<p className="mt-1 font-semibold">
+								{sos.severity ? incidentSeverityLabels[sos.severity] : "Không có dữ liệu"}
+							</p>
 						</div>
-						<p className="mt-1 font-semibold">
-							{sos.batteryLevel !== null ? `${sos.batteryLevel}%` : "Không có dữ liệu"}
-						</p>
-					</div>
+					) : (
+						<div className="rounded-2xl border border-[#dfe8df] p-3">
+							<div className="flex items-center gap-2 text-xs font-semibold text-[#627769]">
+								<Battery className="size-4" />
+								<span>Pin thiết bị</span>
+							</div>
+							<p className="mt-1 font-semibold">
+								{sos.batteryLevel !== null ? `${sos.batteryLevel}%` : "Không có dữ liệu"}
+							</p>
+						</div>
+					)}
 				</div>
 
-				{/* Location */}
-				<div className="rounded-2xl border border-[#dfe8df] p-3">
-					<div className="flex items-center justify-between">
-						<div className="flex items-center gap-2 text-xs font-semibold text-[#627769]">
-							<MapPin className="size-4 text-rose-600" />
-							<span>Vị trí tọa độ</span>
-						</div>
-						{mapUrl && (
-							<a
-								href={mapUrl}
-								target="_blank"
-								rel="noreferrer"
-								className="inline-flex items-center gap-1 text-xs font-bold text-[#164027] hover:underline"
-							>
-								<span>Xem bản đồ</span>
-								<ExternalLink className="size-3" />
-							</a>
-						)}
+				{isReport && sos.description && (
+					<div className="rounded-2xl border border-[#dfe8df] p-3">
+						<span className="text-xs font-semibold text-[#627769]">Tình trạng</span>
+						<p className="mt-1 whitespace-pre-wrap">{sos.description}</p>
 					</div>
-					<p className="mt-1 font-mono text-xs font-semibold">
-						{sos.location
-							? `${sos.location.latitude.toFixed(6)}, ${sos.location.longitude.toFixed(6)}`
-							: "Chưa ghi nhận tọa độ GPS"}
-					</p>
-				</div>
+				)}
+
+				<RescueLocation location={sos.location} fromPorter={isReport} />
 
 				{/* History & Notes */}
 				{sos.acknowledgedAt && (
@@ -158,10 +172,11 @@ export function HostSosDetailModal({
 				{sos.closedAt && (
 					<div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-3">
 						<span className="text-[11px] font-semibold text-emerald-800 uppercase">
-							Đã đóng bởi
+							{isReport ? "Porter xác nhận" : "Đã đóng bởi"}
 						</span>
 						<p className="mt-0.5 font-semibold text-emerald-950">
-							{sos.closedByName || "Chủ chuyến"} · {new Date(sos.closedAt).toLocaleString("vi-VN")}
+							{sos.closedByName || (isReport ? "Porter" : "Chủ chuyến")} ·{" "}
+							{new Date(sos.closedAt).toLocaleString("vi-VN")}
 						</p>
 						{sos.resolutionNote && (
 							<div className="mt-2 rounded-xl bg-white/80 p-2.5 text-xs text-[#2b3a32]">
@@ -189,6 +204,12 @@ export function HostSosDetailModal({
 					</div>
 				)}
 
+				{isReport && sos.status !== "closed" && (
+					<p className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3 text-xs font-semibold text-amber-900">
+						Chờ Porter bàn giao hoặc báo đã ổn. Yêu cầu sẽ tự chuyển sang Đã giải quyết.
+					</p>
+				)}
+
 				{/* Footer Actions */}
 				<div className="flex items-center justify-end gap-2 pt-3 border-t border-[#e7eee7]">
 					<Button variant="ghost" onClick={onClose}>
@@ -214,7 +235,7 @@ export function HostSosDetailModal({
 							>
 								Đã tiếp nhận
 							</Button>
-							{onCloseSos && (
+							{onCloseSos && !isReport && (
 								<Button
 									variant="primary"
 									onClick={() => {

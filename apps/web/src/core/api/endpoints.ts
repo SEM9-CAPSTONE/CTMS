@@ -282,7 +282,6 @@ export const API_ENDPOINTS = {
 		ALERT_BY_ID: (id: string) => `/sos-alerts/${id}`,
 		TRIP_SOS: (tripId: string) => `/trips/${tripId}/sos`,
 		HOST_SOS: "/host/sos-alerts",
-		HOST_AWAITING_RESCUE: "/host/members-awaiting-rescue",
 		ACKNOWLEDGE: (tripId: string, sosId: string) => `/trips/${tripId}/sos/${sosId}/acknowledge`,
 		CLOSE: (tripId: string, sosId: string) => `/trips/${tripId}/sos/${sosId}/close`,
 	},

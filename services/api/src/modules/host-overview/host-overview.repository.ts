@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { DataSource } from "typeorm";
 import { TripPorterStatus } from "../profiles/entities/trip-porter.entity";
+import { REPORT_EMERGENCY_TYPE, REPORT_JOINS, REPORT_STATUS } from "../sos/sos-alerts.repository";
 import { SosStatus } from "../sos/sos.enums";
 import { TripStatus } from "../trips/entities/trip.entity";
 import { WeatherSnapshotStatus } from "../weather/entities/weather-snapshot.entity";
@@ -97,13 +98,30 @@ export class HostOverviewRepository {
 
 	sos(hostId: string, page: number, limit: number): Promise<OverviewPage<OverviewSos>> {
 		return this.page(
-			`SELECT s.id,s.trip_id AS "tripId",s.status,s.emergency_type AS "emergencyType",
+			`SELECT * FROM (
+		 SELECT s.id,'sos' AS source,NULL::uuid AS "incidentId",s.trip_id AS "tripId",s.status::text AS status,
+		 s.emergency_type::text AS "emergencyType",
 		 s.event_time AS "eventTime",s.received_at AS "receivedAt",s.updated_at AS "updatedAt",s.event_time AS "sortKey",
-		 t.title AS "tripTitle",u.full_name AS "senderName"
+		 t.title AS "tripTitle",u.full_name AS "senderName",u.full_name AS "affectedName",
+		 CASE WHEN s.location IS NULL THEN NULL ELSE jsonb_build_object(
+		  'latitude',ST_Y(s.location::geometry),'longitude',ST_X(s.location::geometry)) END AS location
 		 FROM sos_alerts s
 		 JOIN trips t ON t.id=s.trip_id
 		 LEFT JOIN users u ON u.id=s.sender_id
-		 WHERE t.host_id=$1 AND s.status=ANY($2::sos_status[])`,
+		 WHERE t.host_id=$1
+		 UNION ALL
+		 SELECT s.id,'porter_report',i.id,s.trip_id,${REPORT_STATUS},${REPORT_EMERGENCY_TYPE},
+		 s.stopped_at,s.created_at,COALESCE(s.resolved_at,s.created_at),s.stopped_at,
+		 t.title,porter.full_name,member.full_name,
+		 CASE WHEN COALESCE(i.location,g.location) IS NULL THEN NULL ELSE jsonb_build_object(
+		  'latitude',ST_Y(COALESCE(i.location,g.location)::geometry),
+		  'longitude',ST_X(COALESCE(i.location,g.location)::geometry)) END
+		 ${REPORT_JOINS}
+		 LEFT JOIN LATERAL (SELECT log.location FROM gps_logs log
+		  WHERE log.trip_id=s.trip_id AND log.user_id=s.reported_by_id
+		  ORDER BY log.event_time DESC LIMIT 1) g ON true
+		 WHERE t.host_id=$1
+		 ) rescue WHERE status=ANY($2::text[])`,
 			[hostId, [SosStatus.ACTIVE, SosStatus.ACKNOWLEDGED]],
 			page,
 			limit

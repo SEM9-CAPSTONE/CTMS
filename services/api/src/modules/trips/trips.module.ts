@@ -8,7 +8,6 @@ import { PorterProfile } from "../profiles/entities/porter-profile.entity";
 import { RealtimeModule } from "../realtime/realtime.module";
 import { UploadsModule } from "../uploads/uploads.module";
 import { WeatherModule } from "../weather/weather.module";
-import { HostRescueController } from "./controllers/host-rescue.controller";
 import { TripFormDraftsController } from "./controllers/trip-form-drafts.controller";
 import { TripGroupStatusController } from "./controllers/trip-group-status.controller";
 import { TripImagesController } from "./controllers/trip-images.controller";
@@ -61,7 +60,6 @@ import { TripWeatherDecisionsRepository } from "./weather-decisions/trip-weather
 	controllers: [
 		TripLifecycleController,
 		TripGroupStatusController,
-		HostRescueController,
 		TripsController,
 		TripImagesController,
 		TripFormDraftsController,

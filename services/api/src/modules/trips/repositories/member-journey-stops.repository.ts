@@ -4,7 +4,6 @@ import { IncidentActionType, IncidentStatus } from "../../incidents/incidents.en
 import type {
 	HandOverMemberDto,
 	JourneyStopDto,
-	MemberAwaitingRescueDto,
 	StopMemberJourneyDto,
 } from "../dto/member-journey-stop.dto";
 
@@ -54,41 +53,6 @@ export class MemberJourneyStopsRepository {
 			`${STOP_SELECT} WHERE s.trip_id = $1 AND s.outcome IS DISTINCT FROM 'resumed'
 			 ORDER BY s.stopped_at DESC, s.id`,
 			[tripId]
-		);
-	}
-
-	/** Longest wait first. The Porter stays with the member, so the Porter's position is the member's. */
-	async listAwaitingRescue(
-		manager: EntityManager,
-		hostId: string
-	): Promise<MemberAwaitingRescueDto[]> {
-		return manager.query(
-			`SELECT s.id, s.trip_id AS "tripId", t.title AS "tripTitle", u.full_name AS "memberName",
-				i.category, i.severity, i.description, s.stopped_at AS "stoppedAt",
-				reporter.full_name AS "reportedByName",
-				CASE
-					WHEN i.location IS NOT NULL THEN jsonb_build_object(
-						'latitude', ST_Y(i.location::geometry), 'longitude', ST_X(i.location::geometry),
-						'accuracyMeters', i.location_accuracy_meters,
-						'capturedAt', COALESCE(i.location_captured_at, i.occurred_at))
-					WHEN g.id IS NOT NULL THEN jsonb_build_object(
-						'latitude', ST_Y(g.location::geometry), 'longitude', ST_X(g.location::geometry),
-						'accuracyMeters', g.accuracy_meters, 'capturedAt', g.event_time)
-				END AS location
-			 FROM trip_member_journey_stops s
-			 JOIN trips t ON t.id = s.trip_id
-			 JOIN trip_incidents i ON i.id = s.incident_id
-			 JOIN booking_members m ON m.id = s.member_id
-			 LEFT JOIN users u ON u.id = m.user_id
-			 LEFT JOIN users reporter ON reporter.id = s.reported_by_id
-			 LEFT JOIN LATERAL (
-				SELECT log.id, log.location, log.accuracy_meters, log.event_time FROM gps_logs log
-				WHERE log.trip_id = s.trip_id AND log.user_id = s.reported_by_id
-				ORDER BY log.event_time DESC LIMIT 1
-			 ) g ON true
-			 WHERE t.host_id = $1 AND s.outcome IS NULL
-			 ORDER BY s.stopped_at, s.id`,
-			[hostId]
 		);
 	}
 
@@ -154,23 +118,21 @@ export class MemberJourneyStopsRepository {
 	}
 
 	/**
-	 * Writes what the Porter reported into the incident history. With `resolve`, an incident the Host
-	 * has not settled yet becomes resolved; the Host can still reopen or close it (BR-500).
+	 * The Porter's outcome settles the incident: unless it already was, it becomes resolved. Either way
+	 * the outcome is written into the incident history (BR-500).
 	 */
 	async recordOnIncident(
 		manager: EntityManager,
 		incidentId: string,
 		porterId: string,
-		note: string,
-		resolve: boolean
+		note: string
 	): Promise<JourneyIncident> {
 		const [incident]: JourneyIncident[] = await manager.query(
 			`SELECT id, status, assigned_to AS "assignedTo" FROM trip_incidents WHERE id = $1 FOR UPDATE`,
 			[incidentId]
 		);
 		const resolves =
-			resolve &&
-			(incident.status === IncidentStatus.OPEN || incident.status === IncidentStatus.INVESTIGATING);
+			incident.status === IncidentStatus.OPEN || incident.status === IncidentStatus.INVESTIGATING;
 		const status = resolves ? IncidentStatus.RESOLVED : incident.status;
 		if (resolves) {
 			await manager.query("UPDATE trip_incidents SET status = $2 WHERE id = $1", [

@@ -1,6 +1,7 @@
 import { Edit3, ExternalLink, ImageIcon, MapPin, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "../../../shared/components/Button";
+import { MapLink } from "../../../shared/components/MapLink";
 import { Modal } from "../../../shared/components/Modal";
 import { StatusBadge, type StatusBadgeTone } from "../../../shared/components/StatusBadge";
 import {
@@ -97,18 +98,24 @@ export function IncidentDetailModal({
 							Toạ độ GPS
 						</span>
 						{incident.location ? (
-							<p className="mt-1 text-xs text-[#33463a]">
-								<span className="font-semibold">
-									{incident.location.latitude.toFixed(5)}, {incident.location.longitude.toFixed(5)}
-								</span>{" "}
-								(±{Math.round(incident.location.accuracyMeters)}m)
-								{incident.locationStatus && incidentLocationNotes[incident.locationStatus] && (
-									<span className="text-[#667a6d]">
-										{" "}
-										· {incidentLocationNotes[incident.locationStatus]}
-									</span>
-								)}
-							</p>
+							<>
+								<p className="mt-1 text-xs text-[#33463a]">
+									<span className="font-semibold">
+										{incident.location.latitude.toFixed(5)},{" "}
+										{incident.location.longitude.toFixed(5)}
+									</span>{" "}
+									(±{Math.round(incident.location.accuracyMeters)}m)
+									{incident.locationStatus && incidentLocationNotes[incident.locationStatus] && (
+										<span className="text-[#667a6d]">
+											{" "}
+											· {incidentLocationNotes[incident.locationStatus]}
+										</span>
+									)}
+								</p>
+								<div className="mt-1">
+									<MapLink point={incident.location} />
+								</div>
+							</>
 						) : (
 							<p className="mt-1 text-xs italic text-slate-500">Không có dữ liệu GPS.</p>
 						)}
@@ -156,6 +163,16 @@ export function IncidentDetailModal({
 					</div>
 				)}
 
+				{canManage && incident.handledAsRescue && (
+					<p className="rounded-xl border border-[#dfe8df] bg-[#f8faf7] p-3 text-xs text-[#33463a]">
+						Xử lý tại trang{" "}
+						<a href="/host/sos" className="font-bold text-[#164027] hover:underline">
+							Cứu trợ khẩn cấp
+						</a>
+						. Trạng thái tự đổi khi Porter bàn giao hoặc báo đã ổn.
+					</p>
+				)}
+
 				{/* Action Footer */}
 				<div className="flex items-center justify-end gap-2 border-t border-[#edf3ed] pt-4">
 					{incident.status === "closed" && (
@@ -165,18 +182,22 @@ export function IncidentDetailModal({
 						<X className="mr-1 size-3.5" />
 						<span>Đóng</span>
 					</Button>
-					{canManage && isSynced && incident.status !== "closed" && onOpenResolution && (
-						<Button
-							size="sm"
-							onClick={() => {
-								onClose();
-								onOpenResolution(incident);
-							}}
-						>
-							<Edit3 className="mr-1 size-3.5" />
-							<span>Xử lý sự cố</span>
-						</Button>
-					)}
+					{canManage &&
+						isSynced &&
+						!incident.handledAsRescue &&
+						incident.status !== "closed" &&
+						onOpenResolution && (
+							<Button
+								size="sm"
+								onClick={() => {
+									onClose();
+									onOpenResolution(incident);
+								}}
+							>
+								<Edit3 className="mr-1 size-3.5" />
+								<span>Xử lý sự cố</span>
+							</Button>
+						)}
 				</div>
 			</div>
 		</Modal>

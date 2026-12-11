@@ -4,6 +4,8 @@ export type EmergencyType = "medical" | "injury" | "lost" | "natural_hazard" | "
 export interface SosLocation {
 	latitude: number;
 	longitude: number;
+	accuracyMeters?: number | null;
+	capturedAt?: string;
 }
 
 export interface SosAlertItem {
@@ -31,6 +33,13 @@ export interface SosAlertItem {
 	receivedAt: string;
 	createdAt: string;
 	updatedAt: string;
+	/** `porter_report`: an injured or ill member reported by a Porter (BR-500). */
+	source?: "sos" | "porter_report";
+	/** The person who needs help; differs from the sender for a Porter's report. */
+	affectedName?: string | null;
+	incidentId?: string;
+	severity?: "low" | "medium" | "high" | "critical";
+	description?: string;
 }
 
 export interface HostSosListResponse {
@@ -46,23 +55,4 @@ export interface HostSosFilterParams {
 	search?: string;
 	page?: number;
 	limit?: number;
-}
-
-/** A member a Porter reported as unable to continue (BR-500); separate from SOS. */
-export interface MemberAwaitingRescue {
-	id: string;
-	tripId: string;
-	tripTitle: string;
-	memberName: string | null;
-	category: "injury" | "illness";
-	severity: "low" | "medium" | "high" | "critical";
-	description: string;
-	stoppedAt: string;
-	reportedByName: string | null;
-	location: {
-		latitude: number;
-		longitude: number;
-		accuracyMeters: number | null;
-		capturedAt: string;
-	} | null;
 }

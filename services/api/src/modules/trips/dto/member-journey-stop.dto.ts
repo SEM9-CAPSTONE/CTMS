@@ -66,57 +66,6 @@ export class HandOverMemberDto {
 	handedOverAt?: string;
 }
 
-export class RescueLocationDto {
-	@ApiProperty()
-	latitude!: number;
-
-	@ApiProperty()
-	longitude!: number;
-
-	@ApiProperty({ type: Number, nullable: true })
-	accuracyMeters!: number | null;
-
-	@ApiProperty({ type: String, format: "date-time" })
-	capturedAt!: string;
-}
-
-/** A member waiting for rescue on one of the Host's Trips. */
-export class MemberAwaitingRescueDto {
-	@ApiProperty({ format: "uuid" })
-	id!: string;
-
-	@ApiProperty({ format: "uuid" })
-	tripId!: string;
-
-	@ApiProperty()
-	tripTitle!: string;
-
-	@ApiProperty({ type: String, nullable: true })
-	memberName!: string | null;
-
-	@ApiProperty({ enum: ["injury", "illness"] })
-	category!: "injury" | "illness";
-
-	@ApiProperty({ enum: ["low", "medium", "high", "critical"] })
-	severity!: "low" | "medium" | "high" | "critical";
-
-	@ApiProperty()
-	description!: string;
-
-	@ApiProperty({ type: String, format: "date-time" })
-	stoppedAt!: Date;
-
-	@ApiProperty({ type: String, nullable: true })
-	reportedByName!: string | null;
-
-	@ApiProperty({
-		type: RescueLocationDto,
-		nullable: true,
-		description: "Where the Porter reported from, else the Porter's latest synchronized position",
-	})
-	location!: RescueLocationDto | null;
-}
-
 export class JourneyStopParamDto extends TripIdParamDto {
 	@ApiProperty({ format: "uuid" })
 	@IsUUID()

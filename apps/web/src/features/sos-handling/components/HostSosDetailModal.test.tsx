@@ -103,4 +103,72 @@ describe("HostSosDetailModal", () => {
 
 		expect(screen.queryByText("Chi tiết yêu cầu cứu trợ")).not.toBeInTheDocument();
 	});
+
+	describe("a Porter's report (BR-500)", () => {
+		const report: SosAlertItem = {
+			...mockSos,
+			source: "porter_report",
+			status: "active",
+			senderName: "Nguyễn Minh Sơn",
+			affectedName: "Nguyễn Văn An",
+			incidentId: "incident",
+			severity: "high",
+			description: "Trật cổ chân",
+			location: { latitude: 16.1, longitude: 108.2, accuracyMeters: 8 },
+			acknowledgedAt: null,
+			closedAt: null,
+			cancelledAt: null,
+		};
+		const show = (sos: SosAlertItem, onAcknowledge = vi.fn()) => {
+			render(
+				<HostSosDetailModal
+					isOpen
+					onClose={vi.fn()}
+					sos={sos}
+					onAcknowledge={onAcknowledge}
+					onCloseSos={vi.fn()}
+				/>
+			);
+			return onAcknowledge;
+		};
+
+		it("shows who, how bad and where, and can be acknowledged", () => {
+			const onAcknowledge = show(report);
+			expect(screen.getByText("Nguyễn Văn An")).toBeInTheDocument();
+			expect(screen.getByText("Trật cổ chân")).toBeInTheDocument();
+			expect(screen.getByText("Cao")).toBeInTheDocument();
+			expect(screen.queryByText("Pin thiết bị")).not.toBeInTheDocument();
+			expect(screen.queryByText(/chỉ là ước lượng/)).not.toBeInTheDocument();
+			expect(screen.getByRole("link", { name: "Xem bản đồ" })).toHaveAttribute(
+				"href",
+				"https://www.google.com/maps?q=16.1,108.2"
+			);
+			fireEvent.click(screen.getByRole("button", { name: "Tiếp nhận cứu trợ" }));
+			expect(onAcknowledge).toHaveBeenCalledWith(report);
+		});
+
+		it("cannot be closed by the Host while the member is still waiting", () => {
+			show({ ...report, status: "acknowledged" });
+			expect(screen.queryByRole("button", { name: "Đóng SOS" })).not.toBeInTheDocument();
+			expect(screen.getByText(/Chờ Porter bàn giao/)).toBeInTheDocument();
+		});
+
+		it("warns before anyone is sent to an imprecise position", () => {
+			show({ ...report, location: { latitude: 16.1, longitude: 108.2, accuracyMeters: 25000 } });
+			expect(screen.getByText(/lệch tới 25.0 km/)).toBeInTheDocument();
+		});
+
+		it("says who the member was handed to once settled", () => {
+			show({
+				...report,
+				status: "closed",
+				closedAt: "2026-12-10T16:00:00.000Z",
+				closedByName: "Nguyễn Minh Sơn",
+				resolutionNote: "Đã bàn giao cho Trạm y tế",
+			});
+			expect(screen.getByText("Porter xác nhận")).toBeInTheDocument();
+			expect(screen.getByText(/Đã bàn giao cho Trạm y tế/)).toBeInTheDocument();
+			expect(screen.queryByText(/Chờ Porter bàn giao/)).not.toBeInTheDocument();
+		});
+	});
 });
