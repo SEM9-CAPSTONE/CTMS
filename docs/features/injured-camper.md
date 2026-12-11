@@ -59,7 +59,7 @@ Kiểm thử qua HTTP với PostgreSQL thật: `services/api/test/trips.injured-
 | Mobile Porter, thẻ “Tình trạng đoàn” | Báo bị thương hoặc ốm, chọn không thể đi tiếp, bàn giao, ghi nhận đi tiếp được |
 | Mobile Porter, màn điểm danh | Cảnh báo và khóa nút kết thúc khi còn người chờ cứu trợ |
 | Web Host, tab Điểm danh & Hoàn tất | Nhãn “Đang chờ cứu trợ” hoặc “Đã bàn giao”, người báo, người tiếp nhận; thông báo trong chuông |
-| Web Host, trang Cứu trợ khẩn cấp | Mục “Thành viên đang chờ cứu trợ” của mọi chuyến, kèm tọa độ Porter lúc báo và nút xem bản đồ; cộng vào số đỏ trên menu |
+| Web Host, trang Cứu trợ khẩn cấp | Báo cáo của Porter nằm chung bảng với SOS, có cột người gửi và người cần cứu. Chi tiết có mô tả, mức độ, vị trí Porter và nút xem bản đồ. Host tiếp nhận được nhưng không đóng được; báo cáo chỉ thành “Đã giải quyết” khi Porter bàn giao hoặc báo đã ổn |
 | Web Host, chi tiết sự cố | Tên người bị ảnh hưởng |
 | Web Porter, tab Tuyến đường | Không hiện người chờ cứu trợ khi xác nhận điểm kiểm soát |
 

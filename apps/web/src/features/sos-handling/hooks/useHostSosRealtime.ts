@@ -112,6 +112,21 @@ export function useHostSosRealtime({
 		connection
 	);
 
+	// BR-500: a Porter reported someone who cannot continue.
+	useRealtimeEvent<{ eventId: string }>(
+		"rescue.requested",
+		(payload) => {
+			if (!payload?.eventId || !markSeen(`rescue:${payload.eventId}`)) return;
+			reloadAuthoritativeSos();
+			toast.error("Porter báo có thành viên không thể đi tiếp", "Yêu cầu cứu trợ khẩn cấp");
+		},
+		enabled,
+		connection
+	);
+
+	// A report's state follows its incident: handled by the Host, settled by the Porter.
+	useRealtimeEvent("trip.incident.updated", reloadAuthoritativeSos, enabled, connection);
+
 	useRealtimeEvent<SosStateChangedEvent>(
 		"sos.state_changed",
 		(payload) => {

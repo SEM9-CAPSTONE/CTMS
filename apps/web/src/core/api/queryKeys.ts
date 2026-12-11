@@ -225,7 +225,6 @@ export const queryKeys = {
 		messages: (conversationId: string) => ["ai", "messages", conversationId] as const,
 	},
 	sos: {
-		awaitingRescue: ["sos", "awaiting-rescue"] as const,
 		alerts: ["sos-alerts"] as const,
 		detail: (id: string) => ["sos-alerts", id] as const,
 		tripList: (tripId: string) => ["trips", tripId, "sos"] as const,

@@ -658,9 +658,8 @@ describe("SosService", () => {
 	});
 	describe("listForHost", () => {
 		it("delegates to repository and returns paginated response", async () => {
-			const alert = buildSosAlert();
 			sosRepository.findForHost.mockResolvedValue({
-				items: [alert],
+				items: [{ id: "sos", source: "sos" }],
 				total: 1,
 			});
 

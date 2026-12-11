@@ -105,6 +105,19 @@ describe("useHostSosRealtime (CTMS-079-T02 on the shared CTMS-078 connection)", 
 		expect(mocks.toastError).toHaveBeenCalledWith("Chấn thương", "Yêu cầu cứu trợ khẩn cấp");
 	});
 
+	it("announces a Porter's rescue report once and follows its handling", () => {
+		render();
+		server("connected", { authenticated: true });
+		server("rescue.requested", { eventId: "stop-1", tripId: createdEvent.tripId });
+		server("rescue.requested", { eventId: "stop-1", tripId: createdEvent.tripId });
+		expect(mocks.toastError).toHaveBeenCalledTimes(1);
+
+		invalidate.mockClear();
+		server("trip.incident.updated", { tripId: createdEvent.tripId });
+		expect(invalidatedKeys()).toContainEqual(["sos", "host-list"]);
+		expect(mocks.toastError).toHaveBeenCalledTimes(1);
+	});
+
 	it("dedupes a repeated delivery of the same SOS event", () => {
 		render();
 		server("connected", { authenticated: true });

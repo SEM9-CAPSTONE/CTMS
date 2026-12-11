@@ -70,8 +70,9 @@ describe("HostSosTable", () => {
 			/>
 		);
 
-		expect(screen.getByText("Nguyễn Văn A")).toBeInTheDocument();
-		expect(screen.getByText("Trần Thị B")).toBeInTheDocument();
+		// The sender of an SOS is also the one who needs help.
+		expect(screen.getAllByText("Nguyễn Văn A")).toHaveLength(2);
+		expect(screen.getAllByText("Trần Thị B")).toHaveLength(2);
 		expect(screen.getByText("Sự cố y tế")).toBeInTheDocument();
 		expect(screen.getByText("Chấn thương")).toBeInTheDocument();
 
@@ -100,5 +101,27 @@ describe("HostSosTable", () => {
 		);
 
 		expect(screen.getByText("Không có yêu cầu cứu trợ nào phù hợp")).toBeInTheDocument();
+	});
+
+	it("tells a Porter's report apart and names who needs help", () => {
+		render(
+			<HostSosTable
+				items={[
+					{
+						...mockItems[0],
+						source: "porter_report",
+						senderName: "Nguyễn Minh Sơn",
+						affectedName: "Nguyễn Văn An",
+					},
+				]}
+				total={1}
+				page={1}
+				limit={10}
+				onPageChange={vi.fn()}
+				onViewDetail={vi.fn()}
+			/>
+		);
+		expect(screen.getByText("Porter")).toBeInTheDocument();
+		expect(screen.getByText("Nguyễn Văn An")).toBeInTheDocument();
 	});
 });

@@ -612,6 +612,14 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect, 
 		this.publish("sos.created", payload, { userIds: [hostId] }, payload.eventId);
 	}
 
+	/** BR-500: a Porter reported an injured or ill member who cannot continue. */
+	emitRescueRequested(
+		hostId: string,
+		payload: { eventId: string; tripId: string; eventTime: string }
+	) {
+		this.publish("rescue.requested", payload, { userIds: [hostId] }, payload.eventId);
+	}
+
 	/** CTMS-077 / CTMS-080: SOS state transition, routed only to the Trip Host and the SOS sender. */
 	emitSosStateChanged(hostId: string, payload: SosStateChangedPayload) {
 		this.publish(

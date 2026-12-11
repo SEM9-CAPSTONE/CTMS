@@ -10,7 +10,6 @@ import type {
 	HandOverMemberDto,
 	JourneyStopDto,
 	JourneyStopStatus,
-	MemberAwaitingRescueDto,
 	StopMemberJourneyDto,
 } from "../dto/member-journey-stop.dto";
 import { TripStatus } from "../entities/trip.entity";
@@ -40,20 +39,16 @@ export class MemberJourneyStopsService {
 		private readonly events: EventsGateway
 	) {}
 
-	listAwaitingRescue(hostId: string): Promise<MemberAwaitingRescueDto[]> {
-		return this.stops.listAwaitingRescue(this.db.manager, hostId);
-	}
-
 	/** Idempotent by client id, and one waiting stop per member. */
 	async stop(porterId: string, tripId: string, dto: StopMemberJourneyDto): Promise<JourneyStopDto> {
-		return this.db.transaction(async (manager) => {
-			const { status } = await this.lockForPorter(manager, porterId, tripId);
+		const outcome = await this.db.transaction(async (manager) => {
+			const { status, hostId } = await this.lockForPorter(manager, porterId, tripId);
 			const stored = await this.stops.find(manager, dto.id);
 			if (stored) {
 				if (stored.tripId !== tripId || stored.incidentId !== dto.incidentId) {
 					throw new ConflictException({ code: "JOURNEY_STOP_ID_CONFLICT" });
 				}
-				return journeyStopView(stored);
+				return { stop: stored };
 			}
 			this.assertOngoing(status);
 			const stoppedAt = this.eventTime(dto.stoppedAt);
@@ -64,7 +59,7 @@ export class MemberJourneyStopsService {
 					(stop) => stop.memberId === memberId && stop.status === "waiting"
 				);
 				if (!waiting) throw new ConflictException({ code: "JOURNEY_STOP_ID_CONFLICT" });
-				return journeyStopView(waiting);
+				return { stop: waiting };
 			}
 			await this.notifications.enqueueHostMemberEvent(
 				manager,
@@ -73,8 +68,17 @@ export class MemberJourneyStopsService {
 				dto.id,
 				stoppedAt
 			);
-			return journeyStopView(await this.requireStop(manager, tripId, dto.id));
+			return { stop: await this.requireStop(manager, tripId, dto.id), hostId };
 		});
+		// Only a new stop alerts the Host; a repeated request never does.
+		if (outcome.hostId) {
+			this.events.emitRescueRequested(outcome.hostId, {
+				eventId: outcome.stop.id,
+				tripId,
+				eventTime: outcome.stop.stoppedAt.toISOString(),
+			});
+		}
+		return journeyStopView(outcome.stop);
 	}
 
 	handOver(

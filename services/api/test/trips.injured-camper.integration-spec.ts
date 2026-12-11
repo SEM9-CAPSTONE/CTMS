@@ -6,6 +6,7 @@ import request from "supertest";
 import { DataSource } from "typeorm";
 import { AppModule } from "../src/modules/app.module";
 import { InAppNotificationsService } from "../src/modules/in-app-notifications/in-app-notifications.service";
+import { EventsGateway } from "../src/modules/realtime/events.gateway";
 import { readReviewReputations } from "../src/modules/review-reputation/review-reputation";
 import { ScheduleProgressRepository } from "../src/modules/schedule-progress/schedule-progress.repository";
 import { validationExceptionFactory } from "../src/shared/pipes/validation-exception-factory";
@@ -184,6 +185,7 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 			tripId,
 			tripId,
 		]);
+		await db.query("DELETE FROM sos_alerts WHERE trip_id = $1", [tripId]);
 		await db.query("DELETE FROM gps_logs WHERE trip_id = $1", [tripId]);
 		await db.query("DELETE FROM in_app_notifications WHERE trip_id = $1", [tripId]);
 		await db.query(
@@ -293,57 +295,121 @@ describe("Camper is injured and cannot continue (HTTP and real PostgreSQL)", () 
 		).toMatchObject({ memberStatus: "joined", journeyStop: { id: stopId, status: "waiting" } });
 	});
 
-	it("lists who is waiting for rescue, with the Porter's position, to the owning Host only", async () => {
-		const list = (id: string, role: string) =>
+	describe("the Host's rescue list", () => {
+		const list = (query = "", id = hostId, role = "host") =>
 			request(app.getHttpServer())
-				.get("/api/host/members-awaiting-rescue")
+				.get(`/api/host/sos-alerts?tripId=${tripId}${query}`)
 				.set("Authorization", `Bearer ${jwt.sign({ sub: id, roles: [role], status: "active" })}`);
-		const capturedAt = new Date(Date.now() - 1000).toISOString();
-		const stopId = await stopJourney({
-			incidentId: await incident({
-				location: { latitude: 16.11, longitude: 108.23, accuracyMeters: 8, capturedAt },
-			}),
-		});
-		const waiting = await list(hostId, "host").expect(200);
-		expect(waiting.body).toEqual([
-			expect.objectContaining({
-				id: stopId,
-				tripId,
-				tripTitle: "Khám phá rừng Sơn Trà",
-				memberName: "Phạm Thu Trang",
-				severity: "high",
-				reportedByName: "Nguyễn Minh Sơn",
-				location: expect.objectContaining({
-					latitude: 16.11,
-					longitude: 108.23,
-					accuracyMeters: 8,
-				}),
-			}),
-		]);
-		await list(porterId, "porter").expect(403);
-		await handover(stopId).expect(200);
-		expect((await list(hostId, "host").expect(200)).body).toEqual([]);
-	});
+		const items = async (query = "") => (await list(query).expect(200)).body.items;
 
-	it("falls back to the Porter's latest position, and never invents one", async () => {
-		const list = async () =>
-			(
-				await request(app.getHttpServer())
-					.get("/api/host/members-awaiting-rescue")
-					.set(
-						"Authorization",
-						`Bearer ${jwt.sign({ sub: hostId, roles: ["host"], status: "active" })}`
-					)
-					.expect(200)
-			).body;
-		await stopJourney();
-		expect((await list())[0].location).toBeNull();
-		await db.query(
-			`INSERT INTO gps_logs(id,trip_id,user_id,participant_role,event_time,location,accuracy_meters,config_version,received_at)
-			 VALUES($1,$2,$3,'porter',now(),ST_GeogFromText('POINT(108.24 16.12)'),5,'v3',now())`,
-			[randomUUID(), tripId, porterId]
-		);
-		expect((await list())[0].location).toMatchObject({ latitude: 16.12, longitude: 108.24 });
+		it("shows a Porter's report next to SOS alerts, newest first", async () => {
+			await db.query(
+				`INSERT INTO sos_alerts (id, trip_id, sender_id, emergency_type, event_time, status)
+				 VALUES ($1, $2, $3, 'lost', now() - interval '1 hour', 'active')`,
+				[randomUUID(), tripId, secondCamperId]
+			);
+			const capturedAt = new Date(Date.now() - 1000).toISOString();
+			const incidentId = await incident({
+				location: { latitude: 16.11, longitude: 108.23, accuracyMeters: 8, capturedAt },
+			});
+			const stopId = await stopJourney({ incidentId });
+			const result = await list().expect(200);
+			expect(result.body.total).toBe(2);
+			expect(result.body.items).toEqual([
+				expect.objectContaining({
+					id: stopId,
+					source: "porter_report",
+					status: "active",
+					emergencyType: "injury",
+					senderName: "Nguyễn Minh Sơn",
+					affectedName: "Phạm Thu Trang",
+					tripTitle: "Khám phá rừng Sơn Trà",
+					severity: "high",
+					incidentId,
+					location: expect.objectContaining({
+						latitude: 16.11,
+						longitude: 108.23,
+						accuracyMeters: 8,
+					}),
+				}),
+				expect.objectContaining({
+					source: "sos",
+					senderName: "Vũ Đức Anh",
+					affectedName: "Vũ Đức Anh",
+				}),
+			]);
+			expect((await list("&limit=1&page=2").expect(200)).body).toMatchObject({
+				total: 2,
+				items: [{ source: "sos" }],
+			});
+			await list("", porterId, "porter").expect(403);
+		});
+
+		it("is searchable by the injured member, the Porter and the kind of emergency", async () => {
+			await stopJourney();
+			for (const search of ["thu trang", "minh sơn", "injury"]) {
+				expect(await items(`&search=${encodeURIComponent(search)}`)).toHaveLength(1);
+			}
+			expect(await items("&search=khong-co")).toHaveLength(0);
+		});
+
+		it("follows the Host's handling, and only the Porter settles it", async () => {
+			const stopId = await stopJourney();
+			const [{ incidentId }] = await items();
+			await request(app.getHttpServer())
+				.patch(`/api/trips/${tripId}/incidents/${incidentId}/status`)
+				.set(
+					"Authorization",
+					`Bearer ${jwt.sign({ sub: hostId, roles: ["host"], status: "active" })}`
+				)
+				.send({ status: "investigating" })
+				.expect(200);
+			expect(await items("&status=active")).toHaveLength(0);
+			expect(await items("&status=acknowledged")).toEqual([
+				expect.objectContaining({ id: stopId, acknowledgedByName: "Trần Minh Đức" }),
+			]);
+			await db.query("UPDATE trip_incidents SET status = 'closed' WHERE id = $1", [incidentId]);
+			expect(await items("&status=acknowledged")).toHaveLength(1);
+			await handover(stopId).expect(200);
+			expect(await items("&status=closed")).toEqual([
+				expect.objectContaining({
+					id: stopId,
+					closedByName: "Nguyễn Minh Sơn",
+					resolutionNote: "Đã bàn giao cho Trạm y tế phường Thọ Quang",
+				}),
+			]);
+		});
+
+		it("falls back to the Porter's latest position, and never invents one", async () => {
+			await stopJourney();
+			expect((await items())[0].location).toBeNull();
+			await db.query(
+				`INSERT INTO gps_logs(id,trip_id,user_id,participant_role,event_time,location,accuracy_meters,config_version,received_at)
+				 VALUES($1,$2,$3,'porter',now(),ST_GeogFromText('POINT(108.24 16.12)'),5,'v3',now())`,
+				[randomUUID(), tripId, porterId]
+			);
+			expect((await items())[0].location).toMatchObject({ latitude: 16.12, longitude: 108.24 });
+		});
+
+		it("hides another Host's reports", async () => {
+			await stopJourney();
+			await db.query("UPDATE users SET role = 'host' WHERE id = $1", [outsiderId]);
+			try {
+				expect((await list("", outsiderId).expect(200)).body.items).toEqual([]);
+			} finally {
+				await db.query("UPDATE users SET role = 'porter' WHERE id = $1", [outsiderId]);
+			}
+		});
+
+		it("alerts the Host once per report", async () => {
+			const emit = jest.spyOn(app.get(EventsGateway), "emitRescueRequested");
+			const body = { id: randomUUID(), incidentId: await incident() };
+			await post("journey-stops", body).expect(200);
+			await post("journey-stops", body).expect(200);
+			expect(emit).toHaveBeenCalledTimes(1);
+			expect(emit).toHaveBeenCalledWith(hostId, expect.objectContaining({ tripId }));
+			emit.mockRestore();
+		});
 	});
 
 	it("raises no behind-schedule warning for someone waiting for rescue", async () => {
