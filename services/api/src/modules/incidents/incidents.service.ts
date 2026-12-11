@@ -92,24 +92,18 @@ export class IncidentsService {
 
 	/**
 	 * Records an incident idempotently (CTMS-049 / CTMS-086, PB AC-1).
-	 * Authorized Host or assigned Porter may report incidents.
+	 * Only a Porter assigned to the Trip may report (BR-150); the Host receives and handles reports.
 	 * A repeated sync of an id the same reporter already stored returns that stored incident
 	 * unchanged (BR-162, BR-221); a rejected report has no side effect (BR-243).
 	 */
 	async reportIncident(
 		reporterId: string,
 		tripId: string,
-		dto: ReportIncidentDto,
-		roles: string[] = []
+		dto: ReportIncidentDto
 	): Promise<ReportIncidentResponseDto> {
 		const trip = await this.requireTrip(tripId);
-		const isHost = trip.hostId === reporterId || roles.includes(UserRole.HOST);
-		const isAssignedPorter = await this.incidents.isPorterAssigned(tripId, reporterId);
-
-		if (!isHost && !isAssignedPorter) {
-			throw new ForbiddenException(
-				"Only the Trip's Host or an assigned Porter can report incidents"
-			);
+		if (!(await this.incidents.isPorterAssigned(tripId, reporterId))) {
+			throw new ForbiddenException("Only a Porter assigned to the Trip can report incidents");
 		}
 
 		const existing = await this.incidents.findById(dto.id);

@@ -75,11 +75,17 @@ describe("TripIncidentsPanel", () => {
 		setOnline(true);
 	});
 
-	function renderPanel(tripStatus: "ongoing" | "published" = "ongoing") {
+	function renderPanel(tripStatus: "ongoing" | "published" = "ongoing", canManage = false) {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		return render(
 			<QueryClientProvider client={queryClient}>
-				<TripIncidentsPanel tripId="trip-1" tripStatus={tripStatus} store={store} api={api} />
+				<TripIncidentsPanel
+					tripId="trip-1"
+					tripStatus={tripStatus}
+					canManage={canManage}
+					store={store}
+					api={api}
+				/>
 			</QueryClientProvider>
 		);
 	}
@@ -181,6 +187,14 @@ describe("TripIncidentsPanel", () => {
 		expect(screen.getByLabelText("Mô tả")).toHaveValue("Báo cáo cần giữ lại khi hết bộ nhớ");
 		expect(api.report).not.toHaveBeenCalled();
 		expect(screen.queryByText(/Đã lưu sự cố trên thiết bị và/)).not.toBeInTheDocument();
+	});
+
+	it("does not offer new reports to the Host, who only receives them (BR-150)", async () => {
+		renderPanel("ongoing", true);
+
+		expect(await screen.findByText("Chưa có sự cố nào được báo cáo.")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Báo cáo sự cố/ })).not.toBeInTheDocument();
+		expect(screen.queryByText(/Chỉ có thể báo cáo sự cố mới/)).not.toBeInTheDocument();
 	});
 
 	it("does not offer new reports when the Trip is not ongoing (AC1)", async () => {

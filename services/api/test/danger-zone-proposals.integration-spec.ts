@@ -399,9 +399,13 @@ describe("Danger-zone proposals and hotspot review (real Postgres/PostGIS)", () 
 	it("queues an eligible field incident with a fresh position, and nothing else", async () => {
 		const routeId = await createRoute();
 		const tripId = await createOngoingTrip(routeId);
+		await dataSource.query(
+			`INSERT INTO "trip_porters" ("trip_id", "porter_id", "status") VALUES ($1, $2, 'assigned')`,
+			[tripId, porter.id]
+		);
 		const now = new Date().toISOString();
 		const report = (category: string, location: Record<string, unknown> | null) =>
-			as(host, api().post(`/api/trips/${tripId}/incidents`)).send({
+			as(porter, api().post(`/api/trips/${tripId}/incidents`)).send({
 				id: randomUUID(),
 				category,
 				severity: "critical",

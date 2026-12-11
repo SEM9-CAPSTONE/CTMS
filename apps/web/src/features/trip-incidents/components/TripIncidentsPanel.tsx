@@ -48,7 +48,8 @@ export function TripIncidentsPanel({
 	const latest = (incident: IncidentListItem) =>
 		incidents.items.find((item) => item.id === incident.id) ?? incident;
 
-	const canReport = incidents.canReport && tripStatus === REPORTABLE_TRIP_STATUS;
+	// Only the Porter is with the group (BR-150); the Host receives and handles reports.
+	const canReport = !canManage && incidents.canReport && tripStatus === REPORTABLE_TRIP_STATUS;
 
 	const handleSubmit = async (input: NewIncidentInput) => {
 		await incidents.saveIncident(input);
@@ -165,7 +166,7 @@ export function TripIncidentsPanel({
 					<span>Báo cáo sự cố</span>
 				</Button>
 			)}
-			{!canReport && (
+			{!canReport && !canManage && (
 				<p className="text-xs text-[#667a6d]">
 					Chỉ có thể báo cáo sự cố mới khi chuyến đi đang diễn ra.
 				</p>

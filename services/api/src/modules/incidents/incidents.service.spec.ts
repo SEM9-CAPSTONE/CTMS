@@ -226,10 +226,13 @@ describe("IncidentsService", () => {
 			});
 		});
 
-		it("allows the authorized Host of the Trip to create an incident directly (PB AC-1)", async () => {
-			const result = await service.reportIncident(HOST_ID, TRIP_ID, report(), [UserRole.HOST]);
-			expect(result.outcome).toBe(IncidentReportOutcome.CREATED);
-			expect(result.incident.reporterId).toBe(HOST_ID);
+		it("rejects the Trip's own Host, who is not with the group (BR-150)", async () => {
+			repository.isPorterAssigned.mockResolvedValue(false);
+
+			await expect(service.reportIncident(HOST_ID, TRIP_ID, report())).rejects.toBeInstanceOf(
+				ForbiddenException
+			);
+			expect(repository.insertIfAbsent).not.toHaveBeenCalled();
 		});
 
 		it("rejects a Porter not assigned to the Trip without any side effect", async () => {
