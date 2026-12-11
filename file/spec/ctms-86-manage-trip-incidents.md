@@ -147,7 +147,7 @@ Primary actors:
 
 ### 1. Report Incident
 - **POST** `/trips/:tripId/incidents`
-- **Auth**: Bearer Token (Host or Assigned Porter)
+- **Auth**: Bearer Token (Assigned Porter)
 - **Body**:
   ```json
   {
