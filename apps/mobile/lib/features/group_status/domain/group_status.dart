@@ -85,9 +85,15 @@ class JourneyStop {
 class GroupCheckpoint {
   GroupCheckpoint.fromJson(GroupJson json)
     : id = json['checkpointId'] as String,
-      name = json['name'] as String;
+      name = json['name'] as String,
+      // Absent from a copy saved before the server sent it.
+      _type = json['type'] as String?;
   final String id;
   final String name;
+  final String? _type;
+
+  bool get isStart => _type == 'start';
+  bool get isFinish => _type == 'finish';
 }
 
 enum ArrivalSource {

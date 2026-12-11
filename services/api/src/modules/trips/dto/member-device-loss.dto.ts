@@ -9,6 +9,7 @@ import {
 	IsUUID,
 	MaxLength,
 } from "class-validator";
+import { CheckpointType } from "../../trekking-routes/entities/checkpoint.entity";
 import { JourneyStopDto } from "./member-journey-stop.dto";
 import { TripIdParamDto } from "./trip-id-param.dto";
 
@@ -132,6 +133,9 @@ export class GroupCheckpointDto {
 
 	@ApiProperty()
 	name!: string;
+
+	@ApiProperty({ enum: CheckpointType })
+	type!: CheckpointType;
 
 	@ApiProperty()
 	routePosition!: number;
