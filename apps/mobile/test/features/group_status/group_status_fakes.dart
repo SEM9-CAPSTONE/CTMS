@@ -50,8 +50,8 @@ Map<String, Object?> groupJson({
 }) => {
   'openSosCount': openSos,
   'checkpoints': [
-    {'checkpointId': 'cp-1', 'name': 'Trạm nghỉ suối Đá'},
-    {'checkpointId': 'cp-2', 'name': 'Đỉnh Bàn Cờ'},
+    {'checkpointId': 'cp-1', 'name': 'Trạm nghỉ suối Đá', 'type': 'start'},
+    {'checkpointId': 'cp-2', 'name': 'Đỉnh Bàn Cờ', 'type': 'finish'},
   ],
   'members':
       members ??

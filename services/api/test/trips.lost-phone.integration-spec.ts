@@ -333,6 +333,9 @@ describe("Camper loses their phone (HTTP and real PostgreSQL)", () => {
 			]) {
 				const result = await group(id, role).expect(200);
 				expect(result.body).toMatchObject({ tripId, status: "ongoing", openSosCount: 0 });
+				expect(result.body.checkpoints).toEqual([
+					expect.objectContaining({ checkpointId, name: "Trạm nghỉ suối Đá", type: "rest" }),
+				]);
 				const lost = result.body.members.find(
 					(item: { memberId: string }) => item.memberId === lostMember
 				);

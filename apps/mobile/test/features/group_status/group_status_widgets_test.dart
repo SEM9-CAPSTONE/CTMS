@@ -124,6 +124,42 @@ void main() {
     expect(find.text('Đã xác nhận thay tại Đỉnh Bàn Cờ.'), findsOneWidget);
   });
 
+  testWidgets('numbers the route and points at the next checkpoint', (
+    tester,
+  ) async {
+    final api = FakeGroupStatusApi({
+      ...groupJson(
+        members: [
+          groupMember(
+            'member-1',
+            'Phạm Thu Trang',
+            lost: true,
+            arrivals: {'cp-1': 'porter_proxy'},
+          ),
+        ],
+      ),
+      'checkpoints': [
+        {'checkpointId': 'cp-1', 'name': 'Chùa Linh Ứng', 'type': 'start'},
+        {'checkpointId': 'cp-2', 'name': 'Suối Đá', 'type': 'water'},
+        {'checkpointId': 'cp-3', 'name': 'Hải Đăng', 'type': 'finish'},
+      ],
+    });
+    await _panel(tester, api);
+    await tester.tap(find.text('Xác nhận điểm kiểm tra thay'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. Chùa Linh Ứng'), findsOneWidget);
+    expect(find.text('2. Suối Đá'), findsOneWidget);
+    expect(find.text('3. Hải Đăng'), findsOneWidget);
+    expect(find.text('Xuất phát'), findsOneWidget);
+    expect(find.text('Đích đến'), findsOneWidget);
+    expect(find.text('Điểm tiếp theo'), findsOneWidget);
+    // Only the next one is emphasised; the Porter may still confirm another.
+    expect(find.widgetWithText(FilledButton, 'Xác nhận thay'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Xác nhận thay'));
+    await tester.pumpAndSettle();
+    expect(api.sent.single.checkpointId, 'cp-3');
+  });
+
   testWidgets('records that the phone is back', (tester) async {
     final api = FakeGroupStatusApi(
       groupJson(members: [groupMember('m', 'Phạm Thu Trang', lost: true)]),

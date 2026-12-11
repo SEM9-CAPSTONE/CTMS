@@ -158,7 +158,7 @@ export class TripGroupStatusRepository {
 				[trip.id]
 			);
 			const checkpoints: GroupCheckpointDto[] = await manager.query(
-				`SELECT id AS "checkpointId", name, route_position::float8 AS "routePosition"
+				`SELECT id AS "checkpointId", name, type, route_position::float8 AS "routePosition"
 				 FROM checkpoints WHERE route_id = $1 ORDER BY route_position, created_at, id`,
 				[trip.routeId]
 			);

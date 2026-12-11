@@ -94,8 +94,7 @@ class _ProxyArrivalSheetState extends ConsumerState<ProxyArrivalSheet> {
                 ),
               ],
               const SizedBox(height: AppSpacing.sm),
-              for (final checkpoint in widget.controller.checkpoints)
-                _row(checkpoint, member?.arrivals[checkpoint.id]),
+              ..._route(member),
             ],
           ),
         ),
@@ -103,20 +102,128 @@ class _ProxyArrivalSheetState extends ConsumerState<ProxyArrivalSheet> {
     },
   );
 
-  Widget _row(GroupCheckpoint checkpoint, ArrivalSource? source) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    title: Text(checkpoint.name),
-    subtitle: Text(source?.label ?? 'Chưa xác nhận'),
-    trailing: source != null
-        ? const Icon(Icons.check_circle, color: AppColors.statusSuccess)
-        : TextButton(
-            onPressed: _busyCheckpoint == null
-                ? () => _confirm(checkpoint)
-                : null,
-            child: Text(
-              _busyCheckpoint == checkpoint.id
-                  ? 'Đang gửi...'
-                  : 'Xác nhận thay',
+  /// The checkpoints in walking order, so the Porter can match them to where they stand.
+  List<Widget> _route(GroupMember? member) {
+    final checkpoints = widget.controller.checkpoints;
+    final next = checkpoints.indexWhere(
+      (checkpoint) => member?.arrivals[checkpoint.id] == null,
+    );
+    return [
+      for (final (index, checkpoint) in checkpoints.indexed)
+        _row(
+          checkpoint,
+          member?.arrivals[checkpoint.id],
+          number: index + 1,
+          isNext: index == next,
+          isLast: index == checkpoints.length - 1,
+        ),
+    ];
+  }
+
+  Widget _row(
+    GroupCheckpoint checkpoint,
+    ArrivalSource? source, {
+    required int number,
+    required bool isNext,
+    required bool isLast,
+  }) {
+    final busy = _busyCheckpoint == checkpoint.id;
+    final confirm = _busyCheckpoint == null ? () => _confirm(checkpoint) : null;
+    final label = Text(busy ? 'Đang gửi...' : 'Xác nhận thay');
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Column(
+            children: [
+              _StepMarker(
+                number: number,
+                done: source != null,
+                isFinish: checkpoint.isFinish,
+              ),
+              if (!isLast)
+                const Expanded(
+                  child: VerticalDivider(
+                    width: 2,
+                    thickness: 2,
+                    color: AppColors.border,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (checkpoint.isStart || checkpoint.isFinish)
+                    Text(
+                      checkpoint.isStart ? 'Xuất phát' : 'Đích đến',
+                      style: AppTypography.caption.copyWith(
+                        color: AppColors.brandPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  Text(
+                    '$number. ${checkpoint.name}',
+                    style: AppTypography.bodyStrong,
+                  ),
+                  Text(
+                    source?.label ??
+                        (isNext ? 'Điểm tiếp theo' : 'Chưa xác nhận'),
+                    style: AppTypography.caption,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (source == null)
+            Align(
+              alignment: Alignment.topRight,
+              child: isNext
+                  ? FilledButton(onPressed: confirm, child: label)
+                  : TextButton(onPressed: confirm, child: label),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Position on the route: its number, a flag at the destination, a tick once confirmed.
+class _StepMarker extends StatelessWidget {
+  const _StepMarker({
+    required this.number,
+    required this.done,
+    required this.isFinish,
+  });
+  final int number;
+  final bool done;
+  final bool isFinish;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 32,
+    height: 32,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: done ? AppColors.statusSuccess : AppColors.surface,
+      border: Border.all(
+        color: done ? AppColors.statusSuccess : AppColors.brandPrimary,
+        width: 2,
+      ),
+    ),
+    child: done
+        ? const Icon(Icons.check, size: 18, color: Colors.white)
+        : isFinish
+        ? const Icon(Icons.flag, size: 18, color: AppColors.brandPrimary)
+        : Text(
+            '$number',
+            style: AppTypography.bodyStrong.copyWith(
+              color: AppColors.brandPrimary,
             ),
           ),
   );
