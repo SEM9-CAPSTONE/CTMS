@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { MapLink } from "../../../shared/components/MapLink";
 import { StatusBadge, type StatusBadgeTone } from "../../../shared/components/StatusBadge";
 import {
 	incidentCategoryLabels,
@@ -56,6 +57,7 @@ export function IncidentOverviewSection({ incident }: IncidentOverviewSectionPro
 						)}
 					</span>
 				)}
+				{incident.location && <MapLink point={incident.location} />}
 			</div>
 		</section>
 	);

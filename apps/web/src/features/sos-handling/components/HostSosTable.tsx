@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Eye, ShieldAlert } from "lucide-react";
 import { Button } from "../../../shared/components/Button";
+import { MapLink } from "../../../shared/components/MapLink";
 import type { EmergencyType, SosAlertItem, SosStatus } from "../types";
 
 export interface HostSosTableProps {
@@ -136,7 +137,8 @@ export function HostSosTable({
 										</span>
 									</td>
 									<td className="py-3 pr-4 pl-3 text-right whitespace-nowrap">
-										<div className="flex items-center justify-end">
+										<div className="flex items-center justify-end gap-2">
+											{item.location && <MapLink point={item.location} />}
 											<Button
 												size="sm"
 												variant="ghost"

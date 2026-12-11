@@ -88,6 +88,10 @@ export const HOST_OVERVIEW_SCHEMA: SchemaObject = object({
 		senderName: { ...text, nullable: true },
 		status: enumeration(Object.values(SosStatus)),
 		emergencyType: enumeration(Object.values(EmergencyType)),
+		location: {
+			...object({ latitude: { type: "number" }, longitude: { type: "number" } }),
+			nullable: true,
+		},
 		eventTime: timestamp,
 		receivedAt: timestamp,
 		updatedAt: timestamp,

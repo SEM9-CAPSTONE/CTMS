@@ -66,6 +66,7 @@ export interface OverviewSos {
 	senderName?: string | null;
 	status: SosStatus;
 	emergencyType: EmergencyType;
+	location: { latitude: number; longitude: number } | null;
 	eventTime: string;
 	receivedAt: string;
 	updatedAt: string;

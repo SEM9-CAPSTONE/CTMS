@@ -1,4 +1,5 @@
-import { ExternalLink, MapPin } from "lucide-react";
+import { MapPin } from "lucide-react";
+import { DirectionsLink, MapLink } from "../../../shared/components/MapLink";
 import type { SosLocation } from "../types";
 
 /** Beyond this the pin can be far enough off to mislead rescuers. */
@@ -23,15 +24,10 @@ export function RescueLocation({
 					<span>{fromPorter ? "Vị trí của Porter" : "Vị trí tọa độ"}</span>
 				</div>
 				{location && (
-					<a
-						href={`https://www.google.com/maps?q=${location.latitude},${location.longitude}`}
-						target="_blank"
-						rel="noreferrer"
-						className="inline-flex items-center gap-1 text-xs font-bold text-[#164027] hover:underline"
-					>
-						<span>Xem bản đồ</span>
-						<ExternalLink className="size-3" />
-					</a>
+					<div className="flex flex-wrap items-center gap-3">
+						<MapLink point={location} />
+						<DirectionsLink point={location} />
+					</div>
 				)}
 			</div>
 			<p className="mt-1 font-mono text-xs font-semibold">

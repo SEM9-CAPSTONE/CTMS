@@ -2,6 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { HttpError } from "../../../core/api/httpClient";
 import { Button } from "../../../shared/components/Button";
+import { MapLink } from "../../../shared/components/MapLink";
 import { StatusBadge, type StatusBadgeTone } from "../../../shared/components/StatusBadge";
 import { useGroupStatus } from "../../group-status/hooks/useGroupStatus";
 import { DEVICE_LOSS_LABELS, type GroupMember } from "../../group-status/types";
@@ -123,7 +124,7 @@ function MemberRow({
 						Ghi lúc <span className="font-semibold">{formatClock(member.lastSeenAt)}</span> (
 						{formatAgo(member.lastSeenAt, now)})
 					</p>
-					<p className="text-xs text-[#627769]">{formatCoordinates(member.location)}</p>
+					<MapLink point={member.location} label={formatCoordinates(member.location)} />
 				</>
 			) : (
 				<p className="text-xs text-[#627769]">

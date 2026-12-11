@@ -1,6 +1,7 @@
 import { ArrowRight, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { RoutePath } from "../../../routes/routes.config";
+import { MapLink } from "../../../shared/components/MapLink";
 import type { OverviewSos, OverviewTrip } from "../../host-overview/types";
 import { SosResolutionModal } from "./SosResolutionModal";
 
@@ -85,6 +86,7 @@ export function EmergencyAlertBanner({
 					</div>
 
 					<div className="flex items-center gap-2 self-end sm:self-center">
+						{latest.location && <MapLink point={latest.location} />}
 						<button
 							type="button"
 							onClick={() => setActiveSosToHandle(latest)}

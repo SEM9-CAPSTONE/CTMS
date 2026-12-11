@@ -99,7 +99,9 @@ export class HostOverviewRepository {
 		return this.page(
 			`SELECT s.id,s.trip_id AS "tripId",s.status,s.emergency_type AS "emergencyType",
 		 s.event_time AS "eventTime",s.received_at AS "receivedAt",s.updated_at AS "updatedAt",s.event_time AS "sortKey",
-		 t.title AS "tripTitle",u.full_name AS "senderName"
+		 t.title AS "tripTitle",u.full_name AS "senderName",
+		 CASE WHEN s.location IS NULL THEN NULL ELSE jsonb_build_object(
+		  'latitude',ST_Y(s.location::geometry),'longitude',ST_X(s.location::geometry)) END AS location
 		 FROM sos_alerts s
 		 JOIN trips t ON t.id=s.trip_id
 		 LEFT JOIN users u ON u.id=s.sender_id

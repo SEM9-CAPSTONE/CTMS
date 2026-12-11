@@ -65,6 +65,7 @@ export interface OverviewSos {
 	senderName?: string | null;
 	status: "active" | "acknowledged" | "cancelled" | "closed";
 	emergencyType: "medical" | "injury" | "lost" | "natural_hazard" | "other";
+	location?: { latitude: number; longitude: number } | null;
 	eventTime: string;
 	receivedAt: string;
 	updatedAt: string;

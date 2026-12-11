@@ -1,6 +1,7 @@
 import { Edit3, ExternalLink, ImageIcon, MapPin, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "../../../shared/components/Button";
+import { MapLink } from "../../../shared/components/MapLink";
 import { Modal } from "../../../shared/components/Modal";
 import { StatusBadge, type StatusBadgeTone } from "../../../shared/components/StatusBadge";
 import {
@@ -97,18 +98,24 @@ export function IncidentDetailModal({
 							Toạ độ GPS
 						</span>
 						{incident.location ? (
-							<p className="mt-1 text-xs text-[#33463a]">
-								<span className="font-semibold">
-									{incident.location.latitude.toFixed(5)}, {incident.location.longitude.toFixed(5)}
-								</span>{" "}
-								(±{Math.round(incident.location.accuracyMeters)}m)
-								{incident.locationStatus && incidentLocationNotes[incident.locationStatus] && (
-									<span className="text-[#667a6d]">
-										{" "}
-										· {incidentLocationNotes[incident.locationStatus]}
-									</span>
-								)}
-							</p>
+							<>
+								<p className="mt-1 text-xs text-[#33463a]">
+									<span className="font-semibold">
+										{incident.location.latitude.toFixed(5)},{" "}
+										{incident.location.longitude.toFixed(5)}
+									</span>{" "}
+									(±{Math.round(incident.location.accuracyMeters)}m)
+									{incident.locationStatus && incidentLocationNotes[incident.locationStatus] && (
+										<span className="text-[#667a6d]">
+											{" "}
+											· {incidentLocationNotes[incident.locationStatus]}
+										</span>
+									)}
+								</p>
+								<div className="mt-1">
+									<MapLink point={incident.location} />
+								</div>
+							</>
 						) : (
 							<p className="mt-1 text-xs italic text-slate-500">Không có dữ liệu GPS.</p>
 						)}

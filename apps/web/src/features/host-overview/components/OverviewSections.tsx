@@ -4,6 +4,7 @@ import { useState } from "react";
 import { queryKeys } from "../../../core/api/queryKeys";
 import { RoutePath } from "../../../routes/routes.config";
 import { Button } from "../../../shared/components/Button";
+import { MapLink } from "../../../shared/components/MapLink";
 import { SosResolutionModal } from "../../sos-handling/components/SosResolutionModal";
 import { OVERVIEW_TEXT as text } from "../constants";
 import type { HostOverview, OverviewSos } from "../types";
@@ -74,6 +75,7 @@ export function OverviewSections({
 										</Button>
 									</>
 								)}
+								{item.location && <MapLink point={item.location} />}
 								<Button size="sm" variant="ghost" onClick={() => onTrip(item.tripId)}>
 									{text.tripDetail}
 								</Button>
