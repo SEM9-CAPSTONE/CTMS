@@ -1,5 +1,5 @@
 import "maplibre-gl/dist/maplibre-gl.css";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RouteSafetyPanel } from "../../route-safety/components/RouteSafetyPanel";
 import { SafetyDetailsModal } from "../../route-safety/components/SafetyDetailsModal";
 import { SafetyMapFallback } from "../../route-safety/components/SafetyMapFallback";
@@ -15,8 +15,11 @@ import type { RouteLineHit } from "../utils/route-line-hit";
 import { RouteDrawingControls } from "./RouteDrawingControls";
 import { RouteGeometryFallback } from "./RouteGeometryFallback";
 import { RouteGeometryToolbar } from "./RouteGeometryToolbar";
+import type { DestinationView } from "./RoutePlanner";
 
 interface Props {
+	revision?: number;
+	destination?: DestinationView;
 	value: GeoJsonLineString;
 	disabled?: boolean;
 	routeId?: string;
@@ -28,6 +31,8 @@ interface Props {
 const EMPTY_GEOMETRY: GeoJsonLineString = { type: "LineString", coordinates: [] };
 
 export function RouteGeometryEditor({
+	revision,
+	destination,
 	value,
 	disabled = false,
 	onChange,
@@ -37,7 +42,10 @@ export function RouteGeometryEditor({
 }: Props) {
 	const [selected, setSelected] = useState<number | null>(null);
 	const [verifiedIds, setVerifiedIds] = useState<string[]>([]);
-	const drawing = useRouteDrawing({ value, initialDrawing, onChange, onBlockedChange });
+	const drawing = useRouteDrawing({ revision, value, initialDrawing, onChange, onBlockedChange });
+	useEffect(() => {
+		if (revision) setSelected(null);
+	}, [revision]);
 	const insertPoint = (hit: RouteLineHit) => {
 		setSelected(null);
 		drawing.insertPoint(hit);
@@ -50,7 +58,102 @@ export function RouteGeometryEditor({
 		setSelected,
 		insertPoint
 	);
-	const safety = useRouteSafety(drawing.blocked ? EMPTY_GEOMETRY : value, routeId);
+	useEffect(() => {
+		const m = map.map;
+		if (!m || !map.mapReady || !destination) return;
+		const { center, edges, points, line, bbox } = destination;
+		if (line?.length) {
+			const xs = line.map((p) => p[0]);
+			const ys = line.map((p) => p[1]);
+			m.fitBounds(
+				[
+					[Math.min(...xs), Math.min(...ys)],
+					[Math.max(...xs), Math.max(...ys)],
+				],
+				{ padding: 48, maxZoom: 16, duration: 400 }
+			);
+		} else if (bbox && !points?.some((pt) => pt.position === center))
+			m.fitBounds(
+				[
+					[bbox[0], bbox[1]],
+					[bbox[2], bbox[3]],
+				],
+				{ padding: 40, maxZoom: 15, duration: 450 }
+			);
+		else
+			m.flyTo({
+				center,
+				zoom: points?.some((pt) => pt.position === center) ? 15 : 12,
+				duration: 500,
+			});
+		const id = "trek-discovery";
+		m.addSource(id, {
+			type: "geojson",
+			data: {
+				type: "FeatureCollection",
+				features: [
+					...(edges ?? []).map((coordinates) => ({
+						type: "Feature" as const,
+						properties: {},
+						geometry: { type: "LineString" as const, coordinates },
+					})),
+					...(line
+						? [
+								{
+									type: "Feature" as const,
+									properties: { preview: true },
+									geometry: { type: "LineString" as const, coordinates: line },
+								},
+							]
+						: []),
+					...(points ?? []).map((pt) => ({
+						type: "Feature" as const,
+						properties: { start: pt.start },
+						geometry: { type: "Point" as const, coordinates: pt.position },
+					})),
+				],
+			},
+		});
+		m.addLayer({
+			id,
+			source: id,
+			type: "line",
+			filter: ["==", "$type", "LineString"],
+			paint: {
+				"line-color": ["case", ["has", "preview"], "#ef6c35", "#927347"],
+				"line-width": ["case", ["has", "preview"], 5, 1.5],
+			},
+		});
+		m.addLayer({
+			id: `${id}-points`,
+			source: id,
+			type: "circle",
+			filter: ["==", "$type", "Point"],
+			paint: {
+				"circle-radius": 6,
+				"circle-color": ["case", ["==", ["get", "start"], true], "#15803d", "#7e22ce"],
+				"circle-stroke-width": 2,
+				"circle-stroke-color": "white",
+			},
+		});
+		return () => {
+			if (m.getLayer(`${id}-points`)) m.removeLayer(`${id}-points`);
+			if (m.getLayer(id)) m.removeLayer(id);
+			if (m.getSource(id)) m.removeSource(id);
+		};
+	}, [map.map, map.mapReady, destination]);
+	const preview = useMemo<GeoJsonLineString | undefined>(
+		() =>
+			!value.coordinates.length && destination?.line && destination.line.length >= 2
+				? { type: "LineString", coordinates: destination.line }
+				: undefined,
+		[value.coordinates.length, destination?.line]
+	);
+	const displayedLine = preview ?? value;
+	const safety = useRouteSafety(
+		drawing.blocked ? EMPTY_GEOMETRY : displayedLine,
+		preview ? destination?.routeId : routeId
+	);
 	const analyzedFeatures = useMemo(
 		() => excludeSafetyFeatures(safety.data?.features, verifiedIds),
 		[safety.data?.features, verifiedIds]
@@ -68,15 +171,18 @@ export function RouteGeometryEditor({
 			)}
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div>
-					<h2 className="font-extrabold text-[#10221b]">Vẽ tuyến đường</h2>
+					<h2 className="font-extrabold text-[#10221b]">
+						{preview ? "Xem trước tuyến đường" : "Vẽ tuyến đường"}
+					</h2>
 				</div>
 				<p
 					data-testid="preview-length"
 					className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800"
 				>
-					{drawing.blocked ? "—" : `≈ ${approximateLengthMeters(value.coordinates).toFixed(0)} m`}
-					{" · "}
-					{drawing.waypoints.length} điểm vẽ
+					{drawing.blocked
+						? "–"
+						: `≈ ${approximateLengthMeters(displayedLine.coordinates).toFixed(0)} m`}
+					{!preview && ` · ${drawing.waypoints.length} điểm vẽ`}
 				</p>
 			</div>
 			<RouteDrawingControls {...drawing} disabled={disabled} />
@@ -104,6 +210,33 @@ export function RouteGeometryEditor({
 						project={([lng, lat]) => [((lng + 180) / 360) * 100, ((90 - lat) / 180) * 100]}
 					/>
 				)}
+				{map.fallback && preview && (
+					<svg
+						aria-hidden="true"
+						viewBox="0 0 100 100"
+						preserveAspectRatio="none"
+						className="pointer-events-none absolute inset-0 h-full w-full"
+					>
+						<polyline
+							points={preview.coordinates
+								.map(([lng, lat]) => `${((lng + 180) / 360) * 100},${((90 - lat) / 180) * 100}`)
+								.join(" ")}
+							fill="none"
+							stroke="#ef6c35"
+							strokeWidth="5"
+							vectorEffect="non-scaling-stroke"
+						/>
+					</svg>
+				)}
+				{safety.data?.eligibility?.findings.some((finding) => finding.code === "IMPASSABLE") && (
+					<p
+						data-safety-ui
+						role="alert"
+						className="absolute left-3 top-3 z-20 rounded-lg bg-white/95 px-3 py-2 text-xs font-bold text-red-800"
+					>
+						Tuyến có đoạn không thể đi qua.
+					</p>
+				)}
 				<VerifiedDangerZonesLayer
 					map={map.map}
 					ready={map.mapReady}
@@ -127,13 +260,6 @@ export function RouteGeometryEditor({
 					onRetry={() => void safety.refetch()}
 				/>
 			</div>
-			{(!map.fallback || value.coordinates.length >= 2) && (
-				<div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-[#667a6d]">
-					<a href="https://www.maptiler.com/" target="_blank" rel="noreferrer">
-						<img className="h-4" src="https://api.maptiler.com/resources/logo.svg" alt="MapTiler" />
-					</a>
-				</div>
-			)}
 			<RouteGeometryToolbar
 				waypoints={drawing.waypoints}
 				canUndo={drawing.canUndo}

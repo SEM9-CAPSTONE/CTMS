@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, RefreshCw } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { RouteDurationAdvice } from "../../route-safety/components/RouteDurationAdvice";
 import { useRouteTerrain } from "../../route-safety/hooks/useRouteTerrain";
@@ -20,6 +20,7 @@ import {
 } from "../types";
 import { RouteFormActions } from "./RouteFormActions";
 import { RouteGeometryEditor } from "./RouteGeometryEditor";
+import { type DestinationView, RoutePlanner } from "./RoutePlanner";
 
 interface Props {
 	route?: CreatedTrekkingRoute;
@@ -48,6 +49,7 @@ export function CreateTrekkingRouteForm({
 		control,
 		handleSubmit,
 		getValues,
+		setValue,
 		setFocus,
 		formState: { errors },
 	} = useForm<CreateTrekkingRouteFormValues>({
@@ -67,10 +69,40 @@ export function CreateTrekkingRouteForm({
 	const [geometryBlocked, setGeometryBlocked] = useState(false);
 	const blockedRef = useRef(false);
 	const drawingRef = useRef<RouteDrawing | undefined>(route?.drawing);
+	const [source, setSource] = useState<string>();
+	const [view, setView] = useState<DestinationView>();
+	const [revision, bump] = useState(0);
 	const assessment = useRouteTerrain(
 		geometryBlocked ? CREATE_TREKKING_ROUTE_DEFAULT_VALUES.geometry : geometry,
 		duration
 	);
+	const [manualDuration, setManualDuration] = useState(Boolean(route));
+	const suggestion = useRef<{ key: string; minutes: number }>();
+	const geometryKey = JSON.stringify(geometry);
+	const original = suggestion.current?.key === geometryKey ? suggestion.current.minutes : undefined;
+	const terrain = assessment.data?.status === "READY" ? assessment.data : undefined;
+	const estimate =
+		assessment.valid && !geometryBlocked
+			? Math.max(
+					assessment.minimumMinutes,
+					terrain?.estimatedMinutes ?? original ?? assessment.estimatedMinutes
+				)
+			: undefined;
+	useEffect(() => {
+		if (manualDuration || geometryBlocked || isSubmitting) return;
+		if (estimate === undefined && geometry.coordinates.length >= 2) return;
+		const next = estimate === undefined ? "" : String(estimate);
+		if (getValues("expectedDurationMinutes") !== next)
+			setValue("expectedDurationMinutes", next, { shouldValidate: Boolean(next) });
+	}, [
+		estimate,
+		geometry.coordinates.length,
+		manualDuration,
+		geometryBlocked,
+		isSubmitting,
+		getValues,
+		setValue,
+	]);
 	const submittedGeometry = useRef<string>();
 	const lastIntent = useRef<RouteSaveIntent>(ROUTE_SAVE_INTENTS.SAVE);
 	const serverDurationError =
@@ -84,7 +116,7 @@ export function CreateTrekkingRouteForm({
 
 	return (
 		<form
-			className="grid gap-5"
+			className="grid min-w-0 grid-cols-1 gap-5"
 			onSubmit={handleSubmit(async (values, event) => {
 				if (
 					isSubmitting ||
@@ -107,13 +139,81 @@ export function CreateTrekkingRouteForm({
 					lastIntent.current === ROUTE_SAVE_INTENTS.SUBMIT ? onSubmitForApproval : onSubmit;
 				await action?.({
 					...toCreateTrekkingRouteInput(values),
+					...(source && !route ? { sourceRouteId: source } : {}),
 					...(drawingRef.current ? { drawing: drawingRef.current } : {}),
 				});
 			})}
 		>
-			<section className="rounded-2xl border border-[#e0ebe0] bg-white p-5 shadow-sm">
+			{!route && !isSubmitting && !geometryBlocked && !geometry.coordinates.length && (
+				<RoutePlanner
+					onView={setView}
+					onUse={(item) => {
+						if (blockedRef.current || getValues("geometry").coordinates.length) return;
+						setSource(
+							item.source === "MAPTILER" || item.source === "OSM" || item.source === "SURVEY"
+								? undefined
+								: item.id
+						);
+						drawingRef.current = item.drawing ?? undefined;
+						if (!getValues("name")) setValue("name", item.name);
+						suggestion.current = {
+							key: JSON.stringify(item.geometry),
+							minutes: item.expectedDurationMinutes,
+						};
+						if (!manualDuration)
+							setValue("expectedDurationMinutes", String(item.expectedDurationMinutes));
+						if (item.source !== "MAPTILER" && item.source !== "OSM" && item.source !== "SURVEY")
+							setValue("difficulty", item.difficulty);
+						setValue("geometry", structuredClone(item.geometry), {
+							shouldDirty: true,
+							shouldValidate: true,
+						});
+						setView(undefined);
+						bump((v) => v + 1);
+					}}
+				/>
+			)}
+			{source && !route && geometry.coordinates.length > 0 && (
+				<p className="text-sm text-emerald-900">
+					Bạn đang chỉnh sửa bản sao. Tuyến gốc vẫn được giữ nguyên.
+				</p>
+			)}
+			<div className="min-w-0">
+				<Controller
+					name="geometry"
+					control={control}
+					render={({ field }) => (
+						<RouteGeometryEditor
+							destination={geometry.coordinates.length ? undefined : view}
+							revision={revision}
+							routeId={route?.id}
+							value={field.value}
+							initialDrawing={drawingRef.current}
+							disabled={isSubmitting}
+							onChange={(next, drawing) => {
+								if (!next.coordinates.length) setSource(undefined);
+								setView(undefined);
+								suggestion.current = undefined;
+								drawingRef.current = drawing;
+								field.onChange(next);
+							}}
+							onBlockedChange={(blocked) => {
+								blockedRef.current = blocked;
+								setGeometryBlocked(blocked);
+							}}
+						/>
+					)}
+				/>
+			</div>
+			{errors.geometry && (
+				<p role="alert" className="text-sm font-bold text-red-600">
+					{errors.geometry.message ?? "Tuyến đường chưa hợp lệ."}
+				</p>
+			)}
+
+			<section className="min-w-0 rounded-2xl border border-[#e0ebe0] bg-white p-5 shadow-sm">
 				<h2 className="font-extrabold text-[#10221b]">Thông tin tuyến đường</h2>
-				<div className="mt-4 grid gap-4 sm:grid-cols-2">
+				<div className="mt-4 grid gap-4 sm:grid-cols-3">
 					<label className="text-sm font-bold text-[#34483b]">
 						Tên tuyến
 						<input
@@ -153,7 +253,7 @@ export function CreateTrekkingRouteForm({
 							inputMode="numeric"
 							disabled={isSubmitting}
 							className={inputClass}
-							{...register("expectedDurationMinutes")}
+							{...register("expectedDurationMinutes", { onChange: () => setManualDuration(true) })}
 						/>
 						{errors.expectedDurationMinutes && (
 							<span className="mt-1 block text-xs text-red-600">
@@ -166,8 +266,18 @@ export function CreateTrekkingRouteForm({
 								minimumMinutes={minimumMinutes}
 							/>
 						)}
+						{manualDuration && estimate !== undefined && (
+							<button
+								type="button"
+								disabled={isSubmitting}
+								onClick={() => setManualDuration(false)}
+								className="mt-1 block text-xs font-bold text-[#164027] underline"
+							>
+								Dùng thời lượng tự tính
+							</button>
+						)}
 					</label>
-					<label className="text-sm font-bold text-[#34483b] sm:col-span-2">
+					<label className="text-sm font-bold text-[#34483b] sm:col-span-3">
 						Mô tả
 						<textarea
 							aria-label="Mô tả"
@@ -176,35 +286,12 @@ export function CreateTrekkingRouteForm({
 							className={inputClass}
 							{...register("description")}
 						/>
+						{errors.description && (
+							<span className="mt-1 block text-xs text-red-600">{errors.description.message}</span>
+						)}
 					</label>
 				</div>
 			</section>
-
-			<Controller
-				name="geometry"
-				control={control}
-				render={({ field }) => (
-					<RouteGeometryEditor
-						routeId={route?.id}
-						value={field.value}
-						initialDrawing={route?.drawing}
-						disabled={isSubmitting}
-						onChange={(next, drawing) => {
-							drawingRef.current = drawing;
-							field.onChange(next);
-						}}
-						onBlockedChange={(blocked) => {
-							blockedRef.current = blocked;
-							setGeometryBlocked(blocked);
-						}}
-					/>
-				)}
-			/>
-			{errors.geometry && (
-				<p role="alert" className="text-sm font-bold text-red-600">
-					{errors.geometry.message ?? "Tuyến đường chưa hợp lệ."}
-				</p>
-			)}
 
 			{error && !error.minimumMinutes && (
 				<div
@@ -229,13 +316,15 @@ export function CreateTrekkingRouteForm({
 					)}
 				</div>
 			)}
-			<RouteFormActions
-				isEditing={Boolean(route)}
-				isSubmitting={isSubmitting}
-				geometryBlocked={geometryBlocked}
-				isSendingForApproval={isSendingForApproval}
-				canSubmitForApproval={Boolean(onSubmitForApproval)}
-			/>
+			<div className="col-span-full">
+				<RouteFormActions
+					isEditing={Boolean(route)}
+					isSubmitting={isSubmitting}
+					geometryBlocked={geometryBlocked}
+					isSendingForApproval={isSendingForApproval}
+					canSubmitForApproval={Boolean(onSubmitForApproval)}
+				/>
+			</div>
 			{onCancel && (
 				<button
 					type="button"

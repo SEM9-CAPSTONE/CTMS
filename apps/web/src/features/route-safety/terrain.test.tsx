@@ -76,6 +76,22 @@ describe("Terrain duration advice", () => {
 		expect(terrainAdvice(line, "").warning).toBe(false);
 		expect(terrainAdvice(line, "0").warning).toBe(false);
 	});
+	it("uses the server's elevation-aware partial minimum separately from the estimate", () => {
+		const partial: TerrainResult = {
+			...result,
+			estimateBasis: "PARTIAL",
+			minimumMinutes: 430,
+			estimatedMinutes: 535,
+			ascentMeters: 1292,
+			descentMeters: 210,
+		};
+		expect(terrainAdvice(line, "237", partial)).toMatchObject({
+			warning: true,
+			minimumMinutes: 430,
+			estimatedMinutes: 535,
+		});
+		expect(terrainAdvice(line, "430", partial).warning).toBe(false);
+	});
 });
 
 describe("useRouteTerrain", () => {

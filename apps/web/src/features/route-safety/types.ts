@@ -69,6 +69,25 @@ export interface VerifiedZoneCollection extends SafetyCollection {
 	truncated: boolean;
 }
 export interface RouteSafetyResult {
+	eligibility?: {
+		evidence?: Array<{ kind: string; first: number; last: number; ref: string }>;
+		terrain?: {
+			minimumMinutes: number;
+			ascentMeters: number;
+			descentMeters: number;
+			maxSlopePercent: number;
+		};
+		findings: {
+			dimension: string;
+			message: string;
+			code: string;
+			first?: number;
+			last?: number;
+			status: string;
+			ref?: string;
+		}[];
+	};
+	accessDecisions?: Array<{ revision: string; effect: string; reason: string }>;
 	sources?: LiveSafetySource[];
 	liveSource?: {
 		source: "NCHMF";

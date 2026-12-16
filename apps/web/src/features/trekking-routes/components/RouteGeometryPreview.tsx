@@ -1,3 +1,4 @@
+import { EligibilityLayer } from "../../route-safety/components/EligibilityLayer";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { Map as MapIcon, Maximize } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
@@ -19,6 +20,7 @@ import { RoutePreviewFallback } from "./RoutePreviewFallback";
 import { RoutePreviewLegends } from "./RoutePreviewLegends";
 
 interface RouteGeometryPreviewProps {
+	eligibility?: import("../../route-safety/types").RouteSafetyResult["eligibility"];
 	geometry: GeoJsonLineString;
 	safetyFeatures?: SafetyCollection;
 	waypoints?: Position[];
@@ -33,6 +35,7 @@ interface RouteGeometryPreviewProps {
 }
 
 export function RouteGeometryPreview({
+	eligibility,
 	geometry,
 	safetyFeatures,
 	waypoints,
@@ -111,6 +114,7 @@ export function RouteGeometryPreview({
 						bounds={bounds}
 					/>
 				)}
+				<EligibilityLayer map={map} ready={mapReady} line={geometry} result={eligibility} />
 				<VerifiedDangerZonesLayer
 					map={map}
 					ready={mapReady}

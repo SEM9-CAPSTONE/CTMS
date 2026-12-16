@@ -83,7 +83,8 @@ async function setup(
 	failed = false,
 	sourceStatus: "LIVE" | "UNAVAILABLE" = "LIVE",
 	waterGate?: Promise<void>,
-	startAt = "/host/trekking-routes/create"
+	startAt = "/host/trekking-routes/create",
+	emptyEditor = false
 ) {
 	page.on("pageerror", (error) => console.error("PAGE_ERROR", error.message));
 	page.on("console", (message) => {
@@ -92,7 +93,8 @@ async function setup(
 	// CTMS-078: these UI tests mock the backend, so the authenticated realtime channel is mocked too.
 	await page.routeWebSocket(/\/socket\.io\//, () => {});
 	await page.addInitScript((user) => {
-		localStorage.setItem("authUser", JSON.stringify(user));
+		if (!location.pathname.startsWith("/admin"))
+			localStorage.setItem("authUser", JSON.stringify(user));
 		localStorage.setItem("accessToken", "test");
 	}, user);
 	await page.route("https://api.maptiler.com/**", (route) =>
@@ -111,6 +113,8 @@ async function setup(
 		async (route) => {
 			const path = new URL(route.request().url()).pathname;
 			if (path === "/api/auth/me") return route.fulfill({ json: user });
+			if (path === "/api/route-safety/verified-zones")
+				return route.fulfill({ json: { type: "FeatureCollection", features: [] } });
 			if (path === "/api/trekking-routes/paginated")
 				return route.fulfill({ json: browserResponse(new URL(route.request().url())) });
 			if (path === "/api/route-safety/analyze") {
@@ -232,6 +236,7 @@ async function setup(
 		}
 	);
 	await page.goto(startAt);
+	if (emptyEditor) return;
 	if (startAt === "/host/trekking-routes") {
 		await expect(page.getByRole("heading", { name: "Tuyến trekking của Host" })).toBeVisible({
 			timeout: 15000,
@@ -317,6 +322,82 @@ test("analysis failure cannot block saving the Host draft", async ({ page }) => 
 	await expect(page.getByRole("status")).toHaveText("Đã lưu nháp.");
 	await expect(page.getByLabel("Tên tuyến", { exact: true })).toHaveValue("Tuyến thử Route Safety");
 	await expect(page.getByRole("button", { name: "Gửi duyệt", exact: true })).toBeEnabled();
+});
+
+test("Phase 1.1 browser copy and review with synthetic API", async ({ page }) => {
+	test.setTimeout(60000);
+	await setup(page, false, "LIVE", undefined, undefined, true);
+	const source = {
+		...browserRoutes[2],
+		name: "Cung đường đỉnh Núi Chúa – Bà Nà",
+		expectedDurationMinutes: 300,
+	};
+	const copyId = "22222222-2222-4222-8222-222222222222";
+	let pending = false;
+	let approved = false;
+	const admin = {
+		...user,
+		id: "33333333-3333-4333-8333-333333333333",
+		role: "admin",
+		roles: ["admin"],
+	};
+	let saved = { ...source, id: copyId, status: "draft" as CreatedTrekkingRoute["status"] };
+	await page.route(/\/api\/trekking-routes\//, async (route) => {
+		const path = new URL(route.request().url()).pathname;
+		const reply = (json: unknown) => route.fulfill({ json });
+		if (path.endsWith("/locations/resolve"))
+			return reply({ items: [{ source: "CTMS", label: source.name, token: source.id }] });
+		if (path.endsWith("/suggestions"))
+			return reply({ items: [{ ...source, eligible: true, access: "UNKNOWN" }] });
+		if (path.endsWith(`${copyId}/submit-for-approval`)) {
+			pending = true;
+			saved.status = "pending_approval";
+			return reply(saved);
+		}
+		if (path.endsWith("/admin-reviews"))
+			return reply({
+				items: pending
+					? [{ ...saved, checkpoints: [], dangerZones: [], reviewOutcome: "pending" }]
+					: [],
+				pagination: { page: 1, limit: 20, total: Number(pending), totalPages: 1 },
+			});
+		if (
+			path.endsWith(`${copyId}/review`) &&
+			pending &&
+			route.request().postDataJSON().action === "approve"
+		) {
+			approved = true;
+			pending = false;
+			return reply({ ...saved, status: "active", checkpoints: [], dangerZones: [] });
+		}
+		return route.fallback();
+	});
+	await page.route("**/api/trekking-routes", (route) => {
+		saved = { ...saved, ...route.request().postDataJSON() };
+		return route.fulfill({ status: 201, json: saved });
+	});
+	await page.locator("#trek-location").fill("nui chua");
+	await page.getByText(source.name, { exact: false }).first().click();
+	await page.getByRole("button", { name: "Sử dụng tuyến này" }).click();
+	const name = page.getByLabel("Tên tuyến", { exact: true });
+	await expect(name).toHaveValue(source.name);
+	await name.fill("Khám phá rừng Bà Nà");
+	await page.getByRole("button", { name: "Gửi duyệt", exact: true }).click();
+	await expect.poll(() => pending, { timeout: 10000 }).toBe(true);
+	expect(saved).toMatchObject({
+		sourceRouteId: source.id,
+		name: "Khám phá rừng Bà Nà",
+		geometry: source.geometry,
+	});
+	await page.route("**/api/auth/me", (route) => route.fulfill({ json: admin }));
+	await page.evaluate(
+		(account) => localStorage.setItem("authUser", JSON.stringify(account)),
+		admin
+	);
+	await page.goto("/admin/trekking-routes");
+	await page.getByRole("button", { name: "Ra quyết định" }).click({ timeout: 9000 });
+	await page.getByRole("button", { name: "Xác nhận quyết định" }).click();
+	await expect.poll(() => approved).toBe(true);
 });
 
 test("saves and submits geometry with safety context without planning trip waypoints", async ({

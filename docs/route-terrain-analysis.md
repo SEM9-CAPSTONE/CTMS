@@ -1,10 +1,12 @@
 # Route terrain analysis
 
 The Host route creation and draft editing form analyzes terrain in the background.
-It only shows a short inline validation message beneath the duration input when
-that duration is below the CTMS minimum. There is no elevation panel, chart,
-estimate, loading indicator, provider diagnostic or manual retry control.
-Both creation and draft updates enforce the minimum on the server as well.
+The form can fill the duration from the current estimate, including after geometry
+edits, and preserves an explicit Host override. It shows a short inline validation
+message beneath the duration input when it is below the CTMS minimum. The
+creation and editing form omits the detailed route eligibility panel, while
+retaining the map safety layers. Both creation and draft updates enforce the
+minimum on the server.
 
 ## Configuration
 
@@ -65,11 +67,17 @@ a CTMS estimation heuristic, not official terrain certification. Generic paved o
 unpaved tags and the route difficulty dropdown do not establish a terrain class.
 Unmatched, missing, conflicting or inaccessible metadata remains UNKNOWN.
 
-Only complete road coverage with elevation sampling no wider than 100 meters
-uses the combined result as the saving minimum. Unknown road legs use a provisional
-4 km/h horizontal contribution and mark the result PARTIAL. Missing elevation
-remains null and marks the result DISTANCE_ONLY. In incomplete cases the saving
-minimum is the distance-only 4 km/h floor, rather than an unverified full assessment.
+Complete road coverage with elevation sampling no wider than 100 meters
+continues to use the combined result as the saving minimum. Unknown road legs use
+a provisional 4 km/h horizontal contribution and mark the result PARTIAL. With
+adequately sampled elevation but incomplete road coverage, CTMS uses the larger
+of horizontal and vertical minutes as its validation floor, rounded up. This
+retains measured ascent and descent and classified walking legs without enforcing
+the full partial estimate. For example, 13.98 km of unknown surface, 1,292 m up and
+210 m down yields 535 estimated minutes and a 430-minute floor.
+Missing or sparse elevation retains the distance-only 4 km/h validation floor.
+Missing elevation remains null and marks the result DISTANCE_ONLY. These floors
+are CTMS planning assumptions, not guaranteed achievable minimum times.
 
 Long routes have coarser sampling and may miss short steep sections. Host
 route drawing always uses pedestrian routing for new or changed segments.

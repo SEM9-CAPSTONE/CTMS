@@ -94,6 +94,7 @@ export type RouteDrawing =
 	  };
 
 export interface CreateTrekkingRouteInput {
+	sourceRouteId?: string;
 	name: string;
 	description?: string;
 	geometry: GeoJsonLineString;

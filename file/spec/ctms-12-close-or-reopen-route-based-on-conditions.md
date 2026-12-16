@@ -1,5 +1,9 @@
 # CTMS-012 — Close or Reopen Route Based on Conditions
 
+## Access restriction amendment — 2026-12-16
+
+An ACTIVE Route can become unavailable for future exploitation without changing its lifecycle status. An authorized reopening notice supersedes only the matching restriction within its authority, activity, geographic and temporal scope; it does not automatically reopen a CLOSED Route. Protected operations recheck the current restrictions transactionally. Retain overlapping restrictions, historical approvals, ongoing Trip geometry and locked offline packages. See [Route Safety rules](../../docs/business-rules/route-safety-v2.md).
+
 ## 1. Overview
 
 Story: CTMS-012

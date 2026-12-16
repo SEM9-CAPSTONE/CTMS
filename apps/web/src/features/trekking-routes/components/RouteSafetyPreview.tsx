@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { EligibilityPanel } from "../../route-safety/components/EligibilityPanel";
 import { RouteSafetyPanel } from "../../route-safety/components/RouteSafetyPanel";
 import { RouteSafetySummary } from "../../route-safety/components/RouteSafetySummary";
 import { useRouteSafety } from "../../route-safety/hooks/useRouteSafety";
@@ -14,6 +15,7 @@ interface Props {
 	footer?: ReactNode;
 	variant?: "card" | "embedded";
 	showSummary?: boolean;
+	showEligibility?: boolean;
 	showMapTitle?: boolean;
 	mapHeightClassName?: string;
 }
@@ -26,6 +28,7 @@ export function RouteSafetyPreview({
 	footer,
 	variant,
 	showSummary,
+	showEligibility = true,
 	showMapTitle,
 	mapHeightClassName,
 }: Props) {
@@ -38,7 +41,9 @@ export function RouteSafetyPreview({
 	return (
 		<div>
 			<RouteGeometryPreview
+				eligibility={safety.data?.eligibility}
 				geometry={geometry}
+				waypoints={review ? drawing?.waypoints : undefined}
 				safetyFeatures={safety.data?.features}
 				dangerZones={review?.dangerZones ?? dangerZones.items}
 				checkpoints={review?.checkpoints}
@@ -77,6 +82,7 @@ export function RouteSafetyPreview({
 				</div>
 			)}
 			{showSummary && <RouteSafetySummary data={safety.data?.features} />}
+			{showEligibility && <EligibilityPanel data={safety.data} />}
 			{footer}
 		</div>
 	);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	type GeoJsonLineString,
 	type Position,
@@ -27,13 +27,20 @@ type FailedEdit = {
 };
 
 interface Options {
+	revision?: number;
 	value: GeoJsonLineString;
 	initialDrawing?: RouteDrawing;
 	onChange: (geometry: GeoJsonLineString, drawing?: RouteDrawing) => void;
 	onBlockedChange?: (blocked: boolean) => void;
 }
 
-export function useRouteDrawing({ value, initialDrawing, onChange, onBlockedChange }: Options) {
+export function useRouteDrawing({
+	revision,
+	value,
+	initialDrawing,
+	onChange,
+	onBlockedChange,
+}: Options) {
 	const [committed, setCommitted] = useState(() => restoreDrawing(value, initialDrawing));
 	const current = useRef(committed);
 	const history = useRef<DrawingSnapshot[]>([]);
@@ -58,20 +65,30 @@ export function useRouteDrawing({ value, initialDrawing, onChange, onBlockedChan
 		[]
 	);
 
-	function block(next: boolean) {
+	const block = useCallback((next: boolean) => {
 		setBlocked(next);
 		handlers.current.onBlockedChange?.(next);
-	}
+	}, []);
 
-	function cancelEdit() {
+	const cancelEdit = useCallback(() => {
 		running.current?.controller.abort();
 		window.clearTimeout(running.current?.timer);
 		running.current = undefined;
 		setLoading(false);
 		setFailure(undefined);
 		block(false);
-	}
+	}, [block]);
 
+	// Replace the drawing without destroying the preview map or reloading its tiles.
+	const applied = useRef(revision);
+	useLayoutEffect(() => {
+		if (applied.current === revision) return;
+		applied.current = revision;
+		cancelEdit();
+		history.current = [];
+		current.current = restoreDrawing(value, initialDrawing);
+		setCommitted(current.current);
+	}, [revision, value, initialDrawing, cancelEdit]);
 	function commit(next: DrawingSnapshot, remember = true) {
 		if (remember) {
 			history.current.push(current.current);

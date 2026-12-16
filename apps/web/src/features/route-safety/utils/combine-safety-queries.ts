@@ -44,6 +44,44 @@ export function combineSafetyQueries(queries: UseQueryResult<RouteSafetyResult, 
 		);
 		data = {
 			...completed[0],
+			accessDecisions: [
+				...new Map(
+					completed.flatMap((x) => x.accessDecisions ?? []).map((d) => [d.revision, d])
+				).values(),
+			],
+			eligibility: completed.some((x) => x.eligibility)
+				? {
+						evidence: [
+							...new Map(
+								completed
+									.flatMap((x) => x.eligibility?.evidence ?? [])
+									.map((e) => [JSON.stringify(e), e])
+							).values(),
+						],
+						terrain: completed.find((x) => x.eligibility?.terrain)?.eligibility?.terrain,
+						findings: [
+							...new Map(
+								completed
+									.flatMap((x) => x.eligibility?.findings ?? [])
+									.filter(
+										(f) =>
+											!(
+												["NO_TRACE", "NO_PATH_PROOF"].includes(f.code) &&
+												completed.some((x) =>
+													x.eligibility?.evidence?.some(
+														(e) =>
+															["NETWORK", "SURVEY", "FIELD"].includes(e.kind) &&
+															e.first <= (f.first ?? 0) &&
+															e.last >= (f.last ?? Number.POSITIVE_INFINITY)
+													)
+												)
+											)
+									)
+									.map((f) => [JSON.stringify(f), f])
+							).values(),
+						],
+					}
+				: undefined,
 			sources,
 			riskLevel,
 			features: { type: "FeatureCollection", features },

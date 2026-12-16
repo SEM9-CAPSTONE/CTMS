@@ -16,7 +16,7 @@ function countLabel(label: string, count: number) {
 }
 
 function CountBadge({ count, total = false }: { count: number; total?: boolean }) {
-	if (count <= 0) return null;
+	if (!Number.isFinite(count) || count <= 0) return null;
 	return (
 		<span
 			aria-hidden="true"

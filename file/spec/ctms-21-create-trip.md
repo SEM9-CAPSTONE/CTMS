@@ -1,5 +1,9 @@
 # CTMS-021 — Create Trip
 
+## Route access amendment — 2026-12-16
+
+An ACTIVE Route alone is not proof that a proposed Trip may use it. Creation, submission, publication and applicable date changes must respect current authoritative restrictions against the selected geometry and relevant Trip period, regardless of Route creation origin. The server/DB is authoritative and rejects prohibited operations with HTTP 409. Permit requirements are evaluated for the applicable Host, activity, geometry and dates only where sufficient evidence and approved policy exist; missing evidence is not authorization. New eligibility gates remain advisory until approved. Preserve existing Trip workflows and ongoing/locked snapshots. See [Route Safety rules](../../docs/business-rules/route-safety-v2.md).
+
 ## 1. Overview
 
 Story: CTMS-021
