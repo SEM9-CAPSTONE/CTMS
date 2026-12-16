@@ -21,16 +21,27 @@ export default async function setupIntegrationDatabase(): Promise<void> {
 	maintenanceUrl.pathname = "/postgres";
 
 	const client = new Client({ connectionString: maintenanceUrl.toString() });
-	await client.connect();
+	let stage = "connect";
 	try {
+		await client.connect();
+		stage = "lookup";
 		const existing = await client.query<{ datname: string }>(
 			"SELECT datname FROM pg_database WHERE datname = $1",
 			[databaseName]
 		);
 
 		if (existing.rowCount === 0) {
+			stage = "create";
 			await client.query(`CREATE DATABASE ${quoteIdentifier(databaseName)}`);
 		}
+	} catch (error) {
+		if (!databaseName.startsWith("ctms_p11_")) throw error;
+		const errors = error instanceof AggregateError ? error.errors : [error];
+		const codes = errors.map((entry) => {
+			const code = (entry as { code?: string } | null)?.code;
+			return code && /^[A-Z0-9_]+$/.test(code) ? code : "UNKNOWN";
+		});
+		throw new Error(`Phase 1.1 PostgreSQL ${stage} failed (${codes.join(", ")})`);
 	} finally {
 		await client.end();
 	}

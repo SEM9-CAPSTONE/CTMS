@@ -26,6 +26,7 @@ export type SafetyLifecycle =
 export type SafetyVerification = "SOURCE_PROVIDED" | "UNVERIFIED" | "VERIFIED";
 
 export interface SafetyCandidate {
+	crossingEdges?: number[] | null;
 	id: string;
 	providerId?: string;
 	providerSeverity?: string | null;
@@ -68,6 +69,8 @@ export interface VerifiedZoneCollection {
 }
 
 export interface RouteSafetyResult {
+	eligibility?: ReturnType<typeof import("./eligibility").assess>;
+	accessDecisions?: Array<{ revision: string; effect: string; reason: string }>;
 	liveSource?: import("./nchmf-safety.types").LiveSafetySource;
 	sources: import("./live-safety.types").LiveSafetySource[];
 	riskLevel: SafetySeverity;

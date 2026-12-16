@@ -52,7 +52,7 @@ describe("TCVN 14602 route duration", () => {
 			minimumMinutes: 150,
 		});
 	});
-	it("uses unknown terrain as a distance floor rather than declaring it easy", () => {
+	it("uses a conservative component floor with unknown terrain", () => {
 		expect(
 			estimateRouteDuration([{ distanceMeters: 10_000, terrain: "UNKNOWN" }], 300, 200)
 		).toMatchObject({
@@ -61,6 +61,27 @@ describe("TCVN 14602 route duration", () => {
 			estimateBasis: "PARTIAL",
 			unknownDistanceMeters: 10_000,
 		});
+	});
+	it("retains the elevation floor despite unknown surface metadata (Bach Ma regression)", () => {
+		expect(
+			estimateRouteDuration([{ distanceMeters: 13_980, terrain: "UNKNOWN" }], 1292, 210)
+		).toMatchObject({
+			estimatedMinutes: 535,
+			minimumMinutes: 430,
+			estimateBasis: "PARTIAL",
+		});
+	});
+	it("retains known slower walking legs when some legs remain unclassified", () => {
+		expect(
+			estimateRouteDuration(
+				[
+					{ distanceMeters: 6000, terrain: "HARD" },
+					{ distanceMeters: 4000, terrain: "UNKNOWN" },
+				],
+				100,
+				100
+			)
+		).toMatchObject({ minimumMinutes: 240, estimatedMinutes: 265, estimateBasis: "PARTIAL" });
 	});
 	it("does not enforce a complete estimate when elevation sampling is sparse", () => {
 		expect(

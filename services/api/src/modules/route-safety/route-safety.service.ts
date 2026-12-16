@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Inject, Optional } from "@nestjs/common";
 import {
 	ForbiddenException,
 	Injectable,
@@ -7,14 +8,18 @@ import {
 } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { ConfigService } from "@nestjs/config";
+import { surveyMatch } from "../trekking-routes/survey-catalog";
+import { graph, matchNetwork, sharedTrailNetwork } from "../trekking-routes/trail-network";
 import { isCanonicalLineStringCoordinates } from "../trekking-routes/validators/line-string.validator";
 import type { AnalyzeRouteDto } from "./dto/analyze-route.dto";
 import type { VerifiedZonesQueryDto } from "./dto/verified-zones-query.dto";
+import { assess, digest } from "./eligibility";
 import { SAFETY_PROVIDERS, type SafetyProvider } from "./live-safety.types";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { NchmfSafetyService } from "./nchmf-safety.service";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { OsmWaterService } from "./osm-water.service";
+import { ROUTE_DURATION } from "./route-duration.policy";
 import {
 	SAFETY_DEFAULT_CURRENT_AGE_MINUTES,
 	SAFETY_DEFAULT_INCIDENT_AGE_MINUTES,
@@ -34,6 +39,7 @@ import type {
 	SafetySeverity,
 	VerifiedZoneCollection,
 } from "./route-safety.types";
+import { TerrainCacheService } from "./terrain-cache.service";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { VndmsSafetyService } from "./vndms-safety.service";
 
@@ -44,7 +50,8 @@ export class RouteSafetyService {
 		private readonly config: ConfigService,
 		private readonly liveSafety: NchmfSafetyService,
 		private readonly events: VndmsSafetyService,
-		private readonly water: OsmWaterService
+		private readonly water: OsmWaterService,
+		@Optional() @Inject(TerrainCacheService) private readonly terrainCache?: TerrainCacheService
 	) {}
 
 	async analyze(hostId: string, dto: AnalyzeRouteDto): Promise<RouteSafetyResult> {
@@ -130,10 +137,77 @@ export class RouteSafetyService {
 			.update(JSON.stringify(features))
 			.digest("hex")
 			.slice(0, 24);
+		const evidence = dto.routeId
+			? ((await this.repository.evidence?.(
+					dto.routeId,
+					hostId,
+					digest(dto.geometry.coordinates)
+				)) ?? [])
+			: [];
+		if (
+			process.env.ROUTE_OSM_REUSE_POLICY?.trim() &&
+			(!dto.source || dto.source === "OSM") &&
+			!evidence.some(
+				(e) =>
+					e.kind === "NETWORK" &&
+					e.verified &&
+					e.validFrom <= now.getTime() &&
+					e.validUntil > now.getTime()
+			)
+		) {
+			const coords = dto.geometry.coordinates;
+			const center = coords[Math.floor(coords.length / 2)];
+			try {
+				const elements = await sharedTrailNetwork.read(center);
+				const ways = matchNetwork(graph(elements, "", center), dto.geometry);
+				if (ways && elements.stamp <= now.getTime())
+					evidence.push({
+						kind: "NETWORK",
+						verified: true,
+						geometryHash: digest(coords),
+						ref: `OSM ways ${ways.join(",")}`,
+						revision: digest([ways, elements.stamp]),
+						validFrom: elements.stamp,
+						validUntil: elements.stamp + 86400000,
+						first: 1,
+						last: coords.length - 1,
+					});
+			} catch {
+				/* The absence of matching evidence retains NO_TRACE. */
+			}
+		}
+		if (!dto.routeId && process.env.ROUTE_SURVEY_CATALOG) {
+			try {
+				const match = await surveyMatch(dto.geometry);
+				if (match) evidence.push(match.evidence);
+			} catch {
+				/* no trusted survey evidence */
+			}
+		}
+		const terrain = await this.terrainCache?.get(
+			["terrain", ROUTE_DURATION.modelVersion, hostId, digest(dto.geometry.coordinates)].join(":")
+		);
+		const declared = dto.routeId
+			? await this.repository.declaration?.(dto.routeId, hostId, dto.geometry)
+			: undefined;
+		const accessDecisions = (await this.repository.access?.(dto.geometry)) ?? [];
 		return {
 			liveSource: snapshots.find((snapshot) => snapshot.source.source === "NCHMF")?.source,
 			sources: snapshots.map((snapshot) => snapshot.source),
 			riskLevel,
+			accessDecisions,
+			eligibility: assess(
+				dto.geometry,
+				hostId,
+				accessDecisions,
+				spatialCandidates,
+				snapshots.map((s) => s.source),
+				evidence.length > 500 ? [] : evidence,
+				now.getTime(),
+				now.getTime(),
+				terrain,
+				declared
+			),
 			summary: {
 				activeWarnings: active.filter(
 					(feature) => feature.properties.sourceType === "OFFICIAL_CURRENT"
