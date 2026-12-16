@@ -27,11 +27,40 @@ vi.mock("./RouteGeometryEditor", () => ({
 			>
 				Draw test route
 			</button>
+			<button
+				type="button"
+				onClick={() =>
+					onChange({
+						type: "LineString",
+						coordinates: [
+							[108.45, 11.94],
+							[108.49, 11.98],
+						],
+					})
+				}
+			>
+				Extend route
+			</button>
 		</div>
 	),
 }));
 
 describe("CreateTrekkingRouteForm", () => {
+	it("updates automatic duration on edits and preserves overrides until reset", async () => {
+		render(<CreateTrekkingRouteForm isSubmitting={false} error={null} onSubmit={vi.fn()} />);
+		const field = screen.getByLabelText("Thời lượng dự kiến (phút)") as HTMLInputElement;
+		const draw = () => fireEvent.click(screen.getByText("Draw test route"));
+		draw();
+		await waitFor(() => expect(Number(field.value)).toBeGreaterThan(0));
+		const short = field.value;
+		fireEvent.click(screen.getByText("Extend route"));
+		await waitFor(() => expect(Number(field.value)).toBeGreaterThan(Number(short)));
+		fireEvent.change(field, { target: { value: "535" } });
+		draw();
+		expect(field.value).toBe("535");
+		fireEvent.click(screen.getByText("Dùng thời lượng tự tính"));
+		await waitFor(() => expect(field.value).toBe(short));
+	});
 	it("rejects a duration below the distance minimum and allows correcting it", async () => {
 		const submit = vi.fn().mockResolvedValue(null);
 		render(<CreateTrekkingRouteForm isSubmitting={false} error={null} onSubmit={submit} />);

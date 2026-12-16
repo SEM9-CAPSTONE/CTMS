@@ -1,6 +1,7 @@
 import { HttpError } from "../../../core/api";
 import { RoutePath } from "../../../routes/routes.config";
 import type { NotificationItem } from "../../../shared/components/NotificationPanel";
+import { getStoredAuthUser } from "../../auth/utils/tokenStorage";
 import { NOTIFICATION_EVENTS } from "../constants";
 import type { InAppNotification } from "../types";
 
@@ -16,6 +17,7 @@ const EVENT_LABELS = {
 	[NOTIFICATION_EVENTS.MEMBER_DEVICE_LOST]: "Điện thoại của thành viên gặp sự cố",
 	[NOTIFICATION_EVENTS.MEMBER_JOURNEY_STOPPED]: "Thành viên không thể đi tiếp, đang chờ cứu trợ",
 	[NOTIFICATION_EVENTS.MEMBER_JOURNEY_RESUMED]: "Thành viên đã ổn, không cần cứu trợ nữa",
+	[NOTIFICATION_EVENTS.ROUTE_ACCESS_CHANGED]: "Cần kiểm tra lại điều kiện đi tuyến",
 	[NOTIFICATION_EVENTS.TREKKING_ROUTE_APPROVED]: "Tuyến trekking đã được phê duyệt",
 } as const;
 
@@ -28,7 +30,11 @@ export function notificationItem(notice: InAppNotification): NotificationItem {
 		} else if (target.type === "admin_content_reports") {
 			href = "/admin/content-reports";
 		} else if (target.type === "trekking_route") {
-			href = `${RoutePath.HOST_TREKKING_ROUTES}/${encodeURIComponent(target.routeId)}`;
+			href =
+				notice.eventType === NOTIFICATION_EVENTS.ROUTE_ACCESS_CHANGED &&
+				getStoredAuthUser()?.role?.toLowerCase() === "admin"
+					? RoutePath.ADMIN_TREKKING_ROUTES
+					: `${RoutePath.HOST_TREKKING_ROUTES}/${encodeURIComponent(target.routeId)}`;
 		} else {
 			href =
 				target.action === "review"

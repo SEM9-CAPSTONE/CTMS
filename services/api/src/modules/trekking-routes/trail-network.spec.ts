@@ -1,0 +1,241 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, rmdir, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DataSource } from "typeorm";
+import { type Element, TrailNetwork, decodePedestrianLeg, graph, paths } from "./trail-network";
+import { matchNetwork } from "./trail-network";
+const center = [105, 21];
+it("uses an independent deadline on fallback and reports both failures", async () => {
+	const previous = process.env.ROUTE_SAFETY_OVERPASS_FALLBACK_URL;
+	process.env.ROUTE_SAFETY_OVERPASS_FALLBACK_URL = "https://backup.invalid/api/interpreter";
+	const mock = jest
+		.spyOn(globalThis, "fetch")
+		.mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"))
+		.mockResolvedValueOnce(new Response(null, { status: 502 }));
+	try {
+		await expect(new TrailNetwork().read(center)).rejects.toMatchObject({
+			primary: "OVERPASS_TIMEOUT",
+			fallback: "HTTP_502",
+		});
+		expect(mock.mock.calls[1][1]?.signal).not.toBe(mock.mock.calls[0][1]?.signal);
+		const backup = new URL(String(mock.mock.calls[1][0])).searchParams.get("data");
+		expect(backup).toContain("node(w.paths);");
+		expect(backup).not.toContain("rel(bw.paths)");
+		expect(mock.mock.calls[1][1]?.method).toBe("GET");
+	} finally {
+		mock.mockRestore();
+		if (previous === undefined)
+			Reflect.deleteProperty(process.env, "ROUTE_SAFETY_OVERPASS_FALLBACK_URL");
+		else process.env.ROUTE_SAFETY_OVERPASS_FALLBACK_URL = previous;
+	}
+});
+const elements: Element[] = [
+	{ type: "node", id: 1, lon: 105, lat: 21, tags: { highway: "trailhead" } },
+	{ type: "node", id: 2, lon: 105.001, lat: 21 },
+	{ type: "node", id: 3, lon: 105.002, lat: 21, tags: { natural: "peak", name: "Đỉnh Đá" } },
+	{ type: "node", id: 4, lon: 105.001, lat: 21.001 },
+	{ type: "way", id: 5, nodes: [1, 2, 3], tags: { highway: "path" } },
+	{ type: "way", id: 6, nodes: [1, 4, 3], tags: { highway: "track" } },
+];
+const build = (rows = elements) => graph(rows, "Đỉnh Đá", center);
+it("uses node identities and keeps both endpoints on exclusion", () => {
+	expect(paths(build())[0].ids).toEqual([1, 2, 3]);
+	expect(paths(build(), new Set([0]))[0].ids).toEqual([1, 4, 3]);
+	expect(paths(build(), new Set([0, 2]))).toEqual([]);
+	expect(paths(graph(elements, "Đỉnh Khác", center))).toEqual([]);
+	expect(paths(build(elements.slice(1)))).toEqual([]);
+});
+it.each([
+	{ access: "permit", foot: "yes" },
+	{ barrier: "gate" },
+	{ "foot:conditional": "yes @ day" },
+	{ ford: "yes" },
+])("does not route through %j", (tags) => {
+	const rows = structuredClone(elements.slice(0, 5));
+	rows[1].tags = tags as Record<string, string>;
+	expect(paths(build(rows))).toEqual([]);
+});
+it("rejects duplicate coordinates without shared nodes and level mismatches", () => {
+	const rows = structuredClone(elements.slice(0, 5));
+	rows[4].nodes = [1, 2];
+	rows.push(
+		{ ...rows[1], id: 12 },
+		{ type: "way", id: 7, nodes: [12, 3], tags: { highway: "path" } }
+	);
+	expect(paths(build(rows))).toEqual([]);
+	rows[6].nodes = [2, 3];
+	rows[6].tags = { highway: "path", layer: "1" };
+	expect(paths(build(rows))).toEqual([]);
+});
+it("matches only complete ordered chains", () => {
+	expect(
+		matchNetwork(build(), {
+			type: "LineString",
+			coordinates: [
+				[105, 21],
+				[105.001, 21],
+				[105.002, 21],
+			],
+		})
+	).toEqual([5]);
+	expect(
+		matchNetwork(build(), {
+			type: "LineString",
+			coordinates: [
+				[105, 21],
+				[105.002, 21],
+			],
+		})
+	).toBeNull();
+});
+it("keeps the original and independently checks an alternative (synthetic)", async () => {
+	const net = new TrailNetwork();
+	jest.spyOn(net, "read").mockResolvedValue(Object.assign(elements, { stamp: Date.now() }));
+	const query = jest
+		.fn()
+		.mockResolvedValueOnce([{ idx: 0, effect: "BLOCKED" }])
+		.mockResolvedValueOnce([{ meters: 210, effect: "BLOCKED" }])
+		.mockResolvedValueOnce([{ meters: 320 }]);
+	const result = await net.discover({ query } as unknown as DataSource, center, "Đỉnh Đá");
+	expect(result.items).toMatchObject([
+		{ eligible: false, alternative: false },
+		{ eligible: true, alternative: true },
+	]);
+});
+
+it("keeps independently named hiking variants with identical endpoints", async () => {
+	const net = new TrailNetwork();
+	const variant: Element = {
+		type: "relation",
+		id: 7,
+		tags: { route: "hiking", name: "Dinh Da north" },
+		members: [{ type: "way", role: "", ref: 6 }],
+	};
+	jest
+		.spyOn(net, "read")
+		.mockResolvedValue(Object.assign([...elements, variant], { stamp: Date.now() }));
+	const query = jest
+		.fn()
+		.mockResolvedValueOnce([])
+		.mockResolvedValue([{ meters: 320 }]);
+	const result = await net.discover({ query } as unknown as DataSource, center, "Dinh Da");
+	expect(result.items.map((x) => x.ways)).toEqual([[5], [6]]);
+});
+
+it("detours an owned line only between exact network endpoints", async () => {
+	const net = new TrailNetwork();
+	jest.spyOn(net, "read").mockResolvedValue(Object.assign(elements, { stamp: Date.now() }));
+	const query = jest
+		.fn()
+		.mockResolvedValueOnce([{ idx: 0, effect: "BLOCKED" }])
+		.mockResolvedValue([{ meters: 320 }]);
+	const db = { query } as unknown as DataSource;
+	const result = await net.discover(db, center, "Forest", {
+		type: "LineString",
+		coordinates: [
+			[105, 21],
+			[105.002, 21],
+		],
+	});
+	expect(result.items).toMatchObject([{ ways: [6], alternative: true }]);
+	expect(
+		(
+			await net.discover(db, center, "Forest", {
+				type: "LineString",
+				coordinates: [
+					[105, 21],
+					[105.0021, 21],
+				],
+			})
+		).state
+	).toBe("NO_VALID_ALTERNATIVE");
+});
+
+it("prefers a shorter path with more nodes over a long two-edge detour", () => {
+	const rows = structuredClone(elements);
+	rows[1].lat = 21.02;
+	rows.push({ type: "node", id: 9, lon: 105.0015, lat: 21.0005 });
+	rows[5].nodes = [1, 4, 9, 3];
+	expect(paths(build(rows))[0].ids).toEqual([1, 4, 9, 3]);
+});
+it("only accepts polyline6 precision on complete edges", () => {
+	expect(decodePedestrianLeg("??AA")).toEqual([
+		[0, 0],
+		[0.000001, 0.000001],
+	]);
+	expect(() => decodePedestrianLeg("?")).toThrow();
+	expect(
+		matchNetwork(build(), {
+			type: "LineString",
+			coordinates: [
+				[105, 21],
+				[105.0010003, 21],
+				[105.002, 21],
+			],
+		})
+	).toEqual([5]);
+	expect(
+		matchNetwork(build(), {
+			type: "LineString",
+			coordinates: [
+				[105, 21],
+				[105.00101, 21],
+				[105.002, 21],
+			],
+		})
+	).toBeNull();
+});
+it("uses fresh cached OSM only and keeps excluded water ways out", async () => {
+	const net = new TrailNetwork();
+	const mock = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+	try {
+		net.useStore({ get: async () => JSON.stringify({ elements, stamp: Date.now() }) } as never);
+		expect((await net.read(center)).length).toBe(elements.length);
+		expect(mock).not.toHaveBeenCalled();
+		const rows = structuredClone(elements.slice(0, 5));
+		rows[4].tags = { highway: "path", waterway: "stream" };
+		expect(paths(build(rows))).toHaveLength(0);
+	} finally {
+		mock.mockRestore();
+	}
+});
+
+it("serves pinned regional OSM data offline and rejects expired data", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "ctms-osm-"));
+	const file = join(dir, "region.json");
+	const keys = [
+		"ROUTE_OSM_REUSE_POLICY",
+		"ROUTE_OSM_EXTRACTS",
+		"ROUTE_SAFETY_OVERPASS_FALLBACK_URL",
+	];
+	const original = keys.map((k) => process.env[k]);
+	const mock = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+	try {
+		process.env.ROUTE_OSM_REUSE_POLICY = "fixture";
+		Reflect.deleteProperty(process.env, "ROUTE_SAFETY_OVERPASS_FALLBACK_URL");
+		for (const age of [60000, 90000000]) {
+			const body = JSON.stringify({
+				elements,
+				osm3s: { timestamp_osm_base: new Date(Date.now() - age).toISOString() },
+			});
+			await writeFile(file, body);
+			process.env.ROUTE_OSM_EXTRACTS = JSON.stringify([
+				{ file, bbox: [104, 20, 106, 22], sha256: createHash("sha256").update(body).digest("hex") },
+			]);
+			const data = new TrailNetwork().read(center);
+			if (age === 60000) {
+				expect(paths(build(await data))[0].ids).toEqual([1, 2, 3]);
+				expect(mock).not.toHaveBeenCalled();
+			} else await expect(data).rejects.toThrow("offline");
+		}
+	} finally {
+		mock.mockRestore();
+		keys.forEach((k, i) => {
+			if (original[i] === undefined) delete process.env[k];
+			else process.env[k] = original[i];
+		});
+		await unlink(file);
+		await rmdir(dir);
+	}
+});

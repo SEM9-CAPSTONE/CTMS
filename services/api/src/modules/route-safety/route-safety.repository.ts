@@ -48,6 +48,34 @@ export async function matchLiveRouteWarnings(
 
 @Injectable()
 export class RouteSafetyRepository {
+	async declaration(route: string, host: string, geometry: GeoLineString) {
+		const [row] = await this.db.query(
+			"SELECT expected_duration_minutes AS minutes,difficulty FROM trekking_routes WHERE id=$1 AND host_id=$2 AND ST_OrderingEquals(ST_GeomFromGeoJSON(ST_AsGeoJSON(route_geom::geometry)),ST_GeomFromGeoJSON($3::text))",
+			[route, host, JSON.stringify(geometry)]
+		);
+		return row;
+	}
+	async evidence(
+		route: string,
+		host: string,
+		hash: string
+	): Promise<import("./eligibility").Assertion[]> {
+		return this.db.query(
+			`SELECT kind,revision::text AS ref,revision::text,geometry_hash AS "geometryHash", first_edge AS first,last_edge AS last,
+ (verified_at<=now() AND CASE kind WHEN 'FIELD' THEN method='FIELD_VALIDATED' WHEN 'SURVEY' THEN method='SURVEY_VALIDATED' WHEN 'NETWORK' THEN method='NETWORK_VALIDATED' WHEN 'TERRAIN' THEN method='TERRAIN_VALIDATED' WHEN 'CROSSING' THEN method IN ('SURVEY_VALIDATED','OFFICIAL_SIGNED') ELSE method='OFFICIAL_SIGNED' END) IS TRUE AS verified,
+ (extract(epoch from valid_from)*1000)::float8 AS "validFrom",(extract(epoch from valid_until)*1000)::float8 AS "validUntil",host_id AS host, requirement::text
+ FROM route_evidence_assertions e WHERE route_id=$1 AND (host_id IS NULL OR host_id=$2) AND geometry_hash=$3
+ AND activity='COMMERCIAL_TREKKING' AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM route_evidence_assertions n WHERE n.supersedes=e.revision AND n.route_id=e.route_id AND n.verified_at<=now() AND n.valid_from<=now() AND n.kind=e.kind AND n.host_id IS NOT DISTINCT FROM e.host_id)
+ ORDER BY revision LIMIT 501`,
+			[route, host, hash]
+		);
+	}
+	async access(geometry: GeoLineString) {
+		return this.db.query(
+			"SELECT a.*,d.payload::jsonb->>'claim' AS claim FROM ctms_route_access(ST_GeomFromGeoJSON($1::text)::geography,now(),now()+interval '1 microsecond') a JOIN route_access_decisions d USING(revision)",
+			[JSON.stringify(geometry)]
+		);
+	}
 	constructor(private readonly db: DataSource) {}
 
 	async findOwner(routeId: string): Promise<string | null> {
@@ -137,7 +165,9 @@ export class RouteSafetyRepository {
 		 ST_AsGeoJSON(c.geom::geometry)::json AS geometry,c."geometryRole",c.description,
 		 c."observedAt",c."issuedAt",c."fetchedAt",c."validFrom",c."validUntil",c."updatedAt",
 		 c."lifecycleStatus",c."verificationStatus",c."accuracyMeters",c."radiusMeters",c."labelPoint",
-		 ST_Distance(c.geom,r.geom) AS "distanceMeters",ST_Intersects(c.geom,r.geom) AS intersects
+		 ST_Distance(c.geom,r.geom) AS "distanceMeters",ST_Intersects(c.geom,r.geom) AS intersects,
+ CASE WHEN c."sourceType"='RESOURCE' AND GeometryType(c.geom::geometry)='LINESTRING' AND ST_Intersects(c.geom,r.geom)
+ THEN ARRAY(SELECT s.path[1] FROM ST_DumpSegments(r.geom::geometry) s WHERE ST_Intersects(s.geom::geography,c.geom) ORDER BY s.path[1] LIMIT 101) END AS "crossingEdges"
 		FROM candidates c CROSS JOIN route r
 		WHERE c."sourceType" <> 'RESOURCE' OR (
 		 GeometryType(c.geom::geometry) IN ('POINT', 'LINESTRING')

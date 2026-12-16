@@ -153,6 +153,33 @@ describe("TerrainService", () => {
 			});
 			await expect(api.validateMinimumDuration("host", line, 300)).resolves.toBeUndefined();
 		});
+		it("rejects a distance-only duration when elevation is available and surface matching fails", async () => {
+			fetchMock.mockImplementation(async (input) => {
+				const segment = new URL(String(input)).pathname.split("/").at(-1);
+				if (!segment) throw Error("Missing elevation request path");
+				const locations = segment.replace(".json", "");
+				return new Response(
+					JSON.stringify(
+						locations.split(";").map((location) => {
+							const [lon, lat] = location.split(",").map(Number);
+							return [lon, lat, 100 + ((lon - 108) / 0.12) * 1400];
+						})
+					)
+				);
+			});
+			const api = service();
+			const result = await api.analyze("host", line);
+			expect(result.estimateBasis).toBe("PARTIAL");
+			expect(result.unknownDistanceMeters).toBeCloseTo(result.distanceMeters);
+			expect(result.minimumMinutes).toBeGreaterThanOrEqual(419);
+			expect(result.estimatedMinutes).toBeGreaterThan(result.minimumMinutes);
+			await expect(api.validateMinimumDuration("host", line, 237)).rejects.toMatchObject({
+				response: { code: "ROUTE_DURATION_TOO_SHORT", minimumMinutes: result.minimumMinutes },
+			});
+			await expect(
+				api.validateMinimumDuration("host", line, result.minimumMinutes)
+			).resolves.toBeUndefined();
+		});
 	});
 });
 
@@ -187,7 +214,7 @@ describe("Terrain calculations", () => {
 			descentMeters: 30,
 			maxSlopePercent: 60,
 			estimatedMinutes: 26,
-			minimumMinutes: 3,
+			minimumMinutes: 24,
 			estimateBasis: "PARTIAL",
 		});
 		expect(result.profile[2].slopePercent).toBe(-30);

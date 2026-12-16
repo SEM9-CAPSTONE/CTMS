@@ -26,6 +26,27 @@ export function RouteSafetyLegend({ data, loading, error, valid, onRetry }: Safe
 			aria-label="Chú giải bản đồ"
 			className="absolute right-3 bottom-3 z-20 w-56 max-w-[calc(100%-1.5rem)] rounded-lg border border-slate-200 bg-white/95 p-3 text-[11px] text-slate-800 shadow-md"
 		>
+			{data?.accessDecisions?.length ? (
+				<div role="alert" className="max-h-32 overflow-auto font-semibold text-red-800">
+					<p>
+						{data.accessDecisions.some((d) => d.effect !== "WARN_ONLY")
+							? "Chưa thể gửi duyệt tuyến này"
+							: "Thông tin khu vực"}
+					</p>
+					{data.accessDecisions.map((d) => (
+						<p key={d.revision}>
+							{d.effect === "WARN_ONLY"
+								? "Lưu ý"
+								: d.effect === "BLOCKED"
+									? "Cấm đi qua"
+									: d.effect === "RESTRICTED"
+										? "Có điều kiện"
+										: "Chờ xác minh"}{" "}
+							· {d.reason}
+						</p>
+					))}
+				</div>
+			) : null}
 			<div className="flex items-center justify-between gap-2">
 				<h3 className="text-xs font-extrabold uppercase tracking-wide">Chú giải</h3>
 				<button
@@ -66,13 +87,9 @@ export function RouteSafetyLegend({ data, loading, error, valid, onRetry }: Safe
 						</span>
 					))}
 			</div>
-			<div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-slate-500">
-				<span className="flex items-center gap-1">
-					<i className="size-2.5 rounded-full bg-slate-500" />
-					Chưa rõ mức độ
-				</span>
-				{features.some(isMutedFeature) && <span>Màu nhạt: cũ/chưa rõ hiệu lực</span>}
-			</div>
+			{features.some(isMutedFeature) && (
+				<p className="mt-1 text-slate-500">Màu nhạt: cũ/chưa rõ hiệu lực</p>
+			)}
 		</section>
 	);
 }

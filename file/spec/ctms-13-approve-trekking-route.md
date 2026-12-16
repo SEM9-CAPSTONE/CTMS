@@ -137,3 +137,7 @@ TBD — Technical Design.
 
 
 Exact mandatory approval checklist and exact `route_status` values must come from the authoritative data/rule source.
+
+## Route eligibility amendment — 2026-12-16
+
+Review the saved geometry and current server-side eligibility, evidence, terrain, hazards and applicable access restrictions. Admin approval is a CTMS lifecycle decision, not legal authorization. Applicable authoritative restrictions cannot be overridden by approval; concurrent restriction changes must be enforced transactionally and return HTTP 409 for prohibited operations. Missing evidence is not permission; advisory findings alone do not replace the existing approval policy. Retain existing user-report/danger-zone review. See [CTMS-010](ctms-10-create-trekking-route-on-map.md) and [technical report](../../docs/automated-hazard-route-planning-feasibility.md).

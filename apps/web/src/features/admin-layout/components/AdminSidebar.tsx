@@ -62,7 +62,7 @@ export function AdminSidebar({
 						? {
 								...counts.data,
 								porterVerifications:
-									counts.data.porterVerifications + (counts.data.porterLevelRequests ?? 0),
+									(counts.data.porterVerifications ?? 0) + (counts.data.porterLevelRequests ?? 0),
 							}
 						: undefined
 				}

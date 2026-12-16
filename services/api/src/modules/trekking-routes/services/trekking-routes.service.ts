@@ -205,6 +205,16 @@ export class TrekkingRoutesService {
 		await this.terrain.validateMinimumDuration(hostId, dto.geometry, dto.expectedDurationMinutes);
 		return this.dataSource.transaction(async (manager: EntityManager) => {
 			const transactionalRepository = manager.withRepository(this.trekkingRoutesRepository);
+			const source = dto.sourceRouteId
+				? (
+						await manager.query(
+							"SELECT id,updated_at,md5(ST_AsEWKB(route_geom::geometry)::text) AS fingerprint FROM trekking_routes WHERE id=$1 AND host_id=$2 AND status='active' FOR SHARE",
+							[dto.sourceRouteId, hostId]
+						)
+					)[0]
+				: undefined;
+			if (dto.sourceRouteId && !source)
+				throw new ConflictException("Tuyến gốc không còn khả dụng.");
 			const route = await transactionalRepository.createDraft({
 				hostId,
 				name: dto.name,
@@ -221,7 +231,7 @@ export class TrekkingRoutesService {
 				targetType: "trekking_route",
 				targetId: route.id,
 				before: null,
-				after: this.buildAuditSnapshot(route),
+				after: { ...this.buildAuditSnapshot(route), ...(source ? { reusedFrom: source } : {}) },
 				reason: "host_create_trekking_route",
 			});
 

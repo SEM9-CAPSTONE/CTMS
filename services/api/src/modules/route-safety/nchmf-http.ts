@@ -11,7 +11,8 @@ export function providerUrl(value: string): URL {
 
 export async function readProviderJson(url: URL, init: RequestInit): Promise<unknown> {
 	const response = await fetch(url, { ...init, redirect: "error", cache: "no-store" });
-	if (!response.ok || !response.body) throw new Error("Safety provider request failed");
+	if (!response.ok || !response.body)
+		throw Object.assign(new Error("Safety provider request failed"), { status: response.status });
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];
 	let size = 0;
@@ -26,7 +27,28 @@ export async function readProviderJson(url: URL, init: RequestInit): Promise<unk
 	} finally {
 		await reader.cancel();
 	}
-	return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+	const body = Buffer.concat(chunks)
+		.toString("utf8")
+		.replace(/^\uFEFF/, "");
+	try {
+		return JSON.parse(body) as unknown;
+	} catch {
+		const kind = !body.trim()
+			? "EMPTY_BODY"
+			: !/^\s*</.test(body)
+				? "MALFORMED_JSON"
+				: /parse error|static error/i.test(body)
+					? "QUERY_ERROR"
+					: /<html\b|<!doctype html/i.test(body)
+						? "HTML"
+						: /^\s*<\?xml/i.test(body)
+							? "XML"
+							: "MARKUP";
+		throw Object.assign(new SyntaxError("Invalid provider JSON"), {
+			status: response.status,
+			kind,
+		});
+	}
 }
 
 export function objectRecord(value: unknown): Record<string, unknown> {

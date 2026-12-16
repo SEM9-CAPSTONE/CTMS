@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { APP_FILTER } from "@nestjs/core";
 import { DataSource } from "typeorm";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
@@ -11,14 +12,19 @@ import { TrekkingRoute } from "./entities/trekking-route.entity";
 import { CheckpointsRepository } from "./repositories/checkpoints.repository";
 import { RouteDangerZonesRepository } from "./repositories/route-danger-zones.repository";
 import { TrekkingRoutesRepository } from "./repositories/trekking-routes.repository";
+import { RouteAccessFilter } from "./route-access.filter";
+import { RouteMonitor } from "./route-monitor";
+import { RoutePlanningController } from "./route-planning.controller";
 import { CheckpointsService } from "./services/checkpoints.service";
 import { RouteDangerZonesService } from "./services/route-danger-zones.service";
 import { TrekkingRoutesService } from "./services/trekking-routes.service";
 
 @Module({
 	imports: [RouteSafetyModule, InAppNotificationsModule],
-	controllers: [TrekkingRoutesController],
+	controllers: [RoutePlanningController, TrekkingRoutesController],
 	providers: [
+		RouteMonitor,
+		{ provide: APP_FILTER, useClass: RouteAccessFilter },
 		TrekkingRoutesService,
 		CheckpointsService,
 		RouteDangerZonesService,

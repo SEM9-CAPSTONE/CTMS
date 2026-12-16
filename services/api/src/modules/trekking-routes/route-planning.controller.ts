@@ -1,0 +1,459 @@
+import { randomUUID } from "node:crypto";
+import { Inject, Optional } from "@nestjs/common";
+import {
+	BadRequestException,
+	Body,
+	Controller,
+	HttpCode,
+	HttpException,
+	Post,
+	Req,
+	UseGuards,
+} from "@nestjs/common";
+import { IsString, IsUUID, MaxLength } from "class-validator";
+import Redis from "ioredis";
+import { DataSource } from "typeorm";
+import { Roles } from "../auth/decorators/roles.decorator";
+import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
+import { RolesGuard } from "../auth/guards/roles.guard";
+import { ROUTE_CONTEXT } from "../route-safety/route-context.policy";
+import { RouteSafetyService } from "../route-safety/route-safety.service";
+import { TerrainService } from "../route-safety/terrain.service";
+import { UserRole } from "../users/entities/user.entity";
+import { discoverLandmarks, screenLandmarks } from "./maptiler-trails";
+import { surveySuggestions } from "./survey-catalog";
+import { TrailReadError, discoveryFailure, sharedTrailNetwork } from "./trail-network";
+
+class Search {
+	@IsString() @MaxLength(120) query!: string;
+}
+class Selection {
+	@IsUUID() token!: string;
+}
+type Actor = { user: { userId: string } };
+type Place = {
+	bbox?: number[];
+	label: string;
+	source: "CTMS" | "MAP";
+	center?: number[];
+	ids: string[];
+};
+type Feature = {
+	bbox?: number[];
+	place_name?: string;
+	relevance?: number;
+	center?: number[];
+	context?: { country_code?: string; short_code?: string }[];
+};
+export const foldPlace = (s: string) =>
+	s
+		.normalize("NFD")
+		.replace(/\p{M}/gu, "")
+		.toLowerCase()
+		.replace(/đ/g, "d")
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim();
+const matches = (s: string, q: string) => ` ${foldPlace(s)} `.includes(` ${q} `);
+export function relevantPlace(
+	f: Feature,
+	q: string
+): f is Feature & { place_name: string; center: number[] } {
+	return (
+		typeof f?.place_name === "string" &&
+		f.place_name.length <= 300 &&
+		matches(f.place_name, q) &&
+		typeof f.relevance === "number" &&
+		f.relevance >= 0.8 &&
+		Array.isArray(f.context) &&
+		f.context.some((c) => String(c?.country_code || c?.short_code).toLowerCase() === "vn") &&
+		Array.isArray(f.center) &&
+		f.center.length === 2 &&
+		f.center.every(Number.isFinite) &&
+		f.center[0] >= 102 &&
+		f.center[0] <= 110 &&
+		f.center[1] >= 8 &&
+		f.center[1] <= 24
+	);
+}
+const eligible = `host_id=$1 AND status='active' AND ST_IsValid(route_geom::geometry) AND ST_NPoints(route_geom::geometry) BETWEEN 2 AND 10000 AND ST_Length(route_geom)>0 AND ST_CoveredBy(route_geom::geometry,ST_MakeEnvelope(102,8,110,24,4326))`;
+@Controller("trekking-routes")
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.HOST)
+export class RoutePlanningController {
+	private readonly selections = new Map<string, { host: string; place: Place; until: number }>();
+	private readonly limits = new Map<string, { count: number; until: number }>();
+	private cooldown = 0;
+	constructor(
+		@Inject(DataSource) private readonly db: DataSource,
+		@Optional() @Inject(TerrainService) private terrain?: TerrainService,
+		@Optional() @Inject(RouteSafetyService) private safety?: RouteSafetyService
+	) {}
+	private network = sharedTrailNetwork;
+	private redis = process.env.REDIS_URL
+		? new Redis(process.env.REDIS_URL, {
+				lazyConnect: true,
+				connectTimeout: 1000,
+				maxRetriesPerRequest: 0,
+				retryStrategy: () => null,
+			}).on("error", () => {})
+		: undefined;
+	onModuleInit() {
+		this.network.useStore(this.redis);
+	}
+	onModuleDestroy() {
+		this.network.useStore(undefined);
+		this.redis?.disconnect();
+	}
+	private async check(host: string) {
+		if (this.redis) {
+			const count = await this.redis
+				.eval(
+					"local n=redis.call('incr',KEYS[1]); if n==1 then redis.call('expire',KEYS[1],60) end; return n",
+					1,
+					`planning:rate:${host}`
+				)
+				.catch(() => null);
+			if (count !== null && Number(count) > 40)
+				throw new HttpException("Vui lòng thử lại sau.", 429);
+		}
+		const now = Date.now();
+		for (const [key, v] of this.selections) if (v.until <= now) this.selections.delete(key);
+		for (const [key, v] of this.limits) if (v.until <= now) this.limits.delete(key);
+		const limit = this.limits.get(host) ?? { count: 0, until: now + 60000 };
+		this.limits.set(host, limit);
+		if (++limit.count > 40)
+			throw new HttpException(
+				{ code: "RATE_LIMITED", message: "Bạn tìm kiếm quá nhanh. Vui lòng thử lại sau." },
+				429
+			);
+	}
+	@Post("locations/resolve")
+	@HttpCode(200)
+	async resolve(@Req() req: Actor, @Body() body: Search) {
+		const host = req.user.userId;
+		await this.check(host);
+		const text = body.query.normalize("NFC").trim().replace(/\s+/g, " ");
+		const q = foldPlace(text);
+		if (q.length < 3 || !/[a-z]/.test(q)) return { state: "LOCATION_NOT_FOUND", items: [] };
+		const owned: { id: string; name: string }[] = await this.db.query(
+			`SELECT id,name FROM trekking_routes WHERE ${eligible} ORDER BY updated_at DESC,id`,
+			[host]
+		);
+		const routes = owned
+			.filter((r) => matches(r.name, q))
+			.sort((a, b) => Number(foldPlace(b.name) === q) - Number(foldPlace(a.name) === q));
+		const places: Place[] = [];
+		if (routes.length)
+			places.push({
+				label: routes.length === 1 ? routes[0].name : text,
+				source: "CTMS",
+				ids: routes.slice(0, 20).map((r) => r.id),
+			});
+		const key = process.env.MAPTILER_API_KEY;
+		let provider = "PROVIDER_UNAVAILABLE";
+		if (key && Date.now() < this.cooldown) provider = "RATE_LIMITED";
+		else if (key)
+			try {
+				const url = new URL(`https://api.maptiler.com/geocoding/${encodeURIComponent(text)}.json`);
+				url.search = new URLSearchParams({
+					country: "vn",
+					language: "vi",
+					limit: "5",
+					key,
+				}).toString();
+				const res = await fetch(url, { signal: AbortSignal.timeout(3500), redirect: "error" });
+				if (res.status === 429) {
+					const wait = res.headers.get("retry-after") || "60";
+					this.cooldown = Math.max(
+						Date.now() + 1000,
+						(/^\d+$/.test(wait) ? Date.now() + Number(wait) * 1000 : Date.parse(wait)) ||
+							Date.now() + 60000
+					);
+					provider = "RATE_LIMITED";
+				} else if (res.ok) {
+					provider = "INVALID_RESPONSE";
+					const data = await res.json();
+					if (
+						Array.isArray(data?.features) &&
+						data.features.every(
+							(f: Feature) =>
+								typeof f?.place_name === "string" &&
+								Array.isArray(f.center) &&
+								f.center.length === 2 &&
+								f.center.every(Number.isFinite)
+						)
+					) {
+						provider = data.features.length ? "AVAILABLE" : "EMPTY";
+						for (const f of data.features.slice(0, 5) as Feature[]) {
+							if (
+								!relevantPlace(f, q) ||
+								places.some(
+									(p) => p.label === f.place_name && String(p.center) === String(f.center)
+								)
+							)
+								continue;
+							places.push({
+								label: f.place_name,
+								center: f.center,
+								bbox:
+									Array.isArray(f.bbox) &&
+									f.bbox.length === 4 &&
+									f.bbox.every(Number.isFinite) &&
+									f.bbox[0] >= 102 &&
+									f.bbox[2] <= 110 &&
+									f.bbox[1] >= 8 &&
+									f.bbox[3] <= 24 &&
+									f.bbox[0] < f.bbox[2] &&
+									f.bbox[1] < f.bbox[3] &&
+									f.bbox[0] <= f.center[0] &&
+									f.bbox[2] >= f.center[0] &&
+									f.bbox[1] <= f.center[1] &&
+									f.bbox[3] >= f.center[1]
+										? f.bbox
+										: undefined,
+								source: "MAP",
+								ids: [],
+							});
+						}
+					}
+				}
+			} catch {
+				/* No key-bearing URLs in logs. Owner results remain usable. */
+			}
+		const items = await Promise.all(
+			places.map(async (place) => {
+				if (this.selections.size >= 3000) {
+					const oldest = this.selections.keys().next();
+					if (!oldest.done) this.selections.delete(oldest.value);
+				}
+				const token = randomUUID();
+				this.selections.set(token, { host, place, until: Date.now() + 300000 });
+				await this.redis
+					?.set(`planning:place:${token}`, JSON.stringify({ host, place }), "EX", 300)
+					.catch(() => null);
+				return {
+					token,
+					bbox: place.bbox,
+					center: place.center,
+					label: place.label,
+					source: place.source,
+				};
+			})
+		);
+		return {
+			provider,
+			state:
+				items.length > 1
+					? "LOCATION_AMBIGUOUS"
+					: items.length
+						? "SELECTION_REQUIRED"
+						: ["AVAILABLE", "EMPTY"].includes(provider)
+							? "LOCATION_NOT_FOUND"
+							: "PROVIDER_UNAVAILABLE",
+			items,
+		};
+	}
+	@Post("suggestions")
+	@HttpCode(200)
+	async suggestions(@Req() req: Actor, @Body() body: Selection) {
+		const host = req.user.userId;
+		await this.check(host);
+		const local = this.selections.get(body.token);
+		const cached = local
+			? null
+			: await this.redis?.get(`planning:place:${body.token}`).catch(() => null);
+		const selection =
+			local ?? (cached ? (JSON.parse(cached) as { host: string; place: Place }) : undefined);
+		if (!selection || selection.host !== host)
+			throw new BadRequestException({
+				code: "LOCATION_UNCONFIRMED",
+				message: "Vui lòng chọn lại địa điểm.",
+			});
+		const { ids, center, label } = selection.place;
+		const rows = ids.length
+			? await this.db.query(
+					`SELECT id,name,description,difficulty,expected_duration_minutes AS "expectedDurationMinutes",
+ ST_AsGeoJSON(ST_StartPoint(route_geom::geometry))::json AS start,ST_AsGeoJSON(ST_EndPoint(route_geom::geometry))::json AS finish,ST_AsGeoJSON(route_geom::geometry,15)::json geometry,route_drawing AS drawing,ST_Length(route_geom) AS "lengthMeters",updated_at AS "updatedAt",
+ COALESCE(d.effect,'UNKNOWN') access,d.reason,d.revision
+ FROM trekking_routes LEFT JOIN LATERAL (SELECT * FROM ctms_route_access(route_geom,now(),now()+interval '1 microsecond') WHERE effect<>'WARN_ONLY' LIMIT 1) d ON true
+ WHERE ${eligible} AND id=ANY($2::uuid[])
+ AND ($3::float8 IS NULL OR ST_DWithin(route_geom,ST_SetSRID(ST_Point($3::float8,$4::float8),4326)::geography,15000))
+ ORDER BY (d.effect IS NULL) DESC,array_position($2::uuid[],id) LIMIT 20`,
+					[host, ids, center?.[0] ?? null, center?.[1] ?? null]
+				)
+			: [];
+		const seen = new Set<string>();
+		const items = rows
+			.filter((r: { geometry: unknown; name: string }) => {
+				const key = JSON.stringify([r.name, r.geometry]);
+				if (seen.has(key)) return false;
+				seen.add(key);
+				return true;
+			})
+			.map((r: { access: string }) => ({
+				...r,
+				source: "CTMS",
+				completeness: "SAVED_LINE",
+				destination: label,
+				eligible: r.access === "UNKNOWN",
+			}));
+		let context: unknown;
+		const sources: Record<string, string> = {};
+		let discovery = "PERSONAL";
+		if (center) {
+			discovery = "SOURCE_NOT_AUTHORIZED";
+			if (process.env.ROUTE_SURVEY_CATALOG) {
+				try {
+					const surveys = await surveySuggestions(this.db, label, center);
+					items.push(...surveys);
+					sources.survey = surveys.length ? "AVAILABLE" : "EMPTY";
+					discovery = surveys.length ? "CANDIDATES" : "INSUFFICIENT_ROUTE_DATA";
+				} catch {
+					sources.survey = "PROVIDER_UNAVAILABLE";
+					discovery = "PROVIDER_UNAVAILABLE";
+				}
+			}
+			const landmarks = await discoverLandmarks({ center, label, bbox: selection.place.bbox });
+			sources.maptiler = landmarks.state;
+			if (landmarks.errors.length) sources.maptilerDetails = landmarks.errors.join(",");
+			if (landmarks.points.length)
+				context = {
+					points: landmarks.points,
+					edges: [],
+					counts: {
+						starts: landmarks.points.filter((p) => p.start).length,
+						ends: landmarks.points.filter((p) => !p.start).length,
+					},
+				};
+			let routed = false;
+			try {
+				const generated = await screenLandmarks(this.db, landmarks);
+				items.push(...generated);
+				routed = generated.some((g) => g.eligible);
+				if (!generated.length && landmarks.routes.length) sources.maptiler = "INVALID_GEOMETRY";
+			} catch {
+				sources.maptiler = "SPATIAL_ERROR";
+			}
+			if (routed) {
+				discovery = "CANDIDATES";
+				sources.osm = "NOT_REQUESTED";
+			} else {
+				const publicReader =
+					(process.env.ROUTE_SAFETY_OVERPASS_URL || ROUTE_CONTEXT.overpassUrl) ===
+					ROUTE_CONTEXT.overpassUrl;
+				if (
+					process.env.ROUTE_OSM_REUSE_POLICY?.trim() ||
+					(publicReader && process.env.ROUTE_OSM_REUSE_POLICY === undefined)
+				) {
+					try {
+						const result = await this.network.discover(this.db, center, label);
+						items.push(...result.items);
+						if ("context" in result && result.context)
+							context = {
+								...result.context,
+								points: [...result.context.points, ...landmarks.points],
+							};
+						discovery = result.state;
+					} catch (error) {
+						const reason =
+							error instanceof TrailReadError ? error.message : discoveryFailure(error);
+						if (error instanceof TrailReadError) {
+							sources.primary = error.primary;
+							if (error.fallback) sources.fallback = error.fallback;
+						} else if (reason.startsWith("SPATIAL_")) sources.postgis = reason;
+						else sources.failure = reason;
+						discovery = [
+							"RATE_LIMITED",
+							"INCOMPLETE",
+							"OVERPASS_HTML",
+							"OVERPASS_GATEWAY",
+							"OVERPASS_TIMEOUT",
+							"SPATIAL_ERROR",
+							"SPATIAL_TIMEOUT",
+						].includes(reason)
+							? reason
+							: "PROVIDER_UNAVAILABLE";
+					}
+				}
+				sources.osm = sources.postgis ? "NETWORK_LOADED" : discovery;
+				if (discovery === "SOURCE_NOT_AUTHORIZED" && landmarks.state !== "NOT_CONFIGURED")
+					discovery = landmarks.state;
+			}
+		}
+		const restricted = items.find(
+			(x: { source: string; access: string }) => x.source === "CTMS" && x.access === "BLOCKED"
+		);
+		if (restricted && process.env.ROUTE_OSM_REUSE_POLICY?.trim()) {
+			try {
+				const coords = restricted.geometry.coordinates;
+				const detours = await this.network.discover(
+					this.db,
+					coords[Math.floor(coords.length / 2)],
+					restricted.name,
+					restricted.geometry
+				);
+				const fresh = detours.items.filter(
+					(d) => !items.some((i: { id: string }) => i.id === d.id)
+				);
+				items.push(...fresh);
+				if (!detours.items.length) discovery = "NO_VALID_ALTERNATIVE";
+			} catch {
+				discovery = "PROVIDER_UNAVAILABLE";
+			}
+		}
+		if (center) {
+			// Keep blocked originals visible without dropping their usable detours.
+			const previews = items.filter((item: { eligible: boolean }) => item.eligible).slice(0, 3);
+			const blocked = items
+				.filter((item: { eligible: boolean }) => !item.eligible)
+				.slice(0, 3 - previews.length);
+			items.splice(0, items.length, ...previews, ...blocked);
+			for (const item of items) {
+				const terrain = await this.terrain?.analyze(host, item.geometry).catch(() => undefined);
+				const assessment = await this.safety
+					?.analyze(host, { geometry: item.geometry })
+					.catch(() => undefined);
+				const eligibility = assessment?.eligibility;
+				Object.assign(item, {
+					assessmentAvailable: Boolean(eligibility),
+					designStatus: eligibility?.designStatus ?? "UNVERIFIED",
+					operationStatus: eligibility?.operationStatus ?? "UNVERIFIED",
+					terrainStatus: terrain?.status ?? "UNAVAILABLE",
+					assessment: eligibility?.status ?? "UNVERIFIED",
+					eligible:
+						item.eligible &&
+						eligibility?.status !== "BLOCKED" &&
+						eligibility?.existingGate !== "HOLD",
+					ascent: terrain?.ascentMeters,
+					descent: terrain?.descentMeters,
+					grade: terrain?.legs.some((l) => l.terrain === "HARD")
+						? "Khó"
+						: terrain?.legs.length && terrain.legs.every((l) => l.terrain !== "UNKNOWN")
+							? terrain.legs.some((l) => l.terrain === "MODERATE")
+								? "Trung bình"
+								: "Dễ"
+							: null,
+					expectedDurationMinutes: terrain?.estimatedMinutes ?? item.expectedDurationMinutes,
+				});
+			}
+		}
+		return {
+			context,
+			sources,
+			label,
+			location: "LOCATION_CONFIRMED",
+			discovery,
+			state: items.length
+				? "CANDIDATES"
+				: discovery === "RATE_LIMITED" || discovery === "NO_VALID_ALTERNATIVE"
+					? discovery
+					: discovery.startsWith("OVERPASS_") ||
+							discovery.startsWith("SPATIAL_") ||
+							discovery === "PROVIDER_UNAVAILABLE" ||
+							discovery === "INCOMPLETE"
+						? "PROVIDER_UNAVAILABLE"
+						: "INSUFFICIENT_ROUTE_DATA",
+			items,
+		};
+	}
+}

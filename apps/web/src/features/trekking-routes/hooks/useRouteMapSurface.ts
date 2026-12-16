@@ -51,7 +51,7 @@ export function useRouteMapSurface(
 					center: centerRef.current,
 					zoom: 13,
 					attributionControl: false,
-					pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+					pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
 					maxCanvasSize: [2048, 2048],
 					maxTileCacheSize: 64,
 					maxTileCacheZoomLevels: 2,

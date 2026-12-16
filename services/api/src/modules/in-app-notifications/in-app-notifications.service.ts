@@ -69,7 +69,8 @@ const SELECT_NOTIFICATION = `SELECT n.id, n.event_type, n.occurred_at, n.created
 	to_char(n.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_time,
 	n.trip_id, n.review_id, n.trekking_route_id, COALESCE(route.name, t.title) AS title,
 	(u.status = 'active' AND CASE
-		WHEN n.event_type = '${InAppNotificationType.TREKKING_ROUTE_APPROVED}'
+		WHEN n.event_type = 'trekking_route.access_changed' THEN route.id IS NOT NULL AND ((route.host_id=u.id AND ${HAS_HOST_ROLE}) OR ${HAS_ADMIN_ROLE})
+ WHEN n.event_type = '${InAppNotificationType.TREKKING_ROUTE_APPROVED}'
 			THEN route.id IS NOT NULL AND route.host_id = u.id AND ${HAS_HOST_ROLE}
 		WHEN t.id IS NULL THEN FALSE
 		WHEN n.event_type IN (
@@ -274,7 +275,10 @@ function notificationView(row: NotificationRow): NotificationView {
 		row.accessible &&
 		row.trekking_route_id &&
 		row.title &&
-		row.event_type === InAppNotificationType.TREKKING_ROUTE_APPROVED
+		[
+			InAppNotificationType.ROUTE_ACCESS_CHANGED,
+			InAppNotificationType.TREKKING_ROUTE_APPROVED,
+		].includes(row.event_type)
 	) {
 		target = {
 			type: "trekking_route",

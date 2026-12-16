@@ -13,7 +13,7 @@ export const ROUTE_DURATION = {
 	minutesPerHour: 60,
 	metersPerKm: 1000,
 	errorCode: "ROUTE_DURATION_TOO_SHORT",
-	modelVersion: "tcvn-14602-v2",
+	modelVersion: "tcvn-14602-v3",
 } as const;
 
 export function roundDurationMinutes(minutes: number): number {
@@ -61,6 +61,20 @@ export function estimateRouteDuration(
 				ROUTE_DURATION.smallerTimeWeight * Math.min(horizontalMinutes, verticalMinutes);
 	const estimatedMinutes = roundDurationMinutes(referenceMinutes);
 	const complete = verticalAvailable && adequateElevationSampling && unknownDistanceMeters === 0;
+	// The CTMS validation floor is deliberately weaker than the combined
+	// reference on incomplete terrain. Losing surface metadata must not discard
+	// a sufficiently sampled elevation profile (e.g. when Overpass is down).
+	// Sparse or missing elevation retains the existing distance-only fallback.
+	const distanceFloorMinutes =
+		(distanceMeters * ROUTE_DURATION.minutesPerHour) /
+		(ROUTE_DURATION.metersPerKm * WALKING_SPEED_KMH.UNKNOWN);
+	const minimumMinutes = complete
+		? estimatedMinutes
+		: roundDurationMinutes(
+				verticalMinutes !== null && adequateElevationSampling
+					? Math.max(horizontalMinutes, verticalMinutes)
+					: distanceFloorMinutes
+			);
 	let estimateBasis: RouteDurationEstimate["estimateBasis"] = "PARTIAL";
 	if (complete) estimateBasis = "TCVN";
 	else if (!verticalAvailable) estimateBasis = "DISTANCE_ONLY";
@@ -68,12 +82,7 @@ export function estimateRouteDuration(
 		horizontalMinutes,
 		verticalMinutes,
 		estimatedMinutes,
-		minimumMinutes: complete
-			? estimatedMinutes
-			: roundDurationMinutes(
-					(distanceMeters * ROUTE_DURATION.minutesPerHour) /
-						(ROUTE_DURATION.metersPerKm * WALKING_SPEED_KMH.UNKNOWN)
-				),
+		minimumMinutes,
 		estimateBasis,
 		classifiedDistanceMeters: distanceMeters - unknownDistanceMeters,
 		unknownDistanceMeters,

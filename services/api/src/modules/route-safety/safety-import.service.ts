@@ -4,10 +4,15 @@ import { ConfigService } from "@nestjs/config";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { DataSource } from "typeorm";
 import type { ImportSafetyDto } from "./dto/import-safety.dto";
+import { type SignedNotice, recordNotice } from "./official-access";
 import { parseSafetyInput } from "./safety-input";
 
 @Injectable()
 export class SafetyImportService {
+	notice(dto: SignedNotice) {
+		const policies = JSON.parse(this.config.get<string>("ROUTE_ACCESS_POLICIES") || "[]");
+		return recordNotice(this.db, dto, Array.isArray(policies) ? policies : []);
+	}
 	constructor(
 		private readonly db: DataSource,
 		private readonly config: ConfigService

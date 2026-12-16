@@ -13,5 +13,6 @@ export const NOTIFICATION_EVENTS = {
 	MEMBER_DEVICE_LOST: "trip.member_device_lost",
 	MEMBER_JOURNEY_STOPPED: "trip.member_journey_stopped",
 	MEMBER_JOURNEY_RESUMED: "trip.member_journey_resumed",
+	ROUTE_ACCESS_CHANGED: "trekking_route.access_changed",
 	TREKKING_ROUTE_APPROVED: "trekking_route.approved",
 } as const;

@@ -22,6 +22,8 @@ import { AnalyzeRouteDto, RouteSafetySourceQueryDto } from "./dto/analyze-route.
 import { ImportSafetyDto } from "./dto/import-safety.dto";
 // biome-ignore lint/style/useImportType: DTO validation metadata
 import { VerifiedZonesQueryDto } from "./dto/verified-zones-query.dto";
+// biome-ignore lint/style/useImportType: NestJS ValidationPipe requires the DTO runtime class.
+import { SignedNotice } from "./official-access";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { RouteSafetyService } from "./route-safety.service";
 // biome-ignore lint/style/useImportType: Nest injection metadata
@@ -81,6 +83,12 @@ export class RouteSafetyController {
 		@Query() query: RouteSafetySourceQueryDto
 	) {
 		return this.safety.analyzeForReview(routeId, query.source);
+	}
+
+	@Post("official-notices")
+	@Roles(UserRole.ADMIN)
+	notice(@Body() dto: SignedNotice) {
+		return this.imports.notice(dto);
 	}
 
 	@Post("import")

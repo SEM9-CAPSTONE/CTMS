@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { httpClient } from "../../../core/api";
 import { useRouteSafety } from "../../route-safety/hooks/useRouteSafety";
 import { useRouteTerrain } from "../../route-safety/hooks/useRouteTerrain";
 import {
@@ -19,6 +20,9 @@ vi.mock("../../route-safety/hooks/useRouteTerrain", () => ({ useRouteTerrain: vi
 vi.mock("../../route-safety/hooks/useRouteSafety", () => ({ useRouteSafety: vi.fn(() => ({})) }));
 vi.mock("../../route-safety/components/VerifiedDangerZonesLayer", () => ({
 	VerifiedDangerZonesLayer: () => null,
+}));
+vi.mock("../../route-safety/components/EligibilityPanel", () => ({
+	EligibilityPanel: () => <section>Kiểm tra tuyến đường</section>,
 }));
 
 const a: Position = [107.579, 16.468];
@@ -91,12 +95,47 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+it("previews and adopts a suggestion on the same map, above the route information", async () => {
+	const post = vi
+		.spyOn(httpClient, "post")
+		.mockResolvedValueOnce({
+			items: [{ label: "Lối mòn ven hồ", source: "MAP", token: "fixture", center: a }],
+		})
+		.mockResolvedValueOnce({ items: [{ ...route, source: "MAPTILER", eligible: true }] });
+	setup();
+	const map = screen.getByTestId("route-map-surface");
+	const info = screen.getByRole("heading", { name: "Thông tin tuyến đường" });
+	expect(map.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	fireEvent.change(screen.getByLabelText("Tìm cung trekking hoặc địa điểm"), {
+		target: { value: "Lối mòn ven hồ" },
+	});
+	await settle();
+	await act(async () => {
+		click("Lối mòn ven hồ");
+	});
+	expect(screen.getByRole("heading", { name: "Xem trước tuyến đường" })).toBeTruthy();
+	expect(screen.getAllByTestId("route-map-surface")).toEqual([map]);
+	expect(map.querySelector('polyline[stroke="#ef6c35"]')).not.toBeNull();
+	expect(screen.queryByText("Chưa rõ mức độ")).toBeNull();
+	expect(screen.getByLabelText("Tên tuyến")).toHaveValue("");
+	expect(useRouteSafety).toHaveBeenLastCalledWith(hybrid, undefined);
+	await act(async () => click("Sử dụng tuyến này"));
+	expect(screen.getAllByTestId("route-map-surface")).toEqual([map]);
+	expect(screen.getByRole("heading", { name: "Vẽ tuyến đường" })).toBeTruthy();
+	expect(screen.getByLabelText("Tên tuyến")).toHaveValue(route.name);
+	expect(screen.getByLabelText("Thời lượng dự kiến (phút)")).toHaveValue("120");
+	expect(screen.queryByText("Cách tính thời lượng")).toBeNull();
+	expect(screen.getByLabelText("Mô tả")).toBeVisible();
+	expect(post).toHaveBeenCalledTimes(2);
+});
+
 it("routes each appended point in click order and saves the segment boundaries", async () => {
 	directions
 		.mockResolvedValueOnce(line(a, firstBend, b))
 		.mockResolvedValueOnce(line(b, c))
 		.mockResolvedValueOnce(line(c, lastBend, d));
 	const submit = setup();
+	expect(screen.queryByText("Kiểm tra tuyến đường")).toBeNull();
 	fireEvent.change(screen.getByLabelText("Tên tuyến"), { target: { value: route.name } });
 	fireEvent.change(screen.getByLabelText("Thời lượng dự kiến (phút)"), {
 		target: { value: "120" },

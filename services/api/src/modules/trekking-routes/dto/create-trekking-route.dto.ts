@@ -12,6 +12,7 @@ import {
 	IsObject,
 	IsOptional,
 	IsString,
+	IsUUID,
 	Matches,
 	Max,
 	MaxLength,
@@ -154,6 +155,9 @@ class RouteDrawingMatchesGeometry implements ValidatorConstraintInterface {
 }
 
 export class CreateTrekkingRouteDto {
+	@IsOptional()
+	@IsUUID()
+	sourceRouteId?: string;
 	@ApiProperty({ maxLength: 150 })
 	@Transform(({ value }) => trimmedString(value))
 	@IsString()
