@@ -6,11 +6,13 @@ import { DataSource } from "typeorm";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { type NoticePolicy, normalizeNotice } from "../route-safety/official-access";
+import { RouteSafetyService } from "../route-safety/route-safety.service";
 import { RoutePlanningController, foldPlace, relevantPlace } from "./route-planning.controller";
 
 describe("owner discovery API with synthetic data", () => {
 	let app: INestApplication;
 	const query = jest.fn();
+	const analyze = jest.fn().mockResolvedValue(undefined);
 	const key = process.env.MAPTILER_API_KEY;
 	const send = (path: string, body: object, host = "owner") =>
 		request(app.getHttpServer()).post(`/trekking-routes/${path}`).set("x-fixture", host).send(body);
@@ -18,7 +20,10 @@ describe("owner discovery API with synthetic data", () => {
 		Reflect.deleteProperty(process.env, "MAPTILER_API_KEY");
 		const m = await Test.createTestingModule({
 			controllers: [RoutePlanningController],
-			providers: [{ provide: DataSource, useValue: { query } }],
+			providers: [
+				{ provide: DataSource, useValue: { query } },
+				{ provide: RouteSafetyService, useValue: { analyze } },
+			],
 		})
 			.overrideGuard(JwtAuthGuard)
 			.useValue({
@@ -39,62 +44,112 @@ describe("owner discovery API with synthetic data", () => {
 		if (key) process.env.MAPTILER_API_KEY = key;
 		await app.close();
 	});
-	it("routes between MapTiler POIs for an empty owner without Overpass and preserves unknown access", async () => {
-		process.env.MAPTILER_API_KEY = "fixture";
-		const poi = (id: string, name: string, x: number) => ({
-			id,
-			place_name: `${name}, Việt Nam`,
-			center: [x, 21],
-			place_type: ["poi"],
-			context: [{ country_code: "vn" }],
-			relevance: 1,
-		});
-		const coordinates = [
-			[105.01, 21],
-			[105.012, 21],
-			[105.014, 21],
-		];
-		const mock = jest
-			.spyOn(globalThis, "fetch")
-			.mockResolvedValueOnce(
-				Response.json({ features: [poi("park", "Vườn quốc gia Rừng Xanh", 105)] })
-			)
-			.mockImplementation(async (url, init) => {
-				if (String(url).includes("/geocoding/"))
-					return Response.json({
-						features: [
-							poi("gate", "Cổng vào Rừng Xanh", 105.01),
-							poi("peak", "Đỉnh Rừng Xanh", 105.014),
+	it.each([false, true])(
+		"routes between MapTiler POIs and returns safety coverage and warnings (%s)",
+		async (warning) => {
+			if (warning)
+				analyze.mockResolvedValue({
+					coverage: "PARTIAL",
+					eligibility: {
+						status: "UNVERIFIED",
+						designStatus: "UNVERIFIED",
+						operationStatus: "UNVERIFIED",
+						existingGate: "NO_RECORDED_RESTRICTION",
+						findings: [
+							{
+								code: "NOTICE",
+								status: "WARNING",
+								dimension: "safety",
+								message: "Đường bị hư hỏng",
+							},
+							{
+								code: "PARTIAL",
+								status: "UNVERIFIED",
+								dimension: "coverage",
+								message: "Thiếu dữ liệu",
+							},
 						],
-					});
-				if (!String(url).includes("/routing/")) throw Error("unexpected provider");
-				expect(JSON.parse(String(init?.body))).toMatchObject({
-					profile: "pedestrian",
-					locations: [{ lon: 105.01 }, { lon: 105.014 }],
-				});
-				return Response.json({ route: { legs: [{ geometry: coordinates }] } });
-			});
-		try {
-			query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ meters: 416 }]);
-			const { body } = await send("locations/resolve", { query: "Rừng Xanh" }).expect(200);
-			const res = await send("suggestions", { token: body.items[0].token }).expect(200);
-			expect(res.body).toMatchObject({
-				sources: { osm: "NOT_REQUESTED" },
-				items: [
-					{
-						source: "MAPTILER",
-						access: "UNKNOWN",
-						assessment: "UNVERIFIED",
-						geometry: { coordinates },
 					},
-				],
+					accessDecisions: [{ effect: "WARN_ONLY", reason: "Đường bị hư hỏng" }],
+					sources: [{ source: "NCHMF", status: "UNAVAILABLE" }],
+				});
+			process.env.MAPTILER_API_KEY = "fixture";
+			const poi = (id: string, name: string, x: number) => ({
+				id,
+				place_name: `${name}, Việt Nam`,
+				center: [x, 21],
+				place_type: ["poi"],
+				context: [{ country_code: "vn" }],
+				relevance: 1,
 			});
-		} finally {
-			mock.mockRestore();
-			Reflect.deleteProperty(process.env, "MAPTILER_API_KEY");
-			query.mockReset();
+			const coordinates = [
+				[105.01, 21],
+				[105.012, 21],
+				[105.014, 21],
+			];
+			const mock = jest
+				.spyOn(globalThis, "fetch")
+				.mockResolvedValueOnce(
+					Response.json({ features: [poi("park", "Vườn quốc gia Rừng Xanh", 105)] })
+				)
+				.mockImplementation(async (url, init) => {
+					if (String(url).includes("/geocoding/"))
+						return Response.json({
+							features: [
+								poi("gate", "Cổng vào Rừng Xanh", 105.01),
+								poi("peak", "Đỉnh Rừng Xanh", 105.014),
+							],
+						});
+					if (!String(url).includes("/routing/")) throw Error("unexpected provider");
+					expect(JSON.parse(String(init?.body))).toMatchObject({
+						profile: "pedestrian",
+						locations: [{ lon: 105.01 }, { lon: 105.014 }],
+					});
+					return Response.json({ route: { legs: [{ geometry: coordinates }] } });
+				});
+			try {
+				query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ meters: 416 }]);
+				const { body } = await send("locations/resolve", { query: "Rừng Xanh" }).expect(200);
+				const res = await send("suggestions", { token: body.items[0].token }).expect(200);
+				expect(res.body).toMatchObject({
+					sources: { osm: "NOT_REQUESTED" },
+					items: [
+						{
+							source: "MAPTILER",
+							access: "UNKNOWN",
+							assessment: "UNVERIFIED",
+							geometry: { coordinates },
+						},
+					],
+				});
+				if (warning) {
+					expect(res.body.items[0]).toMatchObject({
+						eligible: true,
+						assessmentAvailable: true,
+						coverage: "PARTIAL",
+						findings: [{ code: "NOTICE" }, { code: "PARTIAL" }],
+						warnings: [{ code: "NOTICE", message: "Đường bị hư hỏng" }],
+						accessDecisions: [{ effect: "WARN_ONLY" }],
+						safetySources: [{ source: "NCHMF", status: "UNAVAILABLE" }],
+					});
+				} else {
+					expect(res.body.items[0]).toMatchObject({
+						assessmentAvailable: false,
+						coverage: "UNAVAILABLE",
+						warnings: [],
+						findings: [],
+						accessDecisions: [],
+						eligible: true,
+					});
+				}
+			} finally {
+				analyze.mockReset().mockResolvedValue(undefined);
+				mock.mockRestore();
+				Reflect.deleteProperty(process.env, "MAPTILER_API_KEY");
+				query.mockReset();
+			}
 		}
-	});
+	);
 	it("rejects invalid search and client-supplied geometry", async () => {
 		expect((await send("locations/resolve", { query: "!!!" })).body.items).toEqual([]);
 		await send("suggestions", { token: "x", geometry: {} }).expect(400);
@@ -116,6 +171,54 @@ describe("owner discovery API with synthetic data", () => {
 		const result = await send("suggestions", { token }).expect(200);
 		expect(result.body.items.map((i: { eligible: boolean }) => i.eligible)).toEqual([true, false]);
 		expect(query.mock.calls.at(-1)[1][0]).toBe("owner");
+	});
+	it("assesses personal routes without a center and keeps blockers while isolating failed assessments", async () => {
+		const geometry = {
+			type: "LineString",
+			coordinates: [
+				[105, 21],
+				[105.01, 21],
+			],
+		};
+		const rows = [
+			{ id: "1", name: "Đồi Xanh phía bắc", geometry, access: "UNKNOWN" },
+			{ id: "2", name: "Đồi Xanh phía nam", geometry, access: "BLOCKED", reason: "Tạm đóng" },
+			{ id: "3", name: "Đồi Xanh phía đông", geometry, access: "UNKNOWN" },
+		];
+		query.mockResolvedValueOnce(rows).mockResolvedValueOnce(rows);
+		analyze
+			.mockClear()
+			.mockResolvedValueOnce({
+				coverage: "PARTIAL",
+				eligibility: {
+					status: "BLOCKED",
+					existingGate: "HOLD",
+					findings: [{ status: "BLOCKED", message: "Không thể đi qua" }],
+				},
+				accessDecisions: [{ effect: "BLOCKED", reason: "Không thể đi qua" }],
+			})
+			.mockRejectedValueOnce(new Error("provider unavailable"))
+			.mockRejectedValueOnce(new Error("provider unavailable"));
+		try {
+			const { body } = await send("locations/resolve", { query: "Đồi Xanh" }).expect(200);
+			const result = await send("suggestions", { token: body.items[0].token }).expect(200);
+			expect(analyze).toHaveBeenCalledTimes(3);
+			expect(analyze).toHaveBeenCalledWith("owner", { routeId: "1", geometry });
+			expect(result.body.items).toMatchObject([
+				{ eligible: false, assessment: "BLOCKED", coverage: "PARTIAL" },
+				{
+					eligible: false,
+					coverage: "UNAVAILABLE",
+					access: "BLOCKED",
+					reason: "Tạm đóng",
+					accessDecisions: [{ effect: "BLOCKED", reason: "Tạm đóng" }],
+				},
+				{ eligible: true, assessment: "UNVERIFIED", coverage: "UNAVAILABLE" },
+			]);
+		} finally {
+			analyze.mockReset().mockResolvedValue(undefined);
+			query.mockReset();
+		}
 	});
 	it("distinguishes a failed lookup from an empty provider", async () => {
 		query.mockResolvedValueOnce([]);
@@ -246,6 +349,16 @@ describe("synthetic signed access notices", () => {
 		[{ claim: "PERMIT" }, "RESTRICTED"],
 		[{ precision: "UNRESOLVED" }, "HOLD"],
 		[{ claim: "FORECAST" }, "WARN_ONLY"],
+		// Phase 0 characterization: physical disruption is still informational even for FOOT.
+		[
+			{
+				claim: "INCIDENT",
+				precision: "EXACT",
+				geometry: { type: "Point", coordinates: [105.5, 20.2] },
+			},
+			"WARN_ONLY",
+		],
+		[{ claim: "INCIDENT", precision: "UNRESOLVED" }, "WARN_ONLY"],
 		[{ mode: "VEHICLE" }, "WARN_ONLY"],
 		[{ issuedAt: "2025-01-01T00:00:00Z" }, "HOLD"],
 		[{ claim: "REOPEN", supersedesNotice: "a" }, "REOPEN"],
