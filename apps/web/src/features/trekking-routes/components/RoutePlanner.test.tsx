@@ -85,6 +85,45 @@ it("cannot use a restricted suggestion", async () => {
 	expect(screen.getByText(/Tuyến đang bị cấm/)).toBeTruthy();
 	expect(screen.queryByText("Sử dụng tuyến này")).toBeNull();
 });
+it("renders warnings on selectable routes even with incomplete assessment", async () => {
+	await search();
+	const warning = { status: "WARNING", code: "NOTICE", message: "Đường bị hư hỏng" };
+	await choose([
+		{
+			...candidate,
+			assessment: "UNVERIFIED",
+			assessmentAvailable: true,
+			coverage: "PARTIAL",
+			findings: [warning],
+			warnings: [warning],
+			accessDecisions: [{ effect: "WARN_ONLY", reason: warning.message }],
+		},
+	]);
+	expect(screen.getByText("Đường bị hư hỏng")).toBeTruthy();
+	expect(screen.getByText("Đánh giá chưa đầy đủ.")).toBeTruthy();
+	expect(screen.getByText("Sử dụng tuyến này")).toBeTruthy();
+});
+it("shows unavailable safety separately from a blocked assessment", async () => {
+	await search();
+	await choose([
+		{ ...candidate, coverage: "UNAVAILABLE", assessmentAvailable: false },
+		{
+			...candidate,
+			id: "b",
+			name: "Tuyến ven suối",
+			eligible: false,
+			access: "UNKNOWN",
+			assessment: "BLOCKED",
+			coverage: "PARTIAL",
+			findings: [{ status: "BLOCKED", message: "Không thể đi qua" }],
+		},
+	]);
+	expect(screen.getByText("Chưa kiểm tra được an toàn tuyến.")).toBeTruthy();
+	expect(screen.getByText("Không thể đi qua")).toBeTruthy();
+	expect(screen.getByText(/Tuyến không thể sử dụng/)).toBeTruthy();
+	fireEvent.click(screen.getByText("Tuyến ven suối"));
+	expect(screen.queryByText("Sử dụng tuyến này")).toBeNull();
+});
 it("late response cannot overwrite a cleared search", async () => {
 	const use = await search();
 	let finish!: (v: unknown) => void;

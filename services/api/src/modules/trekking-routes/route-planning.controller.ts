@@ -408,34 +408,64 @@ export class RoutePlanningController {
 				.filter((item: { eligible: boolean }) => !item.eligible)
 				.slice(0, 3 - previews.length);
 			items.splice(0, items.length, ...previews, ...blocked);
-			for (const item of items) {
-				const terrain = await this.terrain?.analyze(host, item.geometry).catch(() => undefined);
-				const assessment = await this.safety
-					?.analyze(host, { geometry: item.geometry })
-					.catch(() => undefined);
-				const eligibility = assessment?.eligibility;
-				Object.assign(item, {
-					assessmentAvailable: Boolean(eligibility),
-					designStatus: eligibility?.designStatus ?? "UNVERIFIED",
-					operationStatus: eligibility?.operationStatus ?? "UNVERIFIED",
-					terrainStatus: terrain?.status ?? "UNAVAILABLE",
-					assessment: eligibility?.status ?? "UNVERIFIED",
-					eligible:
-						item.eligible &&
-						eligibility?.status !== "BLOCKED" &&
-						eligibility?.existingGate !== "HOLD",
-					ascent: terrain?.ascentMeters,
-					descent: terrain?.descentMeters,
-					grade: terrain?.legs.some((l) => l.terrain === "HARD")
-						? "Khó"
-						: terrain?.legs.length && terrain.legs.every((l) => l.terrain !== "UNKNOWN")
-							? terrain.legs.some((l) => l.terrain === "MODERATE")
-								? "Trung bình"
-								: "Dễ"
-							: null,
-					expectedDurationMinutes: terrain?.estimatedMinutes ?? item.expectedDurationMinutes,
-				});
-			}
+		}
+		// Personal matches without a geocoded center still need the same safety assessment.
+		for (const item of items) {
+			const terrain = center
+				? await this.terrain?.analyze(host, item.geometry).catch(() => undefined)
+				: undefined;
+			const assessment = await this.safety
+				?.analyze(host, {
+					geometry: item.geometry,
+					...(item.source === "CTMS" ? { routeId: item.id } : {}),
+				})
+				.catch(() => undefined);
+			const eligibility = assessment?.eligibility;
+			const findings = eligibility?.findings ?? [];
+			// Keep a restriction already found by screening if detailed analysis fails.
+			const accessDecisions =
+				assessment?.accessDecisions ??
+				(item.access !== "UNKNOWN" && item.reason
+					? [
+							{
+								effect: item.access,
+								reason: item.reason,
+								...(item.revision ? { revision: item.revision } : {}),
+							},
+						]
+					: []);
+			Object.assign(item, {
+				assessmentAvailable: Boolean(eligibility),
+				// PARTIAL is the existing engine's coverage contract, not an all-clear.
+				coverage: assessment?.coverage ?? "UNAVAILABLE",
+				safetySources: assessment?.sources ?? [],
+				findings,
+				warnings: findings.filter((finding) => finding.status === "WARNING"),
+				accessDecisions,
+				safetySummary: assessment?.summary,
+				assessedAt: assessment?.analyzedAt,
+				designStatus: eligibility?.designStatus ?? "UNVERIFIED",
+				operationStatus: eligibility?.operationStatus ?? "UNVERIFIED",
+				terrainStatus: terrain?.status ?? "UNAVAILABLE",
+				assessment: eligibility?.status ?? "UNVERIFIED",
+				eligible:
+					item.eligible &&
+					eligibility?.status !== "BLOCKED" &&
+					eligibility?.existingGate !== "HOLD" &&
+					!accessDecisions.some((decision) =>
+						["BLOCKED", "RESTRICTED", "HOLD"].includes(decision.effect)
+					),
+				ascent: terrain?.ascentMeters,
+				descent: terrain?.descentMeters,
+				grade: terrain?.legs.some((l) => l.terrain === "HARD")
+					? "Khó"
+					: terrain?.legs.length && terrain.legs.every((l) => l.terrain !== "UNKNOWN")
+						? terrain.legs.some((l) => l.terrain === "MODERATE")
+							? "Trung bình"
+							: "Dễ"
+						: null,
+				expectedDurationMinutes: terrain?.estimatedMinutes ?? item.expectedDurationMinutes,
+			});
 		}
 		return {
 			context,
