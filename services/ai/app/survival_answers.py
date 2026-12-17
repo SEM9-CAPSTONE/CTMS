@@ -398,8 +398,6 @@ class GeminiRetryBudget:
     active_model: str | None = None
     fallback_model: str | None = None
     fallback_used: bool = False
-    # Optional caller-specific limit. Existing Survival AI budgets keep their behavior.
-    retryable_statuses: frozenset[int] | None = None
 
 
 async def request_gemini(
@@ -407,15 +405,13 @@ async def request_gemini(
     retry: GeminiRetryBudget | None, stage: str,
 ) -> dict:
     async def attempt() -> dict:
-        native = url.endswith(":generateContent")
-        operation = "completion" if native or url.endswith("/chat/completions") else "count_tokens"
-        requested_model = (url.rsplit("/", 1)[-1].split(":", 1)[0] if native else
-                           request.get("model") or request.get("generateContentRequest", {}).get("model", "unknown"))
+        operation = "completion" if url.endswith("/chat/completions") else "count_tokens"
+        requested_model = request.get("model") or request.get("generateContentRequest", {}).get("model", "unknown")
         started = asyncio.get_running_loop().time()
         outcome = "FAILED"
         try:
             if operation == "completion":
-                await admit_interactive(requested_model)
+                await admit_interactive(request["model"])
             result = await request_json(client, url, headers, request)
             outcome = "SUCCESS"
             return result
@@ -448,8 +444,6 @@ async def request_gemini(
             raise
         if retry is None or retry.used:
             raise
-        if retry.retryable_statuses is not None and status not in retry.retryable_statuses:
-            raise
         if isinstance(error, ProviderRateLimited) and error.guidance is not None:
             guidance = error.guidance
         elif status in TRANSIENT_GEMINI_STATUSES:
@@ -470,47 +464,6 @@ async def request_gemini(
         logger.warning("survival_provider_retry stage=%s status=%s attempt=2 delay_ms=%s", stage, status, round(delay * 1000))
         await asyncio.sleep(delay)
     return await attempt()
-
-
-async def request_structured_gemini(
-    client: httpx.AsyncClient, model: str, key: str, prompt: str, evidence: str,
-    output_tokens: int, response_schema: dict, stage: str, *, deadline: float | None = None,
-) -> str:
-    """Native Gemini structured generation, sharing transport and quota admission.
-
-    No fallback to unstructured generation. Existing chat callers are unchanged.
-    """
-    if not MODEL_NAME.fullmatch(model) or not key or len((prompt + evidence).encode("utf-8")) > MAX_PROMPT_BYTES:
-        raise unavailable()
-    root = f"https://generativelanguage.googleapis.com/v1beta/models/{model}"
-    headers = {"x-goog-api-key": key}
-    request = {
-        "systemInstruction": {"parts": [{"text": prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": evidence}]}],
-        "generationConfig": {"responseMimeType": "application/json", "responseSchema": response_schema,
-                             "maxOutputTokens": output_tokens, "temperature": 0},
-    }
-    # One shared retry for native count/generation, only for HTTP 503. The
-    # operator's overall timeout also bounds both requests and Retry-After.
-    retry = GeminiRetryBudget(deadline, retryable_statuses=frozenset({503})) if deadline is not None else None
-    count = await request_gemini(client, root + ":countTokens", headers,
-                                 {"generateContentRequest": {"model": f"models/{model}", **request}}, retry, stage)
-    tokens = count.get("totalTokens")
-    if type(tokens) is not int or not 1 <= tokens <= MAX_INPUT_TOKENS - CHAT_FORMAT_RESERVE:
-        raise unavailable()
-    result = await request_gemini(client, root + ":generateContent", headers, request, retry, stage)
-    feedback = result.get("promptFeedback") or {}
-    candidates = result.get("candidates")
-    if feedback.get("blockReason") or not isinstance(candidates, list) or len(candidates) != 1:
-        raise unavailable()
-    candidate = candidates[0]
-    if candidate.get("finishReason") != "STOP":
-        raise unavailable()
-    parts = candidate.get("content", {}).get("parts", [])
-    texts = [p["text"] for p in parts if not p.get("thought") and isinstance(p.get("text"), str)]
-    if len(texts) != 1 or not texts[0].strip():
-        raise unavailable()
-    return texts[0]
 
 
 async def request_completion(
