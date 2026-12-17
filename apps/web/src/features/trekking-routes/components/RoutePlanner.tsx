@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { httpClient } from "../../../core/api";
-import type { RouteSafetyResult } from "../../route-safety/types";
 import type { CreatedTrekkingRoute } from "../types";
 
 type XY = [number, number];
@@ -23,11 +22,6 @@ type Option = Omit<CreatedTrekkingRoute, "status"> & {
 	source?: "MAPTILER" | "OSM" | "CTMS" | "SURVEY";
 	attribution?: string;
 	assessment?: string;
-	assessmentAvailable?: boolean;
-	coverage?: RouteSafetyResult["coverage"] | "UNAVAILABLE";
-	findings?: NonNullable<RouteSafetyResult["eligibility"]>["findings"];
-	warnings?: NonNullable<RouteSafetyResult["eligibility"]>["findings"];
-	accessDecisions?: Array<{ effect: string; reason: string; revision?: string }>;
 	designStatus?: string;
 	operationStatus?: string;
 	ascent?: number;
@@ -40,19 +34,6 @@ type Option = Omit<CreatedTrekkingRoute, "status"> & {
 	access: string;
 	reason?: string;
 };
-function routeAlerts(route: Option) {
-	return [
-		...new Set(
-			[
-				...(route.warnings ?? []).map((f) => f.message),
-				...(route.findings ?? [])
-					.filter((f) => f.status === "WARNING" || f.status === "BLOCKED")
-					.map((f) => f.message),
-				...(route.accessDecisions ?? []).map((d) => d.reason),
-			].filter(Boolean)
-		),
-	];
-}
 type Search = { items: Choice[]; provider?: string; state: string };
 const missing = "Chưa đủ dữ liệu để nối các điểm trên tuyến.";
 export function RoutePlanner({
@@ -248,87 +229,47 @@ export function RoutePlanner({
 					))}
 				</div>
 			)}
-			{routes.map((r) => {
-				const alerts = routeAlerts(r);
-				return (
-					<button
-						data-source={r.source}
-						key={r.id}
-						type="button"
-						data-restricted={!r.eligible}
-						aria-pressed={selected === r}
-						className="mt-2 block w-full rounded-lg border p-3 text-left aria-pressed:bg-emerald-50 data-[restricted=true]:text-amber-900"
-						onClick={() => preview(r)}
-					>
-						{r.source === "MAPTILER" && (
-							<span className="block text-xs">MapTiler · Lộ trình đi bộ dự kiến</span>
-						)}
-						{r.source === "SURVEY" && (
-							<span className="block text-xs">{"Tuy\u1ebfn kh\u1ea3o s\u00e1t"}</span>
-						)}
-						{r.source === "OSM" && (
-							<span className="block text-xs">
-								{r.alternative ? "Phương án tránh vùng hạn chế" : "Đường mòn trên bản đồ"}
-							</span>
-						)}
-						<strong>{r.name}</strong> ·{" "}
-						{(r.lengthMeters / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} km ·{" "}
-						{r.expectedDurationMinutes} phút{" "}
-						{!r.eligible && (
-							<span className="block">
-								{r.access === "BLOCKED"
-									? "Tuyến đang bị cấm"
-									: r.assessment === "BLOCKED"
-										? "Tuyến không thể sử dụng"
-										: r.access === "RESTRICTED"
-											? "Cần đáp ứng điều kiện tiếp cận"
-											: "Chưa xác minh quyền tiếp cận"}{" "}
-								{r.reason && !alerts.includes(r.reason) && `· ${r.reason}`}
-							</span>
-						)}
-						{r.coverage === "UNAVAILABLE" || r.assessmentAvailable === false || !r.coverage ? (
-							<span className="block text-amber-800">Chưa kiểm tra được an toàn tuyến.</span>
-						) : r.coverage === "PARTIAL" || r.assessment === "UNVERIFIED" ? (
-							<span className="block text-amber-800">Đánh giá chưa đầy đủ.</span>
-						) : null}
-						{alerts.length > 0 && (
-							<span className="mt-1 block text-amber-900">
-								{alerts.slice(0, 3).map((alert) => (
-									<span className="block" key={alert}>
-										{alert}
-									</span>
-								))}
-								{alerts.length > 3 && (
-									<span className="block">Còn {alerts.length - 3} cảnh báo hoặc hạn chế.</span>
-								)}
-							</span>
-						)}
-					</button>
-				);
-			})}
+			{routes.map((r) => (
+				<button
+					data-source={r.source}
+					key={r.id}
+					type="button"
+					data-restricted={!r.eligible}
+					aria-pressed={selected === r}
+					className="mt-2 block w-full rounded-lg border p-3 text-left aria-pressed:bg-emerald-50 data-[restricted=true]:text-amber-900"
+					onClick={() => preview(r)}
+				>
+					{r.source === "MAPTILER" && (
+						<span className="block text-xs">MapTiler · Lộ trình đi bộ dự kiến</span>
+					)}
+					{r.source === "SURVEY" && (
+						<span className="block text-xs">{"Tuy\u1ebfn kh\u1ea3o s\u00e1t"}</span>
+					)}
+					{r.source === "OSM" && (
+						<span className="block text-xs">
+							{r.alternative ? "Phương án tránh vùng hạn chế" : "Đường mòn trên bản đồ"}
+						</span>
+					)}
+					<strong>{r.name}</strong> ·{" "}
+					{(r.lengthMeters / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} km ·{" "}
+					{r.expectedDurationMinutes} phút{" "}
+					{!r.eligible && (
+						<span className="block">
+							{r.access === "BLOCKED"
+								? "Tuyến đang bị cấm"
+								: r.access === "RESTRICTED"
+									? "Cần đáp ứng điều kiện tiếp cận"
+									: "Chưa xác minh quyền tiếp cận"}{" "}
+							· {r.reason}
+						</span>
+					)}
+				</button>
+			))}
 			{selected && (
 				<div className="mt-4 grid gap-3">
 					<h3 className="font-bold">Tuyến đề xuất · {selected.name}</h3>
 					{selected.source === "SURVEY" && selected.attribution && (
 						<p className="text-xs">{selected.attribution}</p>
-					)}
-					{(routeAlerts(selected).length > 3 ||
-						selected.findings?.some((finding) => finding.status === "UNVERIFIED")) && (
-						<details className="text-sm text-amber-900">
-							<summary>Chi tiết đánh giá tuyến</summary>
-							<ul className="mt-2 max-h-60 space-y-1 overflow-auto">
-								{[
-									...new Set([
-										...routeAlerts(selected),
-										...(selected.findings ?? [])
-											.filter((f) => f.status === "UNVERIFIED")
-											.map((f) => f.message),
-									]),
-								].map((message) => (
-									<li key={message}>{message}</li>
-								))}
-							</ul>
-						</details>
 					)}
 					{selected.eligible && (
 						<button
