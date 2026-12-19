@@ -114,3 +114,84 @@ it("missing provider and stale observations cannot authorize a route", () => {
 	expect(assess(line, "owner", [], [], [], baseline, 10, 20).status).toBe("UNVERIFIED");
 	expect(run([{ ...proof("SURVEY"), validUntil: 15 }], []).dimensions.freshness).toBe("UNVERIFIED");
 });
+
+it("keeps a confirmed commercial prohibition out of route design while blocking operation", () => {
+	const result = assess(
+		line,
+		"owner",
+		[],
+		[],
+		sources,
+		baseline,
+		10,
+		20,
+		undefined,
+		undefined,
+		undefined,
+		[{ revision: "commercial", effect: "BLOCKED", reason: "confirmed commercial prohibition" }]
+	);
+	expect(result).toMatchObject({
+		designStatus: "ELIGIBLE",
+		operationStatus: "BLOCKED",
+		existingGate: "NO_RECORDED_RESTRICTION",
+	});
+});
+it("keeps discovery warnings and incomplete commercial applicability separate from physical gates", () => {
+	const report = {
+		status: "PARTIAL",
+		candidates: [{ sourceUrl: "https://example.com/notice", commercialCandidate: true }],
+		validatedExtractions: [],
+	};
+	const result = assess(
+		line,
+		"owner",
+		[],
+		[],
+		sources,
+		baseline,
+		10,
+		20,
+		undefined,
+		undefined,
+		report
+	);
+	expect(result.findings.map((f) => f.code)).toEqual(
+		expect.arrayContaining([
+			"INCIDENT_UNVERIFIED",
+			"INCIDENT_COVERAGE",
+			"COMMERCIAL_DISCOVERY_HOLD",
+		])
+	);
+	expect(result.existingGate).toBe("NO_RECORDED_RESTRICTION");
+	expect(result.designStatus).not.toBe("BLOCKED");
+	expect(result.operationStatus).toBe("UNVERIFIED");
+});
+it("blocks a verified physical obstruction as traversability rather than commercial access", () => {
+	const result = assess(
+		line,
+		"owner",
+		[
+			{
+				claim: "OBSTRUCTION",
+				revision: "verified",
+				effect: "BLOCKED",
+				reason: "confirmed obstruction",
+			},
+		],
+		[],
+		sources,
+		baseline,
+		10,
+		20
+	);
+	expect(result.findings).toEqual(
+		expect.arrayContaining([
+			expect.objectContaining({
+				dimension: "traversability",
+				status: "BLOCKED",
+				code: "IMPASSABLE",
+			}),
+		])
+	);
+	expect(result.designStatus).toBe("BLOCKED");
+});

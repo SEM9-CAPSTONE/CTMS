@@ -51,7 +51,12 @@ function denied(t: Tags) {
 		[t.access, t.foot].some((v) => v && !["yes", "designated", "permissive", "public"].includes(v))
 	);
 }
-export function graph(elements: Element[], query: string, center: number[]) {
+export function graph(
+	elements: Element[],
+	query: string,
+	center: number[],
+	requireExplicitAccess = false
+) {
 	const q = fold(query);
 	const landmarks = new Map<number, string>();
 	const park = /^(vuon quoc gia|khu bao ton|cong vien|rung quoc gia) /.test(q);
@@ -120,6 +125,10 @@ export function graph(elements: Element[], query: string, center: number[]) {
 		if (
 			way.type !== "way" ||
 			t.waterway ||
+			(requireExplicitAccess &&
+				(!["yes", "designated", "permissive", "public"].includes(t.foot ?? t.access ?? "") ||
+					!!t.bridge ||
+					!!t.tunnel)) ||
 			!["footway", "path", "steps", "track", "pedestrian"].includes(t.highway) ||
 			denied(t)
 		)

@@ -49,7 +49,9 @@ export function assess(
 	start = Date.now(),
 	end = start,
 	terrain?: import("./terrain.types").TerrainResult,
-	declared?: { minutes: number; difficulty: string }
+	declared?: { minutes: number; difficulty: string },
+	incident?: import("./incident-discovery").IncidentReport,
+	commercial: Decision[] = []
 ) {
 	const geometryHash = digest(line.coordinates);
 	const count = line.coordinates.length - 1;
@@ -183,8 +185,49 @@ export function assess(
 			"COMMERCIAL_UNKNOWN",
 			"Cần xác minh quyền tổ chức chuyến tại khu vực này."
 		);
+	if (incident) {
+		if (incident.status !== "AVAILABLE" && incident.status !== "NO_RELEVANT_DATA")
+			add(
+				"coverage",
+				"UNVERIFIED",
+				"INCIDENT_COVERAGE",
+				"Chưa đủ thông tin sự cố từ nguồn bên ngoài."
+			);
+		for (const source of incident.candidates)
+			add(
+				"safety",
+				"WARNING",
+				"INCIDENT_UNVERIFIED",
+				"Có thông tin sự cố hoặc hạn chế tại địa điểm; chưa xác minh phạm vi áp dụng.",
+				undefined,
+				undefined,
+				source.sourceUrl
+			);
+		if (
+			incident.validatedExtractions.some((f) => f.commercialRestriction) ||
+			incident.candidates.some((c) => c.commercialCandidate)
+		)
+			add(
+				"legal",
+				"UNVERIFIED",
+				"COMMERCIAL_DISCOVERY_HOLD",
+				"Cần xác minh phạm vi và điều kiện tổ chức chuyến."
+			);
+	}
+	for (const d of commercial)
+		add(
+			"legal",
+			d.effect === "BLOCKED" ? "BLOCKED" : "UNVERIFIED",
+			"COMMERCIAL_CONFIRMED",
+			d.reason,
+			undefined,
+			undefined,
+			d.revision
+		);
 	for (const d of access) {
-		if (d.effect === "WARN_ONLY")
+		if (d.claim === "OBSTRUCTION" && d.effect === "BLOCKED")
+			add("traversability", "BLOCKED", "IMPASSABLE", d.reason, undefined, undefined, d.revision);
+		else if (d.effect === "WARN_ONLY")
 			add("safety", "WARNING", "NOTICE", d.reason, undefined, undefined, d.revision);
 		else if (d.claim === "PERMIT" && d.effect === "RESTRICTED") {
 			if (
@@ -287,12 +330,14 @@ export function assess(
 	const status = worst(findings);
 	const designFindings = findings.filter(
 		(f) =>
-			f.status === "BLOCKED" ||
-			!(
-				f.dimension === "permit" ||
-				f.code === "COMMERCIAL_UNKNOWN" ||
-				f.code === "PERMIT_GATE_HELD"
-			)
+			f.code !== "COMMERCIAL_CONFIRMED" &&
+			(f.status === "BLOCKED" ||
+				!(
+					f.dimension === "permit" ||
+					f.code === "COMMERCIAL_UNKNOWN" ||
+					f.code === "COMMERCIAL_DISCOVERY_HOLD" ||
+					f.code === "PERMIT_GATE_HELD"
+				))
 	);
 	return {
 		designStatus: worst(designFindings),

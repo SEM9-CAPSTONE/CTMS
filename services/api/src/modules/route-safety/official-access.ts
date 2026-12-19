@@ -5,6 +5,12 @@ import type { DataSource } from "typeorm";
 import { providerUrl, readProviderJson } from "./nchmf-http";
 import type { SafetyGeometry } from "./route-safety.types";
 import { isSafetyGeometry } from "./safety-input";
+import {
+	type SpatialReference,
+	geometryPrecision,
+	isSpatialReference,
+	resolveSpatialReference,
+} from "./spatial-incident";
 
 export class SignedNotice {
 	@IsString() @MaxLength(32000) payload!: string;
@@ -32,9 +38,20 @@ export interface OfficialNotice {
 	validFrom: string;
 	validUntil?: string;
 	mode: "FOOT" | "ALL" | "VEHICLE";
-	claim: "CLOSURE" | "PERMIT" | "GUIDE" | "REOPEN" | "FORECAST" | "INCIDENT" | "REPAIR";
+	claim:
+		| "CLOSURE"
+		| "PERMIT"
+		| "GUIDE"
+		| "REOPEN"
+		| "FORECAST"
+		| "INCIDENT"
+		| "REPAIR"
+		| "OBSTRUCTION"
+		| "COMMERCIAL_PROHIBITION"
+		| "COMMERCIAL_REOPEN";
 	precision: "AREA" | "EXACT" | "UNRESOLVED";
 	geometry?: SafetyGeometry | null;
+	spatialReference?: SpatialReference;
 	reasonVi: string;
 	supersedesNotice?: string;
 }
@@ -58,7 +75,9 @@ export function normalizeNotice(
 	input: SignedNotice,
 	policies: NoticePolicy[],
 	now = Date.now(),
-	transport?: symbol
+	transport?: symbol,
+	resolved?: Awaited<ReturnType<typeof resolveSpatialReference>>,
+	deferReference = false
 ) {
 	let n: OfficialNotice;
 	try {
@@ -101,6 +120,11 @@ export function normalizeNotice(
 		throw invalid();
 	}
 	if (!signed) throw new ForbiddenException("Không thể xác minh nguồn thông báo.");
+	if (
+		["OBSTRUCTION", "COMMERCIAL_PROHIBITION", "COMMERCIAL_REOPEN"].includes(n.claim) &&
+		!p.allowedClaims?.includes(n.claim)
+	)
+		throw invalid();
 	const timestamp = (s: string) =>
 		typeof s === "string" &&
 		/^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(s) &&
@@ -112,17 +136,41 @@ export function normalizeNotice(
 		(n.validUntil != null &&
 			(!timestamp(n.validUntil) || Date.parse(n.validUntil) <= Date.parse(n.validFrom))) ||
 		!["FOOT", "ALL", "VEHICLE"].includes(n.mode) ||
-		!["CLOSURE", "PERMIT", "GUIDE", "REOPEN", "FORECAST", "INCIDENT", "REPAIR"].includes(n.claim) ||
+		![
+			"CLOSURE",
+			"PERMIT",
+			"GUIDE",
+			"REOPEN",
+			"FORECAST",
+			"INCIDENT",
+			"REPAIR",
+			"OBSTRUCTION",
+			"COMMERCIAL_PROHIBITION",
+			"COMMERCIAL_REOPEN",
+		].includes(n.claim) ||
 		!["AREA", "EXACT", "UNRESOLVED"].includes(n.precision)
 	)
 		throw invalid();
-	if (n.precision === "EXACT" && !isSafetyGeometry(n.geometry)) throw invalid();
+	if (
+		n.spatialReference !== undefined &&
+		(!isSpatialReference(n.spatialReference) || n.precision !== "EXACT" || n.geometry != null)
+	)
+		throw invalid();
+	const pendingReference = n.precision === "EXACT" && !!n.spatialReference && !n.geometry;
+	if (pendingReference) {
+		if (resolved && isSafetyGeometry(resolved.geometry)) n.geometry = resolved.geometry;
+		else n.precision = "UNRESOLVED";
+	} else if (n.precision === "EXACT" && !isSafetyGeometry(n.geometry)) throw invalid();
+	if (n.claim === "OBSTRUCTION" && n.precision !== "EXACT") n.precision = "UNRESOLVED";
+	if (["COMMERCIAL_PROHIBITION", "COMMERCIAL_REOPEN"].includes(n.claim) && n.mode !== "ALL")
+		throw invalid();
 	const stale = now - Date.parse(n.issuedAt) > p.freshnessHours * 3600000;
 	const informational =
 		n.mode === "VEHICLE" || ["FORECAST", "INCIDENT", "REPAIR"].includes(n.claim);
 	if (
-		n.claim === "REOPEN" &&
+		["REOPEN", "COMMERCIAL_REOPEN"].includes(n.claim) &&
 		!informational &&
+		!(deferReference && pendingReference) &&
 		(n.precision === "UNRESOLVED" ||
 			stale ||
 			n.validUntil ||
@@ -130,20 +178,28 @@ export function normalizeNotice(
 			typeof n.supersedesNotice !== "string")
 	)
 		throw invalid();
-	const action = informational
-		? "WARN_ONLY"
-		: n.claim === "REOPEN"
-			? "REOPEN"
-			: stale || n.precision === "UNRESOLVED"
-				? "HOLD"
-				: n.claim === "CLOSURE"
-					? "BLOCKED"
-					: "RESTRICTED";
+	const action =
+		informational || (n.claim === "OBSTRUCTION" && (stale || n.precision !== "EXACT"))
+			? "WARN_ONLY"
+			: ["REOPEN", "COMMERCIAL_REOPEN"].includes(n.claim)
+				? "REOPEN"
+				: stale || n.precision === "UNRESOLVED"
+					? "HOLD"
+					: ["CLOSURE", "OBSTRUCTION", "COMMERCIAL_PROHIBITION"].includes(n.claim)
+						? "BLOCKED"
+						: "RESTRICTED";
 	return {
 		n,
 		p,
 		action,
 		scope: action === "REOPEN" ? null : n.precision === "EXACT" ? n.geometry : p.boundary,
+		spatialPrecision:
+			n.precision === "EXACT"
+				? geometryPrecision(n.geometry)
+				: n.precision === "AREA"
+					? "VERIFIED_AREA"
+					: "APPROXIMATE_AREA",
+		referenceUrl: resolved?.referenceUrl,
 	};
 }
 
@@ -153,7 +209,23 @@ export async function recordNotice(
 	policies: NoticePolicy[],
 	transport?: symbol
 ) {
-	const { n, p, action, scope } = normalizeNotice(input, policies, Date.now(), transport);
+	const now = Date.now();
+	// Signature, source rights and scope are checked before any reference lookup.
+	const preliminary = normalizeNotice(input, policies, now, transport, undefined, true);
+	const resolved = preliminary.n.spatialReference
+		? await resolveSpatialReference(
+				db,
+				preliminary.n.scopeName,
+				preliminary.n.spatialReference
+			).catch(() => undefined)
+		: undefined;
+	const { n, p, action, scope, spatialPrecision, referenceUrl } = normalizeNotice(
+		input,
+		policies,
+		now,
+		transport,
+		resolved
+	);
 	return db.transaction(async (manager) => {
 		const params = [n.authority, n.notice, n.restrictionKey, n.mode];
 		await manager.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
@@ -170,7 +242,7 @@ export async function recordNotice(
 		let target = null;
 		if (action === "REOPEN") {
 			const [prior] = await manager.query(
-				"SELECT revision FROM route_access_decisions WHERE authority=$1 AND notice=$2 AND restriction_key=$3 AND mode=$4 AND scope_name=$5 AND issued_at<$6 AND valid_from<=$7 AND ST_CoveredBy(scope::geometry,ST_SetSRID(ST_GeomFromGeoJSON($8::text),4326)) AND ST_CoveredBy(ST_SetSRID(ST_GeomFromGeoJSON($8::text),4326),ST_SetSRID(ST_GeomFromGeoJSON($9::text),4326)) AND action IN ('BLOCKED','RESTRICTED','HOLD') AND NOT EXISTS(SELECT 1 FROM route_access_decisions x WHERE x.supersedes=route_access_decisions.revision)",
+				"SELECT revision FROM route_access_decisions WHERE authority=$1 AND notice=$2 AND restriction_key=$3 AND mode=$4 AND scope_name=$5 AND issued_at<$6 AND valid_from<=$7 AND ST_CoveredBy(scope::geometry,ST_SetSRID(ST_GeomFromGeoJSON($8::text),4326)) AND ST_CoveredBy(ST_SetSRID(ST_GeomFromGeoJSON($8::text),4326),ST_SetSRID(ST_GeomFromGeoJSON($9::text),4326)) AND (payload::jsonb->>'claim'='COMMERCIAL_PROHIBITION') IS NOT DISTINCT FROM ($10::text='COMMERCIAL_REOPEN') AND action IN ('BLOCKED','RESTRICTED','HOLD') AND NOT EXISTS(SELECT 1 FROM route_access_decisions x WHERE x.supersedes=route_access_decisions.revision)",
 				[
 					n.authority,
 					n.supersedesNotice,
@@ -181,14 +253,15 @@ export async function recordNotice(
 					n.validFrom,
 					JSON.stringify(n.precision === "EXACT" ? n.geometry : p.boundary),
 					JSON.stringify(p.boundary),
+					n.claim,
 				]
 			);
 			if (!prior) throw invalid();
 			target = prior.revision;
 		}
 		const [saved] = await manager.query(
-			`INSERT INTO route_access_decisions(authority,notice,restriction_key,mode,evidence_url,permission_ref,reason_vi,action,scope,scope_name,issued_at,valid_from,valid_until,supersedes,payload,signature)
- SELECT $1,$2,$3,$4,$5,$6,$7,$8,g::geography,$10,$11,$12,$13,$14,$15,$16 FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($9::text),4326) g) x
+			`INSERT INTO route_access_decisions(authority,notice,restriction_key,mode,evidence_url,permission_ref,reason_vi,action,scope,scope_name,issued_at,valid_from,valid_until,supersedes,payload,signature,spatial_precision,spatial_reference_url)
+ SELECT $1,$2,$3,$4,$5,$6,$7,$8,g::geography,$10,$11,$12,$13,$14,$15,$16,$18,$19 FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($9::text),4326) g) x
  WHERE g IS NULL OR ST_CoveredBy(g,ST_SetSRID(ST_GeomFromGeoJSON($17::text),4326)) RETURNING revision`,
 			[
 				...params,
@@ -205,6 +278,8 @@ export async function recordNotice(
 				input.payload,
 				input.signature,
 				JSON.stringify(p.boundary),
+				spatialPrecision,
+				referenceUrl ?? null,
 			]
 		);
 		if (!saved) throw invalid();

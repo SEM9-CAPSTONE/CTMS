@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Inject, Optional } from "@nestjs/common";
 import {
 	BadRequestException,
@@ -16,10 +16,19 @@ import { DataSource } from "typeorm";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
+import {
+	discoverIncidentCorridor,
+	fetchIncidentReport,
+	refreshIncidentScope,
+	registerIncidentSelection,
+} from "../route-safety/incident-discovery";
 import { ROUTE_CONTEXT } from "../route-safety/route-context.policy";
 import { RouteSafetyService } from "../route-safety/route-safety.service";
+import type { RouteSafetyResult } from "../route-safety/route-safety.types";
+import { resolveDiscoverySpatial } from "../route-safety/spatial-incident";
 import { TerrainService } from "../route-safety/terrain.service";
 import { UserRole } from "../users/entities/user.entity";
+import { rerouteBlockedRoute } from "./local-rerouting";
 import { discoverLandmarks, screenLandmarks } from "./maptiler-trails";
 import { surveySuggestions } from "./survey-catalog";
 import { TrailReadError, discoveryFailure, sharedTrailNetwork } from "./trail-network";
@@ -30,20 +39,31 @@ class Search {
 class Selection {
 	@IsUUID() token!: string;
 }
+class RouteSelection extends Selection {
+	@IsString() @MaxLength(128) routeId!: string;
+}
 type Actor = { user: { userId: string } };
 type Place = {
+	locationId?: string;
+	canonicalName?: string;
+	aliases?: string[];
+	administrativeContext?: Feature["context"];
 	bbox?: number[];
 	label: string;
 	source: "CTMS" | "MAP";
 	center?: number[];
 	ids: string[];
+	discoveryScope?: string;
 };
 type Feature = {
+	id?: string;
+	properties?: { aliases?: string[] };
 	bbox?: number[];
 	place_name?: string;
+	text?: string;
 	relevance?: number;
 	center?: number[];
-	context?: { country_code?: string; short_code?: string }[];
+	context?: { country_code?: string; short_code?: string; id?: string; text?: string }[];
 };
 export const foldPlace = (s: string) =>
 	s
@@ -75,6 +95,40 @@ export function relevantPlace(
 		f.center[1] <= 24
 	);
 }
+const incidentDiscoveryEnabled = () => process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED === "true";
+export function incidentDiscoveryScope(f: Feature): string | undefined {
+	const name = typeof f.text === "string" ? f.text.trim() : f.place_name?.split(",")[0]?.trim();
+	const regions = (Array.isArray(f.context) ? f.context : []).filter(
+		(c) =>
+			typeof c?.id === "string" &&
+			c.id.startsWith("region.") &&
+			typeof c.text === "string" &&
+			c.text.trim()
+	);
+	const area = regions.length === 1 ? regions[0].text?.trim() : undefined;
+	if (
+		!name ||
+		!area ||
+		name.includes("|") ||
+		area.includes("|") ||
+		name.length + area.length > 299 ||
+		foldPlace(name) === foldPlace(area)
+	)
+		return undefined;
+	const parents = (f.context ?? []).filter(
+		(c) =>
+			typeof c?.id === "string" &&
+			/^(district|place|locality)\./.test(c.id) &&
+			typeof c.text === "string" &&
+			c.text.trim() &&
+			!c.text.includes("|") &&
+			foldPlace(c.text) !== foldPlace(name)
+	);
+	const parent = parents[0]?.text?.trim();
+	return parent && name.length + area.length + parent.length <= 298
+		? `${name}|${area}|${parent}`
+		: `${name}|${area}`;
+}
 const eligible = `host_id=$1 AND status='active' AND ST_IsValid(route_geom::geometry) AND ST_NPoints(route_geom::geometry) BETWEEN 2 AND 10000 AND ST_Length(route_geom)>0 AND ST_CoveredBy(route_geom::geometry,ST_MakeEnvelope(102,8,110,24,4326))`;
 @Controller("trekking-routes")
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -82,6 +136,25 @@ const eligible = `host_id=$1 AND status='active' AND ST_IsValid(route_geom::geom
 export class RoutePlanningController {
 	private readonly selections = new Map<string, { host: string; place: Place; until: number }>();
 	private readonly limits = new Map<string, { count: number; until: number }>();
+	private readonly routeContexts = new Map<
+		string,
+		{
+			host: string;
+			until: number;
+			scope?: string;
+			bbox?: number[];
+			center?: number[];
+			routes: {
+				id: string;
+				geometry: { type: "LineString"; coordinates: [number, number][] };
+				source?: string;
+				name?: string;
+				waypoints?: [number, number][];
+				from?: { name: string; position?: [number, number] };
+				to?: { name: string; position?: [number, number] };
+			}[];
+		}
+	>();
 	private cooldown = 0;
 	constructor(
 		@Inject(DataSource) private readonly db: DataSource,
@@ -118,6 +191,7 @@ export class RoutePlanningController {
 		}
 		const now = Date.now();
 		for (const [key, v] of this.selections) if (v.until <= now) this.selections.delete(key);
+		for (const [key, v] of this.routeContexts) if (v.until <= now) this.routeContexts.delete(key);
 		for (const [key, v] of this.limits) if (v.until <= now) this.limits.delete(key);
 		const limit = this.limits.get(host) ?? { count: 0, until: now + 60000 };
 		this.limits.set(host, limit);
@@ -145,7 +219,9 @@ export class RoutePlanningController {
 		const places: Place[] = [];
 		if (routes.length)
 			places.push({
-				label: routes.length === 1 ? routes[0].name : text,
+				label: routes[0].name,
+				locationId: routes.length === 1 ? routes[0].id : undefined,
+				canonicalName: routes[0].name,
 				source: "CTMS",
 				ids: routes.slice(0, 20).map((r) => r.id),
 			});
@@ -194,6 +270,14 @@ export class RoutePlanningController {
 								continue;
 							places.push({
 								label: f.place_name,
+								locationId: typeof f.id === "string" ? f.id : undefined,
+								canonicalName: f.text || f.place_name,
+								aliases: Array.isArray(f.properties?.aliases)
+									? f.properties.aliases
+											.filter((a): a is string => typeof a === "string")
+											.slice(0, 10)
+									: [],
+								administrativeContext: f.context,
 								center: f.center,
 								bbox:
 									Array.isArray(f.bbox) &&
@@ -213,6 +297,9 @@ export class RoutePlanningController {
 										: undefined,
 								source: "MAP",
 								ids: [],
+								...(incidentDiscoveryEnabled()
+									? { discoveryScope: incidentDiscoveryScope(f) }
+									: {}),
 							});
 						}
 					}
@@ -228,6 +315,10 @@ export class RoutePlanningController {
 				}
 				const token = randomUUID();
 				this.selections.set(token, { host, place, until: Date.now() + 300000 });
+				if (incidentDiscoveryEnabled() && place.discoveryScope)
+					await registerIncidentSelection(this.db, token, host, place.discoveryScope).catch(
+						() => undefined
+					);
 				await this.redis
 					?.set(`planning:place:${token}`, JSON.stringify({ host, place }), "EX", 300)
 					.catch(() => null);
@@ -236,7 +327,14 @@ export class RoutePlanningController {
 					bbox: place.bbox,
 					center: place.center,
 					label: place.label,
+					locationId: place.locationId,
+					canonicalName: place.canonicalName,
+					aliases: place.aliases,
+					administrativeContext: place.administrativeContext,
 					source: place.source,
+					...(incidentDiscoveryEnabled()
+						? { incidentDiscoveryAvailable: !!place.discoveryScope }
+						: {}),
 				};
 			})
 		);
@@ -251,6 +349,233 @@ export class RoutePlanningController {
 							? "LOCATION_NOT_FOUND"
 							: "PROVIDER_UNAVAILABLE",
 			items,
+		};
+	}
+	@Post("incident-discovery")
+	@HttpCode(200)
+	async incidentDiscovery(@Req() req: Actor, @Body() body: Selection) {
+		const empty = (status: string) => ({ status, candidates: [], validatedExtractions: [] });
+		if (!incidentDiscoveryEnabled()) return empty("DISABLED");
+		const host = req.user.userId;
+		await this.check(host);
+		const local = this.selections.get(body.token);
+		const cached = local
+			? null
+			: await this.redis?.get(`planning:place:${body.token}`).catch(() => null);
+		const selection =
+			local ?? (cached ? (JSON.parse(cached) as { host: string; place: Place }) : undefined);
+		if (!selection || selection.host !== host || !selection.place.discoveryScope)
+			return empty("LOCATION_UNCONFIRMED");
+		try {
+			await registerIncidentSelection(this.db, body.token, host, selection.place.discoveryScope);
+			return await refreshIncidentScope(this.db, selection.place.discoveryScope);
+		} catch {
+			// Provider metadata remains advisory if storage is unavailable.
+			return fetchIncidentReport(selection.place.discoveryScope);
+		}
+	}
+	@Post("incident-route-context")
+	@HttpCode(200)
+	async incidentRouteContext(@Req() req: Actor, @Body() body: RouteSelection) {
+		if (!incidentDiscoveryEnabled())
+			return { status: "DISABLED", candidates: [], validatedExtractions: [] };
+		const host = req.user.userId;
+		await this.check(host);
+		const cached =
+			this.routeContexts.get(body.token) ??
+			(await this.redis
+				?.get(`planning:incident-routes:${body.token}`)
+				.then((raw) => (raw ? JSON.parse(raw) : undefined))
+				.catch(() => undefined));
+		const route =
+			cached?.host === host && cached.until > Date.now()
+				? cached.routes.find((r: { id: string }) => r.id === body.routeId)
+				: undefined;
+		if (!route) throw new BadRequestException({ code: "LOCATION_UNCONFIRMED" });
+		const [report, assessment, areaReport] = await Promise.all([
+			discoverIncidentCorridor(this.db, route.geometry.coordinates, cached.scope, {
+				origin: route.from?.name,
+				destination: route.to?.name,
+			}),
+			this.safety
+				?.analyze(host, {
+					geometry: route.geometry,
+					...(route.source === "CTMS" ? { routeId: route.id } : {}),
+				})
+				.catch(() => undefined),
+			cached.scope ? refreshIncidentScope(this.db, cached.scope).catch(() => undefined) : undefined,
+		]);
+		const official = assessment?.spatialIncidents ?? [];
+		const facts = [
+			...new Map(
+				[...(areaReport?.validatedExtractions ?? []), ...report.validatedExtractions].map((f) => [
+					f.sourceUrl,
+					f,
+				])
+			).values(),
+		];
+		const advisory = await resolveDiscoverySpatial(
+			this.db,
+			route.geometry,
+			cached.scope,
+			facts,
+			cached.bbox,
+			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center
+				? () => this.network.read(cached.center)
+				: undefined
+		);
+		const spatialIncidents = [
+			...official,
+			...advisory.filter(
+				(a) => !official.some((o) => o.sourceUrl === a.sourceUrl && o.category === a.category)
+			),
+		];
+		type Replacement = NonNullable<Awaited<ReturnType<typeof rerouteBlockedRoute>>>;
+		type Point = Replacement["waypoints"][number];
+		type Endpoint = { name: string; position?: Point };
+		type Eligibility = NonNullable<RouteSafetyResult["eligibility"]>;
+		let alternative:
+			| {
+					id: string;
+					geometry: Replacement["geometry"];
+					source: "OSM";
+					name: string;
+					from?: Endpoint;
+					to?: Endpoint;
+					alternative: true;
+					rerouteMode: Replacement["mode"];
+					replacement: Replacement["replacement"];
+					drawing: { mode: "manual"; waypoints: Point[] };
+					lengthMeters: number;
+					expectedDurationMinutes: number;
+					ascent: number | null;
+					descent: number | null;
+					eligible: true;
+					access: "UNKNOWN";
+					assessmentAvailable: true;
+					coverage: RouteSafetyResult["coverage"];
+					findings: Eligibility["findings"];
+					accessDecisions: RouteSafetyResult["accessDecisions"];
+					designStatus: Eligibility["designStatus"];
+					operationStatus: Eligibility["operationStatus"];
+					spatialIncidents: NonNullable<RouteSafetyResult["spatialIncidents"]>;
+			  }
+			| undefined;
+		let rerouteStatus = "NOT_REQUIRED";
+		if (
+			official.some(
+				(i) =>
+					i.effect === "BLOCKED" &&
+					i.applicability === "CONFIRMED_INTERSECTION" &&
+					["PHYSICAL", "PEDESTRIAN"].includes(i.category)
+			)
+		) {
+			rerouteStatus = "NO_VERIFIED_ALTERNATIVE";
+			try {
+				const waypoints = [...(route.waypoints ?? [])];
+				if (route.source === "CTMS") {
+					const rows = await this.db.query(
+						"SELECT ST_AsGeoJSON(location::geometry,15)::json AS location FROM checkpoints WHERE route_id=$1 ORDER BY route_position",
+						[route.id]
+					);
+					for (const row of rows) waypoints.push(row.location.coordinates);
+				}
+				const replacement = await rerouteBlockedRoute(
+					this.db,
+					this.network,
+					route.geometry,
+					waypoints
+				);
+				if (replacement) {
+					const terrain = await this.terrain
+						?.analyze(host, replacement.geometry)
+						.catch(() => undefined);
+					const review = await this.safety?.analyze(host, { geometry: replacement.geometry });
+					const e = review?.eligibility;
+					if (
+						e &&
+						(e.designStatus ?? e.status) !== "BLOCKED" &&
+						e.existingGate !== "HOLD" &&
+						Array.isArray(review?.accessDecisions) &&
+						!review.accessDecisions.some((d) => d.effect !== "WARN_ONLY") &&
+						terrain?.status === "READY"
+					) {
+						const id = createHash("sha256")
+							.update(JSON.stringify(replacement.geometry))
+							.digest("hex");
+						alternative = {
+							id,
+							geometry: replacement.geometry,
+							source: "OSM",
+							name: route.name ?? "Đường thay thế",
+							from: route.from,
+							to: route.to,
+							alternative: true,
+							rerouteMode: replacement.mode,
+							replacement: replacement.replacement,
+							drawing: { mode: "manual", waypoints: replacement.waypoints },
+							lengthMeters: replacement.lengthMeters,
+							expectedDurationMinutes: terrain.estimatedMinutes,
+							ascent: terrain.ascentMeters,
+							descent: terrain.descentMeters,
+							eligible: true,
+							access: "UNKNOWN",
+							assessmentAvailable: true,
+							coverage: review.coverage,
+							findings: e.findings,
+							accessDecisions: review.accessDecisions,
+							designStatus: e.designStatus,
+							operationStatus: e.operationStatus,
+							spatialIncidents: review.spatialIncidents ?? [],
+						};
+						if (
+							!cached.routes.some((r: { id: string }) => r.id === id) &&
+							cached.routes.length < 30
+						) {
+							cached.routes.push({ ...alternative, waypoints });
+							this.routeContexts.set(body.token, cached);
+							await this.redis
+								?.set(
+									`planning:incident-routes:${body.token}`,
+									JSON.stringify(cached),
+									"EX",
+									Math.max(1, Math.ceil((cached.until - Date.now()) / 1000))
+								)
+								.catch(() => null);
+						}
+						rerouteStatus = replacement.mode === "LOCAL" ? "LOCAL_ALTERNATIVE" : "FULL_ALTERNATIVE";
+					}
+				}
+			} catch {
+				/* no verified alternative; preserve original draft */
+			}
+		}
+		const eligibility = assessment?.eligibility;
+		return {
+			...report,
+			spatialIncidents,
+			rerouteStatus,
+			alternative,
+			routeId: route.id,
+			discoveryApplicability: "UNVERIFIED",
+			applicability: official.some((i) => i.applicability === "CONFIRMED_INTERSECTION")
+				? "CONFIRMED_INTERSECTION"
+				: spatialIncidents.some((i) => i.applicability === "POTENTIAL_APPLICABILITY")
+					? "POTENTIAL_APPLICABILITY"
+					: "UNVERIFIED",
+			routeAssessment: assessment
+				? {
+						coverage: assessment.coverage,
+						findings: eligibility?.findings ?? [],
+						accessDecisions: assessment.accessDecisions ?? [],
+						blocked:
+							(eligibility?.designStatus ?? eligibility?.status) === "BLOCKED" ||
+							eligibility?.existingGate === "HOLD" ||
+							assessment.accessDecisions?.some((d) =>
+								["BLOCKED", "RESTRICTED", "HOLD"].includes(d.effect)
+							) === true,
+					}
+				: undefined,
 		};
 	}
 	@Post("suggestions")
@@ -383,7 +708,7 @@ export class RoutePlanningController {
 		const restricted = items.find(
 			(x: { source: string; access: string }) => x.source === "CTMS" && x.access === "BLOCKED"
 		);
-		if (restricted && process.env.ROUTE_OSM_REUSE_POLICY?.trim()) {
+		if (restricted && !incidentDiscoveryEnabled() && process.env.ROUTE_OSM_REUSE_POLICY?.trim()) {
 			try {
 				const coords = restricted.geometry.coordinates;
 				const detours = await this.network.discover(
@@ -439,6 +764,7 @@ export class RoutePlanningController {
 				// PARTIAL is the existing engine's coverage contract, not an all-clear.
 				coverage: assessment?.coverage ?? "UNAVAILABLE",
 				safetySources: assessment?.sources ?? [],
+				spatialIncidents: assessment?.spatialIncidents,
 				findings,
 				warnings: findings.filter((finding) => finding.status === "WARNING"),
 				accessDecisions,
@@ -450,7 +776,7 @@ export class RoutePlanningController {
 				assessment: eligibility?.status ?? "UNVERIFIED",
 				eligible:
 					item.eligible &&
-					eligibility?.status !== "BLOCKED" &&
+					(eligibility?.designStatus ?? eligibility?.status) !== "BLOCKED" &&
 					eligibility?.existingGate !== "HOLD" &&
 					!accessDecisions.some((decision) =>
 						["BLOCKED", "RESTRICTED", "HOLD"].includes(decision.effect)
@@ -467,11 +793,48 @@ export class RoutePlanningController {
 				expectedDurationMinutes: terrain?.estimatedMinutes ?? item.expectedDurationMinutes,
 			});
 		}
+		if (incidentDiscoveryEnabled() && items.length) {
+			const snapshot = {
+				host,
+				until: Date.now() + 300000,
+				scope: selection.place.discoveryScope,
+				bbox: selection.place.bbox,
+				center: selection.place.center,
+				routes: items.map(
+					(item: {
+						id: string;
+						geometry: { type: "LineString"; coordinates: [number, number][] };
+						source?: string;
+						name?: string;
+						drawing?: { waypoints?: [number, number][] };
+						from?: { name: string; position?: [number, number] };
+						to?: { name: string; position?: [number, number] };
+					}) => ({
+						id: item.id,
+						geometry: item.geometry,
+						source: item.source,
+						name: item.name,
+						waypoints: item.drawing?.waypoints,
+						from: item.from,
+						to: item.to,
+					})
+				),
+			};
+			if (this.routeContexts.size >= 3000) {
+				const oldest = this.routeContexts.keys().next();
+				if (!oldest.done) this.routeContexts.delete(oldest.value);
+			}
+			this.routeContexts.set(body.token, snapshot);
+			await this.redis
+				?.set(`planning:incident-routes:${body.token}`, JSON.stringify(snapshot), "EX", 300)
+				.catch(() => null);
+		}
 		return {
 			context,
 			sources,
 			label,
 			location: "LOCATION_CONFIRMED",
+			incidentRouteContextAvailable: incidentDiscoveryEnabled() && items.length > 0,
 			discovery,
 			state: items.length
 				? "CANDIDATES"

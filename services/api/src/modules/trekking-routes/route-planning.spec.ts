@@ -5,14 +5,23 @@ import request from "supertest";
 import { DataSource } from "typeorm";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
+import { discoverIncidentCorridor } from "../route-safety/incident-discovery";
 import { type NoticePolicy, normalizeNotice } from "../route-safety/official-access";
 import { RouteSafetyService } from "../route-safety/route-safety.service";
-import { RoutePlanningController, foldPlace, relevantPlace } from "./route-planning.controller";
+import { TerrainService } from "../route-safety/terrain.service";
+import * as localRerouting from "./local-rerouting";
+import {
+	RoutePlanningController,
+	foldPlace,
+	incidentDiscoveryScope,
+	relevantPlace,
+} from "./route-planning.controller";
 
 describe("owner discovery API with synthetic data", () => {
 	let app: INestApplication;
 	const query = jest.fn();
 	const analyze = jest.fn().mockResolvedValue(undefined);
+	const terrain = jest.fn().mockResolvedValue(undefined);
 	const key = process.env.MAPTILER_API_KEY;
 	const send = (path: string, body: object, host = "owner") =>
 		request(app.getHttpServer()).post(`/trekking-routes/${path}`).set("x-fixture", host).send(body);
@@ -23,6 +32,7 @@ describe("owner discovery API with synthetic data", () => {
 			providers: [
 				{ provide: DataSource, useValue: { query } },
 				{ provide: RouteSafetyService, useValue: { analyze } },
+				{ provide: TerrainService, useValue: { analyze: terrain } },
 			],
 		})
 			.overrideGuard(JwtAuthGuard)
@@ -44,6 +54,230 @@ describe("owner discovery API with synthetic data", () => {
 		if (key) process.env.MAPTILER_API_KEY = key;
 		await app.close();
 	});
+	it("incident discovery is opt-in and requires the owner-confirmed location scope", async () => {
+		expect(
+			incidentDiscoveryScope({ place_name: "Đèo Sao Bạc, Việt Nam", context: [] })
+		).toBeUndefined();
+		expect(
+			incidentDiscoveryScope({
+				place_name: "Đèo Sao Bạc, Hải Vân Giả, Việt Nam",
+				context: [{ id: "region.123", text: "Hải Vân Giả" }],
+			})
+		).toBe("Đèo Sao Bạc|Hải Vân Giả");
+		expect(
+			incidentDiscoveryScope({
+				place_name: "Đèo Sao Bạc",
+				context: [
+					{ id: "region.123", text: "Hải Vân Giả" },
+					{ id: "region.456", text: "Mây Hồng" },
+				],
+			})
+		).toBeUndefined();
+		const saved = { ...process.env };
+		const fetchMock = jest.spyOn(global, "fetch");
+		try {
+			Reflect.deleteProperty(process.env, "ROUTE_INCIDENT_DISCOVERY_ENABLED");
+			const token = "11111111-1111-4111-8111-111111111111";
+			expect((await send("incident-discovery", { token })).body.status).toBe("DISABLED");
+			expect(fetchMock).not.toHaveBeenCalled();
+			process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = "true";
+			process.env.AI_SURVIVAL_SERVICE_TOKEN = "fixture-token";
+			const controller = app.get(RoutePlanningController);
+			const selections = (
+				controller as unknown as {
+					selections: Map<string, unknown>;
+				}
+			).selections;
+			selections.set(token, {
+				host: "owner",
+				until: Date.now() + 300000,
+				place: {
+					source: "MAP",
+					label: "Đèo Sao Bạc",
+					ids: [],
+					discoveryScope: "Đèo Sao Bạc|Hải Vân Giả",
+				},
+			});
+			expect((await send("incident-discovery", { token }, "other")).body.status).toBe(
+				"LOCATION_UNCONFIRMED"
+			);
+			expect(fetchMock).not.toHaveBeenCalled();
+			const advisory = {
+				status: "AVAILABLE",
+				candidates: [{ sourceUrl: "https://example.com/report" }],
+				validatedExtractions: [],
+			};
+			fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(advisory)));
+			expect((await send("incident-discovery", { token })).body).toEqual(advisory);
+			expect(fetchMock).toHaveBeenCalledWith(
+				expect.stringContaining("/route-incident-discovery"),
+				expect.objectContaining({ body: JSON.stringify({ location: "Đèo Sao Bạc|Hải Vân Giả" }) })
+			);
+			fetchMock.mockRejectedValueOnce(new Error("unavailable"));
+			expect((await send("incident-discovery", { token })).body.status).toBe("UNAVAILABLE");
+		} finally {
+			fetchMock.mockRestore();
+			for (const key of ["ROUTE_INCIDENT_DISCOVERY_ENABLED", "AI_SURVIVAL_SERVICE_TOKEN"]) {
+				if (saved[key] === undefined) Reflect.deleteProperty(process.env, key);
+				else process.env[key] = saved[key];
+			}
+		}
+	});
+	it("assesses only the geometry of an owner-confirmed route suggestion", async () => {
+		const previous = process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED;
+		process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = "true";
+		const token = "11111111-1111-4111-8111-111111111112";
+		const geometry = {
+			type: "LineString",
+			coordinates: [
+				[105, 21],
+				[105.01, 21],
+			],
+		};
+		const controller = app.get(RoutePlanningController) as unknown as {
+			routeContexts: Map<string, unknown>;
+		};
+		controller.routeContexts.set(token, {
+			host: "owner",
+			until: Date.now() + 300000,
+			scope: "Rừng Xanh|Nam Sơn",
+			routes: [{ id: "candidate", geometry }],
+		});
+		try {
+			await send("incident-route-context", { token, routeId: "candidate" }, "other").expect(400);
+			await send("incident-route-context", { token, routeId: "unknown" }).expect(400);
+			await send("incident-route-context", { token, routeId: "candidate", geometry }).expect(400);
+			const response = await send("incident-route-context", { token, routeId: "candidate" }).expect(
+				200
+			);
+			expect(response.body).toMatchObject({ routeId: "candidate", applicability: "UNVERIFIED" });
+			expect(analyze).toHaveBeenLastCalledWith("owner", { geometry });
+		} finally {
+			if (previous === undefined)
+				Reflect.deleteProperty(process.env, "ROUTE_INCIDENT_DISCOVERY_ENABLED");
+			else process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = previous;
+		}
+	});
+	it("offers a revalidated local alternative only for an applicable physical or pedestrian block", async () => {
+		const previous = process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED;
+		process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = "true";
+		const token = "11111111-1111-4111-8111-111111111113";
+		const geometry = {
+			type: "LineString" as const,
+			coordinates: [
+				[105, 21],
+				[105.001, 21],
+				[105.002, 21],
+			] as [number, number][],
+		};
+		const alternate = {
+			type: "LineString" as const,
+			coordinates: [
+				[105, 21],
+				[105.001, 21.001],
+				[105.002, 21],
+			] as [number, number][],
+		};
+		const controller = app.get(RoutePlanningController) as unknown as {
+			routeContexts: Map<string, unknown>;
+		};
+		controller.routeContexts.set(token, {
+			host: "owner",
+			until: Date.now() + 300000,
+			routes: [
+				{
+					id: "candidate",
+					name: "Đường rừng",
+					geometry,
+					source: "MAPTILER",
+					waypoints: [geometry.coordinates[0], geometry.coordinates[2]],
+				},
+			],
+		});
+		const reroute = jest.spyOn(localRerouting, "rerouteBlockedRoute").mockResolvedValue({
+			geometry: alternate,
+			mode: "LOCAL",
+			lengthMeters: 500,
+			replacement: alternate,
+			waypoints: [geometry.coordinates[0], geometry.coordinates[2]],
+		});
+		const safe = {
+			coverage: "PARTIAL",
+			eligibility: {
+				designStatus: "UNVERIFIED",
+				existingGate: "NO_RECORDED_RESTRICTION",
+				findings: [],
+			},
+			accessDecisions: [],
+		};
+		try {
+			terrain.mockResolvedValue({
+				status: "READY",
+				estimatedMinutes: 40,
+				ascentMeters: 30,
+				descentMeters: 20,
+			});
+			analyze.mockResolvedValueOnce({
+				...safe,
+				spatialIncidents: [
+					{ category: "COMMERCIAL", effect: "BLOCKED", applicability: "CONFIRMED_INTERSECTION" },
+				],
+			});
+			const commercial = await send("incident-route-context", {
+				token,
+				routeId: "candidate",
+			}).expect(200);
+			expect(commercial.body.rerouteStatus).toBe("NOT_REQUIRED");
+			expect(reroute).not.toHaveBeenCalled();
+			analyze
+				.mockResolvedValueOnce({
+					...safe,
+					eligibility: { ...safe.eligibility, designStatus: "BLOCKED", existingGate: "HOLD" },
+					spatialIncidents: [
+						{ category: "PHYSICAL", effect: "BLOCKED", applicability: "CONFIRMED_INTERSECTION" },
+					],
+				})
+				.mockResolvedValueOnce(safe);
+			const physical = await send("incident-route-context", { token, routeId: "candidate" }).expect(
+				200
+			);
+			expect(physical.body).toMatchObject({
+				rerouteStatus: "LOCAL_ALTERNATIVE",
+				routeAssessment: { blocked: true },
+				alternative: {
+					geometry: alternate,
+					expectedDurationMinutes: 40,
+					eligible: true,
+					lengthMeters: 500,
+				},
+			});
+			expect(analyze).toHaveBeenLastCalledWith("owner", { geometry: alternate });
+			analyze
+				.mockResolvedValueOnce({
+					...safe,
+					spatialIncidents: [
+						{ category: "PHYSICAL", effect: "BLOCKED", applicability: "CONFIRMED_INTERSECTION" },
+					],
+				})
+				.mockResolvedValueOnce({
+					...safe,
+					eligibility: { ...safe.eligibility, designStatus: "BLOCKED" },
+				});
+			const rejected = await send("incident-route-context", { token, routeId: "candidate" }).expect(
+				200
+			);
+			expect(rejected.body.rerouteStatus).toBe("NO_VERIFIED_ALTERNATIVE");
+			expect(rejected.body.alternative).toBeUndefined();
+		} finally {
+			reroute.mockRestore();
+			analyze.mockReset().mockResolvedValue(undefined);
+			terrain.mockReset().mockResolvedValue(undefined);
+			if (previous === undefined)
+				Reflect.deleteProperty(process.env, "ROUTE_INCIDENT_DISCOVERY_ENABLED");
+			else process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = previous;
+		}
+	});
+
 	it.each([false, true])(
 		"routes between MapTiler POIs and returns safety coverage and warnings (%s)",
 		async (warning) => {
@@ -76,6 +310,7 @@ describe("owner discovery API with synthetic data", () => {
 			process.env.MAPTILER_API_KEY = "fixture";
 			const poi = (id: string, name: string, x: number) => ({
 				id,
+				properties: { aliases: [name] },
 				place_name: `${name}, Việt Nam`,
 				center: [x, 21],
 				place_type: ["poi"],
@@ -110,6 +345,11 @@ describe("owner discovery API with synthetic data", () => {
 			try {
 				query.mockResolvedValueOnce([]).mockResolvedValueOnce([{ meters: 416 }]);
 				const { body } = await send("locations/resolve", { query: "Rừng Xanh" }).expect(200);
+				expect(body.items[0]).toMatchObject({
+					locationId: "park",
+					aliases: ["Vườn quốc gia Rừng Xanh"],
+					administrativeContext: [{ country_code: "vn" }],
+				});
 				const res = await send("suggestions", { token: body.items[0].token }).expect(200);
 				expect(res.body).toMatchObject({
 					sources: { osm: "NOT_REQUESTED" },
@@ -368,4 +608,65 @@ describe("synthetic signed access notices", () => {
 		expect(() => parse({ scopeName: "unrelated" })).toThrow();
 		expect(() => parse({ claim: "REOPEN" })).toThrow();
 	});
+});
+
+it("uses resolved endpoint and corridor scopes without searching the confirmed parent again", async () => {
+	const old = process.env.MAPTILER_API_KEY;
+	process.env.MAPTILER_API_KEY = "fixture";
+	const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue(
+		Response.json({
+			features: [
+				{
+					context: [
+						{ country_code: "vn" },
+						{ id: "region.1", text: "Nam Sơn" },
+						{ id: "district.1", text: "Rừng Xanh" },
+					],
+				},
+			],
+		})
+	);
+	// Response bodies may only be consumed once.
+	fetchMock.mockImplementation(async () =>
+		Response.json({
+			features: [
+				{
+					context: [
+						{ country_code: "vn" },
+						{ id: "region.1", text: "Nam Sơn" },
+						{ id: "district.1", text: "Rừng Xanh" },
+					],
+				},
+			],
+		})
+	);
+	const query = jest
+		.fn()
+		.mockImplementation(async (sql: string) =>
+			sql.startsWith("SELECT")
+				? [{ report: { status: "NO_RELEVANT_DATA", candidates: [], validatedExtractions: [] } }]
+				: []
+		);
+	try {
+		const report = await discoverIncidentCorridor(
+			{ query } as unknown as DataSource,
+			[
+				[105, 21],
+				[105.01, 21],
+				[105.02, 21],
+			],
+			"Vườn quốc gia Rừng Xanh|Nam Sơn|Rừng Xanh",
+			{ origin: "Cổng rừng", destination: "Thác Bạc" }
+		);
+		expect(report.status).toBe("NO_RELEVANT_DATA");
+		const scopes = query.mock.calls
+			.filter(([sql]) => sql.startsWith("INSERT"))
+			.map(([, params]) => params[0]);
+		expect(scopes).toEqual(["Thác Bạc|Nam Sơn", "Cổng rừng|Nam Sơn"]);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	} finally {
+		fetchMock.mockRestore();
+		if (old === undefined) Reflect.deleteProperty(process.env, "MAPTILER_API_KEY");
+		else process.env.MAPTILER_API_KEY = old;
+	}
 });
