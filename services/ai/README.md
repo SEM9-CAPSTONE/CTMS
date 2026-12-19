@@ -183,3 +183,81 @@ free-text numeric claims and unsupported candidates are rejected independently i
 Python and Nest. SDK retries remain disabled. See
 `docs/features/ctms-415-demand-insight-contract.md` for the public Host API, privacy
 release policy, durable worker lifecycle, configuration and test limitations.
+
+
+## Hazard-aware route incident discovery
+
+The Route Planner requests discovery separately from route suggestions, using the
+owner-bound confirmed MapTiler place token. Only explicit region context is
+eligible; ambiguous or missing region context is not searched. Discovery does not
+modify route safety, geometry, trip access, or commercial decisions.
+
+Set `ROUTE_INCIDENT_DISCOVERY_ENABLED=true` on both API and AI runtimes and `ROUTE_MONITOR_ENABLED=true` on the API. Apply the route incident discovery migration before enabling. The AI runtime uses the existing `TAVILY_API_KEY`.
+Search snippets are screened in memory and never displayed or sent to Gemini.
+Only eligible HTTPS links and domains are returned as unverified source metadata.
+Tracking parameters are removed; only numeric article identity parameters may be
+retained. Missing administration in a search excerpt is shown as uncertainty,
+not geographic verification. The stricter authorized extraction and official
+access checks still apply.
+
+Optional extraction requires `ROUTE_DISCOVERY_GEMINI_CONFIRMED=true`, the
+existing Gemini configuration and `ROUTE_DISCOVERY_AUTHORIZED_CONTENT_FILE`
+pointing to a local, operator-controlled UTF-8 JSON manifest accessible to the
+AI process. Do not commit the manifest or mount unauthorized content. A sample
+shape for *independently authored content* (not a real source or permission):
+
+```json
+{
+  "https://example.com/independent-report": {
+    "permissionRef": "independently-authored-fixture",
+    "allowExtraction": true,
+    "allowDisplayFacts": true,
+    "content": "Operator-authored source text"
+  }
+}
+```
+
+No manifest means discovery-only; the system does not crawl the link or
+automatically obtain source rights. A request is bounded to five or six primary
+search plans, at most two fallback searches, three concurrent searches, eight
+candidate links and two authorized extractions (12 seconds search and 20 seconds
+extraction budgets). Rejected or unavailable
+extraction leaves only unverified metadata. Evidence-validated facts are reported
+claims, not proof of current status, route applicability, or tour authorization.
+The workflow persists source metadata and validated classifications, not article text.
+Evidence validation is not authority or spatial verification. Only existing authorized
+official notice ingestion can establish an exact obstruction or applicable commercial
+prohibition. Configure `ROUTE_ACCESS_POLICIES` with legitimate authority, permission,
+boundary and allowed claims; new claims `OBSTRUCTION`, `COMMERCIAL_PROHIBITION`,
+`COMMERCIAL_REOPEN` require explicit allowlisting. Unresolved discovery remains advisory
+for routes and HOLD for material commercial restrictions; a missing article is not reopening.
+
+Discovery distinguishes `NO_RAW_RESULTS`, `FILTERED_RESULTS`, `AVAILABLE`,
+`PARTIAL` and `UNAVAILABLE`. None of these establishes current route safety.
+`geographicStatus` and `spatialApplicability` describe the remaining uncertainty;
+source publication dates are not incident observation dates. Cache contract v3
+refreshes previous negative reports instead of reusing them for the old TTL.
+The API resolves a parent search area from unique provider context, same-region
+reverse geocoding, or an authorized containing spatial reference. Ambiguous or
+missing context does not create a geographic relationship. `parentAreaStatus`
+is separate from search coverage and does not establish managed-area authority.
+Candidate ranking keeps an evidenced search lead for each available category
+(physical, pedestrian access, commercial, reopening) before filling the bounded
+list. Government-domain, geographic and publication metadata are review signals
+only. `candidateRankingVersion` refreshes older cached ranking results without
+changing Discovery V3 or the extraction schema.
+
+Run the actual runtime search path from the local AI container (no Gemini call,
+credentials, publisher excerpts or titles in output). Each query includes intent,
+HTTP attempts, latency, counts and per-result rejection decisions:
+
+```powershell
+docker compose exec -T -e PYTHONIOENCODING=utf-8 ai python -m app.incident_discovery_api 'Vườn quốc gia Bạch Mã|Thành phố Huế'
+```
+
+Focused local tests (from repository root on Windows):
+
+```powershell
+$env:PYTHONPATH = "services/ai"
+& .\.venv\Scripts\python.exe -m unittest app.test_incident_discovery -v
+```

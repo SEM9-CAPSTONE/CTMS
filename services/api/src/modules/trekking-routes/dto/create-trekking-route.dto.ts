@@ -158,6 +158,7 @@ export class CreateTrekkingRouteDto {
 	@IsOptional()
 	@IsUUID()
 	sourceRouteId?: string;
+	@ApiPropertyOptional() @IsOptional() @IsUUID() incidentSelectionToken?: string;
 	@ApiProperty({ maxLength: 150 })
 	@Transform(({ value }) => trimmedString(value))
 	@IsString()

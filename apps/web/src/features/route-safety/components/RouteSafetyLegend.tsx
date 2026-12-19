@@ -47,6 +47,20 @@ export function RouteSafetyLegend({ data, loading, error, valid, onRetry }: Safe
 					))}
 				</div>
 			) : null}
+			{data?.eligibility?.findings
+				?.filter((f) => ["COMMERCIAL_CONFIRMED", "COMMERCIAL_DISCOVERY_HOLD"].includes(f.code))
+				.map((f) => (
+					<p className="text-amber-900" key={f.code + f.ref}>
+						Hạn chế tổ chức chuyến: {f.message}
+					</p>
+				))}
+			{data?.incident?.candidates.map((c) => (
+				<p key={c.sourceUrl}>
+					<a className="underline" href={c.sourceUrl} target="_blank" rel="noopener noreferrer">
+						Nguồn thông tin chưa xác minh phạm vi
+					</a>
+				</p>
+			))}
 			<div className="flex items-center justify-between gap-2">
 				<h3 className="text-xs font-extrabold uppercase tracking-wide">Chú giải</h3>
 				<button

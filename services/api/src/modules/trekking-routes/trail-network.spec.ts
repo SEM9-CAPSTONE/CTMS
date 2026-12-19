@@ -201,6 +201,43 @@ it("uses fresh cached OSM only and keeps excluded water ways out", async () => {
 	}
 });
 
+it("requests milestone parent highways separately from the pedestrian graph", async () => {
+	const keys = ["ROUTE_OSM_REUSE_POLICY", "ROUTE_OSM_EXTRACTS"];
+	const original = keys.map((k) => process.env[k]);
+	const mock = jest.spyOn(globalThis, "fetch").mockImplementation(
+		async () =>
+			new Response(
+				JSON.stringify({
+					elements,
+					osm3s: { timestamp_osm_base: new Date().toISOString() },
+				})
+			)
+	);
+	try {
+		Reflect.deleteProperty(process.env, "ROUTE_OSM_REUSE_POLICY");
+		Reflect.deleteProperty(process.env, "ROUTE_OSM_EXTRACTS");
+		const network = new TrailNetwork();
+		const bbox = [104.99, 20.99, 105.02, 21.02];
+		await expect(network.read(center, bbox)).rejects.toThrow("LOCATION_UNCONFIRMED");
+		expect(mock).not.toHaveBeenCalled();
+		process.env.ROUTE_OSM_REUSE_POLICY = "fixture";
+		await network.read(center, bbox);
+		const reference = new URL(String(mock.mock.calls[0][0])).searchParams.get("data");
+		expect(reference).toContain("[highway=milestone]");
+		expect(reference).toContain("way(bn.markers)[highway]");
+		await network.read(center);
+		const hiking = new URL(String(mock.mock.calls[1][0])).searchParams.get("data");
+		expect(hiking).toContain("path|footway|steps|pedestrian|track");
+		expect(hiking).not.toContain("milestone");
+	} finally {
+		mock.mockRestore();
+		keys.forEach((key, i) => {
+			if (original[i] === undefined) Reflect.deleteProperty(process.env, key);
+			else process.env[key] = original[i];
+		});
+	}
+});
+
 it("serves pinned regional OSM data offline and rejects expired data", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "ctms-osm-"));
 	const file = join(dir, "region.json");

@@ -11,6 +11,7 @@ import { AuditLog } from "../../auth/entities/audit-log.entity";
 import type { AuthenticatedUser } from "../../auth/jwt.strategy";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { InAppNotificationsService } from "../../in-app-notifications/in-app-notifications.service";
+import { bindIncidentSelection, discoveryEnabled } from "../../route-safety/incident-discovery";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { TerrainService } from "../../route-safety/terrain.service";
 import { UserRole } from "../../users/entities/user.entity";
@@ -225,6 +226,13 @@ export class TrekkingRoutesService {
 				expectedDurationMinutes: dto.expectedDurationMinutes,
 			});
 
+			if (discoveryEnabled() && dto.incidentSelectionToken)
+				await bindIncidentSelection(manager, route.id, hostId, dto.incidentSelectionToken);
+			else if (discoveryEnabled() && source)
+				await manager.query(
+					"INSERT INTO route_incident_bindings(route_id,scope) SELECT $1,scope FROM route_incident_bindings WHERE route_id=$2 ON CONFLICT DO NOTHING",
+					[route.id, source.id]
+				);
 			await manager.getRepository(AuditLog).save({
 				actorId: hostId,
 				action: "trekking_route.created",
@@ -265,6 +273,8 @@ export class TrekkingRoutesService {
 				hostId,
 				description: dto.description ?? null,
 			});
+			if (discoveryEnabled() && dto.incidentSelectionToken)
+				await bindIncidentSelection(manager, routeId, hostId, dto.incidentSelectionToken);
 			await manager.getRepository(AuditLog).save({
 				actorId: hostId,
 				action: "trekking_route.updated",

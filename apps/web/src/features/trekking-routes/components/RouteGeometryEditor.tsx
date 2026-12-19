@@ -6,6 +6,7 @@ import { SafetyMapFallback } from "../../route-safety/components/SafetyMapFallba
 import { VerifiedDangerZonesLayer } from "../../route-safety/components/VerifiedDangerZonesLayer";
 import { useRouteSafety } from "../../route-safety/hooks/useRouteSafety";
 import { useSafetyMapLayers } from "../../route-safety/hooks/useSafetyMapLayers";
+import type { SpatialIncident } from "../../route-safety/types";
 import { excludeSafetyFeatures } from "../../route-safety/utils/verified-zone-map";
 import { useRouteDrawing } from "../hooks/useRouteDrawing";
 import { useRouteGeometryMap } from "../hooks/useRouteGeometryMap";
@@ -16,10 +17,12 @@ import { RouteDrawingControls } from "./RouteDrawingControls";
 import { RouteGeometryFallback } from "./RouteGeometryFallback";
 import { RouteGeometryToolbar } from "./RouteGeometryToolbar";
 import type { DestinationView } from "./RoutePlanner";
+import { SpatialIncidentLayer } from "./SpatialIncidentLayer";
 
 interface Props {
 	revision?: number;
 	destination?: DestinationView;
+	discoveryIncidents?: SpatialIncident[];
 	value: GeoJsonLineString;
 	disabled?: boolean;
 	routeId?: string;
@@ -33,6 +36,7 @@ const EMPTY_GEOMETRY: GeoJsonLineString = { type: "LineString", coordinates: [] 
 export function RouteGeometryEditor({
 	revision,
 	destination,
+	discoveryIncidents,
 	value,
 	disabled = false,
 	onChange,
@@ -154,6 +158,17 @@ export function RouteGeometryEditor({
 		drawing.blocked ? EMPTY_GEOMETRY : displayedLine,
 		preview ? destination?.routeId : routeId
 	);
+	const spatialIncidents = useMemo(() => {
+		const official = safety.data?.spatialIncidents ?? [];
+		return [
+			...new Map(
+				[...(destination?.spatialIncidents ?? discoveryIncidents ?? []), ...official].map((i) => [
+					i.id,
+					i,
+				])
+			).values(),
+		];
+	}, [destination?.spatialIncidents, discoveryIncidents, safety.data?.spatialIncidents]);
 	const analyzedFeatures = useMemo(
 		() => excludeSafetyFeatures(safety.data?.features, verifiedIds),
 		[safety.data?.features, verifiedIds]
@@ -166,6 +181,32 @@ export function RouteGeometryEditor({
 	);
 	return (
 		<section className="rounded-2xl border border-[#e0ebe0] bg-white p-5 shadow-sm">
+			<SpatialIncidentLayer
+				map={map.map}
+				ready={map.mapReady && !map.fallback}
+				incidents={spatialIncidents}
+				alternative={destination?.alternativeLine}
+			/>
+			{map.fallback && spatialIncidents.length > 0 && (
+				<details className="my-2 text-sm">
+					<summary>Cảnh báo tuyến · bản đồ chưa khả dụng</summary>
+					{spatialIncidents.map((i) => (
+						<p key={i.id}>
+							{i.reason}{" "}
+							{i.sourceUrl.startsWith("https://") && (
+								<a
+									className="underline"
+									href={i.sourceUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+								>
+									Nguồn
+								</a>
+							)}
+						</p>
+					))}
+				</details>
+			)}
 			{!map.fallback && details.feature && (
 				<SafetyDetailsModal {...details} feature={details.feature} />
 			)}

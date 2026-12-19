@@ -14,6 +14,7 @@ import { isCanonicalLineStringCoordinates } from "../trekking-routes/validators/
 import type { AnalyzeRouteDto } from "./dto/analyze-route.dto";
 import type { VerifiedZonesQueryDto } from "./dto/verified-zones-query.dto";
 import { assess, digest } from "./eligibility";
+import { discoveryEnabled, unavailableIncident } from "./incident-discovery";
 import { SAFETY_PROVIDERS, type SafetyProvider } from "./live-safety.types";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { NchmfSafetyService } from "./nchmf-safety.service";
@@ -191,11 +192,22 @@ export class RouteSafetyService {
 			? await this.repository.declaration?.(dto.routeId, hostId, dto.geometry)
 			: undefined;
 		const accessDecisions = (await this.repository.access?.(dto.geometry)) ?? [];
+		const commercial = (await this.repository.commercial?.(dto.geometry)) ?? [];
+		const spatialIncidents = await this.repository
+			.spatialIncidents?.(dto.geometry)
+			.catch(() => undefined);
+		const incident = discoveryEnabled()
+			? ((dto.routeId
+					? await this.repository.incident?.(dto.routeId).catch(() => undefined)
+					: undefined) ?? unavailableIncident("LOCATION_UNCONFIRMED"))
+			: undefined;
 		return {
 			liveSource: snapshots.find((snapshot) => snapshot.source.source === "NCHMF")?.source,
 			sources: snapshots.map((snapshot) => snapshot.source),
 			riskLevel,
 			accessDecisions,
+			spatialIncidents,
+			incident,
 			eligibility: assess(
 				dto.geometry,
 				hostId,
@@ -206,7 +218,9 @@ export class RouteSafetyService {
 				now.getTime(),
 				now.getTime(),
 				terrain,
-				declared
+				declared,
+				incident,
+				commercial
 			),
 			summary: {
 				activeWarnings: active.filter(

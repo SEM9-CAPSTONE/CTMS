@@ -116,3 +116,23 @@ conditions separately.
 
 Provider contract: https://docs.maptiler.com/cloud/api/elevation/
 Standard: https://images.vietnamtourism.gov.vn/vn/dmdocuments/2026/tcvn_14602_2026.pdf
+
+
+## Spatial incident resolution and local alternatives
+
+- Apply migration `1800800000000-SpatialIncidentResolution` after the existing Route Incident Discovery migration. The new nullable metadata columns do not rewrite signed access records.
+- Keep `ROUTE_INCIDENT_DISCOVERY_ENABLED=true` for automatic proposal evaluation. Existing AI source-rights manifest still applies; a Tavily link alone cannot become a confirmed incident.
+- `ROUTE_SPATIAL_REFERENCE_CATALOG` is optional operator-controlled JSON array of authorized reference records. Each record requires `scopeName` (canonical selected area / official policy scope), `kind` (`LANDMARK`, `ROAD_SECTION`, `AREA`, or `CHAINAGE`), `name`, WGS84 `geometry`, HTTPS `sourceUrl`, and an actual `permissionRef`. For discovery, provide `administrativeArea` and optional explicit `administrativeAliases`; `aliases` and `roadRef` are optional exact reference identifiers. Use no fixture records in real configuration.
+- CHAINAGE requires a surveyed original directed LineString and a calibrated interval `chainage: {startMeters, endMeters, linearCalibration: true}`. Each interval must be linear with respect to measured length; split non-linear or discontinuous chainage into separate authorized intervals. Do not substitute the proposed trekking route. A signed notice may use `precision: "EXACT"` with `spatialReference: {kind:"CHAINAGE",name,roadRef,fromMeters,toMeters?}` instead of `geometry`. The existing official signature, authority, bounds and policy are still required. Missing/ambiguous reference data stays unresolved (policy boundary if available); unresolved records are not rewritten later.
+- For advisory extraction, uniquely named mapped landmarks and explicit OSM milestone tags on the identified road may resolve a location if the confirmed administrative context and bounding box agree and the OSM reuse policy expressly permits this use. The MapTiler geocoded bounding box is approximate search scope, never a hazard footprint. The incident remains unverified independently of spatial precision.
+- `ROUTE_OSM_REUSE_POLICY` must contain actual routing-data permission. Alternatives use pedestrian edges with explicit access tags, exact common graph nodes and compatible levels. Local replacement is tried before full routing within the available graph; the original route is never overwritten. Required saved waypoints and checkpoints must match unique existing vertices; otherwise automatic replacement is declined. Before returning a suggestion, PostGIS rechecks all route geometry/access and the existing MapTiler terrain and Route Safety services reassess the candidate. Partial coverage is not safety approval.
+- Confirmed physical/foot gates are separate from commercial trip gates; no commercial-only red route edge. Missing rights or network/chainage/terrain data result in warnings and an editable draft, not a synthetic bypass.
+
+Focused local checks (PowerShell, from repository root):
+
+```powershell
+pnpm --filter @ctms/api exec jest --runInBand spatial-incident.spec.ts local-rerouting.spec.ts route-planning.spec.ts
+pnpm --filter @ctms/api exec jest --config ./test/jest-integration.json --runInBand route-access.integration-spec.ts
+pnpm --filter @ctms/web exec vitest run src/features/trekking-routes/components/SpatialIncidentLayer.test.ts src/features/trekking-routes/components/RoutePlanner.test.tsx
+```
+Use only the integration database whose name ends in `_test`. Start the existing app stack after applying pending migrations as usual. For a destination with no authorized spatial reference data, verify the compact unresolved warning and absence of a fabricated marker or alternative. For an authorized signed obstruction on a known road, verify the marker/blocked edge, local alternative (if graph supports it), and rejection of original-route approval. For a commercial-only restriction, verify no red geometry and that the trip submission gate remains independent.

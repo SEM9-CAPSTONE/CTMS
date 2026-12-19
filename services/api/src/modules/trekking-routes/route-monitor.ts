@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { DataSource } from "typeorm";
 import { digest } from "../route-safety/eligibility";
+import { discoveryEnabled, refreshBoundRoute } from "../route-safety/incident-discovery";
 import { type NoticePolicy, collectNotices } from "../route-safety/official-access";
 import { RouteSafetyService } from "../route-safety/route-safety.service";
 import type { GeoLineString } from "./entities/trekking-route.entity";
@@ -101,6 +102,14 @@ export class RouteMonitor {
 							this.logger.warn("Official feed unavailable or invalid");
 						}
 				}
+				if (discoveryEnabled()) {
+					try {
+						await this.db.query("DELETE FROM route_incident_selections WHERE expires_at<=now()");
+						await refreshBoundRoute(this.db, r.id, line);
+					} catch {
+						this.logger.warn("Incident discovery refresh incomplete");
+					}
+				}
 				const result = await this.safety.analyze(r.host_id, { routeId: r.id, geometry: line });
 				const risk =
 					result.eligibility?.findings.filter((f) =>
@@ -114,17 +123,20 @@ export class RouteMonitor {
 							"EVIDENCE_INVALID",
 							"NOTICE",
 							"PERMIT_GATE_HELD",
+							"INCIDENT_UNVERIFIED",
+							"COMMERCIAL_DISCOVERY_HOLD",
+							"COMMERCIAL_CONFIRMED",
 						].includes(f.code)
 					) ?? [];
 				const trips = await this.db.query(
 					`SELECT t.id,d.revision,d.effect,CASE WHEN a.payload::jsonb->>'claim'='PERMIT' THEN EXISTS(
 SELECT 1 FROM route_evidence_assertions e WHERE e.kind='PERMIT' AND e.route_id=t.route_id AND e.host_id=$2 AND e.geometry_hash=$3 AND e.activity='COMMERCIAL_TREKKING' AND e.method='OFFICIAL_SIGNED' AND e.requirement=d.revision AND e.first_edge=1 AND e.last_edge=ST_NPoints(r.route_geom::geometry)-1 AND e.verified_at<=now() AND e.revoked_at IS NULL AND e.valid_from<=t.starts_at AND e.valid_until>t.ends_at AND NOT EXISTS(SELECT FROM route_evidence_assertions n WHERE n.supersedes=e.revision AND n.verified_at<=now() AND n.valid_from<=t.ends_at)) END AS permit_covers_dates
-FROM trips t JOIN trekking_routes r ON t.route_id=r.id CROSS JOIN LATERAL ctms_route_access(r.route_geom,t.starts_at,t.ends_at) d JOIN route_access_decisions a ON a.revision=d.revision
+FROM trips t JOIN trekking_routes r ON t.route_id=r.id CROSS JOIN LATERAL (SELECT * FROM ctms_route_access(r.route_geom,t.starts_at,t.ends_at) UNION ALL SELECT * FROM ctms_trip_commercial_access(r.route_geom,t.starts_at,t.ends_at)) d JOIN route_access_decisions a ON a.revision=d.revision
 WHERE t.route_id=$1 AND t.status IN ('published','pending_approval') AND t.starts_at>now() ORDER BY t.id,d.revision`,
 					[r.id, r.host_id, hash]
 				);
 				const hasAlert = !!(risk.length || trips.length);
-				const revision = digest([hash, risk, trips]);
+				const revision = digest([hash, risk, trips, result.incident]);
 				await this.db.transaction(async (tx) => {
 					const [state] = await tx.query(
 						"SELECT revision,has_alert FROM route_monitor_state WHERE route_id=$1 FOR UPDATE",

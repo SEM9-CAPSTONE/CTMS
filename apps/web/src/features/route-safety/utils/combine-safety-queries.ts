@@ -44,6 +44,11 @@ export function combineSafetyQueries(queries: UseQueryResult<RouteSafetyResult, 
 		);
 		data = {
 			...completed[0],
+			spatialIncidents: [
+				...new Map(
+					completed.flatMap((r) => r.spatialIncidents ?? []).map((i) => [i.id, i])
+				).values(),
+			],
 			accessDecisions: [
 				...new Map(
 					completed.flatMap((x) => x.accessDecisions ?? []).map((d) => [d.revision, d])

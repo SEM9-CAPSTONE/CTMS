@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { RoutePlanner } from "./RoutePlanner";
+import { IncidentNotices, RoutePlanner } from "./RoutePlanner";
 const post = vi.hoisted(() => vi.fn());
 vi.mock("../../../core/api", () => ({ httpClient: { post } }));
 beforeEach(() => {
@@ -9,6 +9,42 @@ beforeEach(() => {
 });
 afterEach(() => {
 	vi.useRealTimers();
+});
+it("distinguishes source-backed physical, access, commercial and reopening leads without confirming them", () => {
+	const common = {
+		sourceDomain: "example.com",
+		extractionStatus: "NO_AUTHORIZED_CONTENT",
+		spatialApplicability: "UNRESOLVED",
+	};
+	render(
+		<IncidentNotices
+			result={{
+				status: "AVAILABLE",
+				parentAreaStatus: "UNRESOLVED",
+				validatedExtractions: [],
+				candidates: [
+					{
+						...common,
+						sourceUrl: "https://example.com/physical",
+						physicalSearchSignal: true,
+						mentionedChainageMeters: [12000],
+					},
+					{ ...common, sourceUrl: "https://example.com/access", accessSearchSignal: true },
+					{ ...common, sourceUrl: "https://example.com/commercial", commercialCandidate: true },
+					{ ...common, sourceUrl: "https://example.com/reopening", reopeningSearchSignal: true },
+				],
+			}}
+		/>
+	);
+	expect(screen.getByText("Dấu hiệu gián đoạn đường đi")).toBeTruthy();
+	expect(screen.getByText(/Mốc được nhắc đến: Km12/)).toBeTruthy();
+	expect(screen.getByText("Xem 4 nguồn tham khảo").closest("details")?.open).toBe(false);
+	expect(screen.getByText("Dấu hiệu hạn chế đi lại")).toBeTruthy();
+	expect(screen.getByText("Dấu hiệu hạn chế tổ chức tour")).toBeTruthy();
+	expect(screen.getByText("Thông tin đề cập mở lại")).toBeTruthy();
+	expect(screen.getByText(/Km12 · chưa xác định vị trí trên tuyến/)).toBeTruthy();
+	expect(screen.getByText("Chưa xác định thêm khu vực quản lý cấp trên.")).toBeTruthy();
+	expect(screen.getAllByText("Nguồn chưa xác minh")).toHaveLength(4);
 });
 const candidate = {
 	id: "a",
@@ -48,7 +84,7 @@ it("previews a single line, only explicit use applies it", async () => {
 	);
 	expect(screen.queryByText("Xem tuyến trên bản đồ bên dưới.")).toBeNull();
 	expect(use).not.toHaveBeenCalled();
-	fireEvent.click(screen.getByText("Sử dụng tuyến này"));
+	fireEvent.click(screen.getByText("Dùng làm bản nháp"));
 	expect(use).toHaveBeenCalledWith(candidate);
 });
 it("does not merge variants", async () => {
@@ -67,7 +103,7 @@ it("does not merge variants", async () => {
 		},
 	};
 	await choose([candidate, other]);
-	expect(screen.queryByText("Sử dụng tuyến này")).toBeNull();
+	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
 	fireEvent.click(screen.getByText("Tuyến ven suối"));
 	expect(onView).toHaveBeenLastCalledWith(
 		expect.objectContaining({ line: other.geometry.coordinates })
@@ -77,13 +113,72 @@ it("shows insufficient data without forcing import", async () => {
 	await search();
 	await choose([]);
 	expect(screen.getByText(/Chưa đủ dữ liệu/)).toBeTruthy();
-	expect(screen.queryByText("Sử dụng tuyến này")).toBeNull();
+	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
 });
 it("cannot use a restricted suggestion", async () => {
 	await search();
 	await choose([{ ...candidate, eligible: false, access: "BLOCKED" }]);
 	expect(screen.getByText(/Tuyến đang bị cấm/)).toBeTruthy();
-	expect(screen.queryByText("Sử dụng tuyến này")).toBeNull();
+	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+});
+it("renders warnings on selectable routes even with incomplete assessment", async () => {
+	await search();
+	const warning = { status: "WARNING", code: "NOTICE", message: "Đường bị hư hỏng" };
+	await choose([
+		{
+			...candidate,
+			assessment: "UNVERIFIED",
+			assessmentAvailable: true,
+			coverage: "PARTIAL",
+			findings: [warning],
+			warnings: [warning],
+			accessDecisions: [{ effect: "WARN_ONLY", reason: warning.message }],
+		},
+	]);
+	expect(screen.getByText("Đường bị hư hỏng")).toBeTruthy();
+	expect(screen.getByText("Cần đối chiếu hiện trạng trước khi tổ chức chuyến.")).toBeTruthy();
+	expect(screen.getByText("Dùng làm bản nháp")).toBeTruthy();
+});
+it("distinguishes missing field evidence from commercial review and preserves a draft", async () => {
+	await search();
+	await choose([
+		{
+			...candidate,
+			coverage: "PARTIAL",
+			assessmentAvailable: true,
+			assessment: "UNVERIFIED",
+			findings: [
+				{ code: "NO_PATH_PROOF", status: "UNVERIFIED", message: "Cần khảo sát" },
+				{ code: "COMMERCIAL_UNKNOWN", status: "UNVERIFIED", message: "Cần xác minh tổ chức" },
+			],
+		},
+	]);
+	expect(
+		screen.getByText("Đường đi: có lộ trình trên bản đồ, cần kiểm tra thực địa.")
+	).toBeTruthy();
+	expect(screen.getByText("Tổ chức chuyến: cần xác minh riêng.")).toBeTruthy();
+	expect(screen.getByText("Dùng làm bản nháp")).toBeTruthy();
+});
+it("shows unavailable safety separately from a blocked assessment", async () => {
+	await search();
+	await choose([
+		{ ...candidate, coverage: "UNAVAILABLE", assessmentAvailable: false },
+		{
+			...candidate,
+			id: "b",
+			name: "Tuyến ven suối",
+			eligible: false,
+			access: "UNKNOWN",
+			assessment: "BLOCKED",
+			coverage: "PARTIAL",
+			findings: [{ status: "BLOCKED", message: "Không thể đi qua" }],
+		},
+	]);
+	expect(screen.getByText("Chưa kiểm tra được an toàn tuyến.")).toBeTruthy();
+	expect(screen.getByText("Không thể đi qua")).toBeTruthy();
+	expect(screen.getByText(/Tuyến không thể sử dụng/)).toBeTruthy();
+	fireEvent.click(screen.getByText("Tuyến ven suối"));
+	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
 });
 it("late response cannot overwrite a cleared search", async () => {
 	const use = await search();
@@ -97,7 +192,7 @@ it("late response cannot overwrite a cleared search", async () => {
 	fireEvent.click(screen.getByRole("button", { name: /Núi Chúa/ }));
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
 	await act(async () => finish({ items: [candidate] }));
-	expect(screen.queryByText("Sử dụng tuyến này")).toBeNull();
+	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
 	expect(use).not.toHaveBeenCalled();
 });
 
@@ -121,4 +216,349 @@ it("moves to the confirmed location before discovery and keeps it on outage", as
 	expect(onView).toHaveBeenLastCalledWith(expect.objectContaining({ center }));
 	expect(screen.getByText(/MapTiler chưa xác định được lối vào/)).toBeTruthy();
 	expect(screen.getByText(/Máy chủ Overpass/)).toBeTruthy();
+});
+
+it("shows incident sources independently of route selection and hides rejected facts", async () => {
+	post.mockResolvedValueOnce({
+		items: [
+			{ label: "Đèo Sao Bạc", source: "MAP", token: "abc", incidentDiscoveryAvailable: true },
+		],
+	});
+	const use = vi.fn();
+	render(<RoutePlanner onUse={use} />);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Đèo Sao Bạc" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	post.mockResolvedValueOnce({
+		status: "AVAILABLE",
+		candidates: [
+			{
+				sourceUrl: "https://example.com/rejected",
+				sourceDomain: "example.com",
+				extractionStatus: "REJECTED",
+				physicalSearchSignal: true,
+				mentionedChainageMeters: [9250],
+				rejectedCandidate: { incidentType: "unsupported fact" },
+			},
+			{
+				sourceUrl: "https://example.com/accepted",
+				sourceDomain: "example.com",
+				extractionStatus: "EVIDENCE_VALIDATED",
+			},
+		],
+		validatedExtractions: [
+			{
+				sourceUrl: "https://example.com/accepted",
+				accessRestriction: "CLOSED",
+				temporalStatus: "HISTORICAL_REPORT",
+			},
+		],
+	});
+	post.mockResolvedValueOnce({ items: [candidate] });
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Đèo Sao Bạc" })));
+	expect(screen.getByText("Nguồn chưa xác minh")).toBeTruthy();
+	expect(screen.getByText(/Km9\+250 · chưa xác định vị trí trên tuyến/)).toBeTruthy();
+	expect(screen.queryByText("unsupported fact")).toBeNull();
+	expect(screen.getByText("Nguồn báo đóng đường")).toBeTruthy();
+	expect(screen.getByText("Xem 2 nguồn tham khảo").closest("details")?.open).toBe(false);
+	fireEvent.click(screen.getByText("Xem 2 nguồn tham khảo"));
+	expect(screen.getAllByRole("link")).toHaveLength(2);
+	fireEvent.click(screen.getByText("Dùng làm bản nháp"));
+	expect(use).toHaveBeenCalledWith(candidate);
+});
+
+it("displays canonical selection without searching it again, and invalidates it on edit", async () => {
+	const onView = vi.fn();
+	await search(onView);
+	await choose([candidate]);
+	expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Núi Chúa");
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	expect(post).toHaveBeenCalledTimes(2);
+	expect(onView).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			origin: { position: candidate.geometry.coordinates[0] },
+			destination: { position: candidate.geometry.coordinates[1] },
+		})
+	);
+	post.mockResolvedValueOnce({ items: [{ label: "Rừng Xanh", token: "new", source: "MAP" }] });
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "rung xanh" } });
+	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	expect(post).toHaveBeenLastCalledWith(
+		"/trekking-routes/locations/resolve",
+		{ query: "rung xanh" },
+		expect.anything()
+	);
+	expect(post).toHaveBeenCalledTimes(3);
+});
+
+it("reuses area results while switching destination and ignores late corridor responses", async () => {
+	const area = {
+		status: "AVAILABLE",
+		candidates: [
+			{
+				sourceUrl: "https://example.com/area",
+				sourceDomain: "area.example",
+				extractionStatus: "NO_AUTHORIZED_CONTENT",
+				geographicStatus: "ADMIN_CONTEXT_UNRESOLVED",
+			},
+		],
+		validatedExtractions: [],
+	};
+	const other = {
+		...candidate,
+		id: "b",
+		name: "Thác Bạc",
+		geometry: {
+			type: "LineString",
+			coordinates: [
+				[109, 11],
+				[109.04, 11.04],
+			],
+		},
+	};
+	const onView = vi.fn();
+	post.mockResolvedValueOnce({
+		items: [
+			{
+				label: "Vườn quốc gia Rừng Xanh",
+				token: "abc",
+				source: "MAP",
+				incidentDiscoveryAvailable: true,
+			},
+		],
+	});
+	render(<RoutePlanner onUse={vi.fn()} onView={onView} />);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "rung xanh" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	post
+		.mockResolvedValueOnce(area)
+		.mockResolvedValueOnce({ items: [candidate, other], incidentRouteContextAvailable: true });
+	await act(async () =>
+		fireEvent.click(screen.getByRole("button", { name: "Vườn quốc gia Rừng Xanh" }))
+	);
+	let finish!: (v: unknown) => void;
+	post.mockImplementationOnce(
+		() =>
+			new Promise((resolve) => {
+				finish = resolve;
+			})
+	);
+	fireEvent.click(screen.getByText(candidate.name));
+	post.mockResolvedValueOnce({
+		status: "PARTIAL",
+		searchCoverage: "INCOMPLETE",
+		candidates: [
+			{
+				sourceUrl: "https://example.com/second",
+				sourceDomain: "second.example",
+				extractionStatus: "REJECTED",
+			},
+		],
+		validatedExtractions: [],
+		routeAssessment: { blocked: true },
+	});
+	await act(async () => fireEvent.click(screen.getByText(other.name)));
+	await act(async () =>
+		finish({
+			status: "AVAILABLE",
+			candidates: [
+				{
+					sourceUrl: "https://example.com/old",
+					sourceDomain: "old.example",
+					extractionStatus: "REJECTED",
+				},
+			],
+			validatedExtractions: [],
+		})
+	);
+	expect(screen.getByText("area.example")).toBeTruthy();
+	expect(screen.getByText("Chưa xác minh địa bàn của nguồn.")).toBeTruthy();
+	expect(screen.getByText("Một số khu vực dọc tuyến chưa tra cứu được.")).toBeTruthy();
+	expect(screen.getByText("second.example")).toBeTruthy();
+	expect(screen.queryByText("old.example")).toBeNull();
+	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	expect(post.mock.calls.filter(([url]) => url.endsWith("/incident-discovery"))).toHaveLength(1);
+	expect(
+		post.mock.calls
+			.filter(([url]) => url.endsWith("/incident-route-context"))
+			.map(([, body]) => body)
+	).toEqual([
+		{ token: "abc", routeId: "a" },
+		{ token: "abc", routeId: "b" },
+	]);
+	expect(onView).toHaveBeenLastCalledWith(
+		expect.objectContaining({ destination: { position: [109.04, 11.04] } })
+	);
+});
+
+it("discards late area discovery when the search input is edited", async () => {
+	post.mockResolvedValueOnce({
+		items: [
+			{ label: "Confirmed Area", token: "old", source: "MAP", incidentDiscoveryAvailable: true },
+		],
+	});
+	const onIncidentContext = vi.fn();
+	render(<RoutePlanner onUse={vi.fn()} onIncidentContext={onIncidentContext} />);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "typed area" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	let finish!: (v: unknown) => void;
+	post
+		.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finish = resolve;
+				})
+		)
+		.mockResolvedValueOnce({ items: [] });
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirmed Area" })));
+	post.mockResolvedValueOnce({ items: [{ label: "New Area", token: "new", source: "MAP" }] });
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "new area" } });
+	await act(async () =>
+		finish({
+			status: "AVAILABLE",
+			candidates: [
+				{
+					sourceUrl: "https://example.com/old",
+					sourceDomain: "old.example",
+					extractionStatus: "REJECTED",
+				},
+			],
+			validatedExtractions: [],
+		})
+	);
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	expect(screen.queryByText("old.example")).toBeNull();
+	expect(onIncidentContext).toHaveBeenLastCalledWith();
+	expect(
+		post.mock.calls.filter(([url]) => url === "/trekking-routes/incident-discovery")
+	).toHaveLength(1);
+	expect(screen.getByRole("button", { name: "New Area" })).toBeTruthy();
+});
+
+it("selects a matching destination landmark without replacing the confirmed area or origin", async () => {
+	const onView = vi.fn();
+	post.mockResolvedValueOnce({
+		items: [{ label: "Confirmed Park", token: "abc", source: "MAP", center: [109, 11] }],
+	});
+	render(<RoutePlanner onUse={vi.fn()} onView={onView} />);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "park" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	const from = { name: "Entrance", position: [109, 11] };
+	const first = { ...candidate, from, to: { name: "First waterfall", position: [109.01, 11.01] } };
+	const second = {
+		...candidate,
+		id: "b",
+		name: "Other route",
+		from,
+		to: { name: "Other waterfall", position: [109.02, 11.02] },
+		geometry: {
+			type: "LineString",
+			coordinates: [
+				[109, 11],
+				[109.02, 11.02],
+			],
+		},
+	};
+	post.mockResolvedValueOnce({
+		items: [first, second],
+		context: {
+			points: [{ ...from, start: true }, first.to, second.to],
+		},
+	});
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirmed Park" })));
+	fireEvent.click(screen.getByRole("button", { name: /First waterfall/ }));
+	fireEvent.click(screen.getByRole("button", { name: /Other waterfall/ }));
+	expect(onView).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			origin: from,
+			destination: second.to,
+			line: second.geometry.coordinates,
+		})
+	);
+	expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Confirmed Park");
+	expect(post).toHaveBeenCalledTimes(2);
+});
+
+it("preserves a confirmed blocked geometry for manual draft editing when no alternative exists", async () => {
+	const onView = vi.fn();
+	const use = await search(onView);
+	const incident = {
+		id: "physical",
+		category: "PHYSICAL",
+		effect: "BLOCKED",
+		precision: "VERIFIED_POINT",
+		applicability: "CONFIRMED_INTERSECTION",
+		geometry: { type: "Point", coordinates: [109.005, 11.005] },
+		reason: "Đường hư hỏng",
+		sourceUrl: "https://example.invalid",
+	};
+	post
+		.mockResolvedValueOnce({ items: [candidate], incidentRouteContextAvailable: true })
+		.mockResolvedValueOnce({
+			status: "NO_RELEVANT_DATA",
+			candidates: [],
+			validatedExtractions: [],
+			spatialIncidents: [incident],
+			rerouteStatus: "NO_VERIFIED_ALTERNATIVE",
+			routeAssessment: { blocked: true },
+		});
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: /Núi Chúa/ })));
+	expect(onView).toHaveBeenLastCalledWith(
+		expect.objectContaining({ line: candidate.geometry.coordinates, spatialIncidents: [incident] })
+	);
+	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	fireEvent.click(screen.getByText("Chỉnh sửa bản nháp"));
+	expect(use).toHaveBeenCalledWith(
+		expect.objectContaining({ id: candidate.id, geometry: candidate.geometry, eligible: false })
+	);
+});
+it("previews a local alternative on the same map without silently adopting it", async () => {
+	const onView = vi.fn();
+	const use = await search(onView);
+	const replacement = {
+		type: "LineString",
+		coordinates: [
+			[109, 11],
+			[109.005, 11.01],
+			[109.01, 11.01],
+		],
+	};
+	const alternative = {
+		...candidate,
+		id: "alt",
+		name: "Đường tránh",
+		geometry: replacement,
+		replacement,
+		source: "OSM",
+		alternative: true,
+		rerouteMode: "LOCAL",
+	};
+	post
+		.mockResolvedValueOnce({ items: [candidate], incidentRouteContextAvailable: true })
+		.mockResolvedValueOnce({
+			status: "AVAILABLE",
+			candidates: [],
+			validatedExtractions: [],
+			spatialIncidents: [],
+			rerouteStatus: "LOCAL_ALTERNATIVE",
+			routeAssessment: { blocked: true },
+			alternative,
+		});
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: /Núi Chúa/ })));
+	expect(onView).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			line: candidate.geometry.coordinates,
+			alternativeLine: replacement.coordinates,
+		})
+	);
+	expect(use).not.toHaveBeenCalled();
+	post.mockResolvedValueOnce({
+		status: "NO_RELEVANT_DATA",
+		candidates: [],
+		validatedExtractions: [],
+		routeAssessment: { blocked: false },
+	});
+	await act(async () => fireEvent.click(screen.getByText("Đường tránh")));
+	fireEvent.click(screen.getByText("Dùng làm bản nháp"));
+	expect(use).toHaveBeenCalledWith(expect.objectContaining({ id: "alt", geometry: replacement }));
 });
