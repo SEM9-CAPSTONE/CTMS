@@ -68,7 +68,36 @@ export interface VerifiedZoneCollection extends SafetyCollection {
 	generatedAt: string;
 	truncated: boolean;
 }
+export type IncidentGeometry =
+	| GeoJsonPoint
+	| GeoJsonLineString
+	| GeoJsonPolygon
+	| { type: "MultiPoint"; coordinates: Position[] }
+	| { type: "MultiLineString"; coordinates: Position[][] }
+	| { type: "MultiPolygon"; coordinates: Position[][][] };
+export type SpatialIncident = {
+	id: string;
+	precision:
+		| "VERIFIED_POINT"
+		| "VERIFIED_SEGMENT"
+		| "VERIFIED_AREA"
+		| "APPROXIMATE_AREA"
+		| "UNRESOLVED";
+	applicability:
+		| "CONFIRMED_INTERSECTION"
+		| "POTENTIAL_APPLICABILITY"
+		| "UNRESOLVED_SCOPE"
+		| "NO_INTERSECTION";
+	category: "PHYSICAL" | "PEDESTRIAN" | "COMMERCIAL" | "INFORMATION";
+	effect: string;
+	geometry?: IncidentGeometry | null;
+	blockedGeometry?: IncidentGeometry | null;
+	sourceUrl: string;
+	referenceUrl?: string;
+	reason: string;
+};
 export interface RouteSafetyResult {
+	spatialIncidents?: SpatialIncident[];
 	eligibility?: {
 		evidence?: Array<{ kind: string; first: number; last: number; ref: string }>;
 		terrain?: {
@@ -87,6 +116,7 @@ export interface RouteSafetyResult {
 			ref?: string;
 		}[];
 	};
+	incident?: { status: string; candidates: { sourceUrl: string }[] };
 	accessDecisions?: Array<{ revision: string; effect: string; reason: string }>;
 	sources?: LiveSafetySource[];
 	liveSource?: {

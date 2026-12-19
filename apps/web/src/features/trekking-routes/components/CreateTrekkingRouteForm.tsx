@@ -20,7 +20,12 @@ import {
 } from "../types";
 import { RouteFormActions } from "./RouteFormActions";
 import { RouteGeometryEditor } from "./RouteGeometryEditor";
-import { type DestinationView, RoutePlanner } from "./RoutePlanner";
+import {
+	type DestinationView,
+	type IncidentDiscovery,
+	IncidentNotices,
+	RoutePlanner,
+} from "./RoutePlanner";
 
 interface Props {
 	route?: CreatedTrekkingRoute;
@@ -70,6 +75,12 @@ export function CreateTrekkingRouteForm({
 	const blockedRef = useRef(false);
 	const drawingRef = useRef<RouteDrawing | undefined>(route?.drawing);
 	const [source, setSource] = useState<string>();
+	const [incidentContext, setIncidentContext] = useState<{
+		token?: string;
+		report?: IncidentDiscovery;
+	}>({});
+	const plannerEpochRef = useRef(0);
+	const plannerEpoch = plannerEpochRef.current;
 	const [view, setView] = useState<DestinationView>();
 	const [revision, bump] = useState(0);
 	const assessment = useRouteTerrain(
@@ -139,6 +150,7 @@ export function CreateTrekkingRouteForm({
 					lastIntent.current === ROUTE_SAVE_INTENTS.SUBMIT ? onSubmitForApproval : onSubmit;
 				await action?.({
 					...toCreateTrekkingRouteInput(values),
+					...(incidentContext.token ? { incidentSelectionToken: incidentContext.token } : {}),
 					...(source && !route ? { sourceRouteId: source } : {}),
 					...(drawingRef.current ? { drawing: drawingRef.current } : {}),
 				});
@@ -147,6 +159,9 @@ export function CreateTrekkingRouteForm({
 			{!route && !isSubmitting && !geometryBlocked && !geometry.coordinates.length && (
 				<RoutePlanner
 					onView={setView}
+					onIncidentContext={(token, report) => {
+						if (plannerEpoch === plannerEpochRef.current) setIncidentContext({ token, report });
+					}}
 					onUse={(item) => {
 						if (blockedRef.current || getValues("geometry").coordinates.length) return;
 						setSource(
@@ -173,6 +188,15 @@ export function CreateTrekkingRouteForm({
 					}}
 				/>
 			)}
+			{geometry.coordinates.length > 0 && incidentContext.report && (
+				<IncidentNotices
+					result={
+						original !== undefined
+							? incidentContext.report
+							: { ...incidentContext.report, spatialIncidents: undefined }
+					}
+				/>
+			)}
 			{source && !route && geometry.coordinates.length > 0 && (
 				<p className="text-sm text-emerald-900">
 					Bạn đang chỉnh sửa bản sao. Tuyến gốc vẫn được giữ nguyên.
@@ -185,13 +209,26 @@ export function CreateTrekkingRouteForm({
 					render={({ field }) => (
 						<RouteGeometryEditor
 							destination={geometry.coordinates.length ? undefined : view}
+							discoveryIncidents={
+								original !== undefined
+									? incidentContext.report?.spatialIncidents?.filter(
+											(i) => i.effect === "UNVERIFIED"
+										)
+									: undefined
+							}
 							revision={revision}
 							routeId={route?.id}
 							value={field.value}
 							initialDrawing={drawingRef.current}
 							disabled={isSubmitting}
 							onChange={(next, drawing) => {
-								if (!next.coordinates.length) setSource(undefined);
+								if (!next.coordinates.length) {
+									setSource(undefined);
+									if (getValues("geometry").coordinates.length) {
+										plannerEpochRef.current++;
+										setIncidentContext({});
+									}
+								}
 								setView(undefined);
 								suggestion.current = undefined;
 								drawingRef.current = drawing;
