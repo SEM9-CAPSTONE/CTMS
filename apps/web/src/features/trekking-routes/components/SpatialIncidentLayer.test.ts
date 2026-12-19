@@ -37,3 +37,28 @@ it("renders verified location, red blocked edge and alternative without inventin
 	).toEqual(["1", "3", "4"]);
 	expect(features.filter((f) => f.properties.kind === "alternative")).toHaveLength(1);
 });
+
+it("does not render an advisory search boundary as a map feature", () => {
+	const features = spatialIncidentFeatures([
+		{
+			...point,
+			id: "area",
+			category: "INFORMATION",
+			precision: "APPROXIMATE_AREA",
+			effect: "UNVERIFIED",
+			applicability: "UNRESOLVED_SCOPE",
+			geometry: {
+				type: "Polygon",
+				coordinates: [
+					[
+						[105, 21],
+						[105.01, 21],
+						[105.01, 21.01],
+						[105, 21],
+					],
+				],
+			},
+		},
+	]).features;
+	expect(features).toEqual([]);
+});

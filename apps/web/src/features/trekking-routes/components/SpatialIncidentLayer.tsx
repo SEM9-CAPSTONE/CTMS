@@ -16,7 +16,12 @@ export function spatialIncidentFeatures(
 ): FeatureCollection {
 	const features: Feature[] = [];
 	for (const i of incidents) {
-		if (i.precision === "UNRESOLVED" || i.applicability === "NO_INTERSECTION") continue;
+		if (
+			i.precision === "UNRESOLVED" ||
+			i.applicability === "NO_INTERSECTION" ||
+			(i.category === "INFORMATION" && i.precision === "APPROXIMATE_AREA")
+		)
+			continue;
 		if (i.geometry)
 			features.push({
 				type: "Feature",
@@ -72,7 +77,7 @@ export function SpatialIncidentLayer({
 			id: layers[0],
 			type: "fill",
 			source: id,
-			filter: ["==", ["geometry-type"], "Polygon"],
+			filter: ["all", ["==", ["geometry-type"], "Polygon"], ["==", ["get", "kind"], "hazard"]],
 			paint: { "fill-color": "#f5b62d", "fill-opacity": 0.25, "fill-outline-color": "#d97706" },
 		});
 		map.addLayer({
@@ -103,7 +108,8 @@ export function SpatialIncidentLayer({
 				setSelected(featureId);
 			}
 		};
-		for (const layer of layers.slice(0, 3)) map.on("click", layer, select);
+		const clickable = layers.slice(0, 3);
+		for (const layer of clickable) map.on("click", layer, select);
 		let disposed = false;
 		const markers: Marker[] = [];
 		void import("../../../core/maps/maplibre")
@@ -143,7 +149,7 @@ export function SpatialIncidentLayer({
 		return () => {
 			disposed = true;
 			for (const marker of markers) marker.remove();
-			for (const layer of layers.slice(0, 3)) map.off("click", layer, select);
+			for (const layer of clickable) map.off("click", layer, select);
 			for (const layer of layers.slice().reverse()) if (map.getLayer(layer)) map.removeLayer(layer);
 			if (map.getSource(id)) map.removeSource(id);
 		};
@@ -166,7 +172,9 @@ export function SpatialIncidentLayer({
 			<p>{incident.reason}</p>
 			<p>
 				{incident.precision === "APPROXIMATE_AREA"
-					? "Phạm vi tham khảo"
+					? incident.category === "INFORMATION"
+						? "Khu vực tra cứu, chưa xác định vị trí sự cố"
+						: "Phạm vi tham khảo"
 					: incident.effect === "UNVERIFIED"
 						? "Vị trí có căn cứ; hiện trạng chưa xác minh"
 						: incident.applicability === "CONFIRMED_INTERSECTION"

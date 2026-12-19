@@ -93,6 +93,8 @@ function routeStatusLabels(route: Option) {
 }
 export type IncidentDiscovery = {
 	status: string;
+	searchCoverage?: "COMPLETE" | "INCOMPLETE";
+	parentAreaStatus?: "RESOLVED" | "UNRESOLVED";
 	spatialIncidents?: SpatialIncident[];
 	alternative?: Option;
 	rerouteStatus?: string;
@@ -106,7 +108,12 @@ export type IncidentDiscovery = {
 		sourceUrl: string;
 		sourceDomain: string;
 		extractionStatus: string;
+		geographicStatus?: string;
+		spatialApplicability?: string;
+		sourcePublishedDate?: string | null;
 		physicalSearchSignal?: boolean;
+		accessSearchSignal?: boolean;
+		reopeningSearchSignal?: boolean;
 		commercialCandidate?: boolean;
 		mentionedChainageMeters?: number[];
 	}[];
@@ -138,7 +145,9 @@ function chainageLabel(m: number) {
 export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 	const plotted = new Set(
 		result.spatialIncidents
-			?.filter((i) => i.geometry && i.applicability !== "NO_INTERSECTION")
+			?.filter(
+				(i) => i.geometry && i.category !== "INFORMATION" && i.applicability !== "NO_INTERSECTION"
+			)
 			.map((i) => i.sourceUrl)
 	);
 	const unplotted = result.candidates
@@ -147,20 +156,36 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 			(a, b) =>
 				Number(!!b.mentionedChainageMeters?.length) - Number(!!a.mentionedChainageMeters?.length)
 		);
+	const physical = unplotted.filter((c) => c.physicalSearchSignal || c.accessSearchSignal);
+	const commercial = unplotted.filter((c) => c.commercialCandidate);
+	const chainages = new Map<number, number>();
+	for (const source of physical)
+		for (const m of new Set(source.mentionedChainageMeters ?? []))
+			if (Number.isSafeInteger(m) && m >= 0) chainages.set(m, (chainages.get(m) ?? 0) + 1);
+	const commonMarkers = [...chainages]
+		.sort((a, b) => b[1] - a[1] || a[0] - b[0])
+		.slice(0, 3)
+		.map(([m]) => chainageLabel(m));
 	const sourceDetails = unplotted.map((source) => {
 		const fact = result.validatedExtractions.find((item) => item.sourceUrl === source.sourceUrl);
 		return (
 			<div key={source.sourceUrl} className="mt-2 border-t border-amber-200 pt-2">
-				{!fact && (source.physicalSearchSignal || source.commercialCandidate) && (
-					<p className="font-medium">
-						{[
-							source.physicalSearchSignal && "Dấu hiệu gián đoạn đường đi",
-							source.commercialCandidate && "Dấu hiệu hạn chế tổ chức tour",
-						]
-							.filter(Boolean)
-							.join(" · ")}
-					</p>
-				)}
+				{!fact &&
+					(source.physicalSearchSignal ||
+						source.commercialCandidate ||
+						source.accessSearchSignal ||
+						source.reopeningSearchSignal) && (
+						<p className="font-medium">
+							{[
+								source.physicalSearchSignal && "Dấu hiệu gián đoạn đường đi",
+								source.commercialCandidate && "Dấu hiệu hạn chế tổ chức tour",
+								source.accessSearchSignal && "Dấu hiệu hạn chế đi lại",
+								source.reopeningSearchSignal && "Thông tin đề cập mở lại",
+							]
+								.filter(Boolean)
+								.join(" · ")}
+						</p>
+					)}
 				{source.sourceUrl.startsWith("https://") && (
 					<a
 						className="underline"
@@ -172,6 +197,18 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 					</a>
 				)}
 				<p>{fact ? "Đã đối chiếu bằng chứng; chưa xác minh áp dụng" : "Nguồn chưa xác minh"}</p>
+				{source.geographicStatus === "ADMIN_CONTEXT_UNRESOLVED" && (
+					<p>Chưa xác minh địa bàn của nguồn.</p>
+				)}
+				{source.geographicStatus === "ADMIN_CONTEXT_SEPARATE" && (
+					<p>Địa bàn được nhắc riêng; chưa xác minh phạm vi.</p>
+				)}
+				{!fact && source.extractionStatus === "NO_AUTHORIZED_CONTENT" && (
+					<p>Chưa có nội dung nguồn được phép xử lý tự động.</p>
+				)}
+				{source.sourcePublishedDate && (
+					<p>Ngày đăng theo nguồn tìm kiếm: {source.sourcePublishedDate.slice(0, 10)}.</p>
+				)}
 				{!!source.mentionedChainageMeters?.length && (
 					<p>
 						Kết quả tìm kiếm nhắc {source.mentionedChainageMeters.map(chainageLabel).join(", ")} ·
@@ -220,10 +257,18 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 			aria-label="Thông tin từ nguồn bên ngoài"
 		>
 			<strong>
-				{result.candidates.length
-					? `Tìm thấy ${result.candidates.length} nguồn cần đối chiếu`
-					: "Thông tin sự cố"}
+				{result.candidates.length ? "Cảnh báo từ nguồn bên ngoài" : "Thông tin sự cố"}
 			</strong>
+			{physical.length > 0 && (
+				<p>
+					Có nguồn đề cập gián đoạn hoặc hạn chế đi lại.{" "}
+					{commonMarkers.length ? `Mốc được nhắc đến: ${commonMarkers.join(", ")}. ` : ""}Chưa xác
+					định vị trí sự cố trên tuyến và hiện trạng.
+				</p>
+			)}
+			{commercial.length > 0 && (
+				<p>Có thông tin về hạn chế tổ chức tour; chưa xác minh áp dụng cho chuyến đi.</p>
+			)}
 			{result.status === "UNAVAILABLE" && (
 				<p>Không kết nối được nguồn sự cố. Thử chọn lại địa điểm sau.</p>
 			)}
@@ -240,11 +285,18 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 			{result.status === "NO_RELEVANT_DATA" && (
 				<p>Chưa tìm được nguồn phù hợp; không có nghĩa là tuyến an toàn.</p>
 			)}
+			{result.status === "NO_RAW_RESULTS" && (
+				<p>Tra cứu hoàn tất nhưng nguồn tìm kiếm không trả kết quả; chưa kết luận an toàn.</p>
+			)}
+			{result.status === "FILTERED_RESULTS" && (
+				<p>Có kết quả tìm kiếm nhưng chưa đạt điều kiện liên quan hoặc liên kết hợp lệ.</p>
+			)}
+			{result.parentAreaStatus === "UNRESOLVED" && (
+				<p>Chưa xác định thêm khu vực quản lý cấp trên.</p>
+			)}
 			{unplotted.length > 0 ? (
-				<details
-					open={unplotted.length <= 3 || unplotted.some((c) => !!c.mentionedChainageMeters?.length)}
-				>
-					<summary>{unplotted.length} nguồn cần xác minh vị trí</summary>
+				<details>
+					<summary>Xem {unplotted.length} nguồn tham khảo</summary>
 					{sourceDetails}
 				</details>
 			) : null}
@@ -283,15 +335,47 @@ export function RoutePlanner({
 		const result: IncidentDiscovery | undefined =
 			area && corridor
 				? {
-						status: ["AREA_REUSED", "NO_RELEVANT_DATA"].includes(corridor.status)
+						status: ["AREA_REUSED", "NO_RELEVANT_DATA", "NO_RAW_RESULTS"].includes(corridor.status)
 							? area.status
 							: ["UNAVAILABLE", "PARTIAL", "LOCATION_UNCONFIRMED"].includes(area.status) ||
 									["UNAVAILABLE", "PARTIAL", "LOCATION_UNCONFIRMED"].includes(corridor.status)
 								? "PARTIAL"
-								: corridor.status,
+								: area.candidates.length || corridor.candidates.length
+									? "AVAILABLE"
+									: corridor.status,
+						searchCoverage:
+							area.searchCoverage === "INCOMPLETE" ||
+							corridor.searchCoverage === "INCOMPLETE" ||
+							["UNAVAILABLE", "PARTIAL", "LOCATION_UNCONFIRMED"].includes(corridor.status)
+								? "INCOMPLETE"
+								: (area.searchCoverage ?? corridor.searchCoverage),
+						parentAreaStatus: area.parentAreaStatus,
 						candidates: [
 							...new Map(
-								[...area.candidates, ...corridor.candidates].map((c) => [c.sourceUrl, c])
+								[
+									...area.candidates,
+									...corridor.candidates.map((c) => {
+										const prior = area.candidates.find((a) => a.sourceUrl === c.sourceUrl);
+										return prior
+											? {
+													...prior,
+													...c,
+													physicalSearchSignal:
+														prior.physicalSearchSignal || c.physicalSearchSignal,
+													commercialCandidate: prior.commercialCandidate || c.commercialCandidate,
+													accessSearchSignal: prior.accessSearchSignal || c.accessSearchSignal,
+													reopeningSearchSignal:
+														prior.reopeningSearchSignal || c.reopeningSearchSignal,
+													mentionedChainageMeters: [
+														...new Set([
+															...(prior.mentionedChainageMeters ?? []),
+															...(c.mentionedChainageMeters ?? []),
+														]),
+													].slice(0, 3),
+												}
+											: c;
+									}),
+								].map((c) => [c.sourceUrl, c])
 							).values(),
 						],
 						spatialIncidents: corridor.spatialIncidents,

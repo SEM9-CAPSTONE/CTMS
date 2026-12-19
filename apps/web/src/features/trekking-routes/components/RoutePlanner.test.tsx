@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { RoutePlanner } from "./RoutePlanner";
+import { IncidentNotices, RoutePlanner } from "./RoutePlanner";
 const post = vi.hoisted(() => vi.fn());
 vi.mock("../../../core/api", () => ({ httpClient: { post } }));
 beforeEach(() => {
@@ -9,6 +9,42 @@ beforeEach(() => {
 });
 afterEach(() => {
 	vi.useRealTimers();
+});
+it("distinguishes source-backed physical, access, commercial and reopening leads without confirming them", () => {
+	const common = {
+		sourceDomain: "example.com",
+		extractionStatus: "NO_AUTHORIZED_CONTENT",
+		spatialApplicability: "UNRESOLVED",
+	};
+	render(
+		<IncidentNotices
+			result={{
+				status: "AVAILABLE",
+				parentAreaStatus: "UNRESOLVED",
+				validatedExtractions: [],
+				candidates: [
+					{
+						...common,
+						sourceUrl: "https://example.com/physical",
+						physicalSearchSignal: true,
+						mentionedChainageMeters: [12000],
+					},
+					{ ...common, sourceUrl: "https://example.com/access", accessSearchSignal: true },
+					{ ...common, sourceUrl: "https://example.com/commercial", commercialCandidate: true },
+					{ ...common, sourceUrl: "https://example.com/reopening", reopeningSearchSignal: true },
+				],
+			}}
+		/>
+	);
+	expect(screen.getByText("Dấu hiệu gián đoạn đường đi")).toBeTruthy();
+	expect(screen.getByText(/Mốc được nhắc đến: Km12/)).toBeTruthy();
+	expect(screen.getByText("Xem 4 nguồn tham khảo").closest("details")?.open).toBe(false);
+	expect(screen.getByText("Dấu hiệu hạn chế đi lại")).toBeTruthy();
+	expect(screen.getByText("Dấu hiệu hạn chế tổ chức tour")).toBeTruthy();
+	expect(screen.getByText("Thông tin đề cập mở lại")).toBeTruthy();
+	expect(screen.getByText(/Km12 · chưa xác định vị trí trên tuyến/)).toBeTruthy();
+	expect(screen.getByText("Chưa xác định thêm khu vực quản lý cấp trên.")).toBeTruthy();
+	expect(screen.getAllByText("Nguồn chưa xác minh")).toHaveLength(4);
 });
 const candidate = {
 	id: "a",
@@ -223,7 +259,8 @@ it("shows incident sources independently of route selection and hides rejected f
 	expect(screen.getByText(/Km9\+250 · chưa xác định vị trí trên tuyến/)).toBeTruthy();
 	expect(screen.queryByText("unsupported fact")).toBeNull();
 	expect(screen.getByText("Nguồn báo đóng đường")).toBeTruthy();
-	expect(screen.getByText(/2 nguồn cần xác minh vị trí/)).toBeTruthy();
+	expect(screen.getByText("Xem 2 nguồn tham khảo").closest("details")?.open).toBe(false);
+	fireEvent.click(screen.getByText("Xem 2 nguồn tham khảo"));
 	expect(screen.getAllByRole("link")).toHaveLength(2);
 	fireEvent.click(screen.getByText("Dùng làm bản nháp"));
 	expect(use).toHaveBeenCalledWith(candidate);
@@ -261,7 +298,8 @@ it("reuses area results while switching destination and ignores late corridor re
 			{
 				sourceUrl: "https://example.com/area",
 				sourceDomain: "area.example",
-				extractionStatus: "REJECTED",
+				extractionStatus: "NO_AUTHORIZED_CONTENT",
+				geographicStatus: "ADMIN_CONTEXT_UNRESOLVED",
 			},
 		],
 		validatedExtractions: [],
@@ -307,7 +345,8 @@ it("reuses area results while switching destination and ignores late corridor re
 	);
 	fireEvent.click(screen.getByText(candidate.name));
 	post.mockResolvedValueOnce({
-		status: "AVAILABLE",
+		status: "PARTIAL",
+		searchCoverage: "INCOMPLETE",
 		candidates: [
 			{
 				sourceUrl: "https://example.com/second",
@@ -333,6 +372,8 @@ it("reuses area results while switching destination and ignores late corridor re
 		})
 	);
 	expect(screen.getByText("area.example")).toBeTruthy();
+	expect(screen.getByText("Chưa xác minh địa bàn của nguồn.")).toBeTruthy();
+	expect(screen.getByText("Một số khu vực dọc tuyến chưa tra cứu được.")).toBeTruthy();
 	expect(screen.getByText("second.example")).toBeTruthy();
 	expect(screen.queryByText("old.example")).toBeNull();
 	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
