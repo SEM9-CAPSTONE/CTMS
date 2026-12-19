@@ -3,6 +3,7 @@ import {
 	geometryPrecision,
 	parseChainage,
 	parseExplicitCoordinates,
+	resolveDiscoverySearchArea,
 	resolveDiscoverySpatial,
 	resolveOsmIncidentReference,
 	resolveSpatialReference,
@@ -48,6 +49,54 @@ it("uses original measured interval, not route length, for point and range", asy
 			?.precision
 	).toBe("VERIFIED_SEGMENT");
 	expect(query.mock.calls[1][1].slice(1)).toEqual([0.5, 0.75]);
+});
+
+it("plots only the confirmed search area, not a guessed Km point or blocked geometry", async () => {
+	const lead = {
+		sourceUrl: "https://example.invalid/lead",
+		geographicStatus: "LOCATION_CANDIDATE_REVIEW",
+		searchScopes: [`${scope}|Nam Sơn`],
+		physicalSearchSignal: true,
+	};
+	const bbox = [104.99, 20.99, 105.02, 21.02];
+	query.mockResolvedValue([{ intersects: true }]);
+	const result = await resolveDiscoverySearchArea(
+		db,
+		alignment.geometry,
+		`${scope}|Nam Sơn`,
+		[lead],
+		bbox
+	);
+	expect(result).toMatchObject({
+		category: "INFORMATION",
+		precision: "APPROXIMATE_AREA",
+		effect: "UNVERIFIED",
+		applicability: "UNRESOLVED_SCOPE",
+		geometry: { type: "Polygon" },
+	});
+	expect(result?.blockedGeometry).toBeUndefined();
+	for (const candidate of [
+		{ ...lead, geographicStatus: "ADMIN_CONTEXT_UNRESOLVED" },
+		{ ...lead, searchScopes: ["Other forest|Nam Sơn"] },
+		{ ...lead, searchScopes: [...lead.searchScopes, "Other forest|Nam Sơn"] },
+		{ ...lead, physicalSearchSignal: false, commercialCandidate: true },
+	])
+		expect(
+			await resolveDiscoverySearchArea(
+				db,
+				alignment.geometry,
+				`${scope}|Nam Sơn`,
+				[candidate],
+				bbox
+			)
+		).toBeUndefined();
+	expect(
+		await resolveDiscoverySearchArea(db, alignment.geometry, `${scope}|Nam Sơn`, [lead])
+	).toBeUndefined();
+	query.mockResolvedValue([{ intersects: false }]);
+	expect(
+		await resolveDiscoverySearchArea(db, alignment.geometry, `${scope}|Nam Sơn`, [lead], bbox)
+	).toBeUndefined();
 });
 it("fails closed on ambiguous, unauthorized, out-of-range, or uncalibrated references", async () => {
 	expect(

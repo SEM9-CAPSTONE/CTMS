@@ -5,7 +5,12 @@ import request from "supertest";
 import { DataSource } from "typeorm";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
-import { discoverIncidentCorridor } from "../route-safety/incident-discovery";
+import {
+	discoverIncidentCorridor,
+	mergeIncidentReports,
+	resolveIncidentGeographicScope,
+	reverseIncidentScope,
+} from "../route-safety/incident-discovery";
 import { type NoticePolicy, normalizeNotice } from "../route-safety/official-access";
 import { RouteSafetyService } from "../route-safety/route-safety.service";
 import { TerrainService } from "../route-safety/terrain.service";
@@ -17,6 +22,117 @@ import {
 	relevantPlace,
 } from "./route-planning.controller";
 
+it("uses provider municipality as an administrative parent and rejects uncertain municipality relationships", async () => {
+	const region = { id: "region.1", text: "Ngọc Sơn", country_code: "vn" };
+	const municipality = { id: "municipality.1", text: "Xã Ánh Bạc" };
+	const place = { text: "Đỉnh Vân Hạc", center: [105, 21], context: [region] };
+	expect(
+		incidentDiscoveryScope({
+			...place,
+			context: [region, municipality, { id: "place.1", text: "Làng Mây" }],
+		})
+	).toBe("Đỉnh Vân Hạc|Ngọc Sơn|Xã Ánh Bạc");
+	expect(
+		incidentDiscoveryScope({
+			...place,
+			context: [region, municipality, { id: "municipality.2", text: "Xã Mây Hồng" }],
+		})
+	).toBe("Đỉnh Vân Hạc|Ngọc Sơn");
+	const old = process.env.MAPTILER_API_KEY;
+	process.env.MAPTILER_API_KEY = "fixture";
+	const response = () => Response.json({ features: [{ ...municipality, context: [region] }] });
+	const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async () => response());
+	try {
+		expect(await resolveIncidentGeographicScope({ query: jest.fn() }, place)).toBe(
+			"Đỉnh Vân Hạc|Ngọc Sơn|Xã Ánh Bạc"
+		);
+		fetchMock.mockResolvedValueOnce(
+			Response.json({ features: [{ id: "address.1", context: [region, municipality] }] })
+		);
+		expect(
+			await reverseIncidentScope([
+				[105, 21],
+				[105.01, 21],
+				[105.02, 21],
+			])
+		).toBe("Xã Ánh Bạc|Ngọc Sơn");
+		fetchMock.mockResolvedValueOnce(
+			Response.json({
+				features: [{ id: "municipality.2", text: "Xã Mây Hồng", context: [region] }],
+			})
+		);
+		expect(
+			await reverseIncidentScope([
+				[105, 21],
+				[105.01, 21],
+				[105.02, 21],
+			])
+		).toBeUndefined();
+	} finally {
+		fetchMock.mockRestore();
+		if (old === undefined) Reflect.deleteProperty(process.env, "MAPTILER_API_KEY");
+		else process.env.MAPTILER_API_KEY = old;
+	}
+});
+
+it("enriches a previously unseen place using same-region reverse context, not arbitrary parent names", async () => {
+	const old = process.env.MAPTILER_API_KEY;
+	process.env.MAPTILER_API_KEY = "fixture";
+	const place = {
+		text: "Đỉnh Vân Hạc",
+		center: [105, 21],
+		context: [{ id: "region.1", text: "Ngọc Sơn" }],
+	};
+	const db = { query: jest.fn() };
+	const fetchMock = jest.spyOn(globalThis, "fetch");
+	try {
+		const reverse = (region: string, districts: string[]) =>
+			Response.json({
+				features: [
+					{
+						context: [
+							{ country_code: "vn" },
+							{ id: "region.1", text: region },
+							...districts.map((text, i) => ({ id: `district.${i}`, text })),
+						],
+					},
+				],
+			});
+		fetchMock.mockResolvedValueOnce(reverse("Ngọc Sơn", ["Rừng Ánh Bạc"]));
+		expect(await resolveIncidentGeographicScope(db, place)).toBe(
+			"Đỉnh Vân Hạc|Ngọc Sơn|Rừng Ánh Bạc"
+		);
+		fetchMock.mockResolvedValueOnce(reverse("Ngọc Sơn", ["Rừng Ánh Bạc", "Đồi Mây Tím"]));
+		expect(await resolveIncidentGeographicScope(db, place)).toBe("Đỉnh Vân Hạc|Ngọc Sơn");
+		fetchMock.mockResolvedValueOnce(reverse("Mây Hồng", ["Rừng Ánh Bạc"]));
+		expect(await resolveIncidentGeographicScope(db, place)).toBe("Đỉnh Vân Hạc|Ngọc Sơn");
+		fetchMock.mockRejectedValueOnce(new Error("Unavailable"));
+		expect(await resolveIncidentGeographicScope(db, place)).toBe("Đỉnh Vân Hạc|Ngọc Sơn");
+	} finally {
+		fetchMock.mockRestore();
+		if (old === undefined) Reflect.deleteProperty(process.env, "MAPTILER_API_KEY");
+		else process.env.MAPTILER_API_KEY = old;
+	}
+});
+
+it("retains area leads when corridor discovery is incomplete without confirming applicability", () => {
+	const lead = {
+		sourceUrl: "https://example.com/lead",
+		geographicStatus: "ADMIN_CONTEXT_UNRESOLVED",
+		spatialApplicability: "UNRESOLVED",
+	};
+	const result = mergeIncidentReports(
+		{ status: "AVAILABLE", candidates: [lead], validatedExtractions: [] },
+		{ status: "LOCATION_UNCONFIRMED", candidates: [], validatedExtractions: [] }
+	);
+	expect(result).toMatchObject({
+		status: "PARTIAL",
+		searchCoverage: "INCOMPLETE",
+		candidates: [lead],
+		validatedExtractions: [],
+	});
+});
+
 describe("owner discovery API with synthetic data", () => {
 	let app: INestApplication;
 	const query = jest.fn();
@@ -25,6 +141,60 @@ describe("owner discovery API with synthetic data", () => {
 	const key = process.env.MAPTILER_API_KEY;
 	const send = (path: string, body: object, host = "owner") =>
 		request(app.getHttpServer()).post(`/trekking-routes/${path}`).set("x-fixture", host).send(body);
+	it("passes an automatically enriched scope through an owner-confirmed selection to AI", async () => {
+		const saved = { ...process.env };
+		process.env.MAPTILER_API_KEY = "fixture";
+		process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = "true";
+		process.env.AI_SURVIVAL_SERVICE_TOKEN = "fixture-token";
+		const context = [{ country_code: "vn" }, { id: "region.1", text: "Ngọc Sơn" }];
+		const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+			if (String(url).includes("route-incident-discovery"))
+				return Response.json({ status: "AVAILABLE", candidates: [], validatedExtractions: [] });
+			if (String(url).includes("105,21"))
+				return Response.json({
+					features: [{ context: [...context, { id: "district.1", text: "Rừng Ánh Bạc" }] }],
+				});
+			return Response.json({
+				features: [
+					{
+						id: "poi.1",
+						text: "Đỉnh Vân Hạc",
+						place_name: "Đỉnh Vân Hạc, Ngọc Sơn, Việt Nam",
+						center: [105, 21],
+						relevance: 1,
+						context,
+					},
+				],
+			});
+		});
+		try {
+			query.mockResolvedValue([]);
+			const resolved = await send("locations/resolve", { query: "Đỉnh Vân Hạc" }).expect(200);
+			const token = resolved.body.items[0].token;
+			expect(resolved.body.items[0].incidentDiscoveryAvailable).toBe(true);
+			await send("incident-discovery", { token }).expect(200);
+			// Simulate a storage outage so the exact same confirmed scope reaches the AI fallback.
+			query.mockRejectedValueOnce(new Error("fixture storage unavailable"));
+			await send("incident-discovery", { token }).expect(200);
+			expect(fetchMock).toHaveBeenCalledWith(
+				expect.stringContaining("/route-incident-discovery"),
+				expect.objectContaining({
+					body: JSON.stringify({ location: "Đỉnh Vân Hạc|Ngọc Sơn|Rừng Ánh Bạc" }),
+				})
+			);
+		} finally {
+			query.mockReset();
+			fetchMock.mockRestore();
+			for (const key of [
+				"MAPTILER_API_KEY",
+				"ROUTE_INCIDENT_DISCOVERY_ENABLED",
+				"AI_SURVIVAL_SERVICE_TOKEN",
+			]) {
+				if (saved[key] === undefined) Reflect.deleteProperty(process.env, key);
+				else process.env[key] = saved[key];
+			}
+		}
+	});
 	beforeAll(async () => {
 		Reflect.deleteProperty(process.env, "MAPTILER_API_KEY");
 		const m = await Test.createTestingModule({

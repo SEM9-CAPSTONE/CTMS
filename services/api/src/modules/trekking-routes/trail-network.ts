@@ -407,8 +407,25 @@ export class TrailNetwork {
 	private until = 0;
 	private cache = new Map<string, { expires: number; data: Element[] & { stamp: number } }>();
 	private pending = new Map<string, Promise<Element[] & { stamp: number }>>();
-	read(center: number[]) {
+	read(center: number[], referenceBbox?: number[]) {
 		const [lon, lat] = center;
+		if (referenceBbox) {
+			const [w, s, e, n] = referenceBbox;
+			if (
+				!process.env.ROUTE_OSM_REUSE_POLICY?.trim() ||
+				referenceBbox.length !== 4 ||
+				!referenceBbox.every(Number.isFinite) ||
+				w < 102 ||
+				e > 110 ||
+				s < 8 ||
+				n > 24 ||
+				w >= e ||
+				s >= n ||
+				e - w > 0.5 ||
+				n - s > 0.5
+			)
+				return Promise.reject(Error("LOCATION_UNCONFIRMED"));
+		}
 		const key = `ctms:osm:v2:${createHash("sha256")
 			.update(
 				JSON.stringify([
@@ -417,6 +434,7 @@ export class TrailNetwork {
 					process.env.ROUTE_SAFETY_OVERPASS_FALLBACK_URL,
 					process.env.ROUTE_OSM_REUSE_POLICY,
 					process.env.ROUTE_OSM_EXTRACTS,
+					...(referenceBbox ? ["incident-references", referenceBbox] : []),
 				])
 			)
 			.digest("hex")}`;
@@ -457,7 +475,18 @@ export class TrailNetwork {
 			const area = `(${[lat - dy, lon - dx, lat + dy, lon + dx].join(",")})`;
 			const pathsQuery = `[out:json][timeout:15];way${area}[highway~"^(path|footway|steps|pedestrian|track)$"]->.paths;(.paths;node(w.paths);`;
 			const output = ");out body qt 18001;";
-			url.searchParams.set("data", `${pathsQuery}rel(bw.paths)[route~"^(hiking|foot)$"];${output}`);
+			const referenceArea =
+				referenceBbox &&
+				`(${[referenceBbox[1], referenceBbox[0], referenceBbox[3], referenceBbox[2]].join(",")})`;
+			// Include parent highway ways of explicitly mapped milestones, not just hiking ways.
+			// This does not add road edges to the pedestrian routing graph.
+			const referenceQuery =
+				referenceArea &&
+				`[out:json][timeout:15];node${referenceArea}[highway=milestone]->.markers;(.markers;way(bn.markers)[highway];node${referenceArea}[name][tourism];node${referenceArea}[name][natural];node${referenceArea}[name][waterway];node${referenceArea}[name][highway=trailhead];);out body qt 18001;`;
+			url.searchParams.set(
+				"data",
+				referenceQuery || `${pathsQuery}rel(bw.paths)[route~"^(hiking|foot)$"];${output}`
+			);
 			const opts = {
 				signal: AbortSignal.timeout(19000),
 				headers: { "User-Agent": "CTMS/1 route discovery", Accept: "application/json" },
@@ -490,7 +519,7 @@ export class TrailNetwork {
 					const target = providerUrl(backup);
 					if (target.origin === url.origin) throw error;
 					// Retain node identities and access tags, omit only the parent relation lookup.
-					target.searchParams.set("data", pathsQuery + output);
+					target.searchParams.set("data", referenceQuery || pathsQuery + output);
 					return readProviderJson(target, {
 						...opts,
 						signal: AbortSignal.timeout(19000),

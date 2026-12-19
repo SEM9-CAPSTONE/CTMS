@@ -94,6 +94,40 @@ function catalog(): CatalogEntry[] {
 		return [];
 	}
 }
+/** A containing authorized area is search context only, never proof of route applicability. */
+export async function containingDiscoveryArea(
+	db: Pick<DataSource, "query">,
+	center: number[],
+	administration: string,
+	entries = catalog()
+): Promise<string | undefined> {
+	if (center.length !== 2 || !center.every(Number.isFinite)) return undefined;
+	const areas = entries.filter(
+		(e) =>
+			e?.kind === "AREA" &&
+			validName(e.name) &&
+			!e.name.includes("|") &&
+			(e.administrativeArea === administration ||
+				(Array.isArray(e.administrativeAliases) &&
+					e.administrativeAliases.includes(administration))) &&
+			validName(e.permissionRef) &&
+			https(e.sourceUrl) &&
+			isSafetyGeometry(e.geometry) &&
+			["Polygon", "MultiPolygon"].includes(e.geometry.type)
+	);
+	if (!areas.length) return undefined;
+	try {
+		const rows: { name: string }[] = await db.query(
+			`SELECT DISTINCT entry->>'name' AS name FROM jsonb_array_elements($1::jsonb) entry
+			 WHERE ST_IsValid(ST_GeomFromGeoJSON((entry->'geometry')::text)) AND
+			 ST_Covers(ST_GeomFromGeoJSON((entry->'geometry')::text), ST_SetSRID(ST_MakePoint($2,$3),4326))`,
+			[JSON.stringify(areas.map(({ name, geometry }) => ({ name, geometry }))), ...center]
+		);
+		return rows.length === 1 ? rows[0].name : undefined;
+	} catch {
+		return undefined;
+	}
+}
 /** Only explicitly authorized, uniquely identified reference data; never a trekking line measure. */
 export async function resolveSpatialReference(
 	db: Pick<DataSource, "query">,
@@ -201,6 +235,88 @@ export type DiscoverySpatialFact = {
 	commercialRestriction?: string | null;
 	spatialPrecision?: string | null;
 };
+
+/** An area-level search lead is not a mapped incident. Only display the confirmed
+ * area itself, never a guessed point or the extent of a hazard. */
+export async function resolveDiscoverySearchArea(
+	db: Pick<DataSource, "query">,
+	line: GeoLineString,
+	scope: string | undefined,
+	candidates: {
+		sourceUrl: string;
+		geographicStatus?: string;
+		searchScopes?: string[];
+		physicalSearchSignal?: boolean;
+		accessSearchSignal?: boolean;
+	}[],
+	bbox?: number[]
+): Promise<SpatialIncident | undefined> {
+	const [name, admin] = (scope ?? "").split("|");
+	if (!name || !admin) return;
+	const primary = `${name}|${admin}`;
+	// Merged metadata cannot establish which scope supplied the stronger match.
+	// Do not promote parent/corridor hits or missing administrative evidence.
+	const lead = candidates.find(
+		(c) =>
+			https(c.sourceUrl) &&
+			c.geographicStatus === "LOCATION_CANDIDATE_REVIEW" &&
+			(c.physicalSearchSignal || c.accessSearchSignal) &&
+			!!c.searchScopes?.length &&
+			c.searchScopes.every((s) => s === primary)
+	);
+	if (!lead) return;
+	try {
+		const area = await resolveSpatialReference(db, name, { kind: "AREA", name }, admin);
+		let geometry = area?.geometry;
+		let referenceUrl = area?.referenceUrl;
+		if (!geometry && bbox?.length === 4 && bbox.every(Number.isFinite)) {
+			const [w, s, e, n] = bbox;
+			if (
+				w >= 102 &&
+				e <= 110 &&
+				s >= 8 &&
+				n <= 24 &&
+				w < e &&
+				s < n &&
+				e - w <= 0.5 &&
+				n - s <= 0.5
+			) {
+				geometry = {
+					type: "Polygon",
+					coordinates: [
+						[
+							[w, s],
+							[e, s],
+							[e, n],
+							[w, n],
+							[w, s],
+						],
+					],
+				};
+				referenceUrl = "https://www.maptiler.com/";
+			}
+		}
+		if (!geometry) return;
+		const [match] = await db.query(
+			"SELECT ST_Intersects(ST_GeomFromGeoJSON($1::text)::geography,ST_GeomFromGeoJSON($2::text)::geography) AS intersects",
+			[JSON.stringify(line), JSON.stringify(geometry)]
+		);
+		if (match?.intersects !== true) return;
+		return {
+			id: `search-area:${primary}`,
+			precision: "APPROXIMATE_AREA",
+			applicability: "UNRESOLVED_SCOPE",
+			category: "INFORMATION",
+			effect: "UNVERIFIED",
+			geometry,
+			sourceUrl: lead.sourceUrl,
+			referenceUrl,
+			reason: `Khu vực được nguồn tìm kiếm nhắc đến: ${name}. Chưa xác định vị trí sự cố; đây không phải vùng nguy hiểm đã xác nhận.`,
+		};
+	} catch {
+		return undefined;
+	}
+}
 /** Exact names or explicit milestone tags on an identified road; never snap by distance. */
 export function resolveOsmIncidentReference(
 	elements: Element[],

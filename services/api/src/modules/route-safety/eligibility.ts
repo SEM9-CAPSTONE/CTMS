@@ -186,7 +186,10 @@ export function assess(
 			"Cần xác minh quyền tổ chức chuyến tại khu vực này."
 		);
 	if (incident) {
-		if (incident.status !== "AVAILABLE" && incident.status !== "NO_RELEVANT_DATA")
+		if (
+			incident.searchCoverage === "INCOMPLETE" ||
+			(incident.status !== "AVAILABLE" && incident.status !== "NO_RELEVANT_DATA")
+		)
 			add(
 				"coverage",
 				"UNVERIFIED",

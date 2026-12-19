@@ -19,13 +19,19 @@ import { RolesGuard } from "../auth/guards/roles.guard";
 import {
 	discoverIncidentCorridor,
 	fetchIncidentReport,
+	incidentDiscoveryScope,
+	mergeIncidentReports,
 	refreshIncidentScope,
 	registerIncidentSelection,
+	resolveIncidentGeographicScope,
 } from "../route-safety/incident-discovery";
 import { ROUTE_CONTEXT } from "../route-safety/route-context.policy";
 import { RouteSafetyService } from "../route-safety/route-safety.service";
 import type { RouteSafetyResult } from "../route-safety/route-safety.types";
-import { resolveDiscoverySpatial } from "../route-safety/spatial-incident";
+import {
+	resolveDiscoverySearchArea,
+	resolveDiscoverySpatial,
+} from "../route-safety/spatial-incident";
 import { TerrainService } from "../route-safety/terrain.service";
 import { UserRole } from "../users/entities/user.entity";
 import { rerouteBlockedRoute } from "./local-rerouting";
@@ -96,39 +102,7 @@ export function relevantPlace(
 	);
 }
 const incidentDiscoveryEnabled = () => process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED === "true";
-export function incidentDiscoveryScope(f: Feature): string | undefined {
-	const name = typeof f.text === "string" ? f.text.trim() : f.place_name?.split(",")[0]?.trim();
-	const regions = (Array.isArray(f.context) ? f.context : []).filter(
-		(c) =>
-			typeof c?.id === "string" &&
-			c.id.startsWith("region.") &&
-			typeof c.text === "string" &&
-			c.text.trim()
-	);
-	const area = regions.length === 1 ? regions[0].text?.trim() : undefined;
-	if (
-		!name ||
-		!area ||
-		name.includes("|") ||
-		area.includes("|") ||
-		name.length + area.length > 299 ||
-		foldPlace(name) === foldPlace(area)
-	)
-		return undefined;
-	const parents = (f.context ?? []).filter(
-		(c) =>
-			typeof c?.id === "string" &&
-			/^(district|place|locality)\./.test(c.id) &&
-			typeof c.text === "string" &&
-			c.text.trim() &&
-			!c.text.includes("|") &&
-			foldPlace(c.text) !== foldPlace(name)
-	);
-	const parent = parents[0]?.text?.trim();
-	return parent && name.length + area.length + parent.length <= 298
-		? `${name}|${area}|${parent}`
-		: `${name}|${area}`;
-}
+export { incidentDiscoveryScope };
 const eligible = `host_id=$1 AND status='active' AND ST_IsValid(route_geom::geometry) AND ST_NPoints(route_geom::geometry) BETWEEN 2 AND 10000 AND ST_Length(route_geom)>0 AND ST_CoveredBy(route_geom::geometry,ST_MakeEnvelope(102,8,110,24,4326))`;
 @Controller("trekking-routes")
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -142,6 +116,7 @@ export class RoutePlanningController {
 			host: string;
 			until: number;
 			scope?: string;
+			aliases?: string[];
 			bbox?: number[];
 			center?: number[];
 			routes: {
@@ -297,9 +272,6 @@ export class RoutePlanningController {
 										: undefined,
 								source: "MAP",
 								ids: [],
-								...(incidentDiscoveryEnabled()
-									? { discoveryScope: incidentDiscoveryScope(f) }
-									: {}),
 							});
 						}
 					}
@@ -309,6 +281,14 @@ export class RoutePlanningController {
 			}
 		const items = await Promise.all(
 			places.map(async (place) => {
+				if (incidentDiscoveryEnabled() && place.source === "MAP") {
+					place.discoveryScope = await resolveIncidentGeographicScope(this.db, {
+						text: place.canonicalName === place.label ? undefined : place.canonicalName,
+						place_name: place.label,
+						center: place.center,
+						context: place.administrativeContext,
+					});
+				}
 				if (this.selections.size >= 3000) {
 					const oldest = this.selections.keys().next();
 					if (!oldest.done) this.selections.delete(oldest.value);
@@ -368,10 +348,14 @@ export class RoutePlanningController {
 			return empty("LOCATION_UNCONFIRMED");
 		try {
 			await registerIncidentSelection(this.db, body.token, host, selection.place.discoveryScope);
-			return await refreshIncidentScope(this.db, selection.place.discoveryScope);
+			return await refreshIncidentScope(
+				this.db,
+				selection.place.discoveryScope,
+				selection.place.aliases
+			);
 		} catch {
 			// Provider metadata remains advisory if storage is unavailable.
-			return fetchIncidentReport(selection.place.discoveryScope);
+			return fetchIncidentReport(selection.place.discoveryScope, selection.place.aliases);
 		}
 	}
 	@Post("incident-route-context")
@@ -403,7 +387,9 @@ export class RoutePlanningController {
 					...(route.source === "CTMS" ? { routeId: route.id } : {}),
 				})
 				.catch(() => undefined),
-			cached.scope ? refreshIncidentScope(this.db, cached.scope).catch(() => undefined) : undefined,
+			cached.scope
+				? refreshIncidentScope(this.db, cached.scope, cached.aliases).catch(() => undefined)
+				: undefined,
 		]);
 		const official = assessment?.spatialIncidents ?? [];
 		const facts = [
@@ -420,12 +406,23 @@ export class RoutePlanningController {
 			cached.scope,
 			facts,
 			cached.bbox,
-			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center
-				? () => this.network.read(cached.center)
+			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center && cached.bbox
+				? () => this.network.read(cached.center, cached.bbox)
 				: undefined
+		);
+		const mergedReport = mergeIncidentReports(areaReport, report);
+		const searchArea = await resolveDiscoverySearchArea(
+			this.db,
+			route.geometry,
+			cached.scope,
+			mergedReport.candidates.filter(
+				(c) => !advisory.some((a) => a.sourceUrl === c.sourceUrl && a.geometry)
+			),
+			cached.bbox
 		);
 		const spatialIncidents = [
 			...official,
+			...(searchArea ? [searchArea] : []),
 			...advisory.filter(
 				(a) => !official.some((o) => o.sourceUrl === a.sourceUrl && o.category === a.category)
 			),
@@ -552,7 +549,7 @@ export class RoutePlanningController {
 		}
 		const eligibility = assessment?.eligibility;
 		return {
-			...report,
+			...mergedReport,
 			spatialIncidents,
 			rerouteStatus,
 			alternative,
@@ -798,6 +795,7 @@ export class RoutePlanningController {
 				host,
 				until: Date.now() + 300000,
 				scope: selection.place.discoveryScope,
+				aliases: selection.place.aliases,
 				bbox: selection.place.bbox,
 				center: selection.place.center,
 				routes: items.map(

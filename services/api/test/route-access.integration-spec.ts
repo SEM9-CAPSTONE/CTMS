@@ -5,17 +5,124 @@ import type { QueryRunner } from "typeorm";
 import { RouteAccess1800400000000 } from "../src/migrations/1800400000000-RouteAccess";
 import { RouteIncidentDiscovery1800700000000 } from "../src/migrations/1800700000000-RouteIncidentDiscovery";
 import { SpatialIncidentResolution1800800000000 } from "../src/migrations/1800800000000-SpatialIncidentResolution";
+import { refreshIncidentScope } from "../src/modules/route-safety/incident-discovery";
 import {
 	type NoticePolicy,
 	type OfficialNotice,
 	recordNotice,
 } from "../src/modules/route-safety/official-access";
 import {
+	containingDiscoveryArea,
 	officialSpatialIncidents,
+	resolveDiscoverySearchArea,
+	resolveDiscoverySpatial,
 	resolveSpatialReference,
 } from "../src/modules/route-safety/spatial-incident";
 import { rerouteBlockedRoute } from "../src/modules/trekking-routes/local-rerouting";
 import type { Element, TrailNetwork } from "../src/modules/trekking-routes/trail-network";
+
+it("resolves only unique authorized containing areas using PostGIS", async () => {
+	const connectionString = process.env.DATABASE_URL;
+	if (!connectionString || !new URL(connectionString).pathname.endsWith("_test"))
+		throw Error("Test database required");
+	const client = new Client({ connectionString, connectionTimeoutMillis: 3000 });
+	await client.connect();
+	try {
+		await client.query("CREATE EXTENSION IF NOT EXISTS postgis");
+		const db = {
+			query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
+		};
+		const area = {
+			scopeName: "Rừng Ánh Bạc",
+			name: "Rừng Ánh Bạc",
+			administrativeArea: "Ngọc Sơn",
+			kind: "AREA" as const,
+			geometry: {
+				type: "Polygon" as const,
+				coordinates: [
+					[
+						[105, 21],
+						[106, 21],
+						[106, 22],
+						[105, 22],
+						[105, 21],
+					],
+				],
+			},
+			sourceUrl: "https://example.com/independent-boundary",
+			permissionRef: "independent synthetic fixture",
+		};
+		expect(await containingDiscoveryArea(db, [105.5, 21.5], "Ngọc Sơn", [area])).toBe(
+			"Rừng Ánh Bạc"
+		);
+		expect(await containingDiscoveryArea(db, [104, 21.5], "Ngọc Sơn", [area])).toBeUndefined();
+		expect(await containingDiscoveryArea(db, [105.5, 21.5], "Mây Hồng", [area])).toBeUndefined();
+		expect(
+			await containingDiscoveryArea(db, [105.5, 21.5], "Ngọc Sơn", [{ ...area, permissionRef: "" }])
+		).toBeUndefined();
+		expect(
+			await containingDiscoveryArea(db, [105.5, 21.5], "Ngọc Sơn", [
+				area,
+				{ ...area, name: "Đồi Mây Tím" },
+			])
+		).toBeUndefined();
+	} finally {
+		await client.end();
+	}
+});
+
+it("refreshes version-two false negatives once even before their original cache expiry", async () => {
+	const connectionString = process.env.DATABASE_URL;
+	if (!connectionString || !new URL(connectionString).pathname.endsWith("_test"))
+		throw Error("Test database required");
+	const client = new Client({ connectionString, connectionTimeoutMillis: 3000 });
+	const token = process.env.AI_SURVIVAL_SERVICE_TOKEN;
+	const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async () =>
+		Response.json({
+			status: "AVAILABLE",
+			discoveryVersion: 3,
+			candidateRankingVersion: 1,
+			searchCoverage: "COMPLETE",
+			candidates: [
+				{ sourceUrl: "https://example.com/lead", geographicStatus: "ADMIN_CONTEXT_UNRESOLVED" },
+			],
+			validatedExtractions: [],
+		})
+	);
+	process.env.AI_SURVIVAL_SERVICE_TOKEN = "fixture-token";
+	await client.connect();
+	try {
+		await client.query(
+			"BEGIN; CREATE TEMP TABLE route_incident_scopes(scope text PRIMARY KEY, report jsonb NOT NULL, checked_at timestamptz, next_check timestamptz NOT NULL, commercial_hold boolean NOT NULL DEFAULT false);"
+		);
+		await client.query(
+			"INSERT INTO route_incident_scopes VALUES($1,$2,now(),now()+interval '1 hour',false)",
+			[
+				"Area|Region",
+				JSON.stringify({
+					status: "NO_RELEVANT_DATA",
+					discoveryVersion: 2,
+					candidates: [],
+					validatedExtractions: [],
+				}),
+			]
+		);
+		const db = {
+			query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
+		} as unknown as DataSource;
+		const first = await refreshIncidentScope(db, "Area|Region");
+		expect(first.status).toBe("AVAILABLE");
+		expect(first.candidates).toHaveLength(1);
+		expect((await refreshIncidentScope(db, "Area|Region")).discoveryVersion).toBe(3);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	} finally {
+		fetchMock.mockRestore();
+		if (token === undefined) Reflect.deleteProperty(process.env, "AI_SURVIVAL_SERVICE_TOKEN");
+		else process.env.AI_SURVIVAL_SERVICE_TOKEN = token;
+		await client.query("ROLLBACK");
+		await client.end();
+	}
+}, 15000);
 
 it("synthetic area restrictions guard every geometry origin, trip and matching reopening", async () => {
 	const connectionString = process.env.DATABASE_URL;
@@ -166,6 +273,7 @@ it("resolves signed calibrated chainage on original road and preserves separate 
 		process.env.ROUTE_SPATIAL_REFERENCE_CATALOG = JSON.stringify([
 			{
 				scopeName,
+				administrativeArea: "Nam Sơn",
 				kind: "CHAINAGE",
 				name: "Đường Sườn Núi",
 				geometry: line,
@@ -182,6 +290,44 @@ it("resolves signed calibrated chainage on original road and preserves separate 
 		const resolved = await resolveSpatialReference(db, scopeName, spatialReference);
 		expect(resolved?.precision).toBe("VERIFIED_POINT");
 		expect(resolved?.geometry.type).toBe("Point");
+		const lead = {
+			sourceUrl: "https://example.invalid/incident",
+			geographicStatus: "LOCATION_CANDIDATE_REVIEW",
+			searchScopes: [`${scopeName}|Nam Sơn`],
+			physicalSearchSignal: true,
+		};
+		const searchArea = await resolveDiscoverySearchArea(
+			db,
+			line,
+			`${scopeName}|Nam Sơn`,
+			[lead],
+			[104.99, 20.99, 105.01, 21.02]
+		);
+		expect(searchArea).toMatchObject({
+			category: "INFORMATION",
+			precision: "APPROXIMATE_AREA",
+			applicability: "UNRESOLVED_SCOPE",
+			effect: "UNVERIFIED",
+		});
+		expect(searchArea?.blockedGeometry).toBeUndefined();
+		const mappedLead = await resolveDiscoverySpatial(db, line, `${scopeName}|Nam Sơn`, [
+			{
+				sourceUrl: lead.sourceUrl,
+				location: "Km8+500",
+				affectedRoadOrTrail: "Đường Sườn Núi",
+				administrativeArea: "Nam Sơn",
+				incidentType: "sạt lở",
+			},
+		]);
+		expect(mappedLead).toEqual([
+			expect.objectContaining({
+				precision: "VERIFIED_POINT",
+				applicability: "POTENTIAL_APPLICABILITY",
+				effect: "UNVERIFIED",
+				geometry: resolved?.geometry,
+			}),
+		]);
+		expect(mappedLead[0].blockedGeometry).toBeUndefined();
 		const notice: OfficialNotice = {
 			authority: "fixture",
 			notice: "physical",
