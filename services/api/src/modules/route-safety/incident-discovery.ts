@@ -120,6 +120,31 @@ export async function resolveIncidentGeographicScope(
 	}
 }
 
+/** Reverse geocoding checks administration/country, never supplies an incident point. */
+export async function verifyIncidentCoordinateContext(
+	point: [number, number],
+	administration: string
+): Promise<boolean> {
+	const key = process.env.MAPTILER_API_KEY;
+	if (!key) return false;
+	try {
+		const url = new URL(`https://api.maptiler.com/geocoding/${point.join(",")}.json`);
+		url.search = new URLSearchParams({ key, language: "vi", limit: "1" }).toString();
+		const response = await fetch(url, { signal: AbortSignal.timeout(3500), redirect: "error" });
+		if (!response.ok) return false;
+		const context = reverseFeatureContext((await response.json()).features?.[0]);
+		const region = contextLevel(context, "region");
+		return (
+			!region.ambiguous &&
+			!!region.name &&
+			equalName(region.name, administration) &&
+			context.some((c) => String(c?.country_code || c?.short_code).toLowerCase() === "vn")
+		);
+	} catch {
+		return false;
+	}
+}
+
 export type IncidentReport = {
 	status: string;
 	searchCoverage?: "COMPLETE" | "INCOMPLETE";
@@ -144,6 +169,7 @@ export type IncidentReport = {
 		reopeningSearchSignal?: boolean;
 		searchScopes?: string[];
 		mentionedChainageMeters?: number[];
+		spatialFollowupLeadIds?: string[];
 	}[];
 	validatedExtractions: (DiscoverySpatialFact & {
 		temporalStatus?: string;
@@ -154,6 +180,16 @@ export type IncidentReport = {
 	})[];
 	discoveryVersion?: number;
 	candidateRankingVersion?: number;
+	spatialVersion?: number;
+	spatialFollowup?: {
+		status: string;
+		planned: number;
+		completed: number;
+		rawResults?: number;
+		eligibleTargets?: number;
+		searchedTargets?: number;
+		deferredTargets?: number;
+	};
 	confirmedAliases?: string[];
 };
 export const unavailableIncident = (status = "UNAVAILABLE"): IncidentReport => ({
@@ -177,10 +213,37 @@ function mergeCandidate(
 		sourcePublishedDate: next.sourcePublishedDate ?? old.sourcePublishedDate,
 		searchScopes: [...new Set([...(old.searchScopes ?? []), ...(next.searchScopes ?? [])])],
 		searchIntents: [...new Set([...(old.searchIntents ?? []), ...(next.searchIntents ?? [])])],
+		spatialFollowupLeadIds: [
+			...new Set([...(old.spatialFollowupLeadIds ?? []), ...(next.spatialFollowupLeadIds ?? [])]),
+		].slice(0, 8),
 		mentionedChainageMeters: [
 			...new Set([...(old.mentionedChainageMeters ?? []), ...(next.mentionedChainageMeters ?? [])]),
-		].slice(0, 3),
+		].slice(0, 12),
 	};
+}
+
+function retainedSpatialEvidence(
+	old: IncidentReport["validatedExtractions"][number],
+	fresh: IncidentReport["validatedExtractions"][number]
+) {
+	const sameEvent =
+		old.eventDate &&
+		old.eventDate === fresh.eventDate &&
+		old.location === fresh.location &&
+		old.affectedRoadOrTrail === fresh.affectedRoadOrTrail &&
+		old.administrativeArea === fresh.administrativeArea;
+	if (!sameEvent) return fresh.spatialEvidence;
+	const prior = old.spatialEvidence;
+	const next = fresh.spatialEvidence;
+	if (!next || next.status === "INSUFFICIENT") return prior ?? next;
+	const a = prior?.fields.coordinates?.value;
+	const b = next.fields.coordinates?.value;
+	if (
+		prior?.status === "CONFLICT" ||
+		(a && b && (a.longitude !== b.longitude || a.latitude !== b.latitude || a.crs !== b.crs))
+	)
+		return { ...next, status: "CONFLICT" as const };
+	return next;
 }
 
 /** Only authenticated internal extraction results are stored; no article text or model geometry. */
@@ -193,7 +256,8 @@ export function materialCommercial(report: IncidentReport): boolean {
 }
 export async function fetchIncidentReport(
 	scope: string,
-	aliases: string[] = []
+	aliases: string[] = [],
+	spatialFollowupCalls?: number
 ): Promise<IncidentReport> {
 	const token = process.env.AI_SURVIVAL_SERVICE_TOKEN?.trim();
 	if (!token) return unavailableIncident();
@@ -205,8 +269,9 @@ export async function fetchIncidentReport(
 			body: JSON.stringify({
 				location: scope,
 				...(aliases.length ? { aliases: aliases.slice(0, 10) } : {}),
+				spatialFollowupCalls,
 			}),
-			signal: AbortSignal.timeout(36000),
+			signal: AbortSignal.timeout(65000),
 			redirect: "error",
 		});
 		if (!response.ok) return unavailableIncident();
@@ -250,7 +315,8 @@ const pendingScopes = new WeakMap<DataSource, Map<string, Promise<IncidentReport
 export function refreshIncidentScope(
 	db: DataSource,
 	scope: string,
-	aliases: string[] = []
+	aliases: string[] = [],
+	spatialFollowupCalls?: number
 ): Promise<IncidentReport> {
 	let pending = pendingScopes.get(db);
 	if (!pending) {
@@ -260,21 +326,24 @@ export function refreshIncidentScope(
 	const active = pending.get(scope);
 	if (active) return active;
 	const scopeRequests = pending;
-	const task = refreshScope(db, scope, aliases).finally(() => scopeRequests.delete(scope));
+	const task = refreshScope(db, scope, aliases, spatialFollowupCalls).finally(() =>
+		scopeRequests.delete(scope)
+	);
 	pending.set(scope, task);
 	return task;
 }
 async function refreshScope(
 	db: DataSource,
 	scope: string,
-	aliases: string[]
+	aliases: string[],
+	spatialFollowupCalls?: number
 ): Promise<IncidentReport> {
 	const [claim] = await db.query(
 		`UPDATE route_incident_scopes SET next_check=now()+interval '2 minutes',
- report=jsonb_set(report,'{refreshClaimVersion}','4'::jsonb)
+report=jsonb_set(report,'{refreshClaimVersion}','6'::jsonb)
  WHERE scope=$1 AND (next_check<=now() OR (checked_at IS NOT NULL
- AND report->>'refreshClaimVersion' IS DISTINCT FROM '4'
- AND (report->>'candidateRankingVersion' IS DISTINCT FROM '1' OR (report->>'discoveryVersion' IS DISTINCT FROM '3'
+ AND report->>'refreshClaimVersion' IS DISTINCT FROM '6'
+ AND (report->>'spatialVersion' IS DISTINCT FROM '2' OR report->>'candidateRankingVersion' IS DISTINCT FROM '1' OR (report->>'discoveryVersion' IS DISTINCT FROM '3'
  AND report->>'status' IN ('NO_RELEVANT_DATA','NO_RAW_RESULTS','FILTERED_RESULTS','PARTIAL','UNAVAILABLE'))))) RETURNING scope`,
 		[scope]
 	);
@@ -290,7 +359,7 @@ async function refreshScope(
 	);
 	const old = previous?.report as IncidentReport | undefined;
 	const confirmedAliases = aliases.length ? aliases.slice(0, 10) : (old?.confirmedAliases ?? []);
-	const report = await fetchIncidentReport(scope, confirmedAliases);
+	const report = await fetchIncidentReport(scope, confirmedAliases, spatialFollowupCalls);
 	// A still-running old AI image may return a false negative. Do not label it as version 3.
 	if (report.discoveryVersion !== 3) {
 		report.searchCoverage = "INCOMPLETE";
@@ -311,16 +380,32 @@ async function refreshScope(
 		}
 		report.candidates = [...byUrl.values()].slice(0, 30);
 		const facts = new Map(report.validatedExtractions.map((f) => [f.sourceUrl, f]));
-		for (const f of old.validatedExtractions)
-			if (!facts.has(f.sourceUrl) || f.commercialRestriction || f.accessRestriction === "CLOSED")
-				facts.set(f.sourceUrl, { ...f, temporalStatus: "RETAINED_REPORT_REVIEW" });
+		for (const f of old.validatedExtractions) {
+			const fresh = facts.get(f.sourceUrl);
+			if (!fresh || f.commercialRestriction || f.accessRestriction === "CLOSED") {
+				const sameEvent =
+					fresh?.eventDate &&
+					fresh.eventDate === f.eventDate &&
+					fresh.location === f.location &&
+					fresh.affectedRoadOrTrail === f.affectedRoadOrTrail &&
+					fresh.administrativeArea === f.administrativeArea;
+				facts.set(f.sourceUrl, {
+					...f,
+					temporalStatus: "RETAINED_REPORT_REVIEW",
+					spatialEvidence:
+						sameEvent && fresh ? retainedSpatialEvidence(f, fresh) : f.spatialEvidence,
+				});
+			} else {
+				facts.set(f.sourceUrl, { ...fresh, spatialEvidence: retainedSpatialEvidence(f, fresh) });
+			}
+		}
 		report.validatedExtractions = [...facts.values()].slice(0, 30);
 		if (report.status !== "AVAILABLE" && report.candidates.length) report.status = "PARTIAL";
 	}
 	// Persist only source metadata and validated classifications, not quoted source text.
 	const persisted = {
 		...report,
-		refreshClaimVersion: 4,
+		refreshClaimVersion: 6,
 		validatedExtractions: report.validatedExtractions.map((f) => ({
 			sourceUrl: f.sourceUrl,
 			temporalStatus: f.temporalStatus,
@@ -334,6 +419,8 @@ async function refreshScope(
 			spatialPrecision: f.spatialPrecision,
 			incidentType: f.incidentType,
 			physicalCondition: f.physicalCondition,
+			eventDate: f.eventDate,
+			spatialEvidence: f.spatialEvidence,
 			statusObservedDate: f.statusObservedDate,
 			effectiveDate: f.effectiveDate,
 			effectiveUntil: f.effectiveUntil,
@@ -342,7 +429,7 @@ async function refreshScope(
 		})),
 	};
 	await db.query(
-		`UPDATE route_incident_scopes SET report=$2::jsonb,checked_at=now(),next_check=now()+CASE WHEN $2::jsonb->>'discoveryVersion' IS DISTINCT FROM '3' THEN interval '2 minutes' WHEN $2::jsonb->>'status' IN ('UNAVAILABLE','PARTIAL','LOCATION_UNCONFIRMED') THEN interval '5 minutes' WHEN $2::jsonb->>'status' IN ('NO_RELEVANT_DATA','NO_RAW_RESULTS','FILTERED_RESULTS') THEN interval '15 minutes' ELSE interval '1 hour' END,
+		`UPDATE route_incident_scopes SET report=$2::jsonb,checked_at=now(),next_check=now()+CASE WHEN $2::jsonb->>'discoveryVersion' IS DISTINCT FROM '3' THEN interval '2 minutes' WHEN $2::jsonb->>'status' IN ('UNAVAILABLE','PARTIAL','LOCATION_UNCONFIRMED') OR $2::jsonb->'spatialFollowup'->>'status'='INCOMPLETE' THEN interval '5 minutes' WHEN $2::jsonb->>'status' IN ('NO_RELEVANT_DATA','NO_RAW_RESULTS','FILTERED_RESULTS') THEN interval '15 minutes' ELSE interval '1 hour' END,
  commercial_hold=commercial_hold OR $3 WHERE scope=$1`,
 		[scope, JSON.stringify(persisted), materialCommercial(report)]
 	);
@@ -432,6 +519,18 @@ export function mergeIncidentReports(
 		leads.set(c.sourceUrl, old ? mergeCandidate(old, c) : c);
 	}
 	const candidates = [...leads.values()];
+	const followups = [area.spatialFollowup, corridor.spatialFollowup].filter((r) => r !== undefined);
+	const spatialFollowup = followups.length
+		? {
+				status: followups.some((r) => r.status === "INCOMPLETE")
+					? "INCOMPLETE"
+					: followups.some((r) => r.status === "COMPLETE")
+						? "COMPLETE"
+						: followups[0].status,
+				planned: followups.reduce((sum, r) => sum + r.planned, 0),
+				completed: followups.reduce((sum, r) => sum + r.completed, 0),
+			}
+		: undefined;
 	const incomplete = [area, corridor].some(
 		(r) =>
 			r.searchCoverage === "INCOMPLETE" ||
@@ -449,6 +548,7 @@ export function mergeIncidentReports(
 						: corridor.status,
 		searchCoverage: incomplete ? "INCOMPLETE" : "COMPLETE",
 		parentAreaStatus: area.parentAreaStatus,
+		spatialFollowup,
 		candidates,
 		validatedExtractions: [
 			...new Map(
@@ -497,16 +597,23 @@ export async function discoverIncidentCorridor(
 	const extra = requested.slice(0, 3);
 	const incomplete = samples.some((s) => !s) || requested.length > extra.length;
 	if (!extra.length) return unavailableIncident(incomplete ? "PARTIAL" : "AREA_REUSED");
+	const configured = Number(process.env.ROUTE_SPATIAL_FOLLOWUP_CALLS ?? 4);
+	const corridorBudget = Number.isSafeInteger(configured)
+		? Math.min(4, Math.max(0, configured))
+		: 4;
 	const reports = await Promise.all(
-		extra.map(async (scope) => {
+		extra.map(async (scope, index) => {
+			// Shared corridor budget, not four extra calls per reverse-geocoded scope.
+			const budget =
+				Math.floor(corridorBudget / extra.length) + (index < corridorBudget % extra.length ? 1 : 0);
 			try {
 				await db.query(
 					"INSERT INTO route_incident_scopes(scope) VALUES($1) ON CONFLICT DO NOTHING",
 					[scope]
 				);
-				return await refreshIncidentScope(db, scope);
+				return await refreshIncidentScope(db, scope, [], budget);
 			} catch {
-				return fetchIncidentReport(scope);
+				return fetchIncidentReport(scope, [], budget);
 			}
 		})
 	);
@@ -532,6 +639,7 @@ export async function discoverIncidentCorridor(
 						: "NO_RAW_RESULTS"
 			: "PARTIAL",
 		searchCoverage: complete ? "COMPLETE" : "INCOMPLETE",
+		spatialFollowup: combined?.spatialFollowup,
 		candidates: combined?.candidates ?? [],
 		validatedExtractions: [
 			...new Map(

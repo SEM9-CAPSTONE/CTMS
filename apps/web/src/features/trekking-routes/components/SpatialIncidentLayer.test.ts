@@ -62,3 +62,26 @@ it("does not render an advisory search boundary as a map feature", () => {
 	]).features;
 	expect(features).toEqual([]);
 });
+
+it("marks only an evidenced approximate area without rendering a blocked edge", () => {
+	const features = spatialIncidentFeatures([
+		{
+			...point,
+			precision: "APPROXIMATE_AREA",
+			effect: "UNVERIFIED",
+			geometry: {
+				type: "Polygon",
+				coordinates: [
+					[
+						[105, 21],
+						[105.01, 21],
+						[105.01, 21.01],
+						[105, 21],
+					],
+				],
+			},
+		},
+	]).features;
+	expect(features).toHaveLength(1);
+	expect(features[0].properties).toMatchObject({ kind: "hazard", approximate: true });
+});

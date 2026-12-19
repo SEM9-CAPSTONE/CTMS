@@ -94,6 +94,10 @@ export type SpatialIncident = {
 	blockedGeometry?: IncidentGeometry | null;
 	sourceUrl: string;
 	referenceUrl?: string;
+	eventDate?: string | null;
+	temporalStatus?: string;
+	verificationStatus?: string;
+	reportedStatus?: string | null;
 	reason: string;
 };
 export interface RouteSafetyResult {

@@ -218,7 +218,10 @@ def incident_search_signals(row, location, aliases=()):
     linked = [p for i, p in enumerate(passages) if any(abs(i-j) <= 1 for j in named)]
     def has(terms):
         return any(exact_phrase(p, term) for p in linked for term in terms)
-    return {"physicalSearchSignal": has(("sạt lở", "hư hỏng", "sập cầu", "đứt đường", "chia cắt", "đứt đoạn", "sập đường", "lũ quét", "landslide")),
+    physical_terms = ("sạt lở", "hư hỏng", "sập cầu", "đứt đường", "chia cắt", "đứt đoạn", "sập đường", "lũ quét", "landslide")
+    return {"physicalSearchSignal": has(physical_terms),
+            # Fixed vocabulary for query construction only, not an incident classification.
+            "incidentSearchTerms": [term for term in physical_terms if has((term,))][:3],
             "accessSearchSignal": has(("đóng đường", "cấm đường", "cấm vào rừng", "tạm dừng", "tạm ngưng", "đóng cửa", "cấm leo núi", "cấm trekking", "cấm đi bộ", "ngừng đón khách", "phong tỏa", "closure")),
             "reopeningSearchSignal": has(("mở lại", "mở cửa trở lại", "đón khách trở lại", "thông tuyến", "reopening"))}
 
@@ -301,7 +304,7 @@ def pilot_candidates(payload, location, *, discovery=False, aliases=(), diagnost
             # Chainage tokens identify search leads, not a road alignment or verified incident point.
             text = " ".join(str(row.get(k) or "") for k in ("title", "content"))
             markers = sorted({int(m[0]) * 1000 + int(m[1] or 0) for m in re.findall(
-                r"\bkm\s*(\d{1,3})(?:\s*\+\s*(\d{1,3}))?\b", text, re.IGNORECASE)})[:3]
+                r"\bkm\s*(\d{1,3})(?:\s*\+\s*(\d{1,3}))?\b", text, re.IGNORECASE)})[:12]
             signals = incident_search_signals(row, location, aliases)
             published = row.get("published_date")
             # Provider publication metadata only; not a status-observed date.
@@ -403,7 +406,8 @@ async def search(client, provider, key, location, confirmed, known_query=None, p
         query = plan["query"]
         temporal_params = {"time_range": plan["time_range"]} if plan["time_range"] else {}
         row, res = await request(client, "POST", url, retries=0 if strict_links else 1, headers={"Authorization": "Bearer " + key},
-                                 json={"query": query, "search_depth": "basic", "max_results": 10,
+                                 **({"timeout": 10} if plan["intent"].startswith("SPATIAL_") else {}),
+                                 json={"query": query, "search_depth": "basic", "max_results": 5 if plan["intent"].startswith("SPATIAL_") else 10,
                                        "topic": "general", "include_answer": False, "include_raw_content": False,
                                        "include_published_date": True, "auto_parameters": False, "include_usage": True,
                                        **temporal_params})
@@ -848,7 +852,7 @@ def finite_json_float(value):
 
 
 async def gemini_extract(client, url, content, confirmed, *, authorized=False, transport=None,
-                         include_rejected_candidate=False):
+                         include_rejected_candidate=False, output_tokens=4096):
     start = time.monotonic()
     hold = {"routeAccess": "UNVERIFIED", "tripCommercialDecision": "HOLD", "commercialBlocksRouteGeometrySave": False}
     def not_run(row, reason):
@@ -905,7 +909,7 @@ async def gemini_extract(client, url, content, confirmed, *, authorized=False, t
         async with asyncio.timeout_at(deadline), httpx.AsyncClient(timeout=min(timeout, 25), event_hooks={"response": [on_response]}, follow_redirects=False, trust_env=False, transport=transport) as ai:
             indexed_input = {"url": url, "segments": [{"id": span["id"], "text": span["text"]}
                                                         for span in index.values()]}
-            response = await request_structured_gemini(ai, model, key, prompt, json.dumps(indexed_input, ensure_ascii=False), 4096, extraction_schema(), "incident_pilot", deadline=deadline)
+            response = await request_structured_gemini(ai, model, key, prompt, json.dumps(indexed_input, ensure_ascii=False), max(1, min(4096, output_tokens)), extraction_schema(), "incident_pilot", deadline=deadline)
         response_received = True
         candidate = json.loads(response, object_pairs_hook=unique_object, parse_constant=reject_json_constant,
                                parse_float=finite_json_float)

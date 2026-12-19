@@ -73,26 +73,18 @@ function routeAlerts(route: Option) {
 		),
 	];
 }
-function routeStatusLabels(route: Option) {
-	if (route.coverage === "UNAVAILABLE" || route.assessmentAvailable === false || !route.coverage)
-		return ["Chưa kiểm tra được an toàn tuyến."];
-	const findings = route.findings ?? [];
-	const has = (...codes: string[]) => findings.some((f) => codes.includes(f.code));
-	const labels: string[] = [];
-	if (has("NO_TRACE", "NO_PATH_PROOF"))
-		labels.push("Đường đi: có lộ trình trên bản đồ, cần kiểm tra thực địa.");
-	if (has("WATER_CROSSING", "WATER_UNKNOWN")) labels.push("Cần kiểm tra điểm vượt nguồn nước.");
-	if (route.terrainStatus === "READY") labels.push("Đã tính địa hình và thời lượng dự kiến.");
-	else if (has("TERRAIN_UNKNOWN")) labels.push("Địa hình: chưa đủ dữ liệu đánh giá.");
-	if (has("COMMERCIAL_CONFIRMED", "COMMERCIAL_DISCOVERY_HOLD", "COMMERCIAL_UNKNOWN"))
-		labels.push("Tổ chức chuyến: cần xác minh riêng.");
-	if (has("INCIDENT_COVERAGE", "PARTIAL")) labels.push("Nguồn sự cố: còn thiếu dữ liệu.");
-	if (!labels.length && (route.coverage === "PARTIAL" || route.assessment === "UNVERIFIED"))
-		labels.push("Cần đối chiếu hiện trạng trước khi tổ chức chuyến.");
-	return labels;
+function routeRestriction(route: Option) {
+	return route.access === "BLOCKED"
+		? "Tuyến đang bị cấm"
+		: route.assessment === "BLOCKED"
+			? "Tuyến không thể sử dụng"
+			: route.access === "RESTRICTED"
+				? "Cần đáp ứng điều kiện tiếp cận"
+				: "Chưa xác minh quyền tiếp cận";
 }
 export type IncidentDiscovery = {
 	status: string;
+	spatialFollowup?: { status: string; planned: number; completed: number };
 	searchCoverage?: "COMPLETE" | "INCOMPLETE";
 	parentAreaStatus?: "RESOLVED" | "UNRESOLVED";
 	spatialIncidents?: SpatialIncident[];
@@ -128,6 +120,7 @@ export type IncidentDiscovery = {
 		commercialRestriction?: string | null;
 		restrictionScope?: string | null;
 		statusObservedDate?: string | null;
+		eventDate?: string | null;
 	}[];
 };
 const reportedAccess: Record<string, string> = {
@@ -238,6 +231,7 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 							</p>
 						)}
 						<p>
+							{fact.eventDate && `Ngày xảy ra: ${fact.eventDate}. `}
 							{fact.statusObservedDate
 								? `Ngày ghi nhận: ${fact.statusObservedDate}. `
 								: "Chưa rõ ngày ghi nhận. "}
@@ -265,6 +259,9 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 					{commonMarkers.length ? `Mốc được nhắc đến: ${commonMarkers.join(", ")}. ` : ""}Chưa xác
 					định vị trí sự cố trên tuyến và hiện trạng.
 				</p>
+			)}
+			{physical.length > 0 && result.spatialFollowup?.status === "INCOMPLETE" && (
+				<p>Tra cứu vị trí sự cố chưa hoàn tất; thông tin đã tìm được vẫn được giữ lại.</p>
 			)}
 			{commercial.length > 0 && (
 				<p>Có thông tin về hạn chế tổ chức tour; chưa xác minh áp dụng cho chuyến đi.</p>
@@ -350,6 +347,11 @@ export function RoutePlanner({
 								? "INCOMPLETE"
 								: (area.searchCoverage ?? corridor.searchCoverage),
 						parentAreaStatus: area.parentAreaStatus,
+						spatialFollowup:
+							corridor.spatialFollowup?.status === "INCOMPLETE" ||
+							area.spatialFollowup?.status !== "INCOMPLETE"
+								? (corridor.spatialFollowup ?? area.spatialFollowup)
+								: area.spatialFollowup,
 						candidates: [
 							...new Map(
 								[
@@ -704,89 +706,35 @@ export function RoutePlanner({
 				</div>
 			)}
 			{incidents && <IncidentNotices result={incidents} />}
-			{routes.map((r) => {
-				const alerts = routeAlerts(r);
-				return (
-					<button
-						data-source={r.source}
-						key={r.id}
-						type="button"
-						data-restricted={!r.eligible}
-						aria-pressed={selected?.id === r.id}
-						className="mt-2 block w-full rounded-lg border p-3 text-left aria-pressed:bg-emerald-50 data-[restricted=true]:text-amber-900"
-						onClick={() => preview(r)}
-					>
-						{r.source === "MAPTILER" && (
-							<span className="block text-xs">MapTiler · Lộ trình đi bộ dự kiến</span>
-						)}
-						{r.source === "SURVEY" && (
-							<span className="block text-xs">{"Tuy\u1ebfn kh\u1ea3o s\u00e1t"}</span>
-						)}
-						{r.source === "OSM" && (
-							<span className="block text-xs">
-								{r.alternative ? "Phương án tránh vùng hạn chế" : "Đường mòn trên bản đồ"}
-							</span>
-						)}
-						<strong>{r.name}</strong> ·{" "}
-						{(r.lengthMeters / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} km ·{" "}
-						{r.expectedDurationMinutes} phút{" "}
-						{!r.eligible && (
-							<span className="block">
-								{r.access === "BLOCKED"
-									? "Tuyến đang bị cấm"
-									: r.assessment === "BLOCKED"
-										? "Tuyến không thể sử dụng"
-										: r.access === "RESTRICTED"
-											? "Cần đáp ứng điều kiện tiếp cận"
-											: "Chưa xác minh quyền tiếp cận"}{" "}
-								{r.reason && !alerts.includes(r.reason) && `· ${r.reason}`}
-							</span>
-						)}
-						{routeStatusLabels(r)
-							.slice(0, 3)
-							.map((label) => (
-								<span key={label} className="block text-sm text-slate-700">
-									{label}
-								</span>
-							))}
-						{alerts.length > 0 && (
-							<span className="mt-1 block text-amber-900">
-								{alerts.slice(0, 3).map((alert) => (
-									<span className="block" key={alert}>
-										{alert}
-									</span>
-								))}
-								{alerts.length > 3 && (
-									<span className="block">Còn {alerts.length - 3} cảnh báo hoặc hạn chế.</span>
-								)}
-							</span>
-						)}
-					</button>
-				);
-			})}
+			{routes.map((r) => (
+				<button
+					data-source={r.source}
+					key={r.id}
+					type="button"
+					data-restricted={!r.eligible}
+					aria-pressed={selected?.id === r.id}
+					title={!r.eligible ? routeRestriction(r) : undefined}
+					className="mt-2 block w-full rounded-lg border p-3 text-left aria-pressed:bg-emerald-50 data-[restricted=true]:text-amber-900"
+					onClick={() => preview(r)}
+				>
+					<strong>{r.name}</strong> ·{" "}
+					{(r.lengthMeters / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} km ·{" "}
+					{r.expectedDurationMinutes} phút
+				</button>
+			))}
 			{selected && (
 				<div className="mt-4 grid gap-3">
-					<h3 className="font-bold">Tuyến đề xuất · {selected.name}</h3>
 					{selected.source === "SURVEY" && selected.attribution && (
 						<p className="text-xs">{selected.attribution}</p>
 					)}
-					{(routeAlerts(selected).length > 3 ||
-						selected.findings?.some((finding) => finding.status === "UNVERIFIED")) && (
-						<details className="text-sm text-amber-900">
-							<summary>Chi tiết đánh giá tuyến</summary>
-							<ul className="mt-2 max-h-60 space-y-1 overflow-auto">
-								{[
-									...new Set([
-										...routeAlerts(selected),
-										...(selected.findings ?? [])
-											.filter((f) => f.status === "UNVERIFIED")
-											.map((f) => f.message),
-									]),
-								].map((message) => (
-									<li key={message}>{message}</li>
-								))}
-							</ul>
-						</details>
+					{!selected.eligible && (
+						<output className="text-sm text-amber-900">
+							{[routeRestriction(selected), selected.reason, ...routeAlerts(selected)]
+								.filter(
+									(message, index, messages) => message && messages.indexOf(message) === index
+								)
+								.join(" · ")}
+						</output>
 					)}
 					{selected.rerouteMode && (
 						<p className="text-sm text-emerald-800">
@@ -822,7 +770,7 @@ export function RoutePlanner({
 								onUse(selected);
 							}}
 						>
-							Dùng làm bản nháp
+							Sử dụng tuyến
 						</button>
 					)}
 				</div>

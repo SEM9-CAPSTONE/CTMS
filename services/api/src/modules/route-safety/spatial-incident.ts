@@ -32,6 +32,10 @@ export type SpatialIncident = {
 	sourceUrl: string;
 	referenceUrl?: string;
 	reason: string;
+	eventDate?: string | null;
+	temporalStatus?: string;
+	verificationStatus?: string;
+	reportedStatus?: string | null;
 };
 type CatalogEntry = {
 	scopeName: string;
@@ -222,9 +226,38 @@ export function parseExplicitCoordinates(value: string): SafetyGeometry | undefi
 		return undefined;
 	return { type: "Point", coordinates };
 }
+type EvidenceClaim<T> = { value: T; evidenceReferences: string[] };
+export type SpatialEvidence = {
+	version: 1;
+	status: "CONFLICT" | "EVIDENCE_VALIDATED" | "INSUFFICIENT";
+	fields: {
+		coordinates?: EvidenceClaim<{ longitude: number; latitude: number; crs: string }>;
+		roadReference?: EvidenceClaim<string>;
+		chainage?: EvidenceClaim<{ fromMeters: number; toMeters?: number }>;
+		landmark?: EvidenceClaim<string>;
+		roadSection?: EvidenceClaim<string>;
+		sectionEndpoints?: EvidenceClaim<{ start: string; end: string }>;
+		approximateArea?: EvidenceClaim<string>;
+	};
+};
+function evidenceValue<T>(claim?: EvidenceClaim<T>): T | undefined {
+	return claim &&
+		Array.isArray(claim.evidenceReferences) &&
+		claim.evidenceReferences.length > 0 &&
+		claim.evidenceReferences.length <= 4 &&
+		claim.evidenceReferences.every(
+			(id) => typeof id === "string" && /^E[a-f0-9]{12}-[1-9]\d*$/.test(id)
+		)
+		? claim.value
+		: undefined;
+}
 export type DiscoverySpatialFact = {
 	sourceUrl: string;
 	discoveryScope?: string;
+	eventDate?: string | null;
+	temporalStatus?: string;
+	currentStatus?: string | null;
+	spatialEvidence?: SpatialEvidence;
 	location?: string | null;
 	administrativeArea?: string | null;
 	affectedRoadOrTrail?: string | null;
@@ -239,8 +272,8 @@ export type DiscoverySpatialFact = {
 /** An area-level search lead is not a mapped incident. Only display the confirmed
  * area itself, never a guessed point or the extent of a hazard. */
 export async function resolveDiscoverySearchArea(
-	db: Pick<DataSource, "query">,
-	line: GeoLineString,
+	_db: Pick<DataSource, "query">,
+	_line: GeoLineString,
 	scope: string | undefined,
 	candidates: {
 		sourceUrl: string;
@@ -249,7 +282,7 @@ export async function resolveDiscoverySearchArea(
 		physicalSearchSignal?: boolean;
 		accessSearchSignal?: boolean;
 	}[],
-	bbox?: number[]
+	_bbox?: number[]
 ): Promise<SpatialIncident | undefined> {
 	const [name, admin] = (scope ?? "").split("|");
 	if (!name || !admin) return;
@@ -265,57 +298,16 @@ export async function resolveDiscoverySearchArea(
 			c.searchScopes.every((s) => s === primary)
 	);
 	if (!lead) return;
-	try {
-		const area = await resolveSpatialReference(db, name, { kind: "AREA", name }, admin);
-		let geometry = area?.geometry;
-		let referenceUrl = area?.referenceUrl;
-		if (!geometry && bbox?.length === 4 && bbox.every(Number.isFinite)) {
-			const [w, s, e, n] = bbox;
-			if (
-				w >= 102 &&
-				e <= 110 &&
-				s >= 8 &&
-				n <= 24 &&
-				w < e &&
-				s < n &&
-				e - w <= 0.5 &&
-				n - s <= 0.5
-			) {
-				geometry = {
-					type: "Polygon",
-					coordinates: [
-						[
-							[w, s],
-							[e, s],
-							[e, n],
-							[w, n],
-							[w, s],
-						],
-					],
-				};
-				referenceUrl = "https://www.maptiler.com/";
-			}
-		}
-		if (!geometry) return;
-		const [match] = await db.query(
-			"SELECT ST_Intersects(ST_GeomFromGeoJSON($1::text)::geography,ST_GeomFromGeoJSON($2::text)::geography) AS intersects",
-			[JSON.stringify(line), JSON.stringify(geometry)]
-		);
-		if (match?.intersects !== true) return;
-		return {
-			id: `search-area:${primary}`,
-			precision: "APPROXIMATE_AREA",
-			applicability: "UNRESOLVED_SCOPE",
-			category: "INFORMATION",
-			effect: "UNVERIFIED",
-			geometry,
-			sourceUrl: lead.sourceUrl,
-			referenceUrl,
-			reason: `Khu vực được nguồn tìm kiếm nhắc đến: ${name}. Chưa xác định vị trí sự cố; đây không phải vùng nguy hiểm đã xác nhận.`,
-		};
-	} catch {
-		return undefined;
-	}
+	// Search coverage is not incident geometry. Keep the lead textual.
+	return {
+		id: `search-area:${primary}`,
+		precision: "UNRESOLVED",
+		applicability: "UNRESOLVED_SCOPE",
+		category: "INFORMATION",
+		effect: "UNVERIFIED",
+		sourceUrl: lead.sourceUrl,
+		reason: `Chưa xác định vị trí sự cố tại ${name}.`,
+	};
 }
 /** Exact names or explicit milestone tags on an identified road; never snap by distance. */
 export function resolveOsmIncidentReference(
@@ -378,10 +370,25 @@ export async function resolveDiscoverySpatial(
 	scope: string | undefined,
 	facts: DiscoverySpatialFact[],
 	confirmedBbox?: number[],
-	readOsm?: () => Promise<Element[]>
+	readOsm?: () => Promise<Element[]>,
+	verifyCoordinateContext?: (point: [number, number], administration: string) => Promise<boolean>
 ): Promise<SpatialIncident[]> {
 	const results: SpatialIncident[] = [];
 	let osm: Promise<Element[]> | undefined;
+	const coordinateChecks = new Map<string, Promise<boolean>>();
+	const identity = (f: DiscoverySpatialFact) =>
+		f.eventDate && f.affectedRoadOrTrail && f.location && f.administrativeArea
+			? JSON.stringify([f.eventDate, f.administrativeArea, f.affectedRoadOrTrail, f.location])
+			: undefined;
+	const pointsByIdentity = new Map<string, Set<string>>();
+	for (const fact of facts) {
+		const key = identity(fact);
+		const point = evidenceValue(fact.spatialEvidence?.fields?.coordinates);
+		if (!key || !point) continue;
+		const points = pointsByIdentity.get(key) ?? new Set<string>();
+		points.add(JSON.stringify([point.longitude, point.latitude, point.crs]));
+		pointsByIdentity.set(key, points);
+	}
 	for (const fact of facts.slice(0, 12)) {
 		if (!https(fact.sourceUrl)) continue;
 		const [scopeName, ...admin] = (fact.discoveryScope ?? scope ?? "").split("|");
@@ -397,6 +404,10 @@ export async function resolveDiscoverySpatial(
 				category,
 				effect: "UNVERIFIED",
 				sourceUrl: fact.sourceUrl,
+				eventDate: fact.eventDate,
+				temporalStatus: fact.temporalStatus,
+				verificationStatus: "EVIDENCE_VALIDATED",
+				reportedStatus: fact.currentStatus,
 				reason:
 					category === "PHYSICAL"
 						? "Nguồn báo sự cố vật lý"
@@ -405,108 +416,130 @@ export async function resolveDiscoverySpatial(
 							: "Nguồn báo tình trạng tiếp cận",
 			};
 			try {
-				if (scopeName && fact.administrativeArea) {
-					const km = fact.location ? parseChainage(fact.location) : undefined;
-					// No whole-road promotion: a road name alone does not establish affected extent.
-					const ref: SpatialReference | undefined =
-						category === "COMMERCIAL"
-							? fact.restrictionScope
-								? { kind: "AREA", name: fact.restrictionScope }
-								: undefined
-							: km !== undefined && fact.affectedRoadOrTrail
-								? { kind: "CHAINAGE", name: fact.affectedRoadOrTrail, fromMeters: km }
-								: fact.location && fact.spatialPrecision === "named_place"
-									? { kind: "LANDMARK", name: fact.location }
-									: undefined;
-					let place =
-						ref && (await resolveSpatialReference(db, scopeName, ref, fact.administrativeArea));
-					if (
-						!place &&
-						category !== "COMMERCIAL" &&
-						fact.location &&
-						fact.affectedRoadOrTrail &&
-						fact.location !== fact.affectedRoadOrTrail &&
-						km === undefined
-					) {
-						place = await resolveSpatialReference(
-							db,
-							scopeName,
-							{ kind: "ROAD_SECTION", name: fact.location, roadRef: fact.affectedRoadOrTrail },
-							fact.administrativeArea
-						);
+				const identityKey = identity(fact);
+				const conflicting =
+					fact.spatialEvidence?.status === "CONFLICT" ||
+					(identityKey !== undefined && (pointsByIdentity.get(identityKey)?.size ?? 0) > 1);
+				if (scopeName && fact.administrativeArea && !conflicting) {
+					const evidence =
+						fact.spatialEvidence?.version === 1 ? fact.spatialEvidence.fields : undefined;
+					const road = evidenceValue(evidence?.roadReference);
+					const chainage = evidenceValue(evidence?.chainage);
+					const landmark = evidenceValue(evidence?.landmark);
+					const section = evidenceValue(evidence?.roadSection);
+					const approx = evidenceValue(evidence?.approximateArea);
+					const coords = evidenceValue(evidence?.coordinates);
+					const refs: SpatialReference[] = [];
+					if (category === "COMMERCIAL") {
+						if (fact.restrictionScope) refs.push({ kind: "AREA", name: fact.restrictionScope });
+					} else {
+						if (road && chainage) refs.push({ kind: "CHAINAGE", name: road, ...chainage });
+						if (road && section) refs.push({ kind: "ROAD_SECTION", name: section, roadRef: road });
+						if (landmark && !approx) refs.push({ kind: "LANDMARK", name: landmark });
 					}
+					let place: Awaited<ReturnType<typeof resolveSpatialReference>>;
+					for (const ref of refs) {
+						place = await resolveSpatialReference(db, scopeName, ref, fact.administrativeArea);
+						if (place) break;
+					}
+					const sameScope =
+						(!fact.discoveryScope || fact.discoveryScope === scope) &&
+						admin.includes(fact.administrativeArea);
 					if (
 						!place &&
 						category !== "COMMERCIAL" &&
 						readOsm &&
 						confirmedBbox &&
-						admin.includes(fact.administrativeArea) &&
-						(!fact.discoveryScope || fact.discoveryScope === scope) &&
-						(km !== undefined || fact.spatialPrecision === "named_place")
+						sameScope &&
+						((road && chainage && chainage.toMeters === undefined) || (landmark && !approx))
 					) {
 						osm ??= readOsm().catch(() => []);
-						place = resolveOsmIncidentReference(await osm, confirmedBbox, fact);
+						const location =
+							chainage && road
+								? `Km${Math.floor(chainage.fromMeters / 1000)}+${chainage.fromMeters % 1000}`
+								: landmark;
+						place = resolveOsmIncidentReference(await osm, confirmedBbox, {
+							...fact,
+							location,
+							affectedRoadOrTrail: road,
+							spatialPrecision: landmark ? "named_place" : fact.spatialPrecision,
+						});
 					}
-					// A known administrative/protected boundary is a search area, NOT incident extent.
-					if (!place) {
-						const area = await resolveSpatialReference(
-							db,
-							scopeName,
-							{ kind: "AREA", name: scopeName },
-							fact.administrativeArea
-						);
-						if (area) place = { ...area, precision: "APPROXIMATE_AREA" };
-						else if (
-							(!fact.discoveryScope || fact.discoveryScope === scope) &&
-							admin.includes(fact.administrativeArea) &&
+					if (category !== "COMMERCIAL" && coords) {
+						// Independently check the declared CRS, numeric bounds and confirmed
+						// geographic context. The bounding box is NEVER returned as hazard geometry.
+						const { longitude: x, latitude: y, crs } = coords;
+						const valid =
+							crs === "EPSG:4326" &&
+							Number.isFinite(x) &&
+							Number.isFinite(y) &&
+							x >= 102 &&
+							x <= 110 &&
+							y >= 8 &&
+							y <= 24;
+						const point: SafetyGeometry = { type: "Point", coordinates: [x, y] };
+						const area = valid
+							? await resolveSpatialReference(
+									db,
+									scopeName,
+									{ kind: "AREA", name: scopeName },
+									fact.administrativeArea
+								)
+							: undefined;
+						let covered = false;
+						if (area) {
+							const [row] = await db.query(
+								"SELECT ST_CoveredBy(ST_GeomFromGeoJSON($1::text),ST_GeomFromGeoJSON($2::text)) AS covered",
+								[JSON.stringify(point), JSON.stringify(area.geometry)]
+							);
+							covered = row?.covered === true;
+						} else if (
+							valid &&
+							sameScope &&
 							confirmedBbox?.length === 4 &&
 							confirmedBbox.every(Number.isFinite)
 						) {
 							const [w, s, e, n] = confirmedBbox;
-							// This is the provider's bounding box, not a derived hazard perimeter.
-							if (
-								w >= 102 &&
-								e <= 110 &&
-								s >= 8 &&
-								n <= 24 &&
+							covered =
 								w < e &&
 								s < n &&
 								e - w <= 0.5 &&
-								n - s <= 0.5
+								n - s <= 0.5 &&
+								x >= w &&
+								x <= e &&
+								y >= s &&
+								y <= n;
+							const checkKey = JSON.stringify([x, y, fact.administrativeArea]);
+							if (
+								covered &&
+								verifyCoordinateContext &&
+								!coordinateChecks.has(checkKey) &&
+								coordinateChecks.size < 3
 							)
-								place = {
-									geometry: {
-										type: "Polygon",
-										coordinates: [
-											[
-												[w, s],
-												[e, s],
-												[e, n],
-												[w, n],
-												[w, s],
-											],
-										],
-									},
-									precision: "APPROXIMATE_AREA",
-									referenceUrl: "https://www.maptiler.com/",
-								};
+								coordinateChecks.set(
+									checkKey,
+									verifyCoordinateContext([x, y], fact.administrativeArea).catch(() => false)
+								);
+							covered = covered && (await coordinateChecks.get(checkKey)) === true;
 						}
-					}
-					if (
-						place &&
-						category !== "COMMERCIAL" &&
-						place.precision === "APPROXIMATE_AREA" &&
-						fact.location
-					) {
-						const point = parseExplicitCoordinates(fact.location);
-						if (point) {
-							const [covered] = await db.query(
-								"SELECT ST_CoveredBy(ST_GeomFromGeoJSON($1::text),ST_GeomFromGeoJSON($2::text)) AS covered",
+						if (covered && place) {
+							const [row] = await db.query(
+								"SELECT ST_Intersects(ST_GeomFromGeoJSON($1::text),ST_GeomFromGeoJSON($2::text)) AS intersects",
 								[JSON.stringify(point), JSON.stringify(place.geometry)]
 							);
-							if (covered?.covered)
-								place = { ...place, geometry: point, precision: "VERIFIED_POINT" };
+							covered = row?.intersects === true;
 						}
+						place = covered
+							? { geometry: point, precision: "VERIFIED_POINT", referenceUrl: fact.sourceUrl }
+							: undefined;
+					} else if (!place && category !== "COMMERCIAL" && approx) {
+						const area = await resolveSpatialReference(
+							db,
+							scopeName,
+							{ kind: "AREA", name: approx },
+							fact.administrativeArea
+						);
+						if (area) place = { ...area, precision: "APPROXIMATE_AREA" };
 					}
 					if (place) {
 						const [match] = await db.query(

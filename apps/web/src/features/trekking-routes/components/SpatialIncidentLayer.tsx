@@ -7,7 +7,7 @@ type XY = [number, number];
 type Feature = {
 	type: "Feature";
 	geometry: IncidentGeometry;
-	properties: { id?: string; kind: string };
+	properties: { id?: string; kind: string; approximate?: boolean };
 };
 type FeatureCollection = { type: "FeatureCollection"; features: Feature[] };
 export function spatialIncidentFeatures(
@@ -26,10 +26,11 @@ export function spatialIncidentFeatures(
 			features.push({
 				type: "Feature",
 				geometry: i.geometry,
-				properties: { id: i.id, kind: "hazard" },
+				properties: { id: i.id, kind: "hazard", approximate: i.precision === "APPROXIMATE_AREA" },
 			});
 		if (
 			i.blockedGeometry &&
+			i.precision !== "APPROXIMATE_AREA" &&
 			i.effect === "BLOCKED" &&
 			i.applicability === "CONFIRMED_INTERSECTION" &&
 			(i.category === "PHYSICAL" || i.category === "PEDESTRIAN")
@@ -78,7 +79,11 @@ export function SpatialIncidentLayer({
 			type: "fill",
 			source: id,
 			filter: ["all", ["==", ["geometry-type"], "Polygon"], ["==", ["get", "kind"], "hazard"]],
-			paint: { "fill-color": "#f5b62d", "fill-opacity": 0.25, "fill-outline-color": "#d97706" },
+			paint: {
+				"fill-color": "#f5b62d",
+				"fill-opacity": ["case", ["==", ["get", "approximate"], true], 0.1, 0.25],
+				"fill-outline-color": "#d97706",
+			},
 		});
 		map.addLayer({
 			id: layers[1],
@@ -170,6 +175,13 @@ export function SpatialIncidentLayer({
 				</button>
 			</div>
 			<p>{incident.reason}</p>
+			{incident.reportedStatus === "RESOLVED" && (
+				<p>Nguồn ghi nhận đã khắc phục hoặc mở lại; chưa xác minh hiện trạng.</p>
+			)}
+			{incident.eventDate && <p>Ngày xảy ra theo nguồn: {incident.eventDate}</p>}
+			{["HISTORICAL_REPORT", "EXPIRED_REPORT_REVIEW", "RETAINED_REPORT_REVIEW"].includes(
+				incident.temporalStatus ?? ""
+			) && <p>Thông tin cũ hoặc cần kiểm tra lại hiện trạng.</p>}
 			<p>
 				{incident.precision === "APPROXIMATE_AREA"
 					? incident.category === "INFORMATION"

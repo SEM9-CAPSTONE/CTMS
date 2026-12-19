@@ -71,58 +71,76 @@ it("resolves only unique authorized containing areas using PostGIS", async () =>
 	}
 });
 
-it("refreshes version-two false negatives once even before their original cache expiry", async () => {
-	const connectionString = process.env.DATABASE_URL;
-	if (!connectionString || !new URL(connectionString).pathname.endsWith("_test"))
-		throw Error("Test database required");
-	const client = new Client({ connectionString, connectionTimeoutMillis: 3000 });
-	const token = process.env.AI_SURVIVAL_SERVICE_TOKEN;
-	const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async () =>
-		Response.json({
-			status: "AVAILABLE",
-			discoveryVersion: 3,
-			candidateRankingVersion: 1,
-			searchCoverage: "COMPLETE",
-			candidates: [
-				{ sourceUrl: "https://example.com/lead", geographicStatus: "ADMIN_CONTEXT_UNRESOLVED" },
-			],
-			validatedExtractions: [],
-		})
-	);
-	process.env.AI_SURVIVAL_SERVICE_TOKEN = "fixture-token";
-	await client.connect();
-	try {
-		await client.query(
-			"BEGIN; CREATE TEMP TABLE route_incident_scopes(scope text PRIMARY KEY, report jsonb NOT NULL, checked_at timestamptz, next_check timestamptz NOT NULL, commercial_hold boolean NOT NULL DEFAULT false);"
+it.each([
+	{ status: "NO_RELEVANT_DATA", discoveryVersion: 2 },
+	{
+		status: "AVAILABLE",
+		discoveryVersion: 3,
+		candidateRankingVersion: 1,
+		spatialVersion: 1,
+		refreshClaimVersion: 5,
+	},
+])(
+	"refreshes an outdated discovery report once before its original cache expiry: %j",
+	async (previousReport) => {
+		const connectionString = process.env.DATABASE_URL;
+		if (!connectionString || !new URL(connectionString).pathname.endsWith("_test"))
+			throw Error("Test database required");
+		const client = new Client({ connectionString, connectionTimeoutMillis: 3000 });
+		const token = process.env.AI_SURVIVAL_SERVICE_TOKEN;
+		const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async () =>
+			Response.json({
+				status: "AVAILABLE",
+				discoveryVersion: 3,
+				candidateRankingVersion: 1,
+				spatialVersion: 2,
+				searchCoverage: "COMPLETE",
+				candidates: [
+					{ sourceUrl: "https://example.com/lead", geographicStatus: "ADMIN_CONTEXT_UNRESOLVED" },
+				],
+				validatedExtractions: [],
+			})
 		);
-		await client.query(
-			"INSERT INTO route_incident_scopes VALUES($1,$2,now(),now()+interval '1 hour',false)",
-			[
-				"Area|Region",
-				JSON.stringify({
-					status: "NO_RELEVANT_DATA",
-					discoveryVersion: 2,
-					candidates: [],
-					validatedExtractions: [],
-				}),
-			]
-		);
-		const db = {
-			query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
-		} as unknown as DataSource;
-		const first = await refreshIncidentScope(db, "Area|Region");
-		expect(first.status).toBe("AVAILABLE");
-		expect(first.candidates).toHaveLength(1);
-		expect((await refreshIncidentScope(db, "Area|Region")).discoveryVersion).toBe(3);
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-	} finally {
-		fetchMock.mockRestore();
-		if (token === undefined) Reflect.deleteProperty(process.env, "AI_SURVIVAL_SERVICE_TOKEN");
-		else process.env.AI_SURVIVAL_SERVICE_TOKEN = token;
-		await client.query("ROLLBACK");
-		await client.end();
-	}
-}, 15000);
+		process.env.AI_SURVIVAL_SERVICE_TOKEN = "fixture-token";
+		await client.connect();
+		try {
+			await client.query(
+				"BEGIN; CREATE TEMP TABLE route_incident_scopes(scope text PRIMARY KEY, report jsonb NOT NULL, checked_at timestamptz, next_check timestamptz NOT NULL, commercial_hold boolean NOT NULL DEFAULT false);"
+			);
+			await client.query(
+				"INSERT INTO route_incident_scopes VALUES($1,$2,now(),now()+interval '1 hour',false)",
+				[
+					"Area|Region",
+					JSON.stringify({
+						...previousReport,
+						candidates: [],
+						validatedExtractions: [],
+					}),
+				]
+			);
+			const db = {
+				query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
+			} as unknown as DataSource;
+			const [first, concurrent] = await Promise.all([
+				refreshIncidentScope(db, "Area|Region"),
+				refreshIncidentScope(db, "Area|Region"),
+			]);
+			expect(concurrent).toEqual(first);
+			expect(first.status).toBe("AVAILABLE");
+			expect(first.spatialVersion).toBe(2);
+			expect(first.candidates).toHaveLength(1);
+			expect((await refreshIncidentScope(db, "Area|Region")).discoveryVersion).toBe(3);
+			expect(fetchMock).toHaveBeenCalledTimes(1);
+		} finally {
+			fetchMock.mockRestore();
+			if (token === undefined) Reflect.deleteProperty(process.env, "AI_SURVIVAL_SERVICE_TOKEN");
+			else process.env.AI_SURVIVAL_SERVICE_TOKEN = token;
+			await client.query("ROLLBACK");
+			await client.end();
+		}
+	},
+	15000
+);
 
 it("synthetic area restrictions guard every geometry origin, trip and matching reopening", async () => {
 	const connectionString = process.env.DATABASE_URL;
@@ -305,11 +323,12 @@ it("resolves signed calibrated chainage on original road and preserves separate 
 		);
 		expect(searchArea).toMatchObject({
 			category: "INFORMATION",
-			precision: "APPROXIMATE_AREA",
+			precision: "UNRESOLVED",
 			applicability: "UNRESOLVED_SCOPE",
 			effect: "UNVERIFIED",
 		});
 		expect(searchArea?.blockedGeometry).toBeUndefined();
+		expect(searchArea?.geometry).toBeUndefined();
 		const mappedLead = await resolveDiscoverySpatial(db, line, `${scopeName}|Nam Sơn`, [
 			{
 				sourceUrl: lead.sourceUrl,
@@ -317,6 +336,14 @@ it("resolves signed calibrated chainage on original road and preserves separate 
 				affectedRoadOrTrail: "Đường Sườn Núi",
 				administrativeArea: "Nam Sơn",
 				incidentType: "sạt lở",
+				spatialEvidence: {
+					version: 1,
+					status: "EVIDENCE_VALIDATED",
+					fields: {
+						roadReference: { value: "Đường Sườn Núi", evidenceReferences: ["E123456789abc-1"] },
+						chainage: { value: { fromMeters: 8500 }, evidenceReferences: ["E123456789abc-1"] },
+					},
+				},
 			},
 		]);
 		expect(mappedLead).toEqual([

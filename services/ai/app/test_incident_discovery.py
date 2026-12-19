@@ -25,7 +25,7 @@ OLD = "Ngày 12/01/2024, đường mòn Đèo Sao Bạc tại tỉnh Hải Vân 
 
 
 def extractor_for(values):
-    async def extract(client, url, content, confirmed, *, authorized):
+    async def extract(client, url, content, confirmed, *, authorized, output_tokens=4096):
         assert confirmed and authorized
         index = build_evidence_index(content, url)
         refs = {field: [next(iter(index))] if field in values else [] for field in MODEL_FIELDS}
@@ -178,7 +178,8 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"results": rows}))) as client:
             result = await discover(client, PLACE, "fixture-key", {}, confirmed=False, diagnostics=diagnostics.append)
         self.assertEqual({c["sourceUrl"] for c in result["candidates"]}, {URL, URL + "?id=42"})
-        self.assertEqual(len(diagnostics), 5)
+        self.assertEqual(len([d for d in diagnostics if not d["intent"].startswith("SPATIAL_")]), 5)
+        self.assertEqual(result["spatialFollowup"]["completed"], 2)
         for d in diagnostics:
             self.assertEqual((d["rawResultCount"], d["afterUrlFilter"], d["acceptedCount"], d["rejectedCount"]), (6,5,2,4))
             self.assertEqual(d["attempts"][0]["http"], 200)
@@ -226,7 +227,8 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["searchCoverage"], "INCOMPLETE")
         self.assertEqual(result["searchCounts"]["completed"], 1)
         self.assertEqual([c["sourceUrl"] for c in result["candidates"]], [URL])
-        self.assertEqual(len(diagnostics), 5)
+        self.assertEqual(len([d for d in diagnostics if not d["intent"].startswith("SPATIAL_")]), 5)
+        self.assertEqual(result["spatialFollowup"]["status"], "INCOMPLETE")
         self.assertEqual(result["validatedExtractions"], [])
 
     async def test_extraction_unavailable_retains_candidate(self):

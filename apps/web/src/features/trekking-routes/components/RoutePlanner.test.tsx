@@ -84,7 +84,7 @@ it("previews a single line, only explicit use applies it", async () => {
 	);
 	expect(screen.queryByText("Xem tuyến trên bản đồ bên dưới.")).toBeNull();
 	expect(use).not.toHaveBeenCalled();
-	fireEvent.click(screen.getByText("Dùng làm bản nháp"));
+	fireEvent.click(screen.getByText("Sử dụng tuyến"));
 	expect(use).toHaveBeenCalledWith(candidate);
 });
 it("does not merge variants", async () => {
@@ -103,7 +103,7 @@ it("does not merge variants", async () => {
 		},
 	};
 	await choose([candidate, other]);
-	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
 	fireEvent.click(screen.getByText("Tuyến ven suối"));
 	expect(onView).toHaveBeenLastCalledWith(
 		expect.objectContaining({ line: other.geometry.coordinates })
@@ -113,20 +113,24 @@ it("shows insufficient data without forcing import", async () => {
 	await search();
 	await choose([]);
 	expect(screen.getByText(/Chưa đủ dữ liệu/)).toBeTruthy();
-	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
 });
 it("cannot use a restricted suggestion", async () => {
 	await search();
 	await choose([{ ...candidate, eligible: false, access: "BLOCKED" }]);
+	fireEvent.click(screen.getByTitle("Tuyến đang bị cấm"));
 	expect(screen.getByText(/Tuyến đang bị cấm/)).toBeTruthy();
-	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
 });
-it("renders warnings on selectable routes even with incomplete assessment", async () => {
+it("renders a compact route option without repeating assessment details", async () => {
 	await search();
 	const warning = { status: "WARNING", code: "NOTICE", message: "Đường bị hư hỏng" };
 	await choose([
 		{
 			...candidate,
+			source: "MAPTILER",
+			lengthMeters: 13980,
+			expectedDurationMinutes: 535,
 			assessment: "UNVERIFIED",
 			assessmentAvailable: true,
 			coverage: "PARTIAL",
@@ -135,11 +139,14 @@ it("renders warnings on selectable routes even with incomplete assessment", asyn
 			accessDecisions: [{ effect: "WARN_ONLY", reason: warning.message }],
 		},
 	]);
-	expect(screen.getByText("Đường bị hư hỏng")).toBeTruthy();
-	expect(screen.getByText("Cần đối chiếu hiện trạng trước khi tổ chức chuyến.")).toBeTruthy();
-	expect(screen.getByText("Dùng làm bản nháp")).toBeTruthy();
+	const option = screen.getByRole("button", { name: "Đỉnh Núi Chúa · 13,98 km · 535 phút" });
+	expect(option.textContent).toBe("Đỉnh Núi Chúa · 13,98 km · 535 phút");
+	expect(screen.queryByText(/MapTiler · Lộ trình đi bộ dự kiến/)).toBeNull();
+	expect(screen.queryByText("Chi tiết đánh giá tuyến")).toBeNull();
+	expect(screen.queryByText("Đường bị hư hỏng")).toBeNull();
+	expect(screen.getByText("Sử dụng tuyến")).toBeTruthy();
 });
-it("distinguishes missing field evidence from commercial review and preserves a draft", async () => {
+it("preserves draft eligibility without expanding unverified findings", async () => {
 	await search();
 	await choose([
 		{
@@ -153,13 +160,11 @@ it("distinguishes missing field evidence from commercial review and preserves a 
 			],
 		},
 	]);
-	expect(
-		screen.getByText("Đường đi: có lộ trình trên bản đồ, cần kiểm tra thực địa.")
-	).toBeTruthy();
-	expect(screen.getByText("Tổ chức chuyến: cần xác minh riêng.")).toBeTruthy();
-	expect(screen.getByText("Dùng làm bản nháp")).toBeTruthy();
+	expect(screen.queryByText("Chi tiết đánh giá tuyến")).toBeNull();
+	expect(screen.queryByText("Tổ chức chuyến: cần xác minh riêng.")).toBeNull();
+	expect(screen.getByText("Sử dụng tuyến")).toBeTruthy();
 });
-it("shows unavailable safety separately from a blocked assessment", async () => {
+it("keeps blocked routes unusable and explains the restriction when selected", async () => {
 	await search();
 	await choose([
 		{ ...candidate, coverage: "UNAVAILABLE", assessmentAvailable: false },
@@ -174,11 +179,10 @@ it("shows unavailable safety separately from a blocked assessment", async () => 
 			findings: [{ status: "BLOCKED", message: "Không thể đi qua" }],
 		},
 	]);
-	expect(screen.getByText("Chưa kiểm tra được an toàn tuyến.")).toBeTruthy();
-	expect(screen.getByText("Không thể đi qua")).toBeTruthy();
-	expect(screen.getByText(/Tuyến không thể sử dụng/)).toBeTruthy();
+	expect(screen.getByTitle("Tuyến không thể sử dụng")).toBeTruthy();
 	fireEvent.click(screen.getByText("Tuyến ven suối"));
-	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	expect(screen.getByText(/Tuyến không thể sử dụng · Không thể đi qua/)).toBeTruthy();
+	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
 });
 it("late response cannot overwrite a cleared search", async () => {
 	const use = await search();
@@ -192,7 +196,7 @@ it("late response cannot overwrite a cleared search", async () => {
 	fireEvent.click(screen.getByRole("button", { name: /Núi Chúa/ }));
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
 	await act(async () => finish({ items: [candidate] }));
-	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
 	expect(use).not.toHaveBeenCalled();
 });
 
@@ -262,7 +266,7 @@ it("shows incident sources independently of route selection and hides rejected f
 	expect(screen.getByText("Xem 2 nguồn tham khảo").closest("details")?.open).toBe(false);
 	fireEvent.click(screen.getByText("Xem 2 nguồn tham khảo"));
 	expect(screen.getAllByRole("link")).toHaveLength(2);
-	fireEvent.click(screen.getByText("Dùng làm bản nháp"));
+	fireEvent.click(screen.getByText("Sử dụng tuyến"));
 	expect(use).toHaveBeenCalledWith(candidate);
 });
 
@@ -281,7 +285,7 @@ it("displays canonical selection without searching it again, and invalidates it 
 	);
 	post.mockResolvedValueOnce({ items: [{ label: "Rừng Xanh", token: "new", source: "MAP" }] });
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: "rung xanh" } });
-	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
 	await act(async () => vi.advanceTimersByTimeAsync(400));
 	expect(post).toHaveBeenLastCalledWith(
 		"/trekking-routes/locations/resolve",
@@ -376,7 +380,7 @@ it("reuses area results while switching destination and ignores late corridor re
 	expect(screen.getByText("Một số khu vực dọc tuyến chưa tra cứu được.")).toBeTruthy();
 	expect(screen.getByText("second.example")).toBeTruthy();
 	expect(screen.queryByText("old.example")).toBeNull();
-	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
 	expect(post.mock.calls.filter(([url]) => url.endsWith("/incident-discovery"))).toHaveLength(1);
 	expect(
 		post.mock.calls
@@ -506,7 +510,7 @@ it("preserves a confirmed blocked geometry for manual draft editing when no alte
 	expect(onView).toHaveBeenLastCalledWith(
 		expect.objectContaining({ line: candidate.geometry.coordinates, spatialIncidents: [incident] })
 	);
-	expect(screen.queryByText("Dùng làm bản nháp")).toBeNull();
+	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
 	fireEvent.click(screen.getByText("Chỉnh sửa bản nháp"));
 	expect(use).toHaveBeenCalledWith(
 		expect.objectContaining({ id: candidate.id, geometry: candidate.geometry, eligible: false })
@@ -559,6 +563,6 @@ it("previews a local alternative on the same map without silently adopting it", 
 		routeAssessment: { blocked: false },
 	});
 	await act(async () => fireEvent.click(screen.getByText("Đường tránh")));
-	fireEvent.click(screen.getByText("Dùng làm bản nháp"));
+	fireEvent.click(screen.getByText("Sử dụng tuyến"));
 	expect(use).toHaveBeenCalledWith(expect.objectContaining({ id: "alt", geometry: replacement }));
 });

@@ -24,6 +24,7 @@ import {
 	refreshIncidentScope,
 	registerIncidentSelection,
 	resolveIncidentGeographicScope,
+	verifyIncidentCoordinateContext,
 } from "../route-safety/incident-discovery";
 import { ROUTE_CONTEXT } from "../route-safety/route-context.policy";
 import { RouteSafetyService } from "../route-safety/route-safety.service";
@@ -408,7 +409,8 @@ export class RoutePlanningController {
 			cached.bbox,
 			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center && cached.bbox
 				? () => this.network.read(cached.center, cached.bbox)
-				: undefined
+				: undefined,
+			verifyIncidentCoordinateContext
 		);
 		const mergedReport = mergeIncidentReports(areaReport, report);
 		const searchArea = await resolveDiscoverySearchArea(

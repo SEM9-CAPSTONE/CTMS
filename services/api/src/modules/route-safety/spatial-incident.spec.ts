@@ -51,52 +51,27 @@ it("uses original measured interval, not route length, for point and range", asy
 	expect(query.mock.calls[1][1].slice(1)).toEqual([0.5, 0.75]);
 });
 
-it("plots only the confirmed search area, not a guessed Km point or blocked geometry", async () => {
+it("never returns an area geometry from search bounding boxes", async () => {
 	const lead = {
 		sourceUrl: "https://example.invalid/lead",
 		geographicStatus: "LOCATION_CANDIDATE_REVIEW",
 		searchScopes: [`${scope}|Nam Sơn`],
 		physicalSearchSignal: true,
 	};
-	const bbox = [104.99, 20.99, 105.02, 21.02];
-	query.mockResolvedValue([{ intersects: true }]);
 	const result = await resolveDiscoverySearchArea(
 		db,
 		alignment.geometry,
 		`${scope}|Nam Sơn`,
 		[lead],
-		bbox
+		[104.99, 20.99, 105.02, 21.02]
 	);
 	expect(result).toMatchObject({
 		category: "INFORMATION",
-		precision: "APPROXIMATE_AREA",
+		precision: "UNRESOLVED",
 		effect: "UNVERIFIED",
-		applicability: "UNRESOLVED_SCOPE",
-		geometry: { type: "Polygon" },
 	});
-	expect(result?.blockedGeometry).toBeUndefined();
-	for (const candidate of [
-		{ ...lead, geographicStatus: "ADMIN_CONTEXT_UNRESOLVED" },
-		{ ...lead, searchScopes: ["Other forest|Nam Sơn"] },
-		{ ...lead, searchScopes: [...lead.searchScopes, "Other forest|Nam Sơn"] },
-		{ ...lead, physicalSearchSignal: false, commercialCandidate: true },
-	])
-		expect(
-			await resolveDiscoverySearchArea(
-				db,
-				alignment.geometry,
-				`${scope}|Nam Sơn`,
-				[candidate],
-				bbox
-			)
-		).toBeUndefined();
-	expect(
-		await resolveDiscoverySearchArea(db, alignment.geometry, `${scope}|Nam Sơn`, [lead])
-	).toBeUndefined();
-	query.mockResolvedValue([{ intersects: false }]);
-	expect(
-		await resolveDiscoverySearchArea(db, alignment.geometry, `${scope}|Nam Sơn`, [lead], bbox)
-	).toBeUndefined();
+	expect(result?.geometry).toBeUndefined();
+	expect(query).not.toHaveBeenCalled();
 });
 it("fails closed on ambiguous, unauthorized, out-of-range, or uncalibrated references", async () => {
 	expect(
@@ -152,8 +127,8 @@ it("keeps source-backed geographic hints advisory and separates commercial scope
 		report.every(
 			(i) =>
 				i.effect === "UNVERIFIED" &&
-				i.precision === "APPROXIMATE_AREA" &&
-				i.applicability === "POTENTIAL_APPLICABILITY"
+				i.precision === "UNRESOLVED" &&
+				i.applicability === "UNRESOLVED_SCOPE"
 		)
 	).toBe(true);
 	expect(report.map((i) => i.category)).toEqual(["PHYSICAL", "COMMERCIAL"]);
@@ -183,4 +158,229 @@ it("matches only an explicitly tagged milestone on the named road", () => {
 	expect(
 		resolveOsmIncidentReference(data, [104.9, 20.9, 105.1, 21.1], { ...fact, location: "Km9+251" })
 	).toBeUndefined();
+});
+
+const claim = <T>(value: T) => ({ value, evidenceReferences: ["E123456789abc-1"] });
+const spatialFact = {
+	sourceUrl: "https://example.invalid/authorized",
+	location: "Km9",
+	affectedRoadOrTrail: alignment.name,
+	administrativeArea: alignment.administrativeArea,
+	incidentType: "sạt lở",
+	eventDate: "2025-10-29",
+	temporalStatus: "HISTORICAL_REPORT",
+	spatialEvidence: {
+		version: 1 as const,
+		status: "EVIDENCE_VALIDATED" as const,
+		fields: { coordinates: claim({ longitude: 105.005, latitude: 21, crs: "EPSG:4326" }) },
+	},
+};
+const spatialScope = `${scope}|${alignment.administrativeArea}`;
+const spatialBbox = [104.99, 20.99, 105.02, 21.02];
+it("renders a source-backed coordinate as an advisory historical point, not a block", async () => {
+	query.mockResolvedValue([{ intersects: true }]);
+	const [result] = await resolveDiscoverySpatial(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[spatialFact],
+		spatialBbox,
+		undefined,
+		async () => true
+	);
+	expect(result).toMatchObject({
+		geometry: point,
+		precision: "VERIFIED_POINT",
+		effect: "UNVERIFIED",
+		applicability: "POTENTIAL_APPLICABILITY",
+		eventDate: "2025-10-29",
+		temporalStatus: "HISTORICAL_REPORT",
+		referenceUrl: spatialFact.sourceUrl,
+	});
+	expect(result.blockedGeometry).toBeUndefined();
+});
+it("does not verify a coordinate from the search bounding box alone", async () => {
+	for (const verify of [undefined, async () => false]) {
+		const [result] = await resolveDiscoverySpatial(
+			db,
+			alignment.geometry,
+			spatialScope,
+			[spatialFact],
+			spatialBbox,
+			undefined,
+			verify
+		);
+		expect(result.precision).toBe("UNRESOLVED");
+		expect(result.geometry).toBeUndefined();
+	}
+});
+it("rejects missing evidence references, unsupported CRS and conflicting coordinates", async () => {
+	const invalid = {
+		...spatialFact,
+		spatialEvidence: {
+			...spatialFact.spatialEvidence,
+			fields: {
+				coordinates: {
+					value: { longitude: 105.005, latitude: 21, crs: "EPSG:4326" },
+					evidenceReferences: [],
+				},
+			},
+		},
+	};
+	const different = {
+		...spatialFact,
+		sourceUrl: "https://example.invalid/conflicting",
+		spatialEvidence: {
+			...spatialFact.spatialEvidence,
+			fields: { coordinates: claim({ longitude: 105.006, latitude: 21, crs: "EPSG:4326" }) },
+		},
+	};
+	const unsupported = {
+		...spatialFact,
+		spatialEvidence: {
+			...spatialFact.spatialEvidence,
+			fields: { coordinates: claim({ longitude: 105.005, latitude: 21, crs: "VN-2000" }) },
+		},
+	};
+	for (const facts of [[invalid], [unsupported], [spatialFact, different]]) {
+		const result = await resolveDiscoverySpatial(
+			db,
+			alignment.geometry,
+			spatialScope,
+			facts,
+			spatialBbox,
+			undefined,
+			async () => true
+		);
+		expect(result.every((i) => i.precision === "UNRESOLVED" && !i.geometry)).toBe(true);
+	}
+});
+it("does not conflate two dated incidents on adjacent kilometre markers", async () => {
+	query.mockResolvedValue([{ intersects: true }]);
+	const newer = {
+		...spatialFact,
+		sourceUrl: "https://example.invalid/new",
+		location: "Km9+900",
+		eventDate: "2026-10-29",
+		spatialEvidence: {
+			...spatialFact.spatialEvidence,
+			fields: { coordinates: claim({ longitude: 105.006, latitude: 21, crs: "EPSG:4326" }) },
+		},
+	};
+	const result = await resolveDiscoverySpatial(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[spatialFact, newer],
+		spatialBbox,
+		undefined,
+		async () => true
+	);
+	expect(result.map((i) => i.precision)).toEqual(["VERIFIED_POINT", "VERIFIED_POINT"]);
+});
+it("resolves an evidenced chainage interval only through the calibrated road catalog", async () => {
+	const previous = process.env.ROUTE_SPATIAL_REFERENCE_CATALOG;
+	process.env.ROUTE_SPATIAL_REFERENCE_CATALOG = JSON.stringify([alignment]);
+	try {
+		query
+			.mockResolvedValueOnce([{ geometry: alignment.geometry }])
+			.mockResolvedValueOnce([{ intersects: true }]);
+		const [result] = await resolveDiscoverySpatial(
+			db,
+			alignment.geometry,
+			spatialScope,
+			[
+				{
+					...spatialFact,
+					spatialEvidence: {
+						...spatialFact.spatialEvidence,
+						fields: {
+							roadReference: claim(alignment.name),
+							chainage: claim({ fromMeters: 9000, toMeters: 9500 }),
+						},
+					},
+				},
+			],
+			spatialBbox,
+			undefined,
+			async () => true
+		);
+		expect(result).toMatchObject({
+			precision: "VERIFIED_SEGMENT",
+			effect: "UNVERIFIED",
+			referenceUrl: alignment.sourceUrl,
+		});
+		expect(query.mock.calls[0][1].slice(1)).toEqual([0.5, 0.75]);
+	} finally {
+		if (previous === undefined)
+			Reflect.deleteProperty(process.env, "ROUTE_SPATIAL_REFERENCE_CATALOG");
+		else process.env.ROUTE_SPATIAL_REFERENCE_CATALOG = previous;
+	}
+});
+
+it("resolves an explicitly identified road section, landmark and approximate area only from matching references", async () => {
+	const previous = process.env.ROUTE_SPATIAL_REFERENCE_CATALOG;
+	const area = {
+		type: "Polygon",
+		coordinates: [
+			[
+				[105, 21],
+				[105.01, 21],
+				[105.01, 21.01],
+				[105, 21],
+			],
+		],
+	};
+	const common = {
+		scopeName: scope,
+		administrativeArea: alignment.administrativeArea,
+		permissionRef: alignment.permissionRef,
+		sourceUrl: alignment.sourceUrl,
+	};
+	process.env.ROUTE_SPATIAL_REFERENCE_CATALOG = JSON.stringify([
+		{
+			...common,
+			kind: "ROAD_SECTION",
+			name: "đoạn từ Cầu Gỗ đến Cổng Rừng",
+			roadRef: alignment.name,
+			geometry: alignment.geometry,
+		},
+		{ ...common, kind: "LANDMARK", name: "Cầu Gỗ", geometry: point },
+		{ ...common, kind: "AREA", name: "Rừng Mây Tím", geometry: area },
+	]);
+	query.mockResolvedValue([{ intersects: true }]);
+	try {
+		const cases = [
+			{
+				fields: {
+					roadReference: claim(alignment.name),
+					roadSection: claim("đoạn từ Cầu Gỗ đến Cổng Rừng"),
+				},
+				precision: "VERIFIED_SEGMENT",
+			},
+			{ fields: { landmark: claim("Cầu Gỗ") }, precision: "VERIFIED_POINT" },
+			{ fields: { approximateArea: claim("Rừng Mây Tím") }, precision: "APPROXIMATE_AREA" },
+		];
+		for (const { fields, precision } of cases) {
+			const [result] = await resolveDiscoverySpatial(
+				db,
+				alignment.geometry,
+				spatialScope,
+				[{ ...spatialFact, spatialEvidence: { ...spatialFact.spatialEvidence, fields } }],
+				spatialBbox,
+				undefined,
+				async () => true
+			);
+			expect(result).toMatchObject({
+				precision,
+				effect: "UNVERIFIED",
+				referenceUrl: alignment.sourceUrl,
+			});
+			expect(result.blockedGeometry).toBeUndefined();
+		}
+	} finally {
+		if (previous === undefined)
+			Reflect.deleteProperty(process.env, "ROUTE_SPATIAL_REFERENCE_CATALOG");
+		else process.env.ROUTE_SPATIAL_REFERENCE_CATALOG = previous;
+	}
 });
