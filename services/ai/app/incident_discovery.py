@@ -65,28 +65,33 @@ def scope_phrase(text, value):
     return exact_phrase(text, value) or exact_phrase(text, search_name(value))
 
 
-def query_plan(location, known_query=None, area_scope=None):
-    """Runtime-supplied place and resolved administrative context only."""
+def query_plan(location, known_query=None, area_scope=None, *, aliases=(), fallback=False):
+    """Short, independent searches. Canonical names remain intact in searchScope."""
     name, areas = location_parts(location)
-    scope = f'"{search_name(name)}"' + (" (" + " OR ".join(f'"{search_name(area)}"' for area in areas) + ")" if areas else "")
-    plans = [
-        {"intent": "INCIDENT_HISTORY", "query": scope + " " + (known_query or
-            "sạt lở hư hỏng đường cầu đường mòn gián đoạn"), "time_range": None, "searchScope": location},
-        {"intent": "RECENT_ACCESS_STATUS", "query": scope +
-            " sạt lở đường thông báo đóng đường mở lại khắc phục hạn chế đi bộ", "time_range": "month", "searchScope": location},
-    ]
+    def plan(intent, target, terms, time_range=None, *, broad=False, english=False, alias=None):
+        place, admin = location_parts(target)
+        label = alias or (place if broad else search_name(place))
+        context = [] if broad else [search_name(a) for a in admin[:1]]
+        if english:
+            label, context = fold(label), [fold(a) for a in context]
+        return {"intent": intent, "query": " ".join([label, *context, terms]),
+                "time_range": time_range, "searchScope": target,
+                "aliases": list(aliases) if target == location else []}
+    if fallback:
+        return [plan("FALLBACK_PHYSICAL", location, "sạt lở", broad=True,
+                     alias=next(iter(aliases), None)),
+                plan("FALLBACK_ENGLISH", location, "landslide", english=True, broad=True,
+                     alias=search_name(name))]
+    plans = [plan("INCIDENT_HISTORY", location, known_query or "sạt lở đường"),
+             plan("ACCESS_RESTRICTION", location, "đóng đường cấm đi bộ"),
+             plan("RECENT_ACCESS_STATUS", location, "sạt lở giao thông", "month"),
+             plan("REOPENING", location, "mở lại đường")]
     if area_scope:
-        area_name, admin = location_parts(area_scope)
-        if not admin:
+        if not location_parts(area_scope)[1]:
             raise ValueError("Area scope requires resolved administrative context")
-        area_query = f'"{search_name(area_name)}" (' + " OR ".join(f'"{search_name(a)}"' for a in admin) + ")"
         if area_scope != location:
-            plans.append({"intent": "PARENT_PHYSICAL_INCIDENT", "query": area_query +
-                          " sạt lở hư hỏng đường cầu đường mòn đóng đường gián đoạn", "time_range": None,
-                          "searchScope": area_scope})
-        plans.append({"intent":"AREA_COMMERCIAL_RESTRICTION", "query":area_query +
-                      " rừng đặc dụng quy định cấp phép tổ chức tour trekking dịch vụ du lịch trái phép",
-                      "time_range":None, "searchScope":area_scope})
+            plans.append(plan("PARENT_PHYSICAL_INCIDENT", area_scope, "sạt lở đường"))
+        plans.append(plan("AREA_COMMERCIAL_RESTRICTION", area_scope, "tour trekking cấp phép"))
     return plans
 
 
@@ -137,6 +142,65 @@ def geographic_relevance(row, location):
     return "LOCATION_CANDIDATE_REVIEW"
 
 
+def discovery_url(value):
+    """Canonical public link only. Never retain arbitrary query values or credentials."""
+    if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 for c in value):
+        return None, "INVALID_URL"
+    try:
+        u = urlsplit(value)
+        host = u.hostname or ""
+        if (u.scheme != "https" or not re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", host)
+                or not re.search(r"[a-zA-Z]$", host) or u.username or u.password or u.port not in (None, 443)):
+            return None, "INVALID_OR_NONPUBLIC_URL"
+        params = []
+        for key, val in parse_qsl(u.query, keep_blank_values=True):
+            if key.lower().startswith("utm_") or key.lower() in ("fbclid", "gclid"):
+                continue
+            # Only well-defined numeric article identity parameters may be retained.
+            if key.lower() not in ("id", "p", "articleid", "article_id") or not re.fullmatch(r"\d{1,18}", val):
+                return None, "UNSAFE_QUERY_PARAMETER"
+            params.append((key, val))
+        return urlunsplit(("https", u.netloc, u.path, urlencode(params), "")), "URL_ACCEPTED"
+    except ValueError:
+        return None, "INVALID_URL"
+
+
+def candidate_relevance(row, location, aliases=()):
+    """Discovery is not geographic verification. Return only decision codes, never text."""
+    strict = geographic_relevance(row, location)
+    if strict == "AGGREGATE_OR_VIDEO":
+        return strict, "NOT_EVALUATED", False
+    name, areas = location_parts(location)
+    title = row.get("title") if isinstance(row.get("title"), str) else ""
+    content = row.get("content") if isinstance(row.get("content"), str) else ""
+    passages = [title] + re.split(r"(?<=[.!?])\s+|\n+|\[\.\.\.\]", content)
+    labels = [name, *aliases]
+    named = [i for i, p in enumerate(passages) if any(scope_phrase(p, label) for label in labels)]
+    if not named:
+        return "DESTINATION_NOT_EVIDENCED", "NOT_EVALUATED", False
+    # Generic 'cấp phép' alone is not an incident or a restriction.
+    def incident(p):
+        return any(exact_phrase(p, term) for term in TERMS if term != "cấp phép") or commercial_restriction_candidate({"content": p})
+    incident_indices = [i for i, p in enumerate(passages) if incident(p)]
+    linked = [i for i in named if any(abs(i-j) <= 1 for j in incident_indices)]
+    if not linked:
+        return "DESTINATION_EVIDENCED", "INCIDENT_CONTEXT_NOT_EVIDENCED", False
+    if not areas:
+        return "ADMIN_CONTEXT_REQUIRED", "INCIDENT_CONTEXT_EVIDENCED", False
+    def expected(p):
+        return any(scope_phrase(p, area) for area in areas)
+    # Explicit conflicting province/city in the named passage is a rejection, not a missing context.
+    # Only bounded capitalized administrative names are recognized; absence is not a mismatch.
+    admin_pattern = r"(?i:\btỉnh|\bthành phố|\bprovince|\bcity)\s+([A-ZÀ-ỸĐ][\wÀ-ỹĐđ]*(?:[ \t]+[A-ZÀ-ỸĐ][\wÀ-ỹĐđ]*){0,4})"
+    if any(not expected(passages[i]) and any(not expected(m.group(1)) for m in re.finditer(admin_pattern, passages[i])) for i in linked):
+        return "ADMIN_CONTEXT_CONFLICT", "INCIDENT_CONTEXT_EVIDENCED", False
+    if strict == "LOCATION_CANDIDATE_REVIEW":
+        return strict, "INCIDENT_CONTEXT_EVIDENCED", True
+    if any(expected(p) for p in passages):
+        return "ADMIN_CONTEXT_SEPARATE", "INCIDENT_CONTEXT_EVIDENCED", True
+    return "ADMIN_CONTEXT_UNRESOLVED", "INCIDENT_CONTEXT_EVIDENCED", True
+
+
 def source_priority(row):
     """Government domain is a review priority, not proof of current applicability."""
     url = public_url(row.get("url"))
@@ -144,6 +208,19 @@ def source_priority(row):
     if host.endswith(".gov.vn"):
         return "GOVERNMENT_DOMAIN_REVIEW"
     return "OTHER_SOURCE_REVIEW"
+
+
+def incident_search_signals(row, location, aliases=()):
+    """Lexical advisory categories, not verified restrictions or reopening facts."""
+    name, _ = location_parts(location)
+    passages = [str(row.get("title") or "")] + re.split(r"(?<=[.!?])\s+|\n+|\[\.\.\.\]", str(row.get("content") or ""))
+    named = [i for i, p in enumerate(passages) if any(scope_phrase(p, label) for label in (name, *aliases))]
+    linked = [p for i, p in enumerate(passages) if any(abs(i-j) <= 1 for j in named)]
+    def has(terms):
+        return any(exact_phrase(p, term) for p in linked for term in terms)
+    return {"physicalSearchSignal": has(("sạt lở", "hư hỏng", "sập cầu", "đứt đường", "chia cắt", "đứt đoạn", "sập đường", "lũ quét", "landslide")),
+            "accessSearchSignal": has(("đóng đường", "cấm đường", "cấm vào rừng", "tạm dừng", "tạm ngưng", "đóng cửa", "cấm leo núi", "cấm trekking", "cấm đi bộ", "ngừng đón khách", "phong tỏa", "closure")),
+            "reopeningSearchSignal": has(("mở lại", "mở cửa trở lại", "đón khách trở lại", "thông tuyến", "reopening"))}
 
 
 def commercial_restriction_candidate(row):
@@ -187,35 +264,58 @@ def scoped_commercial_candidate(row, location):
                for part in [str(row.get("title") or "")] + re.split(r"(?<=[.!?])\s+|\n+", str(row.get("content") or "")))
 
 
-def pilot_candidates(payload, location):
+def pilot_candidates(payload, location, *, discovery=False, aliases=(), diagnostics=None):
     rows = payload.get("results")
     if not isinstance(rows, list):
         raise ValueError("Unexpected search schema")
     seen, counts, hits = set(), {}, []
-    for row in rows:
+    detail = []
+    url_count = 0
+    for index, row in enumerate(rows):
+        link, url_reason = discovery_url(row.get("url")) if discovery and isinstance(row, dict) else (None, "INVALID_METADATA")
+        if discovery and not link:
+            counts[url_reason] = counts.get(url_reason, 0) + 1
+            detail.append({"index": index, "urlDecision": url_reason, "decision": "REJECTED"})
+            continue
+        if discovery:
+            url_count += 1
         if not isinstance(row, dict) or not public_url(row.get("url")) or not isinstance(row.get("title"), str):
             counts["INVALID_METADATA"] = counts.get("INVALID_METADATA", 0) + 1
+            detail.append({"index": index, "urlDecision": url_reason, "decision": "INVALID_METADATA"})
             continue
-        key = source_identity(row["url"])
+        key = source_identity(link if discovery else row["url"])
         if key in seen:
             counts["DUPLICATE_SOURCE"] = counts.get("DUPLICATE_SOURCE", 0) + 1
+            detail.append({"index": index, "urlDecision": url_reason, "decision": "DUPLICATE_SOURCE"})
             continue
         seen.add(key)
-        decision = geographic_relevance(row, location)
+        legacy = geographic_relevance(row, location)
+        decision, incident, accepted = candidate_relevance(row, location, aliases) if discovery else (legacy, "NOT_EVALUATED", legacy == "LOCATION_CANDIDATE_REVIEW")
         counts[decision] = counts.get(decision, 0) + 1
-        if decision == "LOCATION_CANDIDATE_REVIEW":
+        detail.append({"index": index, "urlDecision": url_reason, "geographicDecision": decision,
+                       "incidentDecision": incident, "decision": "ACCEPTED_AS_LEAD" if accepted else "REJECTED",
+                       "legacyGeographicDecision": legacy,
+                       "legacyUrlAccepted": public_url(row["url"]) == row["url"]})
+        if accepted:
             # Lexical search signals only, not extracted facts. Never return the snippet or title.
             # Chainage tokens identify search leads, not a road alignment or verified incident point.
             text = " ".join(str(row.get(k) or "") for k in ("title", "content"))
             markers = sorted({int(m[0]) * 1000 + int(m[1] or 0) for m in re.findall(
                 r"\bkm\s*(\d{1,3})(?:\s*\+\s*(\d{1,3}))?\b", text, re.IGNORECASE)})[:3]
-            physical = any(exact_phrase(text, term) for term in ("sạt lở", "hư hỏng", "sập cầu", "đứt đường", "chia cắt", "đứt đoạn", "sập đường", "landslide"))
-            hits.append({"url": public_url(row["url"]), "publishedDate": row.get("published_date"),
+            signals = incident_search_signals(row, location, aliases)
+            published = row.get("published_date")
+            # Provider publication metadata only; not a status-observed date.
+            if not isinstance(published, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T[0-9:.+Z-]+)?", published):
+                published = None
+            hits.append({"url": link if discovery else public_url(row["url"]), "publishedDate": published,
                          "geographicStatus": decision, "routeAccess": "UNVERIFIED",
                          "sourcePriority":source_priority(row),
-                         "physicalSearchSignal": physical, "mentionedChainageMeters": markers,
+                         **signals, "mentionedChainageMeters": markers,
                          "commercialRestrictionCandidate":scoped_commercial_candidate(row, location)})
     hits.sort(key=lambda r: r["sourcePriority"] != "GOVERNMENT_DOMAIN_REVIEW")
+    if diagnostics is not None:
+        diagnostics.update(rawResultCount=len(rows), afterUrlFilter=url_count,
+                           acceptedCount=len(hits), rejectedCount=len(rows)-len(hits), decisions=detail)
     return len(rows), len(seen), hits, counts
 
 
@@ -302,7 +402,7 @@ async def search(client, provider, key, location, confirmed, known_query=None, p
         plan = plan or query_plan(location, known_query)[0]
         query = plan["query"]
         temporal_params = {"time_range": plan["time_range"]} if plan["time_range"] else {}
-        row, res = await request(client, "POST", url, headers={"Authorization": "Bearer " + key},
+        row, res = await request(client, "POST", url, retries=0 if strict_links else 1, headers={"Authorization": "Bearer " + key},
                                  json={"query": query, "search_depth": "basic", "max_results": 10,
                                        "topic": "general", "include_answer": False, "include_raw_content": False,
                                        "include_published_date": True, "auto_parameters": False, "include_usage": True,
@@ -317,12 +417,11 @@ async def search(client, provider, key, location, confirmed, known_query=None, p
         try:
             payload = res.json()
             if provider == "tavily":
-                if strict_links and isinstance(payload.get("results"), list):
-                    # A stripped query URL may identify a different article. Do not
-                    # associate authorized content with such a search result.
-                    payload = {**payload, "results": [r for r in payload["results"]
-                        if isinstance(r, dict) and public_url(r.get("url")) == r.get("url")]}
-                total, valid, hits, counts = pilot_candidates(payload, plan["searchScope"])
+                detail = {}
+                total, valid, hits, counts = pilot_candidates(payload, plan["searchScope"], discovery=strict_links,
+                    aliases=plan.get("aliases", ()), diagnostics=detail if strict_links else None)
+                if strict_links:
+                    row["filterDiagnostics"] = detail
                 row["geographicDecisions"] = counts
                 if plan["intent"] != "AREA_COMMERCIAL_RESTRICTION":
                     hits.sort(key=lambda hit: (not bool(hit.get("mentionedChainageMeters")), not hit.get("physicalSearchSignal"), hit["sourcePriority"] != "GOVERNMENT_DOMAIN_REVIEW"))
@@ -340,7 +439,7 @@ async def search(client, provider, key, location, confirmed, known_query=None, p
             row.update(returnedRecords=total, validMetadataRecords=valid, usableIncidentCandidates=len(hits),
                        status="PARTIALLY_VERIFIED" if hits else "NO_RELEVANT_DATA",
                        # Brave standard terms do not permit retaining result content; count only.
-                       sample=hits[:3] if provider == "tavily" else {"resultFields": [f for f in ("url", "title", "description", "page_age") if f in first_brave], "contentRetained": False})
+                       sample=hits[:(10 if strict_links else 3)] if provider == "tavily" else {"resultFields": [f for f in ("url", "title", "description", "page_age") if f in first_brave], "contentRetained": False})
             if isinstance(usage, dict) and type(usage.get("credits")) in (int, float):
                 row["creditsUsed"] = usage["credits"]
         except (ValueError, TypeError, AttributeError):

@@ -182,13 +182,13 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
 
     def test_dynamic_queries_separate_history_and_recent_status(self):
         plans = probe.query_plan(self.DESTINATION)
-        self.assertEqual([p["time_range"] for p in plans], [None, "month"])
-        self.assertTrue(all('"Đồi Mây Tím"' in p["query"] and '"Tỉnh Lam Vũ"' in p["query"] for p in plans))
+        self.assertEqual([p["time_range"] for p in plans], [None, None, "month", None])
+        self.assertTrue(all('Đồi Mây Tím' in p["query"] and 'Lam Vũ' in p["query"] for p in plans))
         self.assertNotIn("Bạch Mã", str(plans))
 
     def test_parent_area_permission_query_is_independent_of_route_name(self):
         plans = probe.query_plan(self.DESTINATION, area_scope="Rừng Hạc Vàng|Tỉnh Lam Vũ")
-        self.assertEqual(len(plans), 3)
+        self.assertEqual(len(plans), 6)
         self.assertEqual(plans[-1]["intent"], "AREA_COMMERCIAL_RESTRICTION")
         self.assertIsNone(plans[-1]["time_range"])
         self.assertNotIn("Đồi Mây Tím", plans[-1]["query"])
