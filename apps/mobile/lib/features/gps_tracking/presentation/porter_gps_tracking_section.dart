@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_spacing.dart';
 import '../../emergency_broadcasts/presentation/emergency_broadcasts_panel.dart';
+import '../../incidents/domain/incident_snapshot.dart';
 import '../../member_locations/presentation/trip_member_locations_panel.dart';
 import '../../offline_map/application/offline_map_controller.dart';
+import '../../offline_map/domain/offline_map_models.dart';
 import '../../offline_map/presentation/offline_map_panel.dart';
 import '../../offline_packages/application/package_download_controller.dart';
 import '../../offline_packages/presentation/offline_package_screen.dart';
@@ -18,10 +20,14 @@ class PorterGpsTrackingSection extends ConsumerWidget {
     required this.tripId,
     required this.tripTitle,
     required this.isOngoing,
+    this.incidentSnapshot,
+    this.assessedRoute,
   });
   final String tripId;
   final String tripTitle;
   final bool isOngoing;
+  final TripIncidentSnapshot? incidentSnapshot;
+  final OfflineRouteGeometry? assessedRoute;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -48,6 +54,8 @@ class PorterGpsTrackingSection extends ConsumerWidget {
           TripMemberLocationsPanel(
             key: ValueKey('locations-$tripId'),
             tripId: tripId,
+            incidentSnapshot: incidentSnapshot,
+            assessedRoute: assessedRoute,
           ),
           const SizedBox(height: AppSpacing.lg),
           EmergencyBroadcastsPanel(
@@ -62,6 +70,8 @@ class PorterGpsTrackingSection extends ConsumerWidget {
             key: ValueKey('map-$tripId'),
             tripId: tripId,
             tripTitle: tripTitle,
+            incidentSnapshot: incidentSnapshot,
+            assessedRoute: assessedRoute,
           ),
         ],
         if (isOngoing) ...[

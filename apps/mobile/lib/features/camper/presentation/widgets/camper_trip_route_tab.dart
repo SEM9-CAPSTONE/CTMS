@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../../core/api/api_exception.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/widgets/ctms_scaffold.dart';
 import '../../../../core/widgets/ctms_section_card.dart';
 import '../../../checkpoint_arrivals/application/checkpoint_arrival_controller.dart';
 import '../../../gps_tracking/application/gps_tracking_controller.dart';
+import '../../../incidents/domain/incident_snapshot.dart';
+import '../../../incidents/presentation/incident_snapshot_notice.dart';
 import '../../../offline_map/domain/offline_map_models.dart';
 import '../../../offline_map/presentation/widgets/offline_map_canvas.dart';
 import '../../../route_deviation/application/route_deviation_controller.dart';
@@ -58,7 +61,11 @@ class _CamperTripRouteTabState extends ConsumerState<CamperTripRouteTab> {
     final preview = ref.watch(camperRoutePreviewProvider(tripId));
     final local = ref.watch(camperSavedRouteProvider(tripId));
     final saved = local.valueOrNull;
-    final remote = preview.valueOrNull;
+    final previewError = preview.error;
+    final denied =
+        previewError is ApiException &&
+        [401, 403, 404, 409].contains(previewError.statusCode);
+    final remote = denied ? null : preview.valueOrNull;
     final checkpoints = [...?(saved?.map.checkpoints ?? remote?.checkpoints)]
       ..sort(
         (a, b) => (a.routePosition ?? a.expectedArrivalOffset ?? 0).compareTo(
@@ -156,9 +163,16 @@ class _CamperTripRouteTabState extends ConsumerState<CamperTripRouteTab> {
               ? a.order.compareTo(b.order)
               : a.day.compareTo(b.day),
         );
-    final itineraryMarkers = itineraryMapMarkers(itinerary, route?.routeId ?? tripId);
+    final itineraryMarkers = itineraryMapMarkers(
+      itinerary,
+      route?.routeId ?? tripId,
+    );
     final map = _TripJourneyMap(
       route: route,
+      advisoryIncidents: completed
+          ? const []
+          : remote?.incidentSnapshot?.mappedFor(route, remote?.route) ??
+                const [],
       checkpoints: itineraryMarkers,
       trackedPoints: track,
       showPlannedRoute: planned != null,
@@ -190,6 +204,13 @@ class _CamperTripRouteTabState extends ConsumerState<CamperTripRouteTab> {
               builder: (context, constraints) {
                 final expandedMap = _TripJourneyMap(
                   route: route,
+                  advisoryIncidents: completed
+                      ? const []
+                      : remote?.incidentSnapshot?.mappedFor(
+                              route,
+                              remote?.route,
+                            ) ??
+                            const [],
                   checkpoints: itineraryMarkers,
                   trackedPoints: track,
                   showPlannedRoute: planned != null,
@@ -230,6 +251,13 @@ class _CamperTripRouteTabState extends ConsumerState<CamperTripRouteTab> {
         map.withFullscreen(
           route == null || ongoing ? null : () => openMap(replay: completed),
         ),
+        if (!denied &&
+            (phase == CamperTripPhase.ongoing ||
+                phase == CamperTripPhase.upcoming))
+          IncidentSnapshotNotice(
+            snapshot: remote?.incidentSnapshot,
+            stale: preview.hasError || (preview.isLoading && remote != null),
+          ),
         const SizedBox(height: AppSpacing.md),
         if (ongoing && checkpoints.isNotEmpty && reached != null)
           CtmsSectionCard(
@@ -351,6 +379,7 @@ class _TripJourneyMap extends StatelessWidget {
     this.onRetry,
     this.canvasKey,
     this.height = 270,
+    this.advisoryIncidents = const [],
   });
 
   final OfflineRouteGeometry? route;
@@ -368,6 +397,7 @@ class _TripJourneyMap extends StatelessWidget {
   final VoidCallback? onRetry;
   final GlobalKey<OfflineMapCanvasState>? canvasKey;
   final double height;
+  final List<TripIncidentAdvisory> advisoryIncidents;
 
   @override
   Widget build(BuildContext context) => withFullscreen(null);
@@ -377,6 +407,7 @@ class _TripJourneyMap extends StatelessWidget {
       OfflineMapCanvas(
         key: canvasKey,
         route: route,
+        advisoryIncidents: advisoryIncidents,
         checkpoints: checkpoints,
         mbtilesPath: basemapPath,
         location: location,
@@ -529,13 +560,13 @@ class _Itinerary extends StatelessWidget {
   Widget build(BuildContext context) {
     final byId = {for (final point in checkpoints) point.id: point};
     final rows = [
-            for (final point in waypoints)
-              (
-                name: point.name,
-                time: point.plannedAt,
-                checkpoint: byId[point.markerId],
-              ),
-          ];
+      for (final point in waypoints)
+        (
+          name: point.name,
+          time: point.plannedAt,
+          checkpoint: byId[point.markerId],
+        ),
+    ];
     if (rows.isEmpty) return const Text('Chưa có các mốc lịch trình.');
     return Material(
       type: MaterialType.transparency,

@@ -7,8 +7,10 @@ import {
 	ROUTE_REVIEW_OUTCOME_EXPRESSION,
 } from "../trekking-routes/repositories/trekking-routes.repository";
 import type { VerifiedZonesQueryDto } from "./dto/verified-zones-query.dto";
+import { routeIncidentReport } from "./incident-discovery";
 import { SAFETY_FEATURE_LIMIT } from "./route-safety.policy";
 import type { SafetyCandidate } from "./route-safety.types";
+import { officialSpatialIncidents } from "./spatial-incident";
 import {
 	VERIFIED_DANGER_ZONES_CTE,
 	VERIFIED_DANGER_ZONE_COLUMNS,
@@ -70,13 +72,25 @@ export class RouteSafetyRepository {
 			[route, host, hash]
 		);
 	}
+	async spatialIncidents(geometry: GeoLineString) {
+		return officialSpatialIncidents(this.db, geometry);
+	}
 	async access(geometry: GeoLineString) {
 		return this.db.query(
 			"SELECT a.*,d.payload::jsonb->>'claim' AS claim FROM ctms_route_access(ST_GeomFromGeoJSON($1::text)::geography,now(),now()+interval '1 microsecond') a JOIN route_access_decisions d USING(revision)",
 			[JSON.stringify(geometry)]
 		);
 	}
+	async commercial(geometry: GeoLineString) {
+		return this.db.query(
+			"SELECT * FROM ctms_trip_commercial_access(ST_GeomFromGeoJSON($1::text)::geography,now(),now()+interval '1 microsecond')",
+			[JSON.stringify(geometry)]
+		);
+	}
 	constructor(private readonly db: DataSource) {}
+	async incident(route: string) {
+		return routeIncidentReport(this.db, route);
+	}
 
 	async findOwner(routeId: string): Promise<string | null> {
 		const rows: Array<{ hostId: string }> = await this.db.query(

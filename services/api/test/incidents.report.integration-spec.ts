@@ -8,6 +8,7 @@ import { hash } from "bcrypt";
 import request from "supertest";
 import { DataSource } from "typeorm";
 import { AppModule } from "../src/modules/app.module";
+import { readRouteFieldReconciliation } from "../src/modules/incidents/field-incident-reconciliation";
 import {
 	IncidentErrorCode,
 	IncidentLocationStatus,
@@ -210,6 +211,69 @@ describe("Report incident during Trip (integration, real Postgres)", () => {
 			.set("Authorization", `Bearer ${account.accessToken}`);
 	}
 
+	it("returns only public cached incident advisories through the authorized Porter operational map API", async () => {
+		const scope = `Khu Rừng Lam ${randomUUID()}|Nam Sơn`;
+		const flag = process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED;
+		const routeId = routeIds[0];
+		const sourceUrl = "https://example.com/independent-lead";
+		process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = "true";
+		try {
+			await dataSource.query(
+				"INSERT INTO route_incident_scopes(scope, report, checked_at, next_check) VALUES ($1,$2::jsonb,now(),now()+interval '1 hour')",
+				[
+					scope,
+					JSON.stringify({
+						status: "AVAILABLE",
+						investigation: { status: "RUNNING" },
+						continuationToken: "private-token",
+						candidates: [
+							{
+								sourceUrl,
+								physicalSearchSignal: true,
+								raw: "private-content",
+								geometry: { type: "Point", coordinates: [108.23, 16.05] },
+							},
+						],
+						validatedExtractions: [],
+					}),
+				]
+			);
+			await dataSource.query("INSERT INTO route_incident_bindings(route_id,scope) VALUES($1,$2)", [
+				routeId,
+				scope,
+			]);
+			const read = (account: Account) =>
+				request(app.getHttpServer())
+					.get(`/api/trips/assigned/${ongoingTripId}`)
+					.set("Authorization", `Bearer ${account.accessToken}`);
+			await read(unassignedPorter).expect(404);
+			const result = await read(assignedPorter).expect(200);
+			expect(result.body.incidentSnapshot).toMatchObject({
+				status: "STALE",
+				incidents: [
+					{
+						sourceUrl,
+						category: "PHYSICAL",
+						precision: "UNRESOLVED",
+						applicability: "UNRESOLVED_SCOPE",
+					},
+				],
+			});
+			expect(JSON.stringify(result.body.incidentSnapshot)).not.toMatch(
+				/private-token|private-content|geometry/
+			);
+		} finally {
+			await dataSource.query("DELETE FROM route_incident_bindings WHERE route_id=$1 AND scope=$2", [
+				routeId,
+				scope,
+			]);
+			await dataSource.query("DELETE FROM route_incident_scopes WHERE scope=$1", [scope]);
+			// biome-ignore lint/performance/noDelete: preserve absent environment variable.
+			if (flag === undefined) delete process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED;
+			else process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = flag;
+		}
+	});
+
 	async function countIncidents(id: string): Promise<number> {
 		const rows = (await dataSource.query(
 			'SELECT count(*)::int AS "count" FROM "trip_incidents" WHERE "id" = $1',
@@ -270,6 +334,45 @@ describe("Report incident during Trip (integration, real Postgres)", () => {
 
 			expect(response.body.incident.location).toBeNull();
 			expect(response.body.incident.locationStatus).toBe(IncidentLocationStatus.UNAVAILABLE);
+		});
+
+		it("correlates an offline field observation with an explicitly matching incident, not a nearby kilometre marker", async () => {
+			const body = incident({
+				category: "slippery_or_landslide",
+				description: "Sạt lở tại Km12+900 trên đường Mây Lam, Nam Sơn.",
+				location: null,
+			});
+			await postIncident(assignedPorter, ongoingTripId, body).expect(200);
+			await postIncident(assignedPorter, ongoingTripId, body).expect(200);
+			const eventDate = new Date(Date.parse(body.occurredAt) + 7 * HOUR_MS)
+				.toISOString()
+				.slice(0, 10);
+			const fact = {
+				incidentId: "independent-incident-12900",
+				sourceUrl: "https://example.com/fixture",
+				incidentType: "sạt lở",
+				administrativeArea: "Nam Sơn",
+				affectedRoadOrTrail: "đường Mây Lam",
+				location: "Km12+900",
+				eventDate,
+			};
+			const results = await readRouteFieldReconciliation(
+				dataSource,
+				routeIds[0],
+				[fact, { ...fact, incidentId: "independent-incident-12000", location: "Km12+00" }],
+				host.id
+			);
+			expect(results).toHaveLength(1);
+			expect(results[0]).toMatchObject({
+				incidentId: fact.incidentId,
+				matchedCount: 1,
+				verifiedZoneCount: 0,
+				freshGpsCount: 0,
+			});
+			expect(JSON.stringify(results)).not.toContain(assignedPorter.id);
+			expect(
+				await readRouteFieldReconciliation(dataSource, routeIds[0], [fact], otherHost.id)
+			).toEqual([]);
 		});
 
 		it("flags a stale location fix (BR-221)", async () => {

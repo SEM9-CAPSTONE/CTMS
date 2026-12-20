@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from app.models import WeatherAdvisoryRequest, WeatherAdvisoryResponse
 from app.survival_answers import router as survival_answers_router
 from app.evidence_selection import router as evidence_selection_router
+from app.incident_discovery_api import router as incident_discovery_router
 from app.gemini_quota import background_http_client
 from app.feedback_investigation import router as feedback_investigation_router
 from app.weather_advisory_service import WeatherAdvisoryService
@@ -58,6 +59,7 @@ app = FastAPI(
 )
 app.include_router(survival_answers_router)
 app.include_router(evidence_selection_router)
+app.include_router(incident_discovery_router)
 app.include_router(feedback_investigation_router)
 
 

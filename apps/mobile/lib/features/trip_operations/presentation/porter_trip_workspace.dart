@@ -5,6 +5,7 @@ import '../../../core/theme/app_spacing.dart';
 import '../../../core/widgets/ctms_section_card.dart';
 import '../../group_status/presentation/group_status_panel.dart';
 import '../../gps_tracking/presentation/porter_gps_tracking_section.dart';
+import '../../incidents/presentation/incident_snapshot_notice.dart';
 import '../../danger_zone_proposals/presentation/danger_zone_reports_panel.dart';
 import '../../offline_packages/presentation/package_policy_copy.dart';
 import '../../sync/presentation/device_sync_status_screen.dart';
@@ -92,6 +93,15 @@ class _PorterTripWorkspaceState extends ConsumerState<PorterTripWorkspace> {
             tripId: trip.id,
             tripTitle: trip.title,
             isOngoing: status == OperationalTripStatus.ongoing,
+            incidentSnapshot: current?.incidentSnapshot,
+            assessedRoute: current?.assessedRoute,
+          ),
+        if (!denied &&
+            (status == OperationalTripStatus.published ||
+                status == OperationalTripStatus.ongoing))
+          IncidentSnapshotNotice(
+            snapshot: current?.incidentSnapshot,
+            stale: lifecycle.hasError || lifecycle.isLoading,
           ),
         if (!denied && current != null)
           TextButton(

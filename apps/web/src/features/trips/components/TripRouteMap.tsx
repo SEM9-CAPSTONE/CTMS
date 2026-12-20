@@ -3,7 +3,12 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { MapPin } from "lucide-react";
 import type { Map as MapLibreMap, MapMouseEvent, Marker } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
+import { getStoredAuthUser } from "../../auth/utils/tokenStorage";
 import { VerifiedDangerZonesLayer } from "../../route-safety/components/VerifiedDangerZonesLayer";
+import { SAFETY_REFRESH_MS } from "../../route-safety/constants";
+import { routeSafetyService } from "../../route-safety/services/route-safety.service";
+import type { RouteSafetyResult } from "../../route-safety/types";
+import { SpatialIncidentLayer } from "../../trekking-routes/components/SpatialIncidentLayer";
 import type { CreatedTrekkingRoute, Position } from "../../trekking-routes/types";
 import { approximateLengthMeters } from "../../trekking-routes/utils/route-import";
 import { DEFAULT_ROUTE_CENTER, getRouteMapStyleUrl } from "../../trekking-routes/utils/route-map";
@@ -72,6 +77,55 @@ export function TripRouteMap({
 	const fallback = !styleUrl || Boolean(mapError);
 	const selectedRouteId = route?.id ?? null;
 	const coordinates = route?.geometry.coordinates ?? [];
+	const hostId = getStoredAuthUser()?.id;
+	const geometryKey = route ? JSON.stringify(route.geometry) : "";
+	const safetyKey = JSON.stringify([hostId, selectedRouteId, geometryKey]);
+	const [safetySnapshot, setSafetySnapshot] = useState<{
+		key: string;
+		data?: RouteSafetyResult;
+		failed?: boolean;
+	}>();
+	const safety = safetySnapshot?.key === safetyKey ? safetySnapshot : undefined;
+	useEffect(() => {
+		if (!hostId || !selectedRouteId || !geometryKey) return;
+		const controller = new AbortController();
+		let timer: ReturnType<typeof setTimeout>;
+		async function refresh() {
+			try {
+				const data = await routeSafetyService.analyze(
+					JSON.parse(geometryKey),
+					selectedRouteId ?? undefined,
+					controller.signal
+				);
+				if (!controller.signal.aborted) setSafetySnapshot({ key: safetyKey, data });
+			} catch {
+				if (!controller.signal.aborted)
+					setSafetySnapshot((previous) => ({
+						key: safetyKey,
+						data: previous?.key === safetyKey ? previous.data : undefined,
+						failed: true,
+					}));
+			} finally {
+				if (!controller.signal.aborted) timer = setTimeout(() => void refresh(), SAFETY_REFRESH_MS);
+			}
+		}
+		void refresh();
+		return () => {
+			controller.abort();
+			clearTimeout(timer);
+		};
+	}, [hostId, selectedRouteId, geometryKey, safetyKey]);
+	const incidents =
+		safety?.data?.spatialIncidents?.filter((i) => i.applicability !== "NO_INTERSECTION") ?? [];
+	const findings =
+		safety?.data?.eligibility?.findings.filter((f) =>
+			[
+				"INCIDENT_COVERAGE",
+				"INCIDENT_UNVERIFIED",
+				"COMMERCIAL_DISCOVERY_HOLD",
+				"COMMERCIAL_CONFIRMED",
+			].includes(f.code)
+		) ?? [];
 
 	useEffect(() => {
 		routeRef.current = route;
@@ -281,6 +335,11 @@ export function TripRouteMap({
 					project={([lng, lat]) => [((lng + 180) / 360) * 100, ((90 - lat) / 180) * 100]}
 					areaClicksEnabled={disabled}
 				/>
+				<SpatialIncidentLayer
+					map={mapRef.current}
+					ready={mapReady && !fallback}
+					incidents={incidents}
+				/>
 				{!route && (
 					<div className="absolute inset-0 flex items-center justify-center bg-white/70 p-6 text-center">
 						<p className="max-w-sm text-sm font-bold text-[#667a6d]">
@@ -299,6 +358,37 @@ export function TripRouteMap({
 					</span>
 				)}
 			</div>
+			{route && (incidents.length > 0 || findings.length > 0 || safety?.failed) && (
+				<aside className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+					{safety?.failed && (
+						<p>Chưa làm mới được thông tin an toàn; dữ liệu trước đó có thể đã cũ.</p>
+					)}
+					{findings.map((f) => (
+						<p key={f.code}>{f.message}</p>
+					))}
+					{incidents.length > 0 && (
+						<details>
+							<summary>Cảnh báo và hạn chế trên tuyến · {incidents.length}</summary>
+							{incidents.map((i) => (
+								<p key={i.id} className="mt-2">
+									{i.category === "COMMERCIAL" ? "Hạn chế thương mại: " : ""}
+									{i.reason} {i.precision === "UNRESOLVED" && "Chưa xác định vị trí. "}
+									{i.sourceUrl.startsWith("https://") && (
+										<a
+											href={i.sourceUrl}
+											target="_blank"
+											rel="noopener noreferrer"
+											className="underline"
+										>
+											Nguồn
+										</a>
+									)}
+								</p>
+							))}
+						</details>
+					)}
+				</aside>
+			)}
 			<div className="mt-3 text-xs font-bold text-[#667a6d]">
 				<p>Điểm tập trung: {route && meetingPoint ? meetingPoint.join(", ") : "Chưa chọn"}</p>
 			</div>

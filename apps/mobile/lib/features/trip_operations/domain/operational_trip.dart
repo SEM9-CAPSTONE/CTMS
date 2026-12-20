@@ -1,3 +1,6 @@
+import '../../incidents/domain/incident_snapshot.dart';
+import '../../offline_map/domain/offline_map_models.dart';
+
 enum OperationalTripStatus {
   published('Chờ khởi hành'),
   ongoing('Đang diễn ra'),
@@ -49,7 +52,9 @@ class TripLifecycle {
       actualEndedAt = json['actualEndedAt'] as String?,
       canStart = json['canStart'] == true,
       canEnd = json['canEnd'] == true,
-      startBlockedReason = json['startBlockedReason'] as String?;
+      startBlockedReason = json['startBlockedReason'] as String?,
+      incidentSnapshot = TripIncidentSnapshot.parse(json['incidentSnapshot']),
+      assessedRoute = _parseRoute(json['route']);
 
   final OperationalTripStatus status;
   final String? actualStartedAt;
@@ -57,4 +62,19 @@ class TripLifecycle {
   final bool canStart;
   final bool canEnd;
   final String? startBlockedReason;
+  final TripIncidentSnapshot? incidentSnapshot;
+  final OfflineRouteGeometry? assessedRoute;
+
+  static OfflineRouteGeometry? _parseRoute(Object? value) {
+    if (value is! Map) return null;
+    try {
+      return OfflineRouteGeometry.fromGeoJson({
+        'type': 'Feature',
+        'properties': {'routeId': value['id']},
+        'geometry': value['geometry'],
+      });
+    } catch (_) {
+      return null;
+    }
+  }
 }

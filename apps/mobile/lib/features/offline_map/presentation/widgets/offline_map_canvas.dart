@@ -11,6 +11,7 @@ import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../gps_tracking/domain/gps_tracking_models.dart';
+import '../../../incidents/domain/incident_snapshot.dart';
 import '../../../route_recovery/domain/recovery_geometry.dart';
 import '../../../route_recovery/presentation/recovery_overlay.dart';
 import '../../data/offline_mbtiles_db.dart';
@@ -153,6 +154,7 @@ class OfflineMapCanvas extends StatefulWidget {
     this.includeCurrentPositionInBounds = false,
     this.showGpsDetails = true,
     this.showPlannedRoute = true,
+    this.advisoryIncidents = const [],
   });
 
   final OfflineRouteGeometry? route;
@@ -174,6 +176,7 @@ class OfflineMapCanvas extends StatefulWidget {
   final bool includeCurrentPositionInBounds;
   final bool showGpsDetails;
   final bool showPlannedRoute;
+  final List<TripIncidentAdvisory> advisoryIncidents;
 
   /// Local visual harness only. Production still opens verified MBTiles.
   @visibleForTesting
@@ -909,6 +912,13 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                                 borderColor: Colors.white,
                                 borderStrokeWidth: 1,
                               ),
+                            for (final incident in widget.advisoryIncidents)
+                              if (incident.mapPoints.length > 1)
+                                Polyline(
+                                  points: incident.mapPoints.map((p) => ll.LatLng(p.latitude, p.longitude)).toList(),
+                                  strokeWidth: 5,
+                                  color: const Color(0xFFE8A020),
+                                ),
                           ],
                         ),
                         if (widget.recoveryTarget != null)
@@ -953,6 +963,12 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                         ),
                         MarkerLayer(
                           markers: [
+                            for (final incident in widget.advisoryIncidents)
+                              if (incident.mapPoints.length == 1)
+                                Marker(
+                                  point: ll.LatLng(incident.mapPoints.first.latitude, incident.mapPoints.first.longitude),
+                                  child: const Icon(Icons.warning_amber_rounded, color: Color(0xFFE8A020), size: 30),
+                                ),
                             for (final member in widget.syncedMembers)
                               Marker(point: ll.LatLng(member.latitude, member.longitude),
                                 width: 36, height: 36, child: _memberPin(member)),
@@ -1108,6 +1124,14 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                         zoomScale: _zoomScale,
                       ),
                     ),
+                    if (widget.advisoryIncidents.isNotEmpty)
+                      IgnorePointer(
+                        child: CustomPaint(
+                          size: canvasSize,
+                          painter: _AdvisoryIncidentPainter(widget.advisoryIncidents, (point) =>
+                            viewport.geoToScreen(point.latitude, point.longitude, panOffset: _panOffset, zoomScale: _zoomScale)),
+                        ),
+                      ),
                   ),
 
                   // 2. Dynamic Foreground layer (GPS marker & Checkpoint pins)
@@ -1337,6 +1361,41 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
 
 /// Static map layer: renders neutral cartographic survey grid and realistic trail with direction chevrons.
 /// Strictly avoids synthetic/decorative contour lines to ensure domain safety and integrity.
+class _AdvisoryIncidentPainter extends CustomPainter {
+  _AdvisoryIncidentPainter(this.incidents, this.project);
+  final List<TripIncidentAdvisory> incidents;
+  final Offset Function(OfflineRoutePoint) project;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFFE8A020)
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round;
+    for (final incident in incidents) {
+      final points = incident.mapPoints.map(project).toList();
+      if (points.length == 1) {
+        final p = points.first;
+        final triangle = Path()
+          ..moveTo(p.dx, p.dy - 11)
+          ..lineTo(p.dx + 11, p.dy + 8)
+          ..lineTo(p.dx - 11, p.dy + 8)
+          ..close();
+        paint.style = PaintingStyle.fill;
+        canvas.drawPath(triangle, paint);
+        final mark = Paint()..color = Colors.black87..strokeWidth = 2;
+        canvas.drawLine(p.translate(0, -4), p.translate(0, 1), mark);
+        canvas.drawCircle(p.translate(0, 5), 1, mark);
+      } else if (points.length > 1) {
+        final path = Path()..addPolygon(points, false);
+        paint.style = PaintingStyle.stroke;
+        canvas.drawPath(path, paint);
+      }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _AdvisoryIncidentPainter oldDelegate) => true;
+}
+
 class _OfflineRoutePainter extends CustomPainter {
   _OfflineRoutePainter({
     required this.viewport,

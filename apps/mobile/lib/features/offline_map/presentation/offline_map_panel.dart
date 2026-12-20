@@ -8,6 +8,7 @@ import '../../../core/widgets/ctms_button.dart';
 import '../../../core/widgets/ctms_section_card.dart';
 import '../../../core/widgets/ctms_status_badge.dart';
 import '../../../features/checkpoint_arrivals/presentation/checkpoint_arrival_panel.dart';
+import '../../incidents/domain/incident_snapshot.dart';
 import '../../offline_packages/application/package_download_controller.dart';
 import '../../offline_packages/presentation/offline_package_screen.dart';
 import '../application/offline_map_controller.dart';
@@ -29,6 +30,8 @@ class OfflineMapPanel extends ConsumerStatefulWidget {
     this.clock,
     this.integrateArrivals = false,
     this.enableRecovery = false,
+    this.incidentSnapshot,
+    this.assessedRoute,
   });
 
   final String tripId;
@@ -36,6 +39,8 @@ class OfflineMapPanel extends ConsumerStatefulWidget {
   final bool integrateArrivals;
   final bool enableRecovery;
   final DateTime Function()? clock;
+  final TripIncidentSnapshot? incidentSnapshot;
+  final OfflineRouteGeometry? assessedRoute;
 
   @override
   ConsumerState<OfflineMapPanel> createState() => _OfflineMapPanelState();
@@ -297,6 +302,10 @@ class _OfflineMapPanelState extends ConsumerState<OfflineMapPanel>
               mbtilesPath: controller.basemapPath ?? '',
               key: _canvasKey,
               route: state.context!.route,
+              advisoryIncidents: widget.incidentSnapshot?.mappedFor(
+                state.context!.route,
+                widget.assessedRoute,
+              ) ?? const [],
               checkpoints: widget.integrateArrivals
                   ? state.context!.checkpoints
                   : state.context!.itineraryMarkers,

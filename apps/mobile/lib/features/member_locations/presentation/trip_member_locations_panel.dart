@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/ctms_section_card.dart';
+import '../../incidents/domain/incident_snapshot.dart';
 import '../../offline_map/application/offline_map_controller.dart';
+import '../../offline_map/domain/offline_map_models.dart';
 import '../../offline_map/domain/synced_map_member.dart';
 import '../../offline_map/presentation/widgets/offline_map_canvas.dart';
 import '../../offline_packages/presentation/package_policy_copy.dart';
@@ -12,9 +14,17 @@ import '../data/member_locations_api.dart';
 import 'trip_member_location_tile.dart';
 
 class TripMemberLocationsPanel extends ConsumerStatefulWidget {
-  const TripMemberLocationsPanel({super.key, required this.tripId, this.clock});
+  const TripMemberLocationsPanel({
+    super.key,
+    required this.tripId,
+    this.clock,
+    this.incidentSnapshot,
+    this.assessedRoute,
+  });
   final String tripId;
   final DateTime Function()? clock;
+  final TripIncidentSnapshot? incidentSnapshot;
+  final OfflineRouteGeometry? assessedRoute;
   @override
   ConsumerState<TripMemberLocationsPanel> createState() =>
       _TripMemberLocationsPanelState();
@@ -131,6 +141,12 @@ class _TripMemberLocationsPanelState
                     return OfflineMapCanvas(
                       key: _mapKey,
                       route: data.route,
+                      advisoryIncidents:
+                          widget.incidentSnapshot?.mappedFor(
+                            data.route,
+                            widget.assessedRoute,
+                          ) ??
+                          const [],
                       mbtilesPath: offlineMap.basemapPath,
                       syncedMembers: markers,
                       selectedMemberId: _selected,

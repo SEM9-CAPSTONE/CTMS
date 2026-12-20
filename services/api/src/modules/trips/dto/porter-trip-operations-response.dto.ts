@@ -9,6 +9,7 @@ import type {
 import type { RiskLevel } from "../../weather/entities/weather-risk-assessment.entity";
 import type { WaypointType } from "../entities/trip-waypoint.entity";
 import type { GeoPoint } from "../entities/trip.entity";
+import type { TripIncidentSnapshot } from "../services/trip-incident-snapshot";
 import { PorterAssignedTripResponseDto } from "./porter-assigned-trip-response.dto";
 import type { TripOperationalProgressResponseDto } from "./trip-operational-progress-response.dto";
 
@@ -85,6 +86,8 @@ export class PorterTripOperationsResponseDto extends PorterAssignedTripResponseD
 
 	@ApiProperty({ type: Object, nullable: true })
 	route!: PorterOperationalRoute | null;
+	@ApiPropertyOptional({ type: Object })
+	incidentSnapshot?: TripIncidentSnapshot;
 
 	@ApiProperty({ type: [Object] })
 	members!: PorterOperationalMember[];
