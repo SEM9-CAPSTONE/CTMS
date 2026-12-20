@@ -12,6 +12,11 @@ import type { TripStatus } from "../entities/trip.entity";
 
 import {
 	// biome-ignore lint/style/useImportType: Nest runtime injection metadata
+	EarlyLeaveRepository,
+	earlyLeaveView,
+} from "./early-leave.repository";
+import {
+	// biome-ignore lint/style/useImportType: Nest runtime injection metadata
 	MemberJourneyStopsRepository,
 	journeyStopView,
 } from "./member-journey-stops.repository";
@@ -40,7 +45,7 @@ const TRIP_MEMBERS_SQL = `
 	LEFT JOIN users u ON u.id = m.user_id
 	WHERE b.trip_id = $1 AND b.status IN ('confirmed', 'pending_reconfirmation', 'completed')`;
 
-/** Members the Porter is responsible for: not removed, not a no-show, not handed over. */
+/** Members the Porter is responsible for: not removed, not a no-show, not gone. */
 export const ACCOUNTABLE_MEMBERS_SQL = `${TRIP_MEMBERS_SQL}
 	  AND m.member_status IN ('registered', 'joined')`;
 
@@ -48,7 +53,8 @@ export const ACCOUNTABLE_MEMBERS_SQL = `${TRIP_MEMBERS_SQL}
 export class TripGroupStatusRepository {
 	constructor(
 		private readonly db: DataSource,
-		private readonly stops: MemberJourneyStopsRepository
+		private readonly stops: MemberJourneyStopsRepository,
+		private readonly earlyLeaves: EarlyLeaveRepository
 	) {}
 
 	async findTrip(tripId: string, manager: EntityManager, lock = false): Promise<GroupTrip | null> {
@@ -188,16 +194,19 @@ export class TripGroupStatusRepository {
 			);
 			const losses = await this.findOpenLosses(trip.id, manager);
 			const stops = await this.stops.listCurrent(manager, trip.id);
+			const leaves = await this.earlyLeaves.listCurrent(manager, trip.id);
 			return {
 				openSosCount: sos.count,
 				checkpoints,
 				members: members.map((member) => {
 					const loss = losses.find((item) => item.memberId === member.memberId);
 					const stop = stops.find((item) => item.memberId === member.memberId);
+					const leave = leaves.find((item) => item.memberId === member.memberId);
 					return {
 						...member,
 						deviceLoss: loss ? deviceLossView(loss) : null,
 						journeyStop: stop ? journeyStopView(stop) : null,
+						earlyLeave: leave ? earlyLeaveView(leave) : null,
 						arrivals: arrivals
 							.filter((arrival) => arrival.memberId === member.memberId)
 							.map(({ checkpointId, source, arrivedAt, confirmedByName, hasLocation }) => ({
