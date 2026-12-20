@@ -41,12 +41,18 @@ function errorMessage(error: unknown): string {
 
 export function useHealthProfile() {
 	const client = useQueryClient();
-	const userId = getStoredAuthUser()?.id ?? "";
+	const authUser = getStoredAuthUser();
+	const userId = authUser?.id ?? "";
+	const normalizedRoles = [
+		...(authUser?.roles ?? []),
+		...(authUser?.role ? [authUser.role] : []),
+	].map((role) => role.toLowerCase());
+	const isAuthorized = Boolean(userId) && normalizedRoles.includes("camper");
 	const profileKey = queryKeys.healthProfile.me(userId);
 	const query = useQuery({
 		queryKey: profileKey,
 		queryFn: healthProfileService.getHealthProfile,
-		enabled: Boolean(userId),
+		enabled: isAuthorized,
 		retry: false,
 		refetchOnMount: "always",
 	});
@@ -102,6 +108,7 @@ export function useHealthProfile() {
 	const isSubmitting = save.isPending || consent.isPending;
 	const canChange = profile?.accountStatus === "ACTIVE" && !isSubmitting;
 	return {
+		isAuthorized,
 		profile,
 		form,
 		isLoading: query.isLoading,

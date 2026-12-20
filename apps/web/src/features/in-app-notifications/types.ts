@@ -10,6 +10,7 @@ export type NotificationEventType =
 	| "trip.member_device_lost"
 	| "trip.member_journey_stopped"
 	| "trip.member_journey_resumed"
+	| "trip.member_left_early"
 	| "trekking_route.access_changed"
 	| "trekking_route.approved";
 

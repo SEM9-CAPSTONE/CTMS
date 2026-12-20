@@ -17,12 +17,18 @@ import '../../camper_bookings/data/camper_bookings_api.dart';
 import '../../camper_bookings/domain/camper_booking_models.dart';
 import '../../camper_bookings/presentation/booking_order_panel.dart';
 import '../../checkpoint_arrivals/application/checkpoint_arrival_controller.dart';
+import '../../early_leave/presentation/early_leave_card.dart';
 import '../../emergency_broadcasts/presentation/emergency_broadcasts_panel.dart';
 import '../../gps_tracking/application/gps_tracking_controller.dart';
+import '../../gps_tracking/presentation/gps_tracking_panel.dart';
 import '../../missed_alerts/missed_alerts_panel.dart';
+import '../../offline_map/application/offline_map_controller.dart';
+import '../../offline_map/presentation/offline_map_panel.dart';
 import '../../offline_packages/application/package_download_controller.dart';
 import '../../offline_packages/presentation/camper_safety_package_card.dart';
 import '../../route_deviation/application/route_deviation_controller.dart';
+import '../../route_deviation/presentation/route_deviation_panel.dart';
+import '../../schedule_progress/presentation/schedule_progress_panels.dart';
 import '../../sync/application/device_sync_controller.dart';
 import '../../sync/domain/device_sync_models.dart';
 import '../../sync/presentation/device_sync_status_screen.dart';
@@ -190,7 +196,9 @@ class _CamperTripDetailScreenState
         (previous, next) {
           if (previous == next) return;
           ref.invalidate(camperSavedRouteProvider(effectiveTripId));
-          if (!_live || next.$1 == null || previous?.$1 == next.$1) return;
+          if (!_live || next.$1 == null) return;
+          unawaited(ref.read(offlineMapControllerProvider(effectiveTripId)).reloadPackage(force: true));
+          if (previous?.$1 == next.$1) return;
           unawaited(ref.read(checkpointArrivalControllerProvider(effectiveTripId)).refreshContext());
           unawaited(ref.read(routeDeviationControllerProvider(effectiveTripId)).refreshContext());
         },
@@ -395,6 +403,7 @@ class _CamperTripDetailScreenState
                 if (showPackage)
                   CamperSafetyPackageCard(tripId: effectiveTripId, tripTitle: tripName),
                 EmergencyBroadcastsPanel(tripId: effectiveTripId),
+                if (_live) EarlyLeaveCard(tripId: effectiveTripId),
                 WeatherRescheduleResponseCard(tripId: effectiveTripId, bookingId: booking.id),
                 TripWeatherPanel(tripId: effectiveTripId, bookingId: booking.id),
                 HostReputationPanel(tripId: effectiveTripId),
@@ -408,15 +417,38 @@ class _CamperTripDetailScreenState
               ],
             ),
 
-            CamperTripRouteTab(
-              tripId: effectiveTripId,
-              phase: phase,
-              canViewRoute: confirmed || const {'completed', 'pending_reconfirmation'}.contains(bookingStatus),
-              enableTracking: confirmed,
-              waypoints: trip?.waypoints ?? const [],
-              startsAt: startsAt,
-              endsAt: endsAt,
-            ),
+            // TAB 2: LỘ TRÌNH & GPS
+            if (_live)
+              ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.lg,
+                  vertical: AppSpacing.lg,
+                ),
+                children: [
+                  OfflineMapPanel(
+                    tripId: effectiveTripId,
+                    tripTitle: tripName,
+                    integrateArrivals: true,
+                    enableRecovery: true,
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  GpsTrackingPanel(tripId: effectiveTripId),
+                  const SizedBox(height: AppSpacing.lg),
+                  RouteDeviationPanel(tripId: effectiveTripId),
+                  const SizedBox(height: AppSpacing.lg),
+                  CamperScheduleProgressPanel(tripId: effectiveTripId),
+                ],
+              )
+            else
+              CamperTripRouteTab(
+                tripId: effectiveTripId,
+                phase: phase,
+                canViewRoute: confirmed || const {'completed', 'pending_reconfirmation'}.contains(bookingStatus),
+                enableTracking: confirmed,
+                waypoints: trip?.waypoints ?? const [],
+                startsAt: startsAt,
+                endsAt: endsAt,
+              ),
 
             // TAB 3: ĐỒNG BỘ NGOẠI TUYẾN
             ListView(

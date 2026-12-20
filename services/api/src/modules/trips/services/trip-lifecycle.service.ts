@@ -67,7 +67,7 @@ export class TripLifecycleService {
 		return outcome.result;
 	}
 
-	/** BR-499, BR-500: no open SOS, nobody waiting for rescue, and the Porter states an outcome for exactly the current members. */
+	/** BR-499..501: no open SOS, nobody waiting for rescue or to leave, every current member accounted for. */
 	private async accountForMembers(
 		manager: EntityManager,
 		tripId: string,
@@ -79,6 +79,9 @@ export class TripLifecycleService {
 		}
 		if (await this.repository.hasMemberAwaitingRescue(manager, tripId)) {
 			throw new ConflictException({ code: TripLifecycleBlock.MEMBER_AWAITING_RESCUE });
+		}
+		if (await this.repository.hasPendingEarlyLeave(manager, tripId)) {
+			throw new ConflictException({ code: TripLifecycleBlock.EARLY_LEAVE_PENDING });
 		}
 		const members = await this.repository.accountableMembers(manager, tripId);
 		const byId = new Map(checks.map((check) => [check.memberId, check]));

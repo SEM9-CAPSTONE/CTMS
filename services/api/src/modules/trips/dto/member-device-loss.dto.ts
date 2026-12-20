@@ -10,6 +10,7 @@ import {
 	MaxLength,
 } from "class-validator";
 import { CheckpointType } from "../../trekking-routes/entities/checkpoint.entity";
+import { EarlyLeaveDto } from "./early-leave.dto";
 import { JourneyStopDto } from "./member-journey-stop.dto";
 import { TripIdParamDto } from "./trip-id-param.dto";
 
@@ -122,6 +123,13 @@ export class GroupMemberDto {
 		description: "Set while waiting for rescue or after handover; later checkpoints do not apply",
 	})
 	journeyStop!: JourneyStopDto | null;
+
+	@ApiProperty({
+		type: EarlyLeaveDto,
+		nullable: true,
+		description: "A request to leave that awaits the Porter, or was approved (BR-501)",
+	})
+	earlyLeave!: EarlyLeaveDto | null;
 
 	@ApiProperty({ type: [GroupMemberArrivalDto] })
 	arrivals!: GroupMemberArrivalDto[];

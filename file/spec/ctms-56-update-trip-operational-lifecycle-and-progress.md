@@ -58,6 +58,7 @@ Checkpoint belongs to applicable Route/Trip context.
 | BR-498 | When a joined member's phone is lost, damaged, out of battery or unable to obtain a position during an ongoing Trip, the assigned Porter may record it after verifying the member in person. While the report is open, a checkpoint the Porter confirms for that member is stored as a confirmation on the member's behalf, linked to the report and audited. It never overwrites an existing arrival, and evidence later synchronized from the member's own phone is kept alongside it. The Host is notified once per report. |
 | BR-499 | Ending a Trip requires the Porter to state an outcome for every registered or joined member: safe, left early (reason required), or absent (reason required, only for a member who never checked in). Ending is blocked while any member is unaccounted for or any SOS alert of the Trip is active or acknowledged. Unvisited checkpoints never block ending. The outcomes, the transition and the audit commit together. |
 | BR-500 | When an injury or illness incident names a joined member who cannot continue, the assigned Porter may stop that member's journey while the group continues. From then on checkpoints do not apply to the member, who stays on the Trip with location tracking until the Porter hands them over to a named receiver (Host, medical, rescue or family) or records that they resumed. Handover sets the member to left. Ending the Trip is blocked while any member waits for rescue; an open incident alone does not block it. When the Porter hands the member over or records that they resumed, an open or investigating incident becomes resolved; these are the only cases where an incident changes status without the Host (BR-244). The Host is notified when the member resumed. No refund is created automatically. |
+| BR-501 | During an ongoing Trip a joined Camper may ask to leave the group. They give a reason and a relative's phone number, and must accept every item of the current commitment. The request stores the accepted wording, its version and the server time, and can never be changed afterwards. The Camper stays in the group until the assigned Porter, having met them in person, approves; the Porter may decline with a reason, and the Camper may withdraw before the decision. Approval sets the member to left and notifies the Host once. A member who waits for rescue or has an open SOS alert cannot use this path, and nobody may act for a companion. Ending the Trip is blocked while a request is undecided. No refund is created automatically, and a member who left this way cannot review. |
 
 ## 6. State & Lifecycle
 
@@ -114,6 +115,11 @@ All endpoints require an authenticated, active Porter with a current `assigned` 
 | GET | `/api/trips/:tripId/group-status` | Members, open phone reports, arrivals with their source, open SOS count; assigned Porter or owning Host |
 | POST | `/api/trips/:tripId/device-losses` | Record an unusable phone; idempotent by client `id`; `verifiedInPerson: true` required (BR-498) |
 | POST | `/api/trips/:tripId/device-losses/:lossId/recover` | Record that the phone works again |
+| GET | `/api/trips/:tripId/early-leave` | Camper: commitment to accept, `blockedReason`, latest request (BR-501) |
+| POST | `/api/trips/:tripId/early-leave` | Camper: `{id, reason, emergencyPhone, commitmentVersion, acceptedItems}`; idempotent by `id` |
+| POST | `/api/trips/:tripId/early-leave/:requestId/withdraw` | Camper, before the decision |
+| POST | `/api/trips/:tripId/early-leave/:requestId/approve` | Assigned Porter; `metInPerson: true` required |
+| POST | `/api/trips/:tripId/early-leave/:requestId/decline` | Assigned Porter; `{reason}` required |
 
 Start requires server time at/after `starts_at` and before `ends_at`, active Route,
 no weather pause, and confirmed Booking participation at least `capacity_min`.
@@ -287,3 +293,43 @@ Findings and the decision are in [`docs/features/injured-camper.md`](../../docs/
 | BR-500 | Incident without a member, wrong caller, Trip not ongoing | Rejected, nothing stored. |
 | BR-500 | Handed-over member reviews after the Trip ends; a member who merely left tries to | Accepted and counted; the other is rejected. |
 | BR-500 | End while a member waits for rescue | 409, Trip stays ongoing. |
+
+## 16. Camper leaves early (BR-501)
+
+The feature and the decisions are in [`docs/features/camper-early-leave.md`](../../docs/features/camper-early-leave.md)
+(Vietnamese).
+
+### Implementation Record (API)
+
+- Migration `1800700000000-AddEarlyLeaveRequests`: `trip_early_leave_requests`. A trigger rejects any
+  change to the commitment, and any change after the decision.
+- The wording lives in `services/api/src/modules/trips/early-leave-commitment.ts`; change its version
+  whenever the wording changes. A request made with an older version returns 409.
+- `GET /api/trips/:tripId/group-status` returns `earlyLeave` per member (undecided or approved) to the
+  assigned Porter and the owning Host. The audit entry omits the phone number and the reason.
+- `lifecycle/end` returns 409 `TRIP_EARLY_LEAVE_PENDING`.
+- A handover (BR-500) settles the member's place, so an undecided request no longer blocks ending.
+
+### Implementation Record (UI)
+
+- Mobile Camper: `apps/mobile/lib/features/early_leave`, a card on the Trip's overview tab while the
+  Trip is ongoing, and a form that sends only when every commitment is accepted. Needs signal; a retry
+  keeps the same request id. The card follows the Porter's decision every 20 seconds.
+- Mobile Porter: approve (in-person check) or decline (reason) on the group card; the roll call is
+  blocked while a request is undecided. Both need signal.
+- Web Host: `EarlyLeaveCard` on the roster tab, also after the Trip ends, and a notification label.
+
+### Test Evidence
+
+- `test/trips.early-leave.integration-spec.ts`; mobile `test/features/early_leave/`; web
+  `EarlyLeaveCard.test.tsx`.
+
+| Source | Scenario | Expected result |
+| --- | --- | --- |
+| BR-501 | Ask, Porter approves, group continues, end | Member left; not recorded at later checkpoints; Trip ends. |
+| BR-501 | Commitment incomplete or outdated, invalid phone, blank reason | Rejected, nothing stored. |
+| BR-501 | Sent twice, approved twice at once | One request, one decision, one Host notification. |
+| BR-501 | Porter declines, or Camper withdraws | Member stays and may ask again. |
+| BR-501 | Waiting for rescue, open SOS, not checked in, Trip not ongoing | Rejected. |
+| BR-501 | Change a stored commitment or decision | Rejected by the database. |
+| BR-501 | End while a request is undecided | 409, Trip stays ongoing. |

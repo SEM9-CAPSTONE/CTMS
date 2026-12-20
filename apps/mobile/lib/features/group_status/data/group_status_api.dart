@@ -9,6 +9,14 @@ abstract interface class GroupStatusApi {
   Future<void> send(String accountId, String tripId, GroupAction action);
   Future<void> recoverDevice(String accountId, String tripId, String lossId);
   Future<void> resumeJourney(String accountId, String tripId, String stopId);
+
+  /// Approves the request, or declines it when [declineReason] is given.
+  Future<void> decideEarlyLeave(
+    String accountId,
+    String tripId,
+    String requestId, {
+    String? declineReason,
+  });
 }
 
 class HttpGroupStatusApi implements GroupStatusApi {
@@ -58,6 +66,20 @@ class HttpGroupStatusApi implements GroupStatusApi {
         '${ApiEndpoints.trips.journeyStops(tripId)}/$stopId/resume',
         expectedUserId: accountId,
       );
+
+  @override
+  Future<void> decideEarlyLeave(
+    String accountId,
+    String tripId,
+    String requestId, {
+    String? declineReason,
+  }) => client.post<Object?>(
+    '${ApiEndpoints.trips.earlyLeave(tripId)}/$requestId/${declineReason == null ? 'approve' : 'decline'}',
+    data: declineReason == null
+        ? {'metInPerson': true}
+        : {'reason': declineReason},
+    expectedUserId: accountId,
+  );
 }
 
 final groupStatusApiProvider = Provider<GroupStatusApi>(

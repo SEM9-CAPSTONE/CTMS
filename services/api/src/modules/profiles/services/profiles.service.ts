@@ -47,7 +47,8 @@ export class ProfilesService {
 
 			const user = await this.findActiveUser(userId, usersRepository);
 			const existingContacts = await contactsRepository.findByUserId(user.id);
-			const before = this.snapshot(user, existingContacts);
+			const beforeRaw = this.snapshot(user, existingContacts);
+			const beforeAudit = this.auditSnapshot(user, existingContacts);
 
 			if (dto.phone) {
 				const existingUserWithPhone = await usersRepository.findOne({
@@ -80,16 +81,17 @@ export class ProfilesService {
 			}
 
 			const updatedUser = await usersRepository.findOneByOrFail({ id: user.id });
-			const after = this.snapshot(updatedUser, contacts);
+			const afterRaw = this.snapshot(updatedUser, contacts);
+			const afterAudit = this.auditSnapshot(updatedUser, contacts);
 
-			if (JSON.stringify(before) !== JSON.stringify(after)) {
+			if (JSON.stringify(beforeRaw) !== JSON.stringify(afterRaw)) {
 				await auditLogRepository.save({
 					actorId: user.id,
 					action: "profile.updated",
 					targetType: "user",
 					targetId: user.id,
-					before,
-					after,
+					before: beforeAudit,
+					after: afterAudit,
 					reason: "self_service_profile_update",
 				});
 			}
@@ -159,6 +161,21 @@ export class ProfilesService {
 			patch.trekkingExperienceDetails = dto.trekkingExperienceDetails.trim() || null;
 		}
 		return patch;
+	}
+
+	private auditSnapshot(user: User, contacts: EmergencyContact[]): Record<string, unknown> {
+		return {
+			fullName: user.fullName,
+			avatarUrl: user.avatarUrl,
+			phone: user.phone,
+			dateOfBirth: user.dateOfBirth,
+			gender: user.gender,
+			address: user.address,
+			bio: user.bio,
+			campingExperienceYears: user.campingExperienceYears ?? null,
+			trekkingExperienceDetails: user.trekkingExperienceDetails ?? null,
+			emergencyContactCount: contacts.length,
+		};
 	}
 
 	private snapshot(user: User, contacts: EmergencyContact[]): ProfileSnapshot {

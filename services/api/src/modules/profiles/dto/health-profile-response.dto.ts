@@ -1,6 +1,7 @@
 import { ApiProperty } from "@nestjs/swagger";
 import { UserStatus } from "../../users/entities/user.entity";
 import type { ActivityProfile } from "../entities/activity-profile";
+import type { EmergencyContact } from "../entities/emergency-contact.entity";
 import {
 	type AllergyItem,
 	BloodType,
@@ -8,6 +9,60 @@ import {
 	type HealthProfile,
 	type MedicalConditionItem,
 } from "../entities/health-profile.entity";
+
+export class SharedEmergencyContactDto {
+	@ApiProperty()
+	name!: string;
+
+	@ApiProperty()
+	relationship!: string;
+
+	@ApiProperty()
+	phone!: string;
+}
+
+export class SharedHealthProfileConsentDto {
+	@ApiProperty()
+	isConsentGranted!: boolean;
+
+	@ApiProperty({ required: false })
+	activeTripScope?: string;
+}
+
+export class SharedHealthProfileResponseDto {
+	@ApiProperty()
+	camperId!: string;
+
+	@ApiProperty()
+	camperName!: string;
+
+	@ApiProperty({ enum: BloodType })
+	bloodType!: BloodType;
+
+	@ApiProperty({ enum: FitnessLevel })
+	physicalFitnessLevel!: FitnessLevel;
+
+	@ApiProperty()
+	dietaryRestrictions!: string;
+
+	@ApiProperty()
+	emergencyNotes!: string;
+
+	@ApiProperty()
+	allergies!: AllergyItem[];
+
+	@ApiProperty()
+	medicalConditions!: MedicalConditionItem[];
+
+	@ApiProperty({ type: [SharedEmergencyContactDto] })
+	emergencyContacts!: SharedEmergencyContactDto[];
+
+	@ApiProperty({ type: SharedHealthProfileConsentDto })
+	consent!: SharedHealthProfileConsentDto;
+
+	@ApiProperty()
+	updatedAt!: string;
+}
 
 export class HealthSharingConsentDto {
 	@ApiProperty()
@@ -108,5 +163,32 @@ export function toHealthProfileResponse(
 		accountStatus: statusMapping,
 		updatedAt: entity.updatedAt.toISOString(),
 		version: entity.version,
+	};
+}
+
+export function toSharedHealthProfileResponse(
+	entity: HealthProfile,
+	activeTripTitle?: string,
+	emergencyContacts: EmergencyContact[] = []
+): SharedHealthProfileResponseDto {
+	return {
+		camperId: entity.userId,
+		camperName: entity.user.fullName || "",
+		bloodType: entity.bloodType,
+		physicalFitnessLevel: entity.physicalFitnessLevel,
+		dietaryRestrictions: entity.dietaryRestrictions || "",
+		emergencyNotes: entity.emergencyNotes || "",
+		allergies: entity.allergies,
+		medicalConditions: entity.medicalConditions,
+		emergencyContacts: emergencyContacts.map((contact) => ({
+			name: contact.name,
+			relationship: contact.relationship,
+			phone: contact.phone,
+		})),
+		consent: {
+			isConsentGranted: entity.isConsentGranted,
+			activeTripScope: activeTripTitle,
+		},
+		updatedAt: entity.updatedAt.toISOString(),
 	};
 }

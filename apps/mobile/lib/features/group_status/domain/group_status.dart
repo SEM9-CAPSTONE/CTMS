@@ -1,3 +1,5 @@
+import '../../early_leave/domain/early_leave.dart';
+
 typedef GroupJson = Map<String, Object?>;
 
 GroupJson _json(Object? value) => Map<String, Object?>.from(value! as Map);
@@ -120,6 +122,7 @@ class GroupMember {
     required this.arrivals,
     this.deviceLoss,
     this.journeyStop,
+    this.earlyLeave,
   });
 
   factory GroupMember.fromJson(GroupJson json) {
@@ -134,6 +137,9 @@ class GroupMember {
       journeyStop: json['journeyStop'] == null
           ? null
           : JourneyStop.fromJson(_json(json['journeyStop'])),
+      earlyLeave: json['earlyLeave'] == null
+          ? null
+          : EarlyLeave.fromJson(_json(json['earlyLeave'])),
       arrivals: {
         for (final arrival in _list(json['arrivals']))
           arrival['checkpointId'] as String: ArrivalSource.parse(
@@ -149,11 +155,15 @@ class GroupMember {
   final DeviceLoss? deviceLoss;
   final JourneyStop? journeyStop;
 
+  /// A request to leave that awaits the Porter, or was approved.
+  final EarlyLeave? earlyLeave;
+
   /// Checkpoint id to how the arrival is known.
   final Map<String, ArrivalSource> arrivals;
 
   bool get joined => status == 'joined';
   bool get awaitingRescue => journeyStop?.waiting ?? false;
+  bool get askingToLeave => earlyLeave?.pending ?? false;
 
   GroupMember withPending({
     DeviceLoss? deviceLoss,
@@ -165,6 +175,7 @@ class GroupMember {
     status: status,
     deviceLoss: this.deviceLoss ?? deviceLoss,
     journeyStop: journeyStop ?? this.journeyStop,
+    earlyLeave: earlyLeave,
     arrivals: {
       for (final id in checkpointIds) id: ArrivalSource.pending,
       ...arrivals,

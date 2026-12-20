@@ -70,6 +70,27 @@ export function HealthInfoFields({ form, disabled }: HealthInfoFieldsProps) {
 					)}
 				</div>
 
+				{/* Dietary Restrictions */}
+				<div className="flex flex-col gap-1.5 sm:col-span-2">
+					<label htmlFor="dietaryRestrictions" className="text-xs font-bold text-[#10221b]">
+						Chế độ ăn kiêng / Lưu ý dinh dưỡng
+					</label>
+					<input
+						id="dietaryRestrictions"
+						type="text"
+						maxLength={300}
+						disabled={disabled}
+						{...register("dietaryRestrictions")}
+						placeholder="Ví dụ: Ăn chay trường, kiêng hải sản, không dùng sữa bò..."
+						className="h-10 rounded-xl border border-[#dfe8df] bg-white px-3.5 text-xs text-[#10221b] outline-none transition focus:border-[#164027] focus:ring-2 focus:ring-[#164027]/10 disabled:bg-gray-100 disabled:cursor-not-allowed"
+					/>
+					{errors.dietaryRestrictions && (
+						<span className="text-[11px] font-semibold text-red-500">
+							{errors.dietaryRestrictions.message}
+						</span>
+					)}
+				</div>
+
 				{/* Emergency Notes */}
 				<div className="flex flex-col gap-1.5 sm:col-span-2">
 					<label htmlFor="emergencyNotes" className="text-xs font-bold text-[#10221b]">

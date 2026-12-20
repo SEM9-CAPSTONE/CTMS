@@ -8,6 +8,7 @@ import { PorterProfile } from "../profiles/entities/porter-profile.entity";
 import { RealtimeModule } from "../realtime/realtime.module";
 import { UploadsModule } from "../uploads/uploads.module";
 import { WeatherModule } from "../weather/weather.module";
+import { EarlyLeaveController } from "./controllers/early-leave.controller";
 import { TripFormDraftsController } from "./controllers/trip-form-drafts.controller";
 import { TripGroupStatusController } from "./controllers/trip-group-status.controller";
 import { TripImagesController } from "./controllers/trip-images.controller";
@@ -18,6 +19,7 @@ import { PorterRequest } from "./entities/porter-request.entity";
 import { Trip } from "./entities/trip.entity";
 import { AvailablePortersRepository } from "./repositories/available-porters.repository";
 import { CheckpointVisitsRepository } from "./repositories/checkpoint-visits.repository";
+import { EarlyLeaveRepository } from "./repositories/early-leave.repository";
 import { MemberJourneyStopsRepository } from "./repositories/member-journey-stops.repository";
 import { PorterRequestsRepository } from "./repositories/porter-requests.repository";
 import { PorterScheduleConflictSource } from "./repositories/porter-schedule-conflict-source";
@@ -26,6 +28,7 @@ import { TripLifecycleRepository } from "./repositories/trip-lifecycle.repositor
 import { TripsRepository } from "./repositories/trips.repository";
 import { AvailablePortersService } from "./services/available-porters.service";
 import { CheckpointVisitsService } from "./services/checkpoint-visits.service";
+import { EarlyLeaveService } from "./services/early-leave.service";
 import { MemberJourneyStopsService } from "./services/member-journey-stops.service";
 import { PorterRequestExpiryWorker } from "./services/porter-request-expiry.worker";
 import { PorterRequestsService } from "./services/porter-requests.service";
@@ -60,6 +63,7 @@ import { TripWeatherDecisionsRepository } from "./weather-decisions/trip-weather
 	controllers: [
 		TripLifecycleController,
 		TripGroupStatusController,
+		EarlyLeaveController,
 		TripsController,
 		TripImagesController,
 		TripFormDraftsController,
@@ -73,6 +77,8 @@ import { TripWeatherDecisionsRepository } from "./weather-decisions/trip-weather
 		TripGroupStatusRepository,
 		MemberJourneyStopsService,
 		MemberJourneyStopsRepository,
+		EarlyLeaveService,
+		EarlyLeaveRepository,
 		TripFormDraftsService,
 		TripImagesService,
 		TripImageCleanupWorker,

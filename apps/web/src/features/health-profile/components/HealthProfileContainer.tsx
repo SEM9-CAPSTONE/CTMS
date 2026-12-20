@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Button } from "../../../shared/components/Button";
 import { useHealthProfile } from "../hooks/useHealthProfile";
 import { ActivityProfileFields } from "./ActivityProfileFields";
+import { AllergiesList } from "./AllergiesList";
 import { HealthInfoFields } from "./HealthInfoFields";
 import { MedicalConditionsList } from "./MedicalConditionsList";
 import { SharingConsentCard } from "./SharingConsentCard";
@@ -14,6 +15,7 @@ export interface HealthProfileContainerProps {
 
 export function HealthProfileContainer({ onDirtyChange }: HealthProfileContainerProps = {}) {
 	const {
+		isAuthorized,
 		profile,
 		isLoading,
 		isSubmitting,
@@ -22,6 +24,8 @@ export function HealthProfileContainer({ onDirtyChange }: HealthProfileContainer
 		form,
 		isDirty,
 		fetchProfile,
+		handleAddAllergy,
+		handleRemoveAllergy,
 		handleAddMedicalCondition,
 		handleRemoveMedicalCondition,
 		handleRevokeConsent,
@@ -36,6 +40,10 @@ export function HealthProfileContainer({ onDirtyChange }: HealthProfileContainer
 			onDirtyChange?.(false);
 		};
 	}, [isDirty, onDirtyChange]);
+
+	if (!isAuthorized) {
+		return <UnauthorizedViewGuard isAuthorized={false}>{null}</UnauthorizedViewGuard>;
+	}
 
 	if (isLoading) {
 		return (
@@ -61,17 +69,17 @@ export function HealthProfileContainer({ onDirtyChange }: HealthProfileContainer
 	}
 
 	return (
-		<UnauthorizedViewGuard isAuthorized={true}>
+		<UnauthorizedViewGuard isAuthorized={isAuthorized}>
 			<div className="flex flex-col gap-6 w-full">
-				{/* Account Status Warning (BR-202) */}
+				{/* Account Status Warning */}
 				{!isAccountActive && (
 					<div className="flex items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-bold text-amber-900 shadow-sm">
 						<AlertCircle size={18} className="text-amber-600 shrink-0" />
 						<div>
-							<p>Tài khoản hiện đang ở trạng thái không hoạt động ({profile?.accountStatus}).</p>
+							<p>Tài khoản hiện đang tạm hạn chế quyền chỉnh sửa.</p>
 							<p className="font-medium text-amber-800">
-								Bạn không thể thay đổi thông tin sức khỏe cho đến khi tài khoản được xác minh hoàn
-								toàn. (BR-202)
+								Bạn chưa thể thay đổi thông tin sức khỏe cho đến khi tài khoản được kích hoạt hoạt
+								động trở lại.
 							</p>
 						</div>
 					</div>
@@ -112,6 +120,13 @@ export function HealthProfileContainer({ onDirtyChange }: HealthProfileContainer
 				<form onSubmit={handleSubmit} className="flex flex-col gap-6">
 					<HealthInfoFields form={form} disabled={!isAccountActive} />
 					<ActivityProfileFields form={form} disabled={!isAccountActive || isSubmitting} />
+
+					<AllergiesList
+						allergies={form.watch("allergies") || []}
+						onAddAllergy={handleAddAllergy}
+						onRemoveAllergy={handleRemoveAllergy}
+						disabled={!isAccountActive}
+					/>
 
 					<MedicalConditionsList
 						conditions={form.watch("medicalConditions") || []}

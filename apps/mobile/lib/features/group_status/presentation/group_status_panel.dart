@@ -16,6 +16,7 @@ import '../../trip_operations/application/trip_operations_providers.dart';
 import '../application/group_status_controller.dart';
 import '../domain/group_status.dart';
 import 'device_loss_form.dart';
+import 'early_leave_section.dart';
 import 'injury_forms.dart';
 import 'proxy_arrival_sheet.dart';
 
@@ -30,7 +31,10 @@ class GroupStatusPanel extends ConsumerWidget {
     if (controller == null) return const SizedBox.shrink();
     final members = controller.members
         .where(
-          (member) => member.status != 'left' || member.journeyStop != null,
+          (member) =>
+              member.status != 'left' ||
+              member.journeyStop != null ||
+              member.earlyLeave != null,
         )
         .toList();
     return Padding(
@@ -325,6 +329,15 @@ class _MemberTile extends ConsumerWidget {
                 label: stop.waiting ? 'Đang chờ cứu trợ' : 'Đã bàn giao',
                 status: stop.waiting ? CtmsStatus.danger : CtmsStatus.neutral,
               ),
+            if (member.earlyLeave != null)
+              CtmsStatusBadge(
+                label: member.askingToLeave
+                    ? 'Xin rời đoàn sớm'
+                    : 'Đã rời đoàn',
+                status: member.askingToLeave
+                    ? CtmsStatus.warning
+                    : CtmsStatus.neutral,
+              ),
             if (loss != null)
               CtmsStatusBadge(
                 label: loss.reason.label,
@@ -354,6 +367,8 @@ class _MemberTile extends ConsumerWidget {
             '${stop.waiting ? 'Dừng hành trình lúc ${packageTime(stop.stoppedAt)}' : 'Bàn giao cho ${stop.receiverName ?? 'người tiếp nhận'} lúc ${packageTime(stop.resolvedAt ?? stop.stoppedAt)}'}${stop.pending ? ', chờ gửi' : ''}',
             style: AppTypography.caption,
           ),
+        if (member.earlyLeave != null && stop == null)
+          EarlyLeaveSection(member: member, controller: controller),
         if (stop != null && stop.waiting) ...[
           const SizedBox(height: AppSpacing.sm),
           CtmsButton(

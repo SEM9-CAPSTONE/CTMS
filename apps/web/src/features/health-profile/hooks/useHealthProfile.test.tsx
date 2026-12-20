@@ -117,4 +117,19 @@ describe("useHealthProfile", () => {
 		expect(result.current.profile).toBeNull();
 		expect(result.current.apiError).not.toContain("Internal server error");
 	});
+	it.each([
+		["guest", null],
+		["host", { id: "host-1", role: "host" }],
+		["porter", { id: "porter-1", role: "porter" }],
+		["admin", { id: "admin-1", role: "admin" }],
+	])("blocks unauthorized %s from querying health profile API", async (_label, authUser) => {
+		localStorage.clear();
+		if (authUser) {
+			localStorage.setItem("authUser", JSON.stringify(authUser));
+		}
+		const { result } = setup();
+		expect(result.current.isAuthorized).toBe(false);
+		expect(result.current.profile).toBeNull();
+		expect(service.getHealthProfile).not.toHaveBeenCalled();
+	});
 });

@@ -343,6 +343,7 @@ export class TripRecommendationsService {
 		const aiInsight =
 			includeAi && model
 				? await this.generateAiInsight(
+						userId,
 						model,
 						trip,
 						preferences,
@@ -369,6 +370,7 @@ export class TripRecommendationsService {
 	}
 
 	private async generateAiInsight(
+		userId: string,
 		model: string,
 		trip: ExplanationTripRow,
 		preferences: TripPreferences,
@@ -392,7 +394,9 @@ export class TripRecommendationsService {
 		const regionLabel = (code: string | null) =>
 			TRIP_REGIONS.find((item) => item.code === code)?.label ?? null;
 
-		// Strictly non-PII payload: omits fullName, email, phone, dateOfBirth, address, userId and bio.
+		// Strictly non-PII and non-medical payload (CTMS-106 BR-266):
+		// never sends fullName, email, phone, dateOfBirth, address, userId,
+		// raw medicalConditions, medications, allergies, bloodType, emergencyNotes or activityNotes.
 		const request: AiTripExplanationRequest = {
 			model,
 			trip: {
@@ -417,13 +421,8 @@ export class TripRecommendationsService {
 				comfortableDistanceKm: profile.health.activityProfile?.comfortableDistanceKm ?? null,
 				comfortableWalkingMinutes:
 					profile.health.activityProfile?.comfortableWalkingMinutes ?? null,
-				activityNotes: profile.health.activityProfile?.activityNotes?.trim()
-					? profile.health.activityProfile.activityNotes.trim().slice(0, 400)
-					: null,
-				medicalConditions: profile.health.medicalConditions.slice(0, 10).map((item) => ({
-					name: item.name.slice(0, 120),
-					medication: item.medication ? item.medication.slice(0, 160) : null,
-				})),
+				hasActivityNotes: Boolean(profile.health.activityProfile?.activityNotes?.trim()),
+				hasMedicalConditions: profile.health.medicalConditions.length > 0,
 				experienceYears: profile.experienceYears,
 				preferredTripTypes: preferences.tripTypes.map((t) => TRIP_TYPE_LABELS_VI[t] ?? t),
 				preferredDifficulties: preferences.difficulties.map((d) => DIFFICULTY_LABELS_VI[d] ?? d),
@@ -437,14 +436,19 @@ export class TripRecommendationsService {
 				status: healthAssessment.status,
 				comparisons: healthAssessment.comparisons.slice(0, 10).map((item) => ({
 					label: item.label,
-					profileValue: item.profileValue.slice(0, 200),
+					profileValue:
+						item.label === "Lưu ý khi vận động"
+							? "Có khai báo lưu ý vận động"
+							: item.profileValue.slice(0, 200),
 					tripValue: item.tripValue.slice(0, 200),
 					result: item.result,
 				})),
 			},
 		};
 
-		const cacheKey = createHash("sha256").update(JSON.stringify(request)).digest("hex");
+		const cacheKey = createHash("sha256")
+			.update(JSON.stringify([userId, request]))
+			.digest("hex");
 		const cached = this.explanationCache.get(cacheKey);
 		if (cached && cached.expiresAt > Date.now()) {
 			return cached.value;

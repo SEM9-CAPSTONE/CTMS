@@ -300,6 +300,94 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
     });
   }
 
+  void _showAddAllergyDialog() {
+    final nameCtrl = TextEditingController();
+    final reactionCtrl = TextEditingController();
+    var severity = 'MEDIUM';
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (dialogCtx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: AppRadius.cardBorderRadius,
+                side: const BorderSide(color: AppColors.border),
+              ),
+              title: Text(
+                'Thêm thông tin dị ứng',
+                style: AppTypography.h3.copyWith(color: AppColors.textPrimary),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Tác nhân dị ứng *',
+                        hintText: 'Ví dụ: Đậu phộng, hải sản, thuốc kháng sinh',
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    DropdownButtonFormField<String>(
+                      initialValue: severity,
+                      decoration: const InputDecoration(labelText: 'Mức độ'),
+                      items: const [
+                        DropdownMenuItem(value: 'LOW', child: Text('Nhẹ')),
+                        DropdownMenuItem(value: 'MEDIUM', child: Text('Trung bình')),
+                        DropdownMenuItem(value: 'HIGH', child: Text('Nặng')),
+                        DropdownMenuItem(value: 'CRITICAL', child: Text('Nguy hiểm')),
+                      ],
+                      onChanged: (val) =>
+                          setDialogState(() => severity = val ?? 'MEDIUM'),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: reactionCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Biểu hiện (tùy chọn)',
+                        hintText: 'Ví dụ: Nổi mẩn đỏ, khó thở',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Hủy'),
+                ),
+                ElevatedButton(
+                  onPressed: () {
+                    final name = nameCtrl.text.trim();
+                    if (name.isEmpty) return;
+                    setState(() {
+                      _allergies.add(
+                        AllergyItem(
+                          id: 'alg-${DateTime.now().millisecondsSinceEpoch}',
+                          name: name,
+                          severity: severity,
+                          reaction: reactionCtrl.text.trim().isEmpty
+                              ? null
+                              : reactionCtrl.text.trim(),
+                        ),
+                      );
+                    });
+                    Navigator.of(ctx).pop();
+                  },
+                  child: const Text('Thêm'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _showAddConditionDialog() {
     final nameCtrl = TextEditingController();
     final medicationCtrl = TextEditingController();
@@ -1059,6 +1147,8 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
         }
 
         _hydrateHealth(healthProfile);
+        final canEditHealth =
+            !_isSavingHealth && healthProfile.accountStatus == 'ACTIVE';
         return Form(
           key: _healthFormKey,
           child: ListView(
@@ -1073,9 +1163,7 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
                 child: ActivityProfileEditor(
                   key: ValueKey('activity-${healthProfile.version}'),
                   initial: healthProfile.activityProfile,
-                  enabled:
-                      !_isSavingHealth &&
-                      healthProfile.accountStatus == 'ACTIVE',
+                  enabled: canEditHealth,
                   onChanged: (profile) {
                     _activityProfile = profile;
                   },
@@ -1110,10 +1198,10 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
                         DropdownMenuItem(value: 'O-', child: Text('O-')),
                         DropdownMenuItem(
                           value: 'UNKNOWN',
-                          child: Text('Chưa rõ / UNKNOWN'),
+                          child: Text('Chưa xác định'),
                         ),
                       ],
-                      onChanged: _isSavingHealth
+                      onChanged: !canEditHealth
                           ? null
                           : (val) =>
                                 setState(() => _bloodType = val ?? 'UNKNOWN'),
@@ -1132,22 +1220,22 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
                       items: const [
                         DropdownMenuItem(
                           value: 'BEGINNER',
-                          child: Text('Mới bắt đầu (BEGINNER)'),
+                          child: Text('Mới bắt đầu'),
                         ),
                         DropdownMenuItem(
                           value: 'INTERMEDIATE',
-                          child: Text('Trung bình (INTERMEDIATE)'),
+                          child: Text('Trung bình'),
                         ),
                         DropdownMenuItem(
                           value: 'ADVANCED',
-                          child: Text('Khá / Tốt (ADVANCED)'),
+                          child: Text('Khá / Nâng cao'),
                         ),
                         DropdownMenuItem(
                           value: 'EXPERT',
-                          child: Text('Chuyên gia (EXPERT)'),
+                          child: Text('Chuyên gia'),
                         ),
                       ],
-                      onChanged: _isSavingHealth
+                      onChanged: !canEditHealth
                           ? null
                           : (val) => setState(
                               () => _physicalFitnessLevel = val ?? 'BEGINNER',
@@ -1155,7 +1243,28 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
                     ),
                     const SizedBox(height: AppSpacing.md),
                     TextFormField(
+                      controller: _dietaryRestrictions,
+                      enabled: canEditHealth,
+                      maxLength: 300,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 14,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Chế độ ăn kiêng / Lưu ý dinh dưỡng',
+                        hintText: 'Ví dụ: Ăn chay, kiêng hải sản...',
+                        prefixIcon: Icon(
+                          Icons.restaurant_outlined,
+                          size: 20,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextFormField(
                       controller: _emergencyNotes,
+                      enabled: canEditHealth,
+                      maxLength: 500,
                       style: const TextStyle(
                         color: AppColors.textPrimary,
                         fontSize: 14,
@@ -1169,6 +1278,116 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
                         ),
                       ),
                       maxLines: 3,
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: AppSpacing.xl),
+
+              // 3. Allergies
+              CtmsSectionCard(
+                title: 'Tiền sử dị ứng',
+                trailing: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.brandLight,
+                    borderRadius: AppRadius.pillBorderRadius,
+                    border: Border.all(color: AppColors.brandLightBorder),
+                  ),
+                  child: Text(
+                    '${_allergies.length} mục',
+                    style: AppTypography.caption.copyWith(
+                      color: AppColors.brandPrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_allergies.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          vertical: AppSpacing.lg,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          'Chưa ghi nhận tiền sử dị ứng nào.',
+                          style: AppTypography.body.copyWith(
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      )
+                    else
+                      ..._allergies.map((item) {
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: AppSpacing.sm,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.brandBg,
+                            borderRadius: AppRadius.controlBorderRadius,
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.warning_amber_rounded,
+                                size: 20,
+                                color: AppColors.statusWarning,
+                              ),
+                              const SizedBox(width: AppSpacing.sm),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      item.name,
+                                      style: AppTypography.bodyStrong.copyWith(
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                    if (item.reaction != null) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'Biểu hiện: ${item.reaction}',
+                                        style: AppTypography.caption.copyWith(
+                                          color: AppColors.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              if (canEditHealth)
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: AppColors.statusDanger,
+                                    size: 20,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      _allergies.remove(item);
+                                    });
+                                  },
+                                ),
+                            ],
+                          ),
+                        );
+                      }),
+                    const SizedBox(height: AppSpacing.md),
+                    CtmsButton(
+                      label: 'Thêm dị ứng',
+                      icon: Icons.add,
+                      variant: CtmsButtonVariant.secondary,
+                      onPressed: canEditHealth ? _showAddAllergyDialog : null,
                     ),
                   ],
                 ),
@@ -1262,18 +1481,19 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
                                   ],
                                 ),
                               ),
-                              IconButton(
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  color: AppColors.statusDanger,
-                                  size: 20,
+                              if (canEditHealth)
+                                IconButton(
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    color: AppColors.statusDanger,
+                                    size: 20,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      _medicalConditions.remove(item);
+                                    });
+                                  },
                                 ),
-                                onPressed: () {
-                                  setState(() {
-                                    _medicalConditions.remove(item);
-                                  });
-                                },
-                              ),
                             ],
                           ),
                         );
@@ -1283,7 +1503,7 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
                       label: 'Thêm bệnh lý',
                       icon: Icons.add,
                       variant: CtmsButtonVariant.secondary,
-                      onPressed: _showAddConditionDialog,
+                      onPressed: canEditHealth ? _showAddConditionDialog : null,
                     ),
                   ],
                 ),
@@ -1323,7 +1543,7 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
                         Switch(
                           value: _isConsentGranted,
                           activeThumbColor: AppColors.brandPrimary,
-                          onChanged: _isSavingHealth
+                          onChanged: !canEditHealth
                               ? null
                               : (val) => _toggleConsent(val),
                         ),
@@ -1373,7 +1593,7 @@ class _CamperProfileScreenState extends ConsumerState<CamperProfileScreen> {
                 icon: Icons.check_circle_outline,
                 size: CtmsButtonSize.lg,
                 isLoading: _isSavingHealth,
-                onPressed: _isSavingHealth ? null : _saveHealth,
+                onPressed: canEditHealth ? _saveHealth : null,
               ),
 
               const SizedBox(height: AppSpacing.xxxl),
@@ -1409,7 +1629,9 @@ class _ProfileError extends ConsumerWidget {
     return CtmsEmptyState(
       icon: Icons.error_outline,
       title: 'Không thể tải hồ sơ',
-      message: error.toString(),
+      message: isHealth
+          ? 'Không thể tải thông tin sức khỏe lúc này. Vui lòng kiểm tra kết nối mạng và thử lại.'
+          : 'Không thể tải hồ sơ cá nhân lúc này. Vui lòng kiểm tra kết nối mạng và thử lại.',
       action: CtmsButton(
         label: 'Thử lại',
         onPressed: () {

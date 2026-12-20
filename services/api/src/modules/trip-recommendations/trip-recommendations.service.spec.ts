@@ -703,6 +703,11 @@ describe("TripRecommendationsService", () => {
 				aiInsight: insight,
 			});
 			expect(provider.explain).toHaveBeenCalledTimes(1);
+			const aiPayload = provider.explain.mock.calls[0][0] as Record<string, unknown>;
+			expect(aiPayload.profile).not.toHaveProperty("medicalConditions");
+			expect(aiPayload.profile).not.toHaveProperty("activityNotes");
+			expect(aiPayload.profile).toHaveProperty("hasMedicalConditions");
+			expect(aiPayload.profile).toHaveProperty("hasActivityNotes");
 		});
 
 		it("blocks the enriched explanation if consent is revoked during the AI request", async () => {

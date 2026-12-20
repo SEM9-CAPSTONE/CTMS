@@ -16,6 +16,7 @@ Map<String, Object?> groupMember(
   String status = 'joined',
   bool lost = false,
   String? stop,
+  String? leave,
   Map<String, String> arrivals = const {},
 }) => {
   'memberId': id,
@@ -38,10 +39,25 @@ Map<String, Object?> groupMember(
           'receiverName': stop == 'handed_over' ? 'Trạm y tế Thọ Quang' : null,
           'resolvedAt': stop == 'handed_over' ? '2026-12-10T04:00:00Z' : null,
         },
+  'earlyLeave': leave == null ? null : earlyLeaveJson(status: leave),
   'arrivals': [
     for (final entry in arrivals.entries)
       {'checkpointId': entry.key, 'source': entry.value},
   ],
+};
+
+Map<String, Object?> earlyLeaveJson({
+  String status = 'pending',
+  String? declineReason,
+}) => {
+  'id': 'leave-1',
+  'status': status,
+  'reason': 'Công ty có việc gấp',
+  'emergencyPhone': '0905123456',
+  'committedAt': '2026-12-20T03:00:00Z',
+  'resolvedAt': status == 'pending' ? null : '2026-12-20T03:10:00Z',
+  'resolvedByName': status == 'pending' ? null : 'Nguyễn Minh Sơn',
+  'declineReason': declineReason,
 };
 
 Map<String, Object?> groupJson({
@@ -88,6 +104,20 @@ class FakeGroupStatusApi implements GroupStatusApi {
     String tripId,
     String lossId,
   ) async => recovered.add(lossId);
+
+  /// Request id to the decline reason, or null for an approval.
+  final decided = <String, String?>{};
+
+  @override
+  Future<void> decideEarlyLeave(
+    String accountId,
+    String tripId,
+    String requestId, {
+    String? declineReason,
+  }) async {
+    if (sendFailure != null) throw sendFailure!;
+    decided[requestId] = declineReason;
+  }
 
   final resumed = <String>[];
 

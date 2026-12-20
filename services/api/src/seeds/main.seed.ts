@@ -98,6 +98,9 @@ import {
 import { RouteDangerZonesRepository } from "../modules/trekking-routes/repositories/route-danger-zones.repository";
 import { RouteDangerZonesService } from "../modules/trekking-routes/services/route-danger-zones.service";
 import { UserRole } from "../modules/users/entities/user.entity";
+import { RiskLevel } from "../modules/weather/entities/weather-risk-assessment.entity";
+import { WeatherRiskRule } from "../modules/weather/entities/weather-risk-rule.entity";
+import { scoreWeatherReading } from "../modules/weather/services/weather-risk-scoring";
 
 // ==========================================================================
 // consolidate-financial-hosts.ts (consolidated into the master seed)
@@ -11107,6 +11110,14 @@ export async function runMasterSeed(): Promise<void> {
 		}
 		return;
 	}
+	if (process.argv.includes("--weather-ai-review-only")) {
+		try {
+			await seedWeatherAiReview();
+		} finally {
+			if (dataSource.isInitialized) await dataSource.destroy();
+		}
+		return;
+	}
 	if (process.argv.includes("--danger-zone-reports-only")) {
 		try {
 			await seedPorterDangerZoneReports(dataSource);
@@ -11267,6 +11278,7 @@ export async function runMasterSeed(): Promise<void> {
 		await seedFinancialAdjustments();
 		// Weather decisions, notices and Host weather penalties (debits/refunds use the wallets above).
 		await seedWeatherOperationsDemo();
+		await seedWeatherAiReview();
 		console.log("✅ Step 6 completed.\n");
 
 		// Step 7: User Bank Accounts (Host & Camper)
@@ -14304,6 +14316,266 @@ export async function seedSurvivalKnowledge(ds: DataSource = dataSource): Promis
 
 	console.info(
 		`[seed:survival-knowledge] Hoàn tất: +${insertedDocs} tài liệu, +${insertedChunks} chunks.`
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Thresholds compared with the AI opinion (Admin › Quản lý thời tiết)
+// ---------------------------------------------------------------------------
+
+type WeatherRuleValues = Omit<
+	WeatherRiskRule,
+	"id" | "version" | "isActive" | "createdBy" | "creator" | "createdAt"
+>;
+
+/**
+ * The version the Admin prepares after reading the disagreements below. It is stored inactive, so
+ * activating it stays the Admin's own step.
+ */
+export const WEATHER_AI_REVIEW_PROPOSED_RULE: WeatherRuleValues = {
+	rainfallYellowThreshold: 15,
+	rainfallRedThreshold: 60,
+	windYellowThreshold: 35,
+	windRedThreshold: 60,
+	tempLowYellow: 10,
+	tempLowRed: 0,
+	tempHighYellow: 38,
+	tempHighRed: 42,
+	visibilityYellowThreshold: 5000,
+	visibilityRedThreshold: 1500,
+	thunderstormYellow: true,
+	thunderstormRed: true,
+	rainfallWeight: 0.25,
+	windWeight: 0.3,
+	temperatureWeight: 0.15,
+	visibilityWeight: 0.15,
+	thunderstormWeight: 0.15,
+	greenMaxScore: 0.5,
+	yellowMaxScore: 1,
+};
+
+/**
+ * Readings on which the default thresholds and the AI disagree. The threshold level is never
+ * written here: it is scored by the product's own formula when seeding.
+ */
+export const WEATHER_AI_REVIEW_CASES = [
+	{
+		key: "summit-wind",
+		title: "Núi Chúa – Đón gió mùa trên đỉnh",
+		routeName: "Cung đường đỉnh Núi Chúa – Bà Nà",
+		startsInDays: 6,
+		reading: {
+			rainfallMm: 3,
+			windKph: 65,
+			temperatureC: 9,
+			visibilityM: 1500,
+			thunderstorm: false,
+		},
+		aiLevel: RiskLevel.RED,
+		aiConfidence: 0.82,
+		aiReason:
+			"Gió 65 km/h trên đỉnh trống kèm 9°C dễ gây hạ thân nhiệt, tầm nhìn 1,5 km dễ lạc đường. Từng chỉ số chưa quá cao nhưng cộng lại rất nguy hiểm.",
+	},
+	{
+		key: "pass-thunderstorm",
+		title: "Hải Vân – Qua sườn đèo ngắm vịnh",
+		routeName: "Chinh phục đèo Hải Vân",
+		startsInDays: 7,
+		reading: {
+			rainfallMm: 18,
+			windKph: 62,
+			temperatureC: 22,
+			visibilityM: 6000,
+			thunderstorm: true,
+		},
+		aiLevel: RiskLevel.RED,
+		aiConfidence: 0.88,
+		aiReason:
+			"Có dông cùng gió 62 km/h trên sườn đèo trống, nguy cơ sét đánh và cây gãy đổ cao. Không nên đi trong khung giờ này.",
+	},
+	{
+		key: "short-shower",
+		title: "Suối Lương – Men theo dòng nước",
+		routeName: "Đường mòn ven suối Lương",
+		startsInDays: 8,
+		reading: {
+			rainfallMm: 52,
+			windKph: 12,
+			temperatureC: 27,
+			visibilityM: 9000,
+			thunderstorm: false,
+		},
+		aiLevel: RiskLevel.GREEN,
+		aiConfidence: 0.71,
+		aiReason:
+			"Chỉ có một giờ mưa rào, gió nhẹ, không dông và tầm nhìn tốt. Đoàn có thể trú mưa rồi đi tiếp, nên mang áo mưa và giày chống trượt.",
+	},
+	{
+		key: "breezy-coast",
+		title: "Sơn Trà – Thong dong rừng ven biển",
+		routeName: "Khám phá bán đảo Sơn Trà",
+		startsInDays: 9,
+		reading: {
+			rainfallMm: 13,
+			windKph: 41,
+			temperatureC: 26,
+			visibilityM: 12000,
+			thunderstorm: false,
+		},
+		aiLevel: RiskLevel.GREEN,
+		aiConfidence: 0.76,
+		aiReason:
+			"Mưa và gió chỉ vừa chạm mốc cảnh báo, trời ấm, tầm nhìn xa và không dông. Đường rừng có cây chắn gió nên đi bình thường.",
+	},
+];
+
+/**
+ * Upcoming Trips of host@ctms.local whose official level and AI opinion disagree, plus a new
+ * threshold version for the Admin to review. Never resets data. A repeated run keeps Trips that
+ * are still upcoming and anything the Admin marked as seen, adds a forecast when a live one has
+ * replaced it, and adds a new Trip once the previous one has started. The AI opinions are prepared
+ * data, not the output of a live scan.
+ */
+export async function seedWeatherAiReview(ds: DataSource = dataSource): Promise<void> {
+	if (process.env.NODE_ENV === "production") {
+		throw new Error("[seed:weather-ai-review] Refusing to run in production.");
+	}
+	if (!ds.isInitialized) await ds.initialize();
+	await ds.transaction(async (manager) => {
+		const accounts: Array<{ id: string; email: string }> = await manager.query(
+			`SELECT "id", "email" FROM "users" WHERE "email" IN ('admin@ctms.local', 'host@ctms.local')`
+		);
+		const adminId = accounts.find((account) => account.email === "admin@ctms.local")?.id;
+		const hostId = accounts.find((account) => account.email === "host@ctms.local")?.id;
+		const rules = manager.getRepository(WeatherRiskRule);
+		const activeRule = await rules.findOne({
+			where: { isActive: true },
+			order: { version: "DESC" },
+		});
+		const routes: Array<{ id: string; name: string }> = await manager.query(
+			`SELECT "id", "name" FROM "trekking_routes"
+			 WHERE "host_id" = $1 AND "status" = 'active' ORDER BY "created_at", "id"`,
+			[hostId ?? null]
+		);
+		if (!adminId || !hostId || !activeRule || routes.length === 0) {
+			throw new Error(
+				"[seed:weather-ai-review] Cần tài khoản admin, host, một bộ ngưỡng đang áp dụng và tuyến đường của host."
+			);
+		}
+
+		if (!(await rules.findOneBy({ ...WEATHER_AI_REVIEW_PROPOSED_RULE }))) {
+			const latest = await rules.findOne({ where: {}, order: { version: "DESC" } });
+			const saved = await rules.save(
+				rules.create({
+					...WEATHER_AI_REVIEW_PROPOSED_RULE,
+					version: (latest?.version ?? 0) + 1,
+					isActive: false,
+					createdBy: adminId,
+				})
+			);
+			console.log(`[seed:weather-ai-review] Thêm ngưỡng v${saved.version}, chưa kích hoạt.`);
+		}
+
+		for (const item of WEATHER_AI_REVIEW_CASES) {
+			const { compositeScore, criteriaScores, riskLevel } = scoreWeatherReading(
+				item.reading,
+				activeRule
+			);
+			if (riskLevel === item.aiLevel) {
+				console.log(
+					`[seed:weather-ai-review] Bỏ qua "${item.title}": ngưỡng v${activeRule.version} đang áp dụng đã cho kết quả giống AI.`
+				);
+				continue;
+			}
+			const [existing]: Array<{
+				id: string;
+				routeId: string;
+				startsAt: Date;
+				endsAt: Date;
+				seeded: boolean | null;
+			}> = await manager.query(
+				`SELECT t."id", t."route_id" AS "routeId", t."starts_at" AS "startsAt", t."ends_at" AS "endsAt",
+				        (SELECT f."ai_reason" = $2 FROM "trip_weather_forecasts" f WHERE f."trip_id" = t."id"
+				         ORDER BY f."created_at" DESC, f."id" DESC LIMIT 1) AS "seeded"
+				 FROM "trips" t
+				 WHERE t."itinerary"->>'seedFixture' = 'weather-ai-review' AND t."itinerary"->>'key' = $1
+				   AND t."starts_at" > now()
+				 ORDER BY t."starts_at" DESC LIMIT 1`,
+				[item.key, item.aiReason]
+			);
+			if (existing?.seeded) continue;
+			const trip =
+				existing ??
+				(
+					await manager.query(
+						`INSERT INTO "trips" (
+							host_id, route_id, title, description, trip_type, duration_nights, starts_at, ends_at,
+							meeting_point, booking_deadline, capacity_min, capacity_max, seats_taken,
+							price_per_person, status, itinerary
+						)
+						SELECT $1, route."id", $3,
+							'Đi bộ trong ngày cùng người dẫn đoàn địa phương, phù hợp với nhóm bạn và gia đình.',
+							'day_trip', 0, day.start, day.start + interval '9 hours',
+							ST_StartPoint(route."route_geom"::geometry)::geography, day.start - interval '1 day',
+							1, 12, 0, 450000, 'published',
+							jsonb_build_object('seedFixture', 'weather-ai-review', 'key', $5::text)
+						FROM "trekking_routes" route,
+							(SELECT ((now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date + $4::int + time '06:00')
+								AT TIME ZONE 'Asia/Ho_Chi_Minh' AS start) day
+						WHERE route."id" = $2
+						RETURNING "id", "route_id" AS "routeId", "starts_at" AS "startsAt", "ends_at" AS "endsAt"`,
+						[
+							hostId,
+							(routes.find((route) => route.name === item.routeName) ?? routes[0]).id,
+							item.title,
+							item.startsInDays,
+							item.key,
+						]
+					)
+				)[0];
+			// Worst hours fall in the early afternoon of the Trip day.
+			const worstAt = new Date(trip.startsAt.getTime() + 7 * 3_600_000).toISOString();
+			await manager.query(
+				`INSERT INTO "trip_weather_forecasts" (
+					trip_id, route_id, status, trip_starts_at, trip_ends_at, forecast_from, forecast_to,
+					worst_reading, rule_version_id, risk_level, composite_score, criteria_scores, created_by,
+					created_at, checked_at, ai_risk_level, ai_reason, ai_confidence, ai_model,
+					ai_reviewed_at, ai_review_attempts
+				) VALUES (
+					$1, $2, 'available', $3, $4, $3, $4, $5::jsonb, $6, $7, $8, $9::jsonb, $10,
+					now(), now(), $11, $12, $13, 'gemini-3.1-flash-lite', now(), 1
+				)`,
+				[
+					trip.id,
+					trip.routeId,
+					trip.startsAt,
+					trip.endsAt,
+					JSON.stringify({
+						...item.reading,
+						hoursCovered: 9,
+						rainfallAt: worstAt,
+						windAt: worstAt,
+						temperatureAt: worstAt,
+						visibilityAt: worstAt,
+						thunderstormAt: item.reading.thunderstorm ? worstAt : null,
+					}),
+					activeRule.id,
+					riskLevel,
+					compositeScore,
+					JSON.stringify(criteriaScores),
+					hostId,
+					item.aiLevel,
+					item.aiReason,
+					item.aiConfidence,
+				]
+			);
+			console.log(
+				`[seed:weather-ai-review] "${item.title}": theo ngưỡng ${riskLevel}, AI ${item.aiLevel}.`
+			);
+		}
+	});
+	console.log(
+		"[seed:weather-ai-review] Xong. Mở Admin › Quản lý thời tiết › Cần xem lại ngưỡng và Cấu hình ngưỡng."
 	);
 }
 

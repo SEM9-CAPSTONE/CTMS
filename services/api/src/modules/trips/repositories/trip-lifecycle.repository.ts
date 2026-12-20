@@ -73,6 +73,15 @@ export class TripLifecycleRepository {
 		return rows.length > 0;
 	}
 
+	async hasPendingEarlyLeave(manager: EntityManager, tripId: string): Promise<boolean> {
+		const rows: unknown[] = await manager.query(
+			`SELECT 1 FROM trip_early_leave_requests r JOIN booking_members m ON m.id=r.member_id
+			 WHERE r.trip_id=$1 AND r.outcome IS NULL AND m.member_status='joined' LIMIT 1`,
+			[tripId]
+		);
+		return rows.length > 0;
+	}
+
 	async accountableMembers(
 		manager: EntityManager,
 		tripId: string
