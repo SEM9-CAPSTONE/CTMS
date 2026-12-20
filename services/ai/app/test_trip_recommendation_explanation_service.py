@@ -30,8 +30,8 @@ def _sample_payload() -> dict:
             "fitnessLevel": "Trung bình",
             "comfortableDistanceKm": 8.0,
             "comfortableWalkingMinutes": 180,
-            "activityNotes": None,
-            "medicalConditions": [{"name": "Hen suyễn nhẹ", "medication": "Ventolin"}],
+            "hasActivityNotes": False,
+            "hasMedicalConditions": True,
             "experienceYears": 3,
             "preferredTripTypes": ["Qua đêm"],
             "preferredDifficulties": ["Trung bình"],
@@ -68,16 +68,20 @@ def _fake_client(content: str) -> SimpleNamespace:
     return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
 
 
-def test_rejects_pii_fields_in_profile_context():
-    payload = _sample_payload()
-    payload["profile"]["fullName"] = "Nguyễn Văn An"
-    with pytest.raises(ValidationError):
-        TripRecommendationExplanationRequest.model_validate(payload)
-
-    payload2 = _sample_payload()
-    payload2["profile"]["dateOfBirth"] = "1998-10-20"
-    with pytest.raises(ValidationError):
-        TripRecommendationExplanationRequest.model_validate(payload2)
+def test_rejects_pii_and_raw_medical_fields_in_profile_context():
+    for forbidden_key, forbidden_value in [
+        ("fullName", "Nguyễn Văn An"),
+        ("dateOfBirth", "1998-10-20"),
+        ("medicalConditions", [{"name": "Hen suyễn nhẹ", "medication": "Ventolin"}]),
+        ("activityNotes", "Đau khớp gối khi xuống dốc"),
+        ("allergies", [{"name": "Đậu phộng", "severity": "HIGH"}]),
+        ("bloodType", "O+"),
+        ("emergencyNotes", "Cần mang EpiPen"),
+    ]:
+        payload = _sample_payload()
+        payload["profile"][forbidden_key] = forbidden_value
+        with pytest.raises(ValidationError):
+            TripRecommendationExplanationRequest.model_validate(payload)
 
 
 def test_parses_valid_gemini_explanation_json():

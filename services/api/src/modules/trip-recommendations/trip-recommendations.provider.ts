@@ -37,8 +37,8 @@ export interface AiTripExplanationRequest {
 		fitnessLevel: string;
 		comfortableDistanceKm: number | null;
 		comfortableWalkingMinutes: number | null;
-		activityNotes: string | null;
-		medicalConditions: Array<{ name: string; medication: string | null }>;
+		hasActivityNotes: boolean;
+		hasMedicalConditions: boolean;
 		experienceYears: number | null;
 		preferredTripTypes: string[];
 		preferredDifficulties: string[];

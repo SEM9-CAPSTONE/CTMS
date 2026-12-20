@@ -659,17 +659,50 @@ export class BookingsService {
 				const consentAt = new Date();
 				if (existingProfile) {
 					if (!existingProfile.isConsentGranted) {
+						const beforeConsent = {
+							isConsentGranted: existingProfile.isConsentGranted,
+							version: existingProfile.version,
+						};
 						existingProfile.isConsentGranted = true;
 						existingProfile.consentGrantedAt = consentAt;
-						existingProfile.consentRevokedAt = null;
+						existingProfile.version = (existingProfile.version ?? 1) + 1;
 						await healthRepo.save(existingProfile);
+						await manager.getRepository(AuditLog).save({
+							actorId: userId,
+							action: "health_profile.consent_granted",
+							targetType: "user",
+							targetId: userId,
+							before: beforeConsent,
+							after: {
+								isConsentGranted: true,
+								consentGrantedAt: consentAt.toISOString(),
+								version: existingProfile.version,
+								bookingId: saved.id,
+							},
+							reason: "booking_creation_health_consent",
+						});
 					}
 				} else {
-					await healthRepo.save({
+					const createdProfile = await healthRepo.save({
 						userId,
 						isConsentGranted: true,
 						consentGrantedAt: consentAt,
 						consentRevokedAt: null,
+						version: 1,
+					});
+					await manager.getRepository(AuditLog).save({
+						actorId: userId,
+						action: "health_profile.consent_granted",
+						targetType: "user",
+						targetId: userId,
+						before: { isConsentGranted: false, version: 0 },
+						after: {
+							isConsentGranted: true,
+							consentGrantedAt: consentAt.toISOString(),
+							version: createdProfile.version ?? 1,
+							bookingId: saved.id,
+						},
+						reason: "booking_creation_health_consent",
 					});
 				}
 			}

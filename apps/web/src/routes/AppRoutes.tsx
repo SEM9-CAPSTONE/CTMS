@@ -1135,13 +1135,19 @@ function AppRouteContent() {
 		case RoutePath.CAMPER_PROFILE:
 		case RoutePath.PROFILE:
 			return (
-				<CamperProfilePage
-					onBackHome={() => navigateTo(storedUser ? RoutePath.DASHBOARD : RoutePath.HOME)}
-					onNavigateDashboard={() => navigateTo(RoutePath.DASHBOARD)}
-					onNavigateToTrips={() => navigateTo(RoutePath.TRIPS)}
-					onNavigateToBookings={() => navigateTo(RoutePath.BOOKINGS)}
-					onLogout={handleLogout}
-				/>
+				<AppRoleGuard
+					allowedRoles={["camper"]}
+					currentRoles={currentRoles}
+					onNavigateHome={() => navigateTo(storedUser ? RoutePath.DASHBOARD : RoutePath.HOME)}
+				>
+					<CamperProfilePage
+						onBackHome={() => navigateTo(storedUser ? RoutePath.DASHBOARD : RoutePath.HOME)}
+						onNavigateDashboard={() => navigateTo(RoutePath.DASHBOARD)}
+						onNavigateToTrips={() => navigateTo(RoutePath.TRIPS)}
+						onNavigateToBookings={() => navigateTo(RoutePath.BOOKINGS)}
+						onLogout={handleLogout}
+					/>
+				</AppRoleGuard>
 			);
 
 		case RoutePath.HOST_CREATE_TREKKING_ROUTE:

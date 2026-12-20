@@ -16,11 +16,11 @@ export function UnauthorizedViewGuard({ isAuthorized, children }: UnauthorizedVi
 				<ShieldOff size={28} />
 			</div>
 			<h3 className="font-extrabold text-base text-red-950">
-				Quyền truy cập bị từ chối (BR-204 & BR-025)
+				Bạn không có quyền xem thông tin này
 			</h3>
 			<p className="mt-1 text-xs font-medium text-red-800 max-w-md">
-				Thông tin y tế là dữ liệu cá nhân nhạy cảm. Chỉ chính bạn hoặc Host/Porter trực thuộc Trip
-				liên quan có رضایت (Consent) hợp lệ mới được xem thông tin này.
+				Thông tin y tế là dữ liệu cá nhân nhạy cảm. Chỉ chủ tài khoản hoặc chủ chuyến, người dẫn
+				đoàn phụ trách chuyến đi đang diễn ra khi bạn đã đồng ý chia sẻ mới được phép truy cập.
 			</p>
 		</div>
 	);

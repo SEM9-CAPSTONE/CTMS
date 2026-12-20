@@ -592,13 +592,13 @@ class _AlertCard extends StatelessWidget {
           const Divider(height: 1, thickness: 1, color: AppColors.border),
           const SizedBox(height: AppSpacing.md),
 
-          // Alert Item 2: Camper Health
+          // Alert Item 2: Privacy-aware health notice (no hardcoded camper medical data)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: Text(
-                  'Cảnh báo sức khỏe: 1 camper cần hỗ trợ y tế',
+                  'Hỗ trợ y tế theo quyền chia sẻ của chuyến đi',
                   style: AppTypography.bodyStrong.copyWith(
                     fontWeight: FontWeight.w700,
                     color: AppColors.textPrimary,
@@ -607,8 +607,8 @@ class _AlertCard extends StatelessWidget {
               ),
               const SizedBox(width: AppSpacing.sm),
               const CtmsStatusBadge(
-                label: 'Y tế đoàn',
-                status: CtmsStatus.danger,
+                label: 'Quyền riêng tư',
+                status: CtmsStatus.info,
                 showDot: true,
               ),
             ],
@@ -616,31 +616,13 @@ class _AlertCard extends StatelessWidget {
           const SizedBox(height: 6),
           Row(
             children: [
-              const Icon(Icons.schedule_outlined, size: 14, color: AppColors.textSecondary),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  'Ghi nhận: 08:30 sáng nay tại Checkpoint 2',
-                  style: AppTypography.body.copyWith(
-                    color: AppColors.textSecondary,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Row(
-            children: [
               const Icon(Icons.health_and_safety_outlined, size: 14, color: AppColors.textSecondary),
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  'Khách Nguyễn Văn A (Lều 04) - Cần bổ sung điện giải & theo dõi huyết áp',
+                  'Thông tin y tế chỉ hiển thị khi thành viên đã đồng ý chia sẻ trong chuyến đi đang phụ trách.',
                   style: AppTypography.caption.copyWith(color: AppColors.textSecondary),
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
