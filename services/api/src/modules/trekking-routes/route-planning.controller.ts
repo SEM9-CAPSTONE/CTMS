@@ -16,9 +16,10 @@ import { DataSource } from "typeorm";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
+import { readRouteFieldReconciliation } from "../incidents/field-incident-reconciliation";
 import {
 	discoverIncidentCorridor,
-	fetchIncidentReport,
+	fallbackIncidentReport,
 	incidentDiscoveryScope,
 	mergeIncidentReports,
 	refreshIncidentScope,
@@ -356,7 +357,7 @@ export class RoutePlanningController {
 			);
 		} catch {
 			// Provider metadata remains advisory if storage is unavailable.
-			return fetchIncidentReport(selection.place.discoveryScope, selection.place.aliases);
+			return fallbackIncidentReport(selection.place.discoveryScope, selection.place.aliases);
 		}
 	}
 	@Post("incident-route-context")
@@ -393,14 +394,15 @@ export class RoutePlanningController {
 				: undefined,
 		]);
 		const official = assessment?.spatialIncidents ?? [];
-		const facts = [
-			...new Map(
-				[...(areaReport?.validatedExtractions ?? []), ...report.validatedExtractions].map((f) => [
-					f.sourceUrl,
-					f,
-				])
-			).values(),
-		];
+		const mergedReport = mergeIncidentReports(areaReport, report);
+		const facts = mergedReport.validatedExtractions;
+		if (route.source === "CTMS" && facts.length)
+			mergedReport.fieldReconciliations = await readRouteFieldReconciliation(
+				this.db,
+				route.id,
+				facts,
+				host
+			).catch(() => []);
 		const advisory = await resolveDiscoverySpatial(
 			this.db,
 			route.geometry,
@@ -412,7 +414,6 @@ export class RoutePlanningController {
 				: undefined,
 			verifyIncidentCoordinateContext
 		);
-		const mergedReport = mergeIncidentReports(areaReport, report);
 		const searchArea = await resolveDiscoverySearchArea(
 			this.db,
 			route.geometry,

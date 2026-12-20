@@ -77,6 +77,8 @@ export type IncidentGeometry =
 	| { type: "MultiPolygon"; coordinates: Position[][][] };
 export type SpatialIncident = {
 	id: string;
+	incidentId?: string;
+	evidenceId?: string;
 	precision:
 		| "VERIFIED_POINT"
 		| "VERIFIED_SEGMENT"

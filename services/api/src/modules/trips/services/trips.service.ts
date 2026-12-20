@@ -59,6 +59,7 @@ import { TripsRepository } from "../repositories/trips.repository";
 import { hostingRestriction } from "../weather-decisions/host-weather-penalty.policy";
 // biome-ignore lint/style/useImportType: Nest injection
 import { TripImagesService } from "./trip-images.service";
+import { readTripIncidentSnapshot } from "./trip-incident-snapshot";
 
 interface FieldValidationError {
 	field: string;
@@ -254,8 +255,10 @@ export class TripsService {
 		const progress = this.checkpointVisitsRepository
 			? await this.checkpointVisitsRepository.getOperationalProgress(tripId)
 			: null;
+		const incidentSnapshot = await readTripIncidentSnapshot(this.dataSource, trip.route);
 		return {
 			...trip,
+			...(incidentSnapshot ? { incidentSnapshot } : {}),
 			progress,
 			retrievedAt: retrievedAt.toISOString(),
 			weather: {

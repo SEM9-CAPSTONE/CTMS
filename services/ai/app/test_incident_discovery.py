@@ -11,7 +11,7 @@ import httpx
 
 from app.incident_discovery import (
     MODEL_FIELDS, build_evidence_index, gemini_extract, query_plan, resolve_evidence_references,
-    validate_extraction, temporal_access_validation, ExtractionValidationError,
+    validate_extraction, temporal_access_validation, ExtractionValidationError, distinct_incident_evidence,
 )
 from app.incident_discovery_api import authorized_sources, discover, router
 from fastapi import FastAPI
@@ -278,6 +278,47 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(authorized_sources(), {URL: PHYSICAL})
                 path.write_text("not JSON", encoding="utf-8")
                 self.assertEqual(authorized_sources(), {})
+
+    async def test_native_multi_incident_schema_independent_validation(self):
+        road = "đường mòn Đèo Sao Bắc"
+        lines = [f"sạt lở tại Km{marker} trên {road}, tỉnh Hải Vân Giả." for marker in ("12+00", "12+900")]
+        content = "\n".join(lines)
+        index = build_evidence_index(content, URL)
+        items = []
+        for marker, span in zip(("12+00", "12+900"), index):
+            values = {"incidentType": "sạt lở", "location": "Km" + marker,
+                      "affectedRoadOrTrail": road, "administrativeArea": "Hải Vân Giả"}
+            items.append({**{f: values.get(f) for f in MODEL_FIELDS},
+                          "sourceUrl": URL, "evidenceReferences": {
+                              f: [span] if f in values else [] for f in MODEL_FIELDS}})
+        invalid = {**items[0], "location": "Km99"}
+        calls = []
+        def handler(req):
+            calls.append(req.url.path)
+            if req.url.path.endswith(":countTokens"):
+                return httpx.Response(200, json={"totalTokens": 400})
+            schema = json.loads(req.content)["generationConfig"]["responseSchema"]
+            self.assertEqual(schema["required"], ["incidents"])
+            self.assertEqual(schema["properties"]["incidents"]["maxItems"], 3)
+            self.assertEqual(set(schema["properties"]["incidents"]["items"]["properties"]["evidenceReferences"]["required"]), set(MODEL_FIELDS))
+            return httpx.Response(200, json={"candidates": [{"finishReason": "STOP", "content": {
+                "parts": [{"text": json.dumps({"incidents": [*items, invalid]}, ensure_ascii=False)}]}}]})
+        with patch.dict(os.environ, {"AI_SURVIVAL_PROVIDER": "gemini", "AI_SURVIVAL_MODEL": "gemini-3.5-flash-lite",
+                                      "GEMINI_API_KEY": "fixture-only", "AI_SURVIVAL_LLM_TIMEOUT_MS": "10000",
+                                      "GEMINI_QUOTA_REDIS_URL": "", "AI_SURVIVAL_TOKEN_COUNT_CACHE_ENABLED": "false"}):
+            result = await gemini_extract(None, URL, content, True, authorized=True, multiple=True,
+                                          transport=httpx.MockTransport(handler))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(result["validationDecision"], "ACCEPTED")
+        self.assertEqual(result["rejectedIncidentCount"], 1)
+        self.assertEqual([item["extracted"]["location"] for item in result["incidents"]], ["Km12+00", "Km12+900"])
+
+    def test_multi_incident_rejects_status_borrowed_from_other_event_anchor(self):
+        first = {"extracted": {"location": "Km12+00", "currentStatus": "PERSISTING"},
+                 "evidenceReferences": {"location": ["A"], "currentStatus": ["B"]}}
+        second = {"extracted": {"location": "Km12+900", "currentStatus": "PERSISTING"},
+                  "evidenceReferences": {"location": ["B"], "currentStatus": ["B"]}}
+        self.assertEqual(distinct_incident_evidence([first, second]), [second])
 
     async def test_internal_endpoint_flag_and_auth(self):
         app = FastAPI()

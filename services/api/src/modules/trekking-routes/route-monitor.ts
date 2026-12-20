@@ -1,7 +1,11 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { DataSource } from "typeorm";
 import { digest } from "../route-safety/eligibility";
-import { discoveryEnabled, refreshBoundRoute } from "../route-safety/incident-discovery";
+import {
+	discoveryEnabled,
+	refreshBoundRoute,
+	resumeIncidentInvestigations,
+} from "../route-safety/incident-discovery";
 import { type NoticePolicy, collectNotices } from "../route-safety/official-access";
 import { RouteSafetyService } from "../route-safety/route-safety.service";
 import type { GeoLineString } from "./entities/trekking-route.entity";
@@ -19,7 +23,11 @@ export class RouteMonitor {
 		@Inject(RouteSafetyService) private safety: RouteSafetyService
 	) {}
 	onModuleInit() {
-		if (process.env.ROUTE_MONITOR_ENABLED !== "true" || process.env.NODE_ENV === "test") return;
+		if (
+			(process.env.ROUTE_MONITOR_ENABLED !== "true" && !discoveryEnabled()) ||
+			process.env.NODE_ENV === "test"
+		)
+			return;
 		this.timer = setInterval(() => void this.tick(), 60000);
 		this.timer.unref();
 	}
@@ -30,12 +38,17 @@ export class RouteMonitor {
 		if (this.running) return;
 		this.running = true;
 		try {
+			if (discoveryEnabled())
+				await resumeIncidentInvestigations(this.db).catch(() =>
+					this.logger.warn("Incident investigations unavailable")
+				);
+			if (process.env.ROUTE_MONITOR_ENABLED !== "true") return;
 			const jobs = await this.db.query(`WITH chosen AS (
  SELECT r.id,r.host_id,ST_AsGeoJSON(r.route_geom::geometry)::json AS line, r.name
  FROM trekking_routes r LEFT JOIN route_monitor_state s ON s.route_id=r.id
  WHERE r.status IN ('active','pending_approval','draft') AND r.route_geom IS NOT NULL AND
  (s.route_id IS NULL OR s.next_check<=now() OR (s.updated_at<r.updated_at AND s.updated_at<now()-interval '1 minute'))
- ORDER BY EXISTS(SELECT 1 FROM trips t WHERE t.route_id=r.id AND t.status='published' AND t.starts_at BETWEEN now() AND now()+interval '7 days') DESC,r.status='active' DESC,s.next_check NULLS FIRST LIMIT 1 FOR UPDATE OF r SKIP LOCKED),
+ ORDER BY EXISTS(SELECT 1 FROM trips t WHERE t.route_id=r.id AND t.status='ongoing') DESC, EXISTS(SELECT 1 FROM trips t WHERE t.route_id=r.id AND t.status='published' AND t.starts_at BETWEEN now() AND now()+interval '7 days') DESC,r.status='active' DESC,s.next_check NULLS FIRST LIMIT 1 FOR UPDATE OF r SKIP LOCKED),
  claim AS (INSERT INTO route_monitor_state(route_id,updated_at,next_check) SELECT id,now(),now()+interval '15 minutes' FROM chosen ON CONFLICT(route_id) DO UPDATE SET updated_at=now(),next_check=excluded.next_check RETURNING route_id)
  SELECT chosen.* FROM chosen JOIN claim ON route_id=id`);
 			for (const r of jobs) {
@@ -151,8 +164,8 @@ WHERE t.route_id=$1 AND t.status IN ('published','pending_approval') AND t.start
 							[r.id, `access:${r.id}:${digest([state.revision, revision])}`, JSON.stringify(line)]
 						);
 					await tx.query(
-						`UPDATE route_monitor_state SET revision=$2,has_alert=$3,next_check=now()+CASE WHEN EXISTS(SELECT 1 FROM trips WHERE route_id=$1 AND status='published' AND starts_at BETWEEN now() AND now()+interval '7 days') THEN interval '1 hour' ELSE interval '12 hours' END WHERE route_id=$1`,
-						[r.id, revision, hasAlert]
+						`UPDATE route_monitor_state SET revision=$2,has_alert=$3,next_check=now()+CASE WHEN EXISTS(SELECT 1 FROM trips WHERE route_id=$1 AND status='ongoing') THEN interval '15 minutes' WHEN EXISTS(SELECT 1 FROM trips WHERE route_id=$1 AND status='published' AND starts_at BETWEEN now() AND now()+interval '7 days') THEN interval '1 hour' ELSE interval '12 hours' END WHERE route_id=$1 AND EXISTS(SELECT 1 FROM trekking_routes WHERE id=$1 AND ST_AsGeoJSON(route_geom::geometry)::jsonb=$4::jsonb)`,
+						[r.id, revision, hasAlert, JSON.stringify(line)]
 					);
 				});
 			}

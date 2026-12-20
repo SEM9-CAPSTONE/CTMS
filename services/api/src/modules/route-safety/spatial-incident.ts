@@ -19,6 +19,9 @@ export type SpatialReference = {
 };
 export type SpatialIncident = {
 	id: string;
+	incidentId?: string;
+	evidenceId?: string;
+	lifecycleStatus?: IncidentLifecycle;
 	precision: SpatialPrecision;
 	applicability:
 		| "CONFIRMED_INTERSECTION"
@@ -253,6 +256,10 @@ function evidenceValue<T>(claim?: EvidenceClaim<T>): T | undefined {
 }
 export type DiscoverySpatialFact = {
 	sourceUrl: string;
+	incidentId?: string;
+	evidenceId?: string;
+	statusObservedDate?: string | null;
+	effectiveUntil?: string | null;
 	discoveryScope?: string;
 	eventDate?: string | null;
 	temporalStatus?: string;
@@ -268,6 +275,50 @@ export type DiscoverySpatialFact = {
 	commercialRestriction?: string | null;
 	spatialPrecision?: string | null;
 };
+
+export type IncidentLifecycle =
+	| "NEWLY_REPORTED"
+	| "ONGOING"
+	| "HISTORICAL"
+	| "RECOVERED"
+	| "EXPIRED"
+	| "CONFLICTING"
+	| "UNKNOWN";
+/** Expired evidence isn't proof of recovery. A reopening is a source report, not an authoritative decision. */
+export function incidentLifecycle(
+	fact: DiscoverySpatialFact,
+	asOf = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+): IncidentLifecycle {
+	if (fact.spatialEvidence?.status === "CONFLICT") return "CONFLICTING";
+	if (fact.temporalStatus === "RETAINED_REPORT_REVIEW") return "UNKNOWN";
+	if (fact.temporalStatus?.includes("HISTORICAL")) return "HISTORICAL";
+	if (fact.effectiveUntil && fact.effectiveUntil < asOf) return "EXPIRED";
+	if (
+		fact.temporalStatus === "FUTURE_DATE_REVIEW" ||
+		fact.temporalStatus === "FUTURE_EFFECTIVE" ||
+		fact.temporalStatus === "PLAN_NOT_IMPLEMENTATION"
+	)
+		return "UNKNOWN";
+	if (
+		fact.statusObservedDate &&
+		Date.parse(asOf) - Date.parse(fact.statusObservedDate) > 30 * 86400000
+	)
+		return "HISTORICAL";
+	if (
+		fact.currentStatus === "RESOLVED" &&
+		fact.statusObservedDate &&
+		fact.statusObservedDate <= asOf
+	)
+		return "RECOVERED";
+	if (
+		fact.currentStatus === "PERSISTING" &&
+		fact.statusObservedDate &&
+		fact.statusObservedDate <= asOf
+	)
+		return "ONGOING";
+	if (fact.eventDate === asOf) return "NEWLY_REPORTED";
+	return "UNKNOWN";
+}
 
 /** An area-level search lead is not a mapped incident. Only display the confirmed
  * area itself, never a guessed point or the extent of a hazard. */
@@ -398,7 +449,10 @@ export async function resolveDiscoverySpatial(
 		if (fact.commercialRestriction) categories.push("COMMERCIAL");
 		for (const category of categories) {
 			const r: SpatialIncident = {
-				id: `${fact.sourceUrl}:${category}`,
+				id: `${fact.evidenceId ?? fact.sourceUrl}:${category}`,
+				incidentId: fact.incidentId,
+				evidenceId: fact.evidenceId,
+				lifecycleStatus: incidentLifecycle(fact),
 				precision: "UNRESOLVED",
 				applicability: "UNRESOLVED_SCOPE",
 				category,
@@ -420,6 +474,7 @@ export async function resolveDiscoverySpatial(
 				const conflicting =
 					fact.spatialEvidence?.status === "CONFLICT" ||
 					(identityKey !== undefined && (pointsByIdentity.get(identityKey)?.size ?? 0) > 1);
+				if (conflicting) r.lifecycleStatus = "CONFLICTING";
 				if (scopeName && fact.administrativeArea && !conflicting) {
 					const evidence =
 						fact.spatialEvidence?.version === 1 ? fact.spatialEvidence.fields : undefined;

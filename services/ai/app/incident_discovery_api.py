@@ -1,5 +1,8 @@
 """Bounded, opt-in discovery. Results are advisory, never route/trip decisions."""
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import os
 import time
@@ -20,6 +23,36 @@ from app.incident_spatial_evidence import followup_plans, limit, spatial_evidenc
 router = APIRouter()
 # Bounded concurrently across discovery jobs in this AI process.
 _spatial_slots = asyncio.Semaphore(3)
+_CONTINUATION_MAX_BYTES = 262144
+
+
+def continuation_encode(location, aliases, hits, result, quota_blocked, secret):
+    """Signed, metadata-only continuation; no snippets or authorization content."""
+    payload = json.dumps({"version": 1, "created": int(time.time()), "location": location,
+                          "aliases": aliases, "hits": list(hits.values()), "result": result,
+                          "quotaBlocked": quota_blocked}, ensure_ascii=False, separators=(",", ":")).encode()
+    if not secret or len(payload) > _CONTINUATION_MAX_BYTES:
+        return None
+    signature = hmac.new(secret.encode(), b"ctms-incident-continuation\0" + payload, hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(payload).decode() + "." + signature
+
+
+def continuation_decode(token, location, aliases, secret):
+    try:
+        if not secret or len(token) > 2 * _CONTINUATION_MAX_BYTES:
+            raise ValueError()
+        encoded, signature = token.split(".")
+        payload = base64.b64decode(encoded, altchars=b"-_", validate=True)
+        expected = hmac.new(secret.encode(), b"ctms-incident-continuation\0" + payload, hashlib.sha256).hexdigest()
+        if len(payload) > _CONTINUATION_MAX_BYTES or not hmac.compare_digest(signature, expected):
+            raise ValueError()
+        data = json.loads(payload)
+        if (data["version"] != 1 or data["location"] != location or data["aliases"] != list(aliases)
+                or not 0 <= time.time() - data["created"] <= 3600):
+            raise ValueError()
+        return data
+    except (ValueError, TypeError, KeyError, UnicodeError):
+        raise HTTPException(status_code=409, detail="Incident continuation invalid, expired or mismatched") from None
 
 
 def enabled():
@@ -52,6 +85,25 @@ def empty(status):
     return {"status": status, "candidates": [], "validatedExtractions": []}
 
 
+def incident_identity(url, facts, spatial=None, references=None):
+    """Cross-source identity only on explicit, independently validated event anchors."""
+    anchor = [facts.get(field) for field in ("incidentType", "location", "affectedRoadOrTrail",
+                                            "administrativeArea", "eventDate")]
+    # Do not equate an observation date, road centroid or source publication with event identity.
+    if all(isinstance(v, str) and v for v in anchor):
+        identity = ["event", *anchor]
+    else:
+        identity = ["source-event", url, *anchor, facts.get("commercialRestriction"),
+                    facts.get("restrictionScope"), facts.get("statusObservedDate"),
+                    facts.get("effectiveDate"), facts.get("accessRestriction"),
+                    {field: (references or {}).get(field, []) for field in
+                     ("location", "eventDate", "incidentType", "commercialRestriction", "accessRestriction")}]
+    digest = lambda value: hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()).hexdigest()
+    incident_id = "incident-" + digest(identity)[:32]
+    evidence = {k: v for k, v in facts.items() if k not in ("supportingEvidence", "evidenceReferences")}
+    return {"incidentId": incident_id, "evidenceId": "evidence-" + digest([url, incident_id, evidence, spatial, references])[:32]}
+
+
 def select_discovery_candidates(candidates, limit=8):
     """Reserve one slot per evidenced category, then fill by quality. Query intent is not evidence."""
     def rank(c):
@@ -72,14 +124,15 @@ def select_discovery_candidates(candidates, limit=8):
 
 
 async def discover(client, location, key, authorized, *, confirmed=False, extractor=gemini_extract,
-                   aliases=(), diagnostics=None, spatial_calls=None):
+                   aliases=(), diagnostics=None, spatial_calls=None, defer_spatial=False,
+                   continuation_token=None, continuation_secret=None):
     try:
         name, areas = location_parts(location)
     except ValueError:
         return empty("LOCATION_UNCONFIRMED")
     if not areas or len(areas) > 2 or exact_phrase(name, areas[0]):
         return empty("LOCATION_UNCONFIRMED")
-    if not key:
+    if not key and not continuation_token:
         return empty("UNAVAILABLE")
     result = empty("UNAVAILABLE")
     hits = {}
@@ -153,25 +206,46 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 candidate["incidentSearchTerms"] = list(dict.fromkeys(candidate.get("incidentSearchTerms", []) + hit.get("incidentSearchTerms", [])))[:3]
                 candidate["mentionedChainageMeters"] = sorted(set(candidate["mentionedChainageMeters"] + hit.get("mentionedChainageMeters", [])))[:12]
 
-    reports = await asyncio.gather(*(execute(plan) for plan in plans))
-    collect(reports)
-    # Only retry discovery on actual completed searches, never on provider/quota failure alone.
-    if not hits and completed and not any(r.get("status") in ("RATE_LIMITED", "AUTH_REQUIRED", "QUOTA_OR_PLAN_BLOCKED") for r in reports) and asyncio.get_running_loop().time() < deadline:
-        fallback = query_plan(primary, aliases=aliases, fallback=True)
-        plans.extend(fallback)
-        fallback_reports = await asyncio.gather(*(execute(plan) for plan in fallback))
-        reports.extend(fallback_reports)
-        collect(fallback_reports)
-    result["candidates"] = select_discovery_candidates(hits.values())
-    result["parentAreaStatus"] = "RESOLVED" if len(areas) == 2 else "UNRESOLVED"
-    result["searchCoverage"] = "COMPLETE" if completed == len(plans) else "INCOMPLETE"
-    result["discoveryVersion"] = 3
-    result["candidateRankingVersion"] = 1
-    result["searchCounts"] = {"planned": len(plans), "completed": completed, "rawResults": raw_count,
-                              "uniqueCandidates": len(hits)}
-    result["status"] = ("AVAILABLE" if completed == len(plans) else "PARTIAL") if hits else (
-        "UNAVAILABLE" if not completed else "PARTIAL" if completed != len(plans) else
-        "FILTERED_RESULTS" if raw_count else "NO_RAW_RESULTS")
+    blocked = {"RATE_LIMITED", "AUTH_REQUIRED", "QUOTA_OR_PLAN_BLOCKED"}
+    if continuation_token:
+        saved = continuation_decode(continuation_token, location, aliases, continuation_secret)
+        result = saved["result"]
+        hits = {c["sourceUrl"]: c for c in saved["hits"]}
+        # Reuse the same candidate objects so statuses stay synchronized.
+        result["candidates"] = [hits[c["sourceUrl"]] for c in result["candidates"]]
+        completed, raw_count = result["searchCounts"]["completed"], result["searchCounts"]["rawResults"]
+        planned_count = result["searchCounts"]["planned"]
+        quota_blocked = saved["quotaBlocked"] or not key
+    else:
+        reports = await asyncio.gather(*(execute(plan) for plan in plans))
+        collect(reports)
+        # Only retry discovery on completed searches, never on provider/quota failure alone.
+        if not hits and completed and not any(r.get("status") in blocked for r in reports) and asyncio.get_running_loop().time() < deadline:
+            fallback = query_plan(primary, aliases=aliases, fallback=True)
+            plans.extend(fallback)
+            fallback_reports = await asyncio.gather(*(execute(plan) for plan in fallback))
+            reports.extend(fallback_reports)
+            collect(fallback_reports)
+        planned_count = len(plans)
+        quota_blocked = any(r.get("status") in blocked for r in reports)
+        result["candidates"] = select_discovery_candidates(hits.values())
+        result["parentAreaStatus"] = "RESOLVED" if len(areas) == 2 else "UNRESOLVED"
+        result["searchCoverage"] = "COMPLETE" if completed == planned_count else "INCOMPLETE"
+        result["discoveryVersion"] = 3
+        result["candidateRankingVersion"] = 1
+        result["searchCounts"] = {"planned": planned_count, "completed": completed, "rawResults": raw_count,
+                                  "uniqueCandidates": len(hits)}
+        result["status"] = ("AVAILABLE" if completed == planned_count else "PARTIAL") if hits else (
+            "UNAVAILABLE" if not completed else "PARTIAL" if completed != planned_count else
+            "FILTERED_RESULTS" if raw_count else "NO_RAW_RESULTS")
+        if defer_spatial and hits:
+            token = continuation_encode(location, aliases, hits, result, quota_blocked, continuation_secret)
+            # No continuation means the request cannot promise future work.
+            result["spatialVersion"] = 2
+            result["spatialFollowup"] = {"status": "QUEUED" if token else "INCOMPLETE", "planned": 0, "completed": 0}
+            if token:
+                result["continuationToken"] = token
+            return result
     # Bounded shared budget; prioritize material commercial signals as well as physical reports.
     attempted = 0
     deadline = asyncio.get_running_loop().time() + 20
@@ -193,6 +267,7 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
             try:
                 async with asyncio.timeout_at(deadline):
                     extraction = await extractor(client, url, content, confirmed, authorized=True,
+                                                 **({"multiple": True} if extractor is gemini_extract and not followup else {}),
                                                  **({"output_tokens": tokens} if followup else {}))
             except (TimeoutError, httpx.HTTPError):
                 candidate["extractionStatus"] = "UNAVAILABLE"
@@ -201,27 +276,35 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
             if decision != "ACCEPTED":
                 candidate["extractionStatus"] = "REJECTED" if decision == "REJECTED" else "UNAVAILABLE"
                 continue
-            facts = extraction["extracted"]
-            # Require the extracted place/trail AND administration to match the selected scope;
-            # do not use search relevance alone to establish applicability.
-            if not (any(scope_phrase(facts.get(f) or "", target) for f in ("location", "affectedRoadOrTrail") for target in (name, areas[1] if len(areas) == 2 else name))
-                    and scope_phrase(facts.get("administrativeArea") or "", areas[0])):
-                candidate["extractionStatus"] = "SOURCE_SCOPE_UNVERIFIED"
-                continue
-            if not any(facts.get(f) for f in ("incidentType", "physicalCondition", "accessRestriction", "commercialRestriction")):
-                candidate["extractionStatus"] = "NO_RELEVANT_FACTS"
-                continue
-            candidate["extractionStatus"] = "EVIDENCE_VALIDATED"
-            # Do not return source content, rejected candidates, or provider diagnostics.
-            result["validatedExtractions"].append({
-                "sourceUrl": url, "verificationStatus": "EVIDENCE_VALIDATED",
-                "temporalStatus": extraction["accessValidation"]["temporalStatus"],
-                **{f: facts.get(f) for f in ("incidentType", "physicalCondition", "accessRestriction",
-                                           "commercialRestriction", "restrictionScope", "statusObservedDate",
-                                           "location", "administrativeArea", "affectedRoadOrTrail", "spatialPrecision",
-                                           "effectiveDate", "effectiveUntil", "currentStatus", "eventDate")},
-                "spatialEvidence": spatial_evidence(url, content, facts),
-            })
+            for item in extraction.get("incidents", [extraction]):
+                facts = item["extracted"]
+                # Require the extracted place/trail AND administration to match the selected scope;
+                # do not use search relevance alone to establish applicability.
+                if not (any(scope_phrase(facts.get(f) or "", target) for f in ("location", "affectedRoadOrTrail") for target in (name, areas[1] if len(areas) == 2 else name))
+                        and scope_phrase(facts.get("administrativeArea") or "", areas[0])):
+                    if candidate["extractionStatus"] != "EVIDENCE_VALIDATED":
+                        candidate["extractionStatus"] = "SOURCE_SCOPE_UNVERIFIED"
+                    continue
+                if not any(facts.get(f) for f in ("incidentType", "physicalCondition", "accessRestriction", "commercialRestriction")):
+                    if candidate["extractionStatus"] != "EVIDENCE_VALIDATED":
+                        candidate["extractionStatus"] = "NO_RELEVANT_FACTS"
+                    continue
+                candidate["extractionStatus"] = "EVIDENCE_VALIDATED"
+                # Do not return source content, rejected candidates, or provider diagnostics.
+                spatial = spatial_evidence(url, content, facts)
+                ids = incident_identity(url, facts, spatial, item.get("evidenceReferences"))
+                if any(f.get("evidenceId") == ids["evidenceId"] for f in result["validatedExtractions"]):
+                    continue
+                result["validatedExtractions"].append({
+                    **ids, "sourceUrl": url, "verificationStatus": "EVIDENCE_VALIDATED",
+                    "temporalStatus": item["accessValidation"]["temporalStatus"],
+                    **{f: facts.get(f) for f in ("incidentType", "physicalCondition", "accessRestriction",
+                                               "commercialRestriction", "restrictionScope", "statusObservedDate",
+                                               "location", "administrativeArea", "affectedRoadOrTrail", "spatialPrecision",
+                                               "effectiveDate", "effectiveUntil", "currentStatus", "eventDate")},
+                    "spatialEvidence": spatial,
+                    "evidenceReferences": item.get("evidenceReferences", {}),
+                })
     await extract_candidates(result["candidates"])
     # Independent bounded follow-up budget per scope; retain base discovery/ranking.
     # New sources are evaluated independently, never merged into a prior incident.
@@ -234,14 +317,13 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
     # Plan from ALL eligible discovery leads, not the capped, authority-first UI list.
     followup = followup_plans(hits.values(), result["validatedExtractions"], primary, aliases)
     initial_targets = {p["targetKey"] for p in followup}
-    blocked = {"RATE_LIMITED", "AUTH_REQUIRED", "QUOTA_OR_PLAN_BLOCKED"}
     spatial_status = ("DISABLED" if not (budget and rounds and seconds) else
-                      "INCOMPLETE" if followup or completed != len(plans) else "NOT_NEEDED")
+                      "INCOMPLETE" if followup or completed != planned_count else "NOT_NEEDED")
     result["spatialFollowup"] = {"status": spatial_status, "planned": 0, "completed": 0,
                                  "eligibleTargets": len(initial_targets), "searchedTargets": 0,
                                  "deferredTargets": len(initial_targets)}
     stats = result["spatialFollowup"]
-    if followup and budget and rounds and seconds and completed and not any(r.get("status") in blocked for r in reports):
+    if followup and budget and rounds and seconds and completed and not quota_blocked:
         deadline = asyncio.get_running_loop().time() + seconds
         original = set(hits)
         base_completed, base_raw = completed, raw_count
@@ -260,8 +342,14 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
             if intent == "SPATIAL_REFERENCE":
                 # Continue the chosen targets, selecting richer validated context if available.
                 # A new unrelated hit cannot silently replace the original target.
-                options.sort(key=lambda p: (p["targetKey"] not in first_targets,
-                                            not p["validatedContext"] if p["targetKey"] in first_targets else False))
+                def continues_target(p):
+                    return any(p["targetKey"] == first["targetKey"] or (
+                        not first["validatedContext"] and first["targetChainageMeters"] is not None
+                        and first["targetChainageMeters"] == p["targetChainageMeters"]
+                        and first["searchScope"] == p["searchScope"])
+                        for first in first_targets)
+                options.sort(key=lambda p: (not continues_target(p),
+                                            not p["validatedContext"] if continues_target(p) else False))
             batch = []
             chosen = set()
             for p in options:
@@ -278,7 +366,7 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
             stats["planned"] += len(batch)
             searched.update(chosen)
             if intent == "SPATIAL_COORDINATES":
-                first_targets = [p["targetKey"] for p in batch]
+                first_targets = batch
             responses = await asyncio.gather(*(execute(p) for p in batch))
             collect(responses)
             new = select_discovery_candidates((c for url, c in hits.items() if url not in original), limit=4-len(added)) if len(added) < 4 else []
@@ -302,6 +390,8 @@ class DiscoveryRequest(BaseModel):
     location: str = Field(min_length=3, max_length=300)
     aliases: list[str] = Field(default_factory=list, max_length=10)
     spatialFollowupCalls: int | None = Field(default=None, ge=0, le=4)
+    deferSpatial: bool = False
+    continuationToken: str | None = Field(default=None, max_length=2 * _CONTINUATION_MAX_BYTES)
 
 
 @router.post("/route-incident-discovery", dependencies=[Depends(require_token)])
@@ -310,10 +400,13 @@ async def route_incident_discovery(payload: DiscoveryRequest):
         raise HTTPException(status_code=404)
     async with httpx.AsyncClient(timeout=4, follow_redirects=False, trust_env=False) as client:
         return await discover(client, payload.location, os.getenv("TAVILY_API_KEY"), authorized_sources(),
-                              confirmed=os.getenv("ROUTE_DISCOVERY_GEMINI_CONFIRMED", "").lower() == "true", aliases=payload.aliases, spatial_calls=payload.spatialFollowupCalls)
+                              confirmed=os.getenv("ROUTE_DISCOVERY_GEMINI_CONFIRMED", "").lower() == "true", aliases=payload.aliases,
+                              spatial_calls=payload.spatialFollowupCalls, defer_spatial=payload.deferSpatial,
+                              continuation_token=payload.continuationToken,
+                              continuation_secret=os.getenv("AI_SURVIVAL_SERVICE_TOKEN", "").strip())
 
 
-async def diagnostic_run(scopes, *, authorized_extraction=False):
+async def diagnostic_run(scopes, *, authorized_extraction=False, deferred_spatial=False):
     """Operator-only diagnostic; extraction disabled unless explicitly requested and authorized."""
     from dotenv import load_dotenv
     parents = Path(__file__).resolve().parents
@@ -330,8 +423,22 @@ async def diagnostic_run(scopes, *, authorized_extraction=False):
     async with httpx.AsyncClient(timeout=4, follow_redirects=False, trust_env=False) as client:
         for scope in scopes:
             queries = []
-            result = await discover(client, scope, os.getenv("TAVILY_API_KEY"), authorized, confirmed=authorized_extraction, diagnostics=queries.append)
-            print(json.dumps({"scope": scope, "queries": queries, "result": result}, ensure_ascii=False), flush=True)
+            key = os.getenv("TAVILY_API_KEY")
+            if not deferred_spatial:
+                result = await discover(client, scope, key, authorized, confirmed=authorized_extraction, diagnostics=queries.append)
+                print(json.dumps({"scope": scope, "queries": queries, "result": result}, ensure_ascii=False), flush=True)
+                continue
+            secret = os.getenv("AI_SURVIVAL_SERVICE_TOKEN", "").strip()
+            result = await discover(client, scope, key, authorized, confirmed=authorized_extraction,
+                                    diagnostics=queries.append, defer_spatial=True, continuation_secret=secret)
+            token = result.pop("continuationToken", None)
+            print(json.dumps({"scope": scope, "phase": "INITIAL", "queries": queries, "result": result}, ensure_ascii=False), flush=True)
+            if token:
+                queries = []
+                completed = await discover(client, scope, key, authorized, confirmed=authorized_extraction,
+                                           diagnostics=queries.append, continuation_token=token, continuation_secret=secret)
+                completed.pop("continuationToken", None)
+                print(json.dumps({"scope": scope, "phase": "CONTINUATION", "queries": queries, "result": completed}, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
@@ -339,5 +446,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run bounded live incident discovery (search-only by default)")
     parser.add_argument("scopes", nargs="+", help="Confirmed place|administration[|parent] search scopes")
     parser.add_argument("--authorized-extraction", action="store_true", help="Enable Gemini only for content in the approved manifest")
+    parser.add_argument("--deferred-spatial", action="store_true", help="Run initial notice then signed continuation separately; do not print the token")
     args = parser.parse_args()
-    asyncio.run(diagnostic_run(args.scopes, authorized_extraction=args.authorized_extraction))
+    asyncio.run(diagnostic_run(args.scopes, authorized_extraction=args.authorized_extraction, deferred_spatial=args.deferred_spatial))

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_client.dart';
@@ -5,6 +7,7 @@ import '../../../core/api/api_endpoints.dart';
 import '../../checkpoint_arrivals/application/checkpoint_arrival_controller.dart';
 import '../../gps_tracking/application/gps_tracking_controller.dart';
 import '../../gps_tracking/domain/gps_tracking_models.dart';
+import '../../incidents/domain/incident_snapshot.dart';
 import '../../offline_map/application/offline_map_controller.dart';
 import '../../offline_map/domain/offline_map_models.dart';
 import '../../offline_packages/application/package_download_controller.dart';
@@ -33,12 +36,15 @@ CamperTripPhase camperTripPhase(String? tripStatus, String? bookingStatus) {
 typedef CamperRoutePreview = ({
   OfflineRouteGeometry route,
   List<OfflineMapCheckpoint> checkpoints,
+  TripIncidentSnapshot? incidentSnapshot,
 });
 
 final camperRoutePreviewProvider = FutureProvider.autoDispose
     .family<CamperRoutePreview?, String>((ref, tripId) async {
       final account = ref.watch(offlinePackageAccountProvider);
       if (account == null) return null;
+      final refresh = Timer(const Duration(minutes: 1), ref.invalidateSelf);
+      ref.onDispose(refresh.cancel);
       final response = await ref
           .watch(apiClientProvider)
           .get<Map<String, Object?>>(
@@ -61,6 +67,7 @@ final camperRoutePreviewProvider = FutureProvider.autoDispose
             .whereType<Map<String, Object?>>()
             .map(OfflineMapCheckpoint.fromJson)
             .toList(growable: false),
+        incidentSnapshot: TripIncidentSnapshot.parse(data?['incidentSnapshot']),
       );
     });
 

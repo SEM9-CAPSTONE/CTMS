@@ -19,7 +19,7 @@ def limit(name, default, maximum):
         return default
 
 
-KM = r"km\s*(\d{1,5})(?:\s*\+\s*(\d{1,3}))?"
+KM = r"\bkm\s*(\d{1,5})(?:\s*\+\s*(\d{1,3}))?(?![\w+]|\s*\+)"
 PAIR = re.compile(r"(?:vĩ độ|latitude|lat)\s*[:=]\s*(\d{1,2}\.\d+)\s*[,;]\s*(?:kinh độ|longitude|lon|lng)\s*[:=]\s*(\d{1,3}\.\d+)", re.I)
 REVERSE_PAIR = re.compile(r"(?:kinh độ|longitude|lon|lng)\s*[:=]\s*(\d{1,3}\.\d+)\s*[,;]\s*(?:vĩ độ|latitude|lat)\s*[:=]\s*(\d{1,2}\.\d+)", re.I)
 CRS = re.compile(r"\b(?:WGS\s*84|EPSG\s*:\s*4326)\b", re.I)
@@ -76,13 +76,20 @@ def spatial_evidence(url, content, facts):
 
     # A pair in a document is NOT necessarily the incident position. Require an
     # explicit incident-coordinate statement with the validated road/place and
-    # datum in the same segment. Any competing pair makes it ambiguous.
-    pairs = {(float(m[2]), float(m[1])) for m in PAIR.finditer(content)}
-    pairs |= {(float(m[1]), float(m[2])) for m in REVERSE_PAIR.finditer(content)}
+    # datum in the same segment. Competing pairs remain ambiguous unless
+    # the source explicitly distinguishes another road marker.
+    def coordinate_pairs(text):
+        return ({(float(m[2]), float(m[1])) for m in PAIR.finditer(text)}
+                | {(float(m[1]), float(m[2])) for m in REVERSE_PAIR.finditer(text)})
+
+    marker = chainage(place)
+    eligible_segments = [s for s in index.values()
+                         if marker is None or not chainages(s["text"]) or marker in chainages(s["text"])]
+    pairs = set().union(*(coordinate_pairs(s["text"]) for s in eligible_segments))
     conflict = len(pairs) > 1
     if len(pairs) == 1:
         lon, lat = next(iter(pairs))
-        for segment in index.values():
+        for segment in eligible_segments:
             text = segment["text"]
             if not (102 <= lon <= 110 and 8 <= lat <= 24 and CRS.search(text) and not OTHER_CRS.search(text)
                     and (PAIR.search(text) or REVERSE_PAIR.search(text))):
@@ -111,40 +118,42 @@ def followup_plans(candidates, facts, primary, aliases=(), *, as_of=None):
     A target groups search effort only, never incident identity or evidence.
     Repeated URLs/domains and multi-marker articles must not monopolize calls.
     """
-    by_url = {f["sourceUrl"]: f for f in facts}
+    by_url = {}
+    for fact in facts:
+        by_url.setdefault(fact["sourceUrl"], []).append(fact)
     as_of = as_of or calendar_date.today()
     groups = {}
     for candidate in candidates:
         if not (candidate.get("physicalSearchSignal") or candidate.get("accessSearchSignal")):
             continue
         source = candidate["sourceUrl"]
-        fact = by_url.get(source, {})
-        spatial = fact.get("spatialEvidence", {})
-        has_coordinates = spatial.get("status") != "CONFLICT" and bool(spatial.get("fields", {}).get("coordinates"))
         scopes = candidate.get("searchScopes") or [primary]
         scope = primary if primary in scopes else scopes[0]
-        place = fact.get("location")
-        fields = spatial.get("fields", {})
-        verified_chainage = fields.get("chainage", {}).get("value", {})
         # Validated facts must never be attributed to another lexical marker in the article.
         markers = set(candidate.get("mentionedChainageMeters") or [])
-        fact_marker = verified_chainage.get("fromMeters", chainage(place))
-        if isinstance(fact_marker, int):
-            markers.add(fact_marker)
-        markers = sorted(markers) or [None]
-        if fact and fact_marker is None and None not in markers:
-            markers.append(None)
-        for marker in markers:
-            marker_matches_fact = marker is None or marker == fact_marker
-            if has_coordinates and marker_matches_fact:
+        targets = []
+        known_markers = set()
+        for fact in by_url.get(source, []):
+            spatial = fact.get("spatialEvidence", {})
+            fields = spatial.get("fields", {})
+            verified_chainage = fields.get("chainage", {}).get("value", {})
+            fact_marker = verified_chainage.get("fromMeters", chainage(fact.get("location")))
+            known_markers.add(fact_marker)
+            # A validated point has no spatial gap for this incident; no search needed.
+            if spatial.get("status") != "CONFLICT" and fields.get("coordinates"):
                 continue
-            local_fact = fact if marker_matches_fact else {}
+            targets.append((fact_marker, fact))
+        targets.extend((marker, {}) for marker in sorted(markers - known_markers))
+        if not by_url.get(source) and not markers:
+            targets.append((None, {}))
+        for marker, local_fact in targets:
             # Different validated dates/roads remain separate query targets. Unvalidated
             # reports are grouped by scope and marker only, without assigning them a date.
             context = (local_fact.get("affectedRoadOrTrail"), local_fact.get("eventDate"),
-                       local_fact.get("location") if marker is None else None)
+                       local_fact.get("location"),
+                       local_fact.get("spatialEvidence", {}).get("fields", {}).get("chainage", {}).get("value", {}).get("toMeters"))
             key = (scope, marker, *context)
-            target_key = hashlib.sha256(repr((scope, marker)).encode()).hexdigest()[:20] if marker is not None else hashlib.sha256(repr(key).encode()).hexdigest()[:20]
+            target_key = hashlib.sha256(repr(key).encode()).hexdigest()[:20]
             groups.setdefault(key, {"targetKey": target_key, "members": []})["members"].append((candidate, local_fact))
 
     def domain(candidate):
@@ -196,7 +205,9 @@ def followup_plans(candidates, facts, primary, aliases=(), *, as_of=None):
             end = interval["toMeters"]
             km += f" đến Km{end // 1000}+{end % 1000:03d}"
         date = fact.get("eventDate")
-        identity = hashlib.sha256(f"{candidate['sourceUrl']}\0{marker}\0{date or ''}".encode()).hexdigest()[:20]
+        identity = hashlib.sha256(repr((candidate["sourceUrl"], marker, date,
+                                       fact.get("incidentId"), fact.get("affectedRoadOrTrail"),
+                                       fact.get("location"))).encode()).hexdigest()[:20]
         incident = fact.get("incidentType") or next(iter(candidate.get("incidentSearchTerms") or []), None) or ("sự cố đường" if candidate.get("physicalSearchSignal") else "hạn chế đi lại")
         label = " ".join(dict.fromkeys(v for v in [name, *areas[:1], fact.get("affectedRoadOrTrail"),
                                                    km or fact.get("location"), date, incident] if v))

@@ -5,7 +5,10 @@ import type { QueryRunner } from "typeorm";
 import { RouteAccess1800400000000 } from "../src/migrations/1800400000000-RouteAccess";
 import { RouteIncidentDiscovery1800700000000 } from "../src/migrations/1800700000000-RouteIncidentDiscovery";
 import { SpatialIncidentResolution1800800000000 } from "../src/migrations/1800800000000-SpatialIncidentResolution";
-import { refreshIncidentScope } from "../src/modules/route-safety/incident-discovery";
+import {
+	refreshIncidentScope,
+	resumeIncidentInvestigations,
+} from "../src/modules/route-safety/incident-discovery";
 import {
 	type NoticePolicy,
 	type OfficialNotice,
@@ -141,6 +144,143 @@ it.each([
 	},
 	15000
 );
+
+it("persists deferred investigation, resumes an expired claim and retains leads after retry failure", async () => {
+	const connectionString = process.env.DATABASE_URL;
+	if (!connectionString || !new URL(connectionString).pathname.endsWith("_test"))
+		throw Error("Test database required");
+	const client = new Client({ connectionString, connectionTimeoutMillis: 3000 });
+	const token = process.env.AI_SURVIVAL_SERVICE_TOKEN;
+	const fetchMock = jest
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValue(new Response(null, { status: 503 }));
+	process.env.AI_SURVIVAL_SERVICE_TOKEN = "fixture-token";
+	await client.connect();
+	try {
+		await client.query(`BEGIN;
+CREATE TEMP TABLE route_incident_scopes(scope text PRIMARY KEY, report jsonb NOT NULL, checked_at timestamptz, next_check timestamptz NOT NULL, commercial_hold boolean NOT NULL DEFAULT false);
+CREATE TEMP TABLE route_incident_bindings(scope text,route_id uuid);
+CREATE TEMP TABLE route_monitor_state(route_id uuid,next_check timestamptz);
+`);
+		await client.query(
+			"INSERT INTO route_incident_scopes VALUES($1,$2,now(),now()-interval '3 minutes',false)",
+			[
+				"Area|Region",
+				JSON.stringify({
+					status: "AVAILABLE",
+					discoveryVersion: 3,
+					spatialVersion: 2,
+					candidateRankingVersion: 1,
+					candidates: [{ sourceUrl: "https://example.com/lead" }],
+					validatedExtractions: [],
+					investigation: { status: "RUNNING" },
+					continuationToken: "opaque",
+					job: { id: "previous", budget: 2, attempts: 1 },
+				}),
+			]
+		);
+		const db = {
+			query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
+		} as unknown as DataSource;
+		await Promise.all([resumeIncidentInvestigations(db), resumeIncidentInvestigations(db)]);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const row = (await client.query("SELECT report FROM route_incident_scopes")).rows[0].report;
+		expect(row.investigation.status).toBe("FAILED");
+		expect(row.candidates).toHaveLength(1);
+		expect(row.continuationToken).toBeUndefined();
+		const current = await refreshIncidentScope(db, "Area|Region");
+		expect(current.candidates).toHaveLength(1);
+		expect(current).not.toHaveProperty("claimId");
+		expect(current).not.toHaveProperty("continuationToken");
+	} finally {
+		fetchMock.mockRestore();
+		if (token === undefined) Reflect.deleteProperty(process.env, "AI_SURVIVAL_SERVICE_TOKEN");
+		else process.env.AI_SURVIVAL_SERVICE_TOKEN = token;
+		await client.query("ROLLBACK");
+		await client.end();
+	}
+}, 15000);
+
+it("returns initial leads before a continuation completes and recovers a transient provider failure", async () => {
+	const connectionString = process.env.DATABASE_URL;
+	if (!connectionString || !new URL(connectionString).pathname.endsWith("_test"))
+		throw Error("Test database required");
+	const client = new Client({ connectionString, connectionTimeoutMillis: 3000 });
+	const token = process.env.AI_SURVIVAL_SERVICE_TOKEN;
+	const base = {
+		status: "AVAILABLE",
+		discoveryVersion: 3,
+		candidateRankingVersion: 1,
+		spatialVersion: 2,
+		candidates: [{ sourceUrl: "https://example.com/lead" }],
+		validatedExtractions: [],
+	};
+	let release: () => void = () => undefined;
+	const blocked = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const fetchMock = jest
+		.spyOn(globalThis, "fetch")
+		.mockResolvedValueOnce(
+			Response.json({
+				...base,
+				continuationToken: "opaque",
+				spatialFollowup: { status: "QUEUED", planned: 0, completed: 0 },
+			})
+		)
+		.mockImplementationOnce(async () => {
+			await blocked;
+			return new Response(null, { status: 503 });
+		})
+		.mockResolvedValueOnce(
+			Response.json({ ...base, spatialFollowup: { status: "COMPLETE", planned: 1, completed: 1 } })
+		);
+	process.env.AI_SURVIVAL_SERVICE_TOKEN = "fixture-token";
+	await client.connect();
+	try {
+		await client.query(`BEGIN;
+CREATE TEMP TABLE route_incident_scopes(scope text PRIMARY KEY, report jsonb NOT NULL, checked_at timestamptz, next_check timestamptz NOT NULL, commercial_hold boolean NOT NULL DEFAULT false);
+CREATE TEMP TABLE route_incident_bindings(scope text,route_id uuid);
+CREATE TEMP TABLE route_monitor_state(route_id uuid,next_check timestamptz);
+`);
+		await client.query("INSERT INTO route_incident_scopes VALUES($1,$2,NULL,now(),false)", [
+			"Area|Region",
+			JSON.stringify({ status: "UNAVAILABLE", candidates: [], validatedExtractions: [] }),
+		]);
+		const db = {
+			query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
+		} as unknown as DataSource;
+		const initial = await refreshIncidentScope(db, "Area|Region");
+		expect(initial.investigation?.status).toBe("QUEUED");
+		expect(initial.candidates).toHaveLength(1);
+		expect(initial).not.toHaveProperty("continuationToken");
+		release();
+		let queued = false;
+		for (let i = 0; i < 50; i++) {
+			const row = (await client.query("SELECT report FROM route_incident_scopes")).rows[0].report;
+			if (row.investigation?.status === "QUEUED" && row.job?.attempts === 1) {
+				queued = true;
+				break;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 15));
+		}
+		expect(queued).toBe(true);
+		await resumeIncidentInvestigations(db);
+		const finished = await refreshIncidentScope(db, "Area|Region");
+		expect(finished.investigation?.status).toBe("COMPLETE");
+		expect(finished.candidates).toHaveLength(1);
+		expect(fetchMock.mock.calls).toHaveLength(3);
+		expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).deferSpatial).toBe(true);
+		expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body)).continuationToken).toBe("opaque");
+	} finally {
+		release();
+		fetchMock.mockRestore();
+		if (token === undefined) Reflect.deleteProperty(process.env, "AI_SURVIVAL_SERVICE_TOKEN");
+		else process.env.AI_SURVIVAL_SERVICE_TOKEN = token;
+		await client.query("ROLLBACK");
+		await client.end();
+	}
+}, 15000);
 
 it("synthetic area restrictions guard every geometry origin, trip and matching reopening", async () => {
 	const connectionString = process.env.DATABASE_URL;

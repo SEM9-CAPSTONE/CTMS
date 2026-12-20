@@ -566,3 +566,130 @@ it("previews a local alternative on the same map without silently adopting it", 
 	fireEvent.click(screen.getByText("Sử dụng tuyến"));
 	expect(use).toHaveBeenCalledWith(expect.objectContaining({ id: "alt", geometry: replacement }));
 });
+
+it("shows initial leads and updates the map as background investigation completes", async () => {
+	const initial = {
+		status: "AVAILABLE",
+		investigation: { status: "RUNNING" },
+		candidates: [
+			{
+				sourceUrl: "https://example.com/initial",
+				sourceDomain: "initial.example",
+				extractionStatus: "NO_AUTHORIZED_CONTENT",
+				physicalSearchSignal: true,
+			},
+		],
+		validatedExtractions: [],
+	};
+	const marker = {
+		id: "supported-point",
+		precision: "VERIFIED_POINT",
+		category: "PHYSICAL",
+		effect: "UNVERIFIED",
+		applicability: "POTENTIAL_APPLICABILITY",
+		geometry: { type: "Point", coordinates: [109, 11] },
+		sourceUrl: "https://example.com/initial",
+	};
+	const onView = vi.fn();
+	post.mockResolvedValueOnce({
+		items: [{ label: "Rừng Sao", source: "MAP", token: "abc", incidentDiscoveryAvailable: true }],
+	});
+	render(<RoutePlanner onUse={vi.fn()} onView={onView} />);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Rừng Sao" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	post
+		.mockResolvedValueOnce(initial)
+		.mockResolvedValueOnce({ items: [candidate], incidentRouteContextAvailable: true })
+		.mockResolvedValueOnce(initial);
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rừng Sao" })));
+	expect(screen.getByText("Đang tra cứu vị trí sự cố…")).toBeTruthy();
+	expect(screen.getByText("initial.example")).toBeTruthy();
+	expect(screen.getByText("Sử dụng tuyến")).toBeTruthy();
+	post
+		.mockResolvedValueOnce({ ...initial, investigation: { status: "COMPLETE" } })
+		.mockResolvedValueOnce({
+			...initial,
+			investigation: { status: "COMPLETE" },
+			spatialIncidents: [marker],
+		});
+	await act(async () => vi.advanceTimersByTimeAsync(4000));
+	expect(screen.queryByText("Đang tra cứu vị trí sự cố…")).toBeNull();
+	expect(onView).toHaveBeenLastCalledWith(
+		expect.objectContaining({ spatialIncidents: [marker], line: candidate.geometry.coordinates })
+	);
+});
+
+it("retains initial evidence if background lookup fails and cancels polling on input change", async () => {
+	const initial = {
+		status: "AVAILABLE",
+		investigation: { status: "QUEUED" },
+		candidates: [
+			{
+				sourceUrl: "https://example.com/initial",
+				sourceDomain: "initial.example",
+				extractionStatus: "NO_AUTHORIZED_CONTENT",
+			},
+		],
+		validatedExtractions: [],
+	};
+	post.mockResolvedValueOnce({
+		items: [{ label: "Rừng Sao", source: "MAP", token: "abc", incidentDiscoveryAvailable: true }],
+	});
+	render(<RoutePlanner onUse={vi.fn()} />);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Rừng Sao" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	post.mockResolvedValueOnce(initial).mockResolvedValueOnce({ items: [] });
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rừng Sao" })));
+	post.mockRejectedValueOnce(new Error("timeout"));
+	await act(async () => vi.advanceTimersByTimeAsync(4000));
+	expect(screen.getByText("initial.example")).toBeTruthy();
+	expect(screen.getByText(/Tra cứu bổ sung chưa hoàn tất/)).toBeTruthy();
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Khác" } });
+	post.mockResolvedValueOnce({ items: [] });
+	await act(async () => vi.advanceTimersByTimeAsync(9000));
+	expect(screen.queryByText("initial.example")).toBeNull();
+	expect(post.mock.calls.filter(([url]) => url.endsWith("/incident-discovery"))).toHaveLength(2);
+});
+
+it("groups only accepted shared incident identities and retains multiple facts from one source", () => {
+	const common = { sourceDomain: "example.com", extractionStatus: "EVIDENCE_VALIDATED" };
+	const a = "https://example.com/a";
+	const b = "https://example.com/b";
+	render(
+		<IncidentNotices
+			result={{
+				status: "AVAILABLE",
+				candidates: [
+					{ ...common, sourceUrl: a },
+					{ ...common, sourceUrl: b },
+				],
+				validatedExtractions: [
+					{
+						sourceUrl: a,
+						incidentId: "same",
+						evidenceId: "first",
+						temporalStatus: "HISTORICAL_REPORT",
+						incidentType: "Sạt lở cũ",
+					},
+					{
+						sourceUrl: b,
+						incidentId: "same",
+						evidenceId: "second",
+						temporalStatus: "HISTORICAL_REPORT",
+						incidentType: "Sạt lở cũ",
+					},
+					{
+						sourceUrl: a,
+						incidentId: "different",
+						evidenceId: "third",
+						temporalStatus: "RECENT_REPORTED_STATUS_REVIEW",
+						incidentType: "Cây đổ",
+					},
+				],
+			}}
+		/>
+	);
+	expect(screen.getByText("Thông tin cùng sự cố · 2 nguồn").closest("details")?.open).toBe(false);
+	expect(screen.getAllByText("Sạt lở cũ")).toHaveLength(2);
+	expect(screen.getByText("Cây đổ")).toBeTruthy();
+});

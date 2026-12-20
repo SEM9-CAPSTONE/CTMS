@@ -179,7 +179,11 @@ describe("owner discovery API with synthetic data", () => {
 			expect(fetchMock).toHaveBeenCalledWith(
 				expect.stringContaining("/route-incident-discovery"),
 				expect.objectContaining({
-					body: JSON.stringify({ location: "Đỉnh Vân Hạc|Ngọc Sơn|Rừng Ánh Bạc" }),
+					body: JSON.stringify({
+						location: "Đỉnh Vân Hạc|Ngọc Sơn|Rừng Ánh Bạc",
+						spatialFollowupCalls: 0,
+						deferSpatial: true,
+					}),
 				})
 			);
 		} finally {
@@ -277,11 +281,30 @@ describe("owner discovery API with synthetic data", () => {
 				candidates: [{ sourceUrl: "https://example.com/report" }],
 				validatedExtractions: [],
 			};
-			fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(advisory)));
-			expect((await send("incident-discovery", { token })).body).toEqual(advisory);
+			fetchMock.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						...advisory,
+						continuationToken: "opaque-internal",
+						spatialFollowup: { status: "QUEUED", planned: 0, completed: 0 },
+					})
+				)
+			);
+			expect((await send("incident-discovery", { token })).body).toEqual({
+				...advisory,
+				investigation: { status: "FAILED" },
+				searchCoverage: "INCOMPLETE",
+				spatialFollowup: { status: "INCOMPLETE", planned: 0, completed: 0 },
+			});
 			expect(fetchMock).toHaveBeenCalledWith(
 				expect.stringContaining("/route-incident-discovery"),
-				expect.objectContaining({ body: JSON.stringify({ location: "Đèo Sao Bạc|Hải Vân Giả" }) })
+				expect.objectContaining({
+					body: JSON.stringify({
+						location: "Đèo Sao Bạc|Hải Vân Giả",
+						spatialFollowupCalls: 0,
+						deferSpatial: true,
+					}),
+				})
 			);
 			fetchMock.mockRejectedValueOnce(new Error("unavailable"));
 			expect((await send("incident-discovery", { token })).body.status).toBe("UNAVAILABLE");

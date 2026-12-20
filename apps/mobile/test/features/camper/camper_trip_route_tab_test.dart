@@ -57,8 +57,11 @@ void main() {
       ProviderScope(
         overrides: [
           camperRoutePreviewProvider(tripId).overrideWith(
-            (ref) async =>
-                (route: route, checkpoints: <OfflineMapCheckpoint>[]),
+            (ref) async => (
+              route: route,
+              checkpoints: <OfflineMapCheckpoint>[],
+              incidentSnapshot: null,
+            ),
           ),
           camperSavedRouteProvider(tripId).overrideWith((ref) async => null),
           gpsTrackingControllerProvider(

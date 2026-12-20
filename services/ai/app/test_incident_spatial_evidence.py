@@ -6,8 +6,9 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from app.incident_discovery import build_evidence_index
-from app.incident_discovery_api import diagnostic_run, discover
-from app.incident_spatial_evidence import followup_plans, spatial_evidence
+from app.incident_discovery_api import diagnostic_run, discover, incident_identity
+from fastapi import HTTPException
+from app.incident_spatial_evidence import chainages, followup_plans, spatial_evidence
 from app.test_incident_discovery import extractor_for
 
 URL = "https://example.com/independent"
@@ -47,6 +48,34 @@ class SpatialEvidenceTests(unittest.TestCase):
         text = f"sạt lở tại {loc} trên {ROAD}."
         self.assertEqual(spatial_evidence(URL, text, facts(text, loc))["fields"]["chainage"]["value"],
                          {"fromMeters": 12000, "toMeters": 12900})
+
+    def test_distinct_explicit_marker_coordinates_are_not_same_event(self):
+        other = TEXT.replace("Km12+00", "Km12+900").replace("105.123", "105.124")
+        both = TEXT + "\n" + other
+        self.assertEqual(spatial_evidence(URL, both, facts())["fields"]["coordinates"]["value"]["longitude"], 105.123)
+        self.assertEqual(spatial_evidence(URL, both, facts(other, "Km12+900"))["fields"]["coordinates"]["value"]["longitude"], 105.124)
+
+    def test_invalid_chainage_not_parsed_as_valid_prefix(self):
+        self.assertEqual(chainages("Km12+1000, Km123456, Km12+900, Km12+00"), {12000, 12900})
+
+    def test_event_identity_uses_explicit_anchors_and_keeps_source_evidence_distinct(self):
+        first = facts()
+        same = incident_identity(URL, first)
+        second = incident_identity(URL + "/other", first)
+        self.assertEqual(same["incidentId"], second["incidentId"])
+        self.assertNotEqual(same["evidenceId"], second["evidenceId"])
+        self.assertNotEqual(incident_identity(URL, {**first, "eventDate": "2024-12-10"})["incidentId"], same["incidentId"])
+        incomplete = {**first, "eventDate": None}
+        self.assertNotEqual(incident_identity(URL, incomplete)["incidentId"],
+                            incident_identity(URL + "/other", incomplete)["incidentId"])
+
+    def test_multiple_validated_events_from_one_source_keep_independent_targets(self):
+        candidate = {"sourceUrl": URL, "physicalSearchSignal": True, "mentionedChainageMeters": [12000]}
+        first = {**facts(), "sourceUrl": URL}
+        second = {**first, "eventDate": "2024-12-10"}
+        plans = [p for p in followup_plans([candidate], [first, second], SCOPE) if p["intent"] == "SPATIAL_COORDINATES"]
+        self.assertEqual(len({p["targetKey"] for p in plans}), 2)
+        self.assertEqual(len({p["leadId"] for p in plans}), 2)
 
     def test_named_landmark_is_not_a_nearby_reference(self):
         for prefix, expected in (("tại", True), ("gần", False)):
@@ -113,6 +142,54 @@ class SpatialEvidenceTests(unittest.TestCase):
 
 
 class FollowupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_deferred_diagnostic_never_prints_continuation_token(self):
+        with patch("dotenv.load_dotenv"), patch.dict("os.environ", {"AI_SURVIVAL_SERVICE_TOKEN": "fake-secret"}), \
+             patch("app.incident_discovery_api.discover", new_callable=AsyncMock,
+                   side_effect=[{"continuationToken": "private-continuation"}, {"status": "AVAILABLE"}]) as run, \
+             patch("builtins.print") as output:
+            await diagnostic_run([SCOPE], deferred_spatial=True)
+            self.assertEqual(run.await_count, 2)
+            self.assertTrue(run.await_args_list[0].kwargs["defer_spatial"])
+            self.assertEqual(run.await_args_list[1].kwargs["continuation_token"], "private-continuation")
+            self.assertEqual([json.loads(call.args[0])["phase"] for call in output.call_args_list],
+                             ["INITIAL", "CONTINUATION"])
+            self.assertNotIn("private-continuation", str(output.call_args_list))
+
+    async def test_initial_notice_and_signed_continuation_do_not_repeat_discovery(self):
+        calls = []
+        private_text = "Rừng Mây Tím Lam Vũ sạt lở Km12; nội dung không được cấp phép"
+        def handler(req):
+            q = json.loads(req.content)["query"]
+            calls.append(q)
+            return httpx.Response(200, json={"results": [{"url": URL, "title": private_text}]})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            initial = await discover(client, SCOPE, "fixture-key", {}, defer_spatial=True,
+                                     continuation_secret="fixture-secret")
+            self.assertEqual(initial["spatialFollowup"]["status"], "QUEUED")
+            self.assertFalse(any("GPS" in q for q in calls))
+            self.assertEqual(initial["candidates"][0]["sourceUrl"], URL)
+            self.assertEqual(initial["validatedExtractions"], [])
+            self.assertNotIn(private_text, json.dumps(initial, ensure_ascii=False))
+            token = initial["continuationToken"]
+            calls.clear()
+            resumed = await discover(client, SCOPE, "fixture-key", {}, continuation_token=token,
+                                     continuation_secret="fixture-secret", spatial_calls=1)
+            self.assertEqual(len(calls), 1)
+            self.assertIn("GPS", calls[0])
+            self.assertNotIn("continuationToken", resumed)
+            self.assertEqual(resumed["searchCounts"], initial["searchCounts"])
+            for invalid, wrong_scope in ((token + "x", SCOPE), (token, "Một nơi khác|Lam Vũ")):
+                with self.assertRaises(HTTPException) as err:
+                    await discover(client, wrong_scope, "fixture-key", {}, continuation_token=invalid,
+                                   continuation_secret="fixture-secret")
+                self.assertEqual(err.exception.status_code, 409)
+            self.assertEqual(len(calls), 1)
+            no_key = await discover(client, SCOPE, None, {}, continuation_token=token,
+                                    continuation_secret="fixture-secret", spatial_calls=1)
+            self.assertEqual(no_key["candidates"], initial["candidates"])
+            self.assertEqual(no_key["spatialFollowup"]["status"], "INCOMPLETE")
+            self.assertEqual(len(calls), 1)
+
     async def test_diagnostic_extraction_is_opt_in_and_manifest_gated(self):
         with patch("dotenv.load_dotenv"), patch.dict("os.environ", {"ROUTE_DISCOVERY_GEMINI_CONFIRMED": "true"}), \
              patch("app.incident_discovery_api.authorized_sources", return_value={}) as manifest, \

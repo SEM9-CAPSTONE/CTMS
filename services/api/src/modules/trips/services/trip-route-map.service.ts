@@ -3,6 +3,7 @@ import { Injectable, NotFoundException } from "@nestjs/common";
 import { DataSource } from "typeorm";
 import type { TripRouteMapResponseDto } from "../dto/trip-route-map-response.dto";
 import { TRIP_ROUTE_PROJECTION_SQL } from "../repositories/trip-route-projection";
+import { readTripIncidentSnapshot } from "./trip-incident-snapshot";
 @Injectable()
 export class TripRouteMapService {
 	constructor(private readonly dataSource: DataSource) {}
@@ -26,6 +27,8 @@ export class TripRouteMapService {
 			[userId, tripId]
 		);
 		if (!rows[0]) throw new NotFoundException("Booked Trip map not found");
-		return rows[0];
+		const row = rows[0];
+		const incidentSnapshot = await readTripIncidentSnapshot(this.dataSource, row.route);
+		return incidentSnapshot ? { ...row, incidentSnapshot } : row;
 	}
 }

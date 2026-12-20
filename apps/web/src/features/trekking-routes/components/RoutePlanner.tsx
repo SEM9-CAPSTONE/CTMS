@@ -84,9 +84,16 @@ function routeRestriction(route: Option) {
 }
 export type IncidentDiscovery = {
 	status: string;
+	investigation?: { status: "QUEUED" | "RUNNING" | "COMPLETE" | "FAILED" };
 	spatialFollowup?: { status: string; planned: number; completed: number };
 	searchCoverage?: "COMPLETE" | "INCOMPLETE";
 	parentAreaStatus?: "RESOLVED" | "UNRESOLVED";
+	fieldReconciliations?: {
+		incidentId?: string;
+		sourceUrl: string;
+		matchedCount: number;
+		lifecycle: "REPORTED" | "CONFLICTING" | "UNKNOWN";
+	}[];
 	spatialIncidents?: SpatialIncident[];
 	alternative?: Option;
 	rerouteStatus?: string;
@@ -98,6 +105,8 @@ export type IncidentDiscovery = {
 	};
 	candidates: {
 		sourceUrl: string;
+		incidentId?: string;
+		evidenceId?: string;
 		sourceDomain: string;
 		extractionStatus: string;
 		geographicStatus?: string;
@@ -111,6 +120,8 @@ export type IncidentDiscovery = {
 	}[];
 	validatedExtractions: {
 		sourceUrl: string;
+		incidentId?: string;
+		evidenceId?: string;
 		temporalStatus: string;
 		incidentType?: string | null;
 		location?: string | null;
@@ -135,16 +146,146 @@ const reportedCommercial: Record<string, string> = {
 function chainageLabel(m: number) {
 	return `Km${Math.floor(m / 1000)}${m % 1000 ? `+${String(m % 1000).padStart(3, "0")}` : ""}`;
 }
+type Source = IncidentDiscovery["candidates"][number];
+type Fact = IncidentDiscovery["validatedExtractions"][number];
+function sourceKey(source: Source) {
+	return source.evidenceId ?? JSON.stringify([source.incidentId, source.sourceUrl]);
+}
+function factKey(fact: Fact) {
+	return fact.evidenceId ?? JSON.stringify(fact);
+}
+const investigating = (report?: IncidentDiscovery) =>
+	report?.investigation?.status === "QUEUED" ||
+	report?.investigation?.status === "RUNNING" ||
+	(!report?.investigation && report?.spatialFollowup?.status === "PENDING");
+const POLL_DELAY_MS = 4000;
+const MAX_DISCOVERY_POLLS = 30;
+
+function pollDiscovery(
+	endpoint: string,
+	body: { token: string; routeId?: string },
+	signal: AbortSignal,
+	isCurrent: () => boolean,
+	onResult: (report: IncidentDiscovery) => void,
+	onFailure: () => void
+) {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let attempts = 0;
+	const active = () => !signal.aborted && isCurrent();
+	const run = async () => {
+		if (!active()) return;
+		try {
+			const report = await httpClient.post<IncidentDiscovery>(endpoint, body, { signal });
+			if (!active()) return;
+			onResult(report);
+			if (!investigating(report)) return;
+			if (attempts++ >= MAX_DISCOVERY_POLLS) onFailure();
+			else timer = setTimeout(() => void run(), POLL_DELAY_MS);
+		} catch {
+			if (active()) onFailure();
+		}
+	};
+	signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+	void run();
+}
+
+function unavailableReport(previous?: IncidentDiscovery): IncidentDiscovery {
+	return {
+		...(previous ?? { candidates: [], validatedExtractions: [] }),
+		status: previous?.candidates.length ? "PARTIAL" : "UNAVAILABLE",
+		investigation: { status: "FAILED" },
+	};
+}
+function retainPartialResult(
+	previous: IncidentDiscovery | undefined,
+	next: IncidentDiscovery
+): IncidentDiscovery {
+	if (
+		!previous ||
+		!(
+			investigating(next) ||
+			["UNAVAILABLE", "PARTIAL"].includes(next.status) ||
+			next.investigation?.status === "FAILED"
+		)
+	)
+		return next;
+	return {
+		...previous,
+		...next,
+		candidates: [
+			...new Map(
+				[...previous.candidates, ...next.candidates].map((c) => [sourceKey(c), c])
+			).values(),
+		],
+		validatedExtractions: [
+			...new Map(
+				[...previous.validatedExtractions, ...next.validatedExtractions].map((f) => [factKey(f), f])
+			).values(),
+		],
+		routeAssessment: previous.routeAssessment?.blocked
+			? previous.routeAssessment
+			: (next.routeAssessment ?? previous.routeAssessment),
+		spatialIncidents: next.spatialIncidents ?? previous.spatialIncidents,
+		status: next.status === "UNAVAILABLE" && previous.candidates.length ? "PARTIAL" : next.status,
+	};
+}
 export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
-	const plotted = new Set(
-		result.spatialIncidents
-			?.filter(
-				(i) => i.geometry && i.category !== "INFORMATION" && i.applicability !== "NO_INTERSECTION"
+	const plotted =
+		result.spatialIncidents?.filter(
+			(i) => i.geometry && i.category !== "INFORMATION" && i.applicability !== "NO_INTERSECTION"
+		) ?? [];
+	const entries = result.candidates.flatMap<{ source: Source; fact?: Fact }>((source) => {
+		const matches = result.validatedExtractions.filter(
+			(f) =>
+				f.sourceUrl === source.sourceUrl &&
+				(!source.evidenceId || source.evidenceId === f.evidenceId) &&
+				(!source.incidentId || source.incidentId === f.incidentId)
+		);
+		return matches.length
+			? matches.map((fact) => ({ source, fact }))
+			: [{ source, fact: undefined }];
+	});
+	const factSources = new Set(entries.flatMap(({ fact }) => (fact ? [factKey(fact)] : [])));
+	for (const fact of result.validatedExtractions) {
+		if (factSources.has(factKey(fact))) continue;
+		try {
+			const url = new URL(fact.sourceUrl);
+			if (url.protocol !== "https:") continue;
+			entries.push({
+				fact,
+				source: {
+					sourceUrl: fact.sourceUrl,
+					sourceDomain: url.hostname,
+					extractionStatus: "EVIDENCE_VALIDATED",
+					incidentId: fact.incidentId,
+					evidenceId: fact.evidenceId,
+					physicalSearchSignal: Boolean(fact.physicalCondition || fact.incidentType),
+					accessSearchSignal: Boolean(fact.accessRestriction),
+					commercialCandidate: Boolean(fact.commercialRestriction),
+				},
+			});
+		} catch {
+			// Invalid URLs are never displayed.
+		}
+	}
+	const distinct = [
+		...new Map(entries.map((e) => [e.fact ? factKey(e.fact) : sourceKey(e.source), e])).values(),
+	];
+	const unplotted = [...new Set(distinct.map(({ source }) => source))]
+		.filter((c) =>
+			distinct.some(
+				({ source, fact }) =>
+					source === c &&
+					!plotted.some((i) =>
+						i.evidenceId
+							? i.evidenceId === (fact?.evidenceId ?? c.evidenceId)
+							: i.incidentId
+								? i.incidentId === (fact?.incidentId ?? c.incidentId) && i.sourceUrl === c.sourceUrl
+								: i.sourceUrl === c.sourceUrl &&
+									distinct.filter((entry) => entry.source.sourceUrl === c.sourceUrl).length === 1
+					)
 			)
-			.map((i) => i.sourceUrl)
-	);
-	const unplotted = result.candidates
-		.filter((c) => !plotted.has(c.sourceUrl))
+		)
 		.sort(
 			(a, b) =>
 				Number(!!b.mentionedChainageMeters?.length) - Number(!!a.mentionedChainageMeters?.length)
@@ -159,10 +300,24 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 		.sort((a, b) => b[1] - a[1] || a[0] - b[0])
 		.slice(0, 3)
 		.map(([m]) => chainageLabel(m));
-	const sourceDetails = unplotted.map((source) => {
-		const fact = result.validatedExtractions.find((item) => item.sourceUrl === source.sourceUrl);
+	const visibleEntries = distinct.filter(
+		({ source, fact }) =>
+			unplotted.includes(source) &&
+			!plotted.some((i) =>
+				i.evidenceId
+					? i.evidenceId === (fact?.evidenceId ?? source.evidenceId)
+					: i.incidentId
+						? i.incidentId === (fact?.incidentId ?? source.incidentId) &&
+							i.sourceUrl === source.sourceUrl
+						: false
+			)
+	);
+	const sourceDetails = visibleEntries.map(({ source, fact }) => {
 		return (
-			<div key={source.sourceUrl} className="mt-2 border-t border-amber-200 pt-2">
+			<div
+				key={fact ? factKey(fact) : sourceKey(source)}
+				className="mt-2 border-t border-amber-200 pt-2"
+			>
 				{!fact &&
 					(source.physicalSearchSignal ||
 						source.commercialCandidate ||
@@ -245,6 +400,14 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 			</div>
 		);
 	});
+	const grouped = new Map<string, typeof sourceDetails>();
+	for (const [index, { fact }] of visibleEntries.entries()) {
+		// Only accepted extraction identities may group evidence; leads stay separate.
+		const key = fact?.incidentId ?? `unmatched:${index}`;
+		const prior = grouped.get(key) ?? [];
+		prior.push(sourceDetails[index]);
+		grouped.set(key, prior);
+	}
 	return (
 		<aside
 			className="my-3 rounded-xl border border-amber-200 bg-amber-50 p-3"
@@ -253,6 +416,17 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 			<strong>
 				{result.candidates.length ? "Cảnh báo từ nguồn bên ngoài" : "Thông tin sự cố"}
 			</strong>
+			{investigating(result) && <output className="block">Đang tra cứu vị trí sự cố…</output>}
+			{result.investigation?.status === "FAILED" && (
+				<p>Tra cứu bổ sung chưa hoàn tất; thông tin đã tìm được vẫn được giữ lại.</p>
+			)}
+			{result.fieldReconciliations?.some((r) => r.matchedCount > 0) && (
+				<p>
+					Có ghi nhận thực địa có thể liên quan; chưa xác nhận cùng sự cố.
+					{result.fieldReconciliations.some((r) => r.lifecycle === "CONFLICTING") &&
+						" Các ghi nhận đang mâu thuẫn."}
+				</p>
+			)}
 			{physical.length > 0 && (
 				<p>
 					Có nguồn đề cập gián đoạn hoặc hạn chế đi lại.{" "}
@@ -294,7 +468,16 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 			{unplotted.length > 0 ? (
 				<details>
 					<summary>Xem {unplotted.length} nguồn tham khảo</summary>
-					{sourceDetails}
+					{[...grouped.entries()].map(([key, details]) =>
+						details.length > 1 ? (
+							<details key={key} className="mt-2">
+								<summary>Thông tin cùng sự cố · {details.length} nguồn</summary>
+								{details}
+							</details>
+						) : (
+							details
+						)
+					)}
 				</details>
 			) : null}
 		</aside>
@@ -306,10 +489,12 @@ export function RoutePlanner({
 	onUse,
 	onView,
 	onIncidentContext,
+	isIncidentContextCurrent,
 }: {
 	onView?: (v?: DestinationView) => void;
 	onUse: (item: Option) => void;
 	onIncidentContext?: (token?: string, report?: IncidentDiscovery) => void;
+	isIncidentContextCurrent?: (corridor: boolean) => boolean;
 }) {
 	const [text, setText] = useState("");
 	const [confirmed, setConfirmed] = useState<Choice>();
@@ -347,6 +532,18 @@ export function RoutePlanner({
 								? "INCOMPLETE"
 								: (area.searchCoverage ?? corridor.searchCoverage),
 						parentAreaStatus: area.parentAreaStatus,
+						fieldReconciliations: [
+							...(area.fieldReconciliations ?? []),
+							...(corridor.fieldReconciliations ?? []),
+						],
+						investigation: investigating(area)
+							? (area.investigation ?? { status: "RUNNING" })
+							: investigating(corridor)
+								? (corridor.investigation ?? { status: "RUNNING" })
+								: area.investigation?.status === "FAILED" ||
+										corridor.investigation?.status === "FAILED"
+									? { status: "FAILED" }
+									: (corridor.investigation ?? area.investigation),
 						spatialFollowup:
 							corridor.spatialFollowup?.status === "INCOMPLETE" ||
 							area.spatialFollowup?.status !== "INCOMPLETE"
@@ -357,7 +554,7 @@ export function RoutePlanner({
 								[
 									...area.candidates,
 									...corridor.candidates.map((c) => {
-										const prior = area.candidates.find((a) => a.sourceUrl === c.sourceUrl);
+										const prior = area.candidates.find((a) => sourceKey(a) === sourceKey(c));
 										return prior
 											? {
 													...prior,
@@ -377,16 +574,17 @@ export function RoutePlanner({
 												}
 											: c;
 									}),
-								].map((c) => [c.sourceUrl, c])
+								].map((c) => [sourceKey(c), c])
 							).values(),
 						],
 						spatialIncidents: corridor.spatialIncidents,
 						rerouteStatus: corridor.rerouteStatus,
 						alternative: corridor.alternative,
+						routeAssessment: corridor.routeAssessment,
 						validatedExtractions: [
 							...new Map(
 								[...area.validatedExtractions, ...corridor.validatedExtractions].map((f) => [
-									f.sourceUrl,
+									factKey(f),
 									f,
 								])
 							).values(),
@@ -397,6 +595,9 @@ export function RoutePlanner({
 		onIncidentContext?.(areaToken.current, result);
 	}
 	const keepIncident = useRef(false);
+	function contextCurrent(corridor: boolean) {
+		return !keepIncident.current || (isIncidentContextCurrent?.(corridor) ?? true);
+	}
 	const input = text.trim().normalize("NFC").replace(/\s+/g, " ");
 	useEffect(() => {
 		if (confirmed || input.length < 3) return;
@@ -485,14 +686,14 @@ export function RoutePlanner({
 		publishIncidents();
 		const controller = new AbortController();
 		corridorRequest.current = controller;
-		void httpClient
-			.post<IncidentDiscovery>(
-				"/trekking-routes/incident-route-context",
-				{ token: choice.token, routeId: item.id },
-				{ signal: controller.signal }
-			)
-			.then((result) => {
+		pollDiscovery(
+			"/trekking-routes/incident-route-context",
+			{ token: choice.token, routeId: item.id },
+			controller.signal,
+			() => contextCurrent(true),
+			(response) => {
 				if (!controller.signal.aborted) {
+					const result = retainPartialResult(corridorReport.current, response);
 					corridorReport.current = result;
 					if (!keepIncident.current && view.current) {
 						view.current = {
@@ -503,11 +704,10 @@ export function RoutePlanner({
 						onView?.(view.current);
 						const alternative = result.alternative;
 						if (alternative)
-							setRoutes((previous) =>
-								previous.some((r) => r.id === alternative.id)
-									? previous
-									: [...previous, alternative]
-							);
+							setRoutes((previous) => [
+								...previous.filter((r) => r.id !== alternative.id),
+								alternative,
+							]);
 					}
 					if (result.routeAssessment && !keepIncident.current) {
 						const a = result.routeAssessment;
@@ -524,17 +724,14 @@ export function RoutePlanner({
 					}
 					publishIncidents();
 				}
-			})
-			.catch(() => {
+			},
+			() => {
 				if (!controller.signal.aborted) {
-					corridorReport.current = {
-						status: "UNAVAILABLE",
-						candidates: [],
-						validatedExtractions: [],
-					};
+					corridorReport.current = unavailableReport(corridorReport.current);
 					publishIncidents();
 				}
-			});
+			}
+		);
 	}
 	async function discover(choice: Choice) {
 		clear();
@@ -546,25 +743,24 @@ export function RoutePlanner({
 			onIncidentContext?.(choice.token);
 			const incidentController = new AbortController();
 			incidentRequest.current = incidentController;
-			void httpClient
-				.post<IncidentDiscovery>(
-					"/trekking-routes/incident-discovery",
-					{ token: choice.token },
-					{ signal: incidentController.signal }
-				)
-				.then((result) => {
+			pollDiscovery(
+				"/trekking-routes/incident-discovery",
+				{ token: choice.token },
+				incidentController.signal,
+				() => contextCurrent(false),
+				(result) => {
 					if (!incidentController.signal.aborted) {
-						areaReport.current = result;
+						areaReport.current = retainPartialResult(areaReport.current, result);
 						publishIncidents();
 					}
-				})
-				.catch(() => {
+				},
+				() => {
 					if (!incidentController.signal.aborted) {
-						const unavailable = { status: "UNAVAILABLE", candidates: [], validatedExtractions: [] };
-						areaReport.current = unavailable;
+						areaReport.current = unavailableReport(areaReport.current);
 						publishIncidents();
 					}
-				});
+				}
+			);
 		}
 		if (choice.center) {
 			view.current = { center: choice.center, bbox: choice.bbox };

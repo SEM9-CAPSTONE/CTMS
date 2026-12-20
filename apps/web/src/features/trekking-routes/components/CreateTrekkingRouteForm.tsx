@@ -81,6 +81,13 @@ export function CreateTrekkingRouteForm({
 	}>({});
 	const plannerEpochRef = useRef(0);
 	const plannerEpoch = plannerEpochRef.current;
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	const [view, setView] = useState<DestinationView>();
 	const [revision, bump] = useState(0);
 	const assessment = useRouteTerrain(
@@ -159,8 +166,14 @@ export function CreateTrekkingRouteForm({
 			{!route && !isSubmitting && !geometryBlocked && !geometry.coordinates.length && (
 				<RoutePlanner
 					onView={setView}
+					isIncidentContextCurrent={(corridor) =>
+						mounted.current &&
+						plannerEpoch === plannerEpochRef.current &&
+						(!corridor || suggestion.current?.key === JSON.stringify(getValues("geometry")))
+					}
 					onIncidentContext={(token, report) => {
-						if (plannerEpoch === plannerEpochRef.current) setIncidentContext({ token, report });
+						if (mounted.current && plannerEpoch === plannerEpochRef.current)
+							setIncidentContext({ token, report });
 					}}
 					onUse={(item) => {
 						if (blockedRef.current || getValues("geometry").coordinates.length) return;

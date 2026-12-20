@@ -1,4 +1,9 @@
+import { createHash, randomUUID } from "node:crypto";
 import type { DataSource, EntityManager } from "typeorm";
+import {
+	type FieldReconciliation,
+	readRouteFieldReconciliation,
+} from "../incidents/field-incident-reconciliation";
 import { type DiscoverySpatialFact, containingDiscoveryArea } from "./spatial-incident";
 
 type PlaceContext = { id?: string; text?: string; country_code?: string; short_code?: string };
@@ -177,6 +182,7 @@ export type IncidentReport = {
 		effectiveDate?: string | null;
 		effectiveUntil?: string | null;
 		currentStatus?: string | null;
+		evidenceReferences?: Record<string, string[]>;
 	})[];
 	discoveryVersion?: number;
 	candidateRankingVersion?: number;
@@ -191,7 +197,76 @@ export type IncidentReport = {
 		deferredTargets?: number;
 	};
 	confirmedAliases?: string[];
+	investigation?: { status: "QUEUED" | "RUNNING" | "COMPLETE" | "FAILED" };
+	fieldReconciliations?: FieldReconciliation[];
 };
+type StoredReport = IncidentReport & {
+	refreshClaimVersion?: number;
+	continuationToken?: string;
+	job?: { id: string; budget: number; attempts: number };
+	claimId?: string;
+};
+const publicReport = ({
+	continuationToken: _token,
+	job: _job,
+	claimId: _claim,
+	refreshClaimVersion: _version,
+	...report
+}: StoredReport): IncidentReport => ({
+	...report,
+	validatedExtractions: report.validatedExtractions.map(identifyIncident),
+});
+function canonical(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonical);
+	if (value && typeof value === "object")
+		return Object.fromEntries(
+			Object.entries(value)
+				.sort(([a], [b]) => a.localeCompare(b))
+				.map(([key, item]) => [key, canonical(item)])
+		);
+	return value;
+}
+const keyHash = (value: unknown) =>
+	createHash("sha256")
+		.update(JSON.stringify(canonical(value)))
+		.digest("hex");
+type Fact = IncidentReport["validatedExtractions"][number];
+export function identifyIncident(f: Fact): Fact {
+	const identity = [
+		f.eventDate,
+		f.administrativeArea,
+		f.affectedRoadOrTrail,
+		f.location,
+		f.incidentType,
+	];
+	const exact = identity.every(Boolean);
+	const incidentId = `incident:${keyHash(exact ? identity : [f.sourceUrl, ...identity, f.restrictionScope, f.statusObservedDate, f.effectiveDate, f.commercialRestriction, f.accessRestriction, f.spatialEvidence?.fields.chainage?.value, f.evidenceReferences?.location, f.evidenceReferences?.eventDate, f.evidenceReferences?.incidentType])}`;
+	const evidenceId = `evidence:${keyHash([incidentId, f.sourceUrl, f.eventDate, f.statusObservedDate, f.effectiveDate, f.effectiveUntil, f.currentStatus, f.accessRestriction, f.commercialRestriction, f.physicalCondition, f.spatialEvidence, f.evidenceReferences])}`;
+	return { ...f, incidentId, evidenceId };
+}
+
+/** Never erase distinct observations merely because they came from one URL. */
+function mergeFacts(previous: Fact[], next: Fact[], markRetained = false): Fact[] {
+	const facts = new Map(next.map((f) => identifyIncident(f)).map((f) => [f.evidenceId, f]));
+	for (const old of previous.map(identifyIncident)) {
+		const current = facts.get(old.evidenceId);
+		facts.set(
+			old.evidenceId,
+			current
+				? { ...current, spatialEvidence: retainedSpatialEvidence(old, current) }
+				: markRetained
+					? { ...old, temporalStatus: "RETAINED_REPORT_REVIEW" }
+					: old
+		);
+	}
+	const values = [...facts.values()];
+	// A bounded history must never evict material claims just because less relevant newer sources arrived.
+	const material = (f: Fact) => !!f.commercialRestriction || f.accessRestriction === "CLOSED";
+	const selected = new Set(
+		[...values.filter(material), ...values.filter((f) => !material(f))].slice(0, 60)
+	);
+	return values.filter((fact) => selected.has(fact));
+}
 export const unavailableIncident = (status = "UNAVAILABLE"): IncidentReport => ({
 	status,
 	candidates: [],
@@ -257,8 +332,9 @@ export function materialCommercial(report: IncidentReport): boolean {
 export async function fetchIncidentReport(
 	scope: string,
 	aliases: string[] = [],
-	spatialFollowupCalls?: number
-): Promise<IncidentReport> {
+	spatialFollowupCalls?: number,
+	options?: { deferSpatial?: boolean; continuationToken?: string }
+): Promise<StoredReport> {
 	const token = process.env.AI_SURVIVAL_SERVICE_TOKEN?.trim();
 	if (!token) return unavailableIncident();
 	try {
@@ -270,6 +346,7 @@ export async function fetchIncidentReport(
 				location: scope,
 				...(aliases.length ? { aliases: aliases.slice(0, 10) } : {}),
 				spatialFollowupCalls,
+				...options,
 			}),
 			signal: AbortSignal.timeout(65000),
 			redirect: "error",
@@ -282,6 +359,16 @@ export async function fetchIncidentReport(
 	} catch {
 		return unavailableIncident();
 	}
+}
+/** A storage outage cannot queue a durable continuation. Return leads only, never leak its token. */
+export async function fallbackIncidentReport(
+	scope: string,
+	aliases: string[] = []
+): Promise<IncidentReport> {
+	const report = publicReport(await fetchIncidentReport(scope, aliases, 0, { deferSpatial: true }));
+	if (report.spatialFollowup?.status === "QUEUED")
+		report.spatialFollowup = { ...report.spatialFollowup, status: "INCOMPLETE" };
+	return { ...report, investigation: { status: "FAILED" }, searchCoverage: "INCOMPLETE" };
 }
 export async function registerIncidentSelection(
 	db: DataSource,
@@ -332,86 +419,111 @@ export function refreshIncidentScope(
 	pending.set(scope, task);
 	return task;
 }
+async function readStoredReport(db: DataSource, scope: string): Promise<StoredReport | undefined> {
+	const [row] = await db.query("SELECT report FROM route_incident_scopes WHERE scope=$1", [scope]);
+	return row?.report;
+}
+const budgetLimit = (value?: number) => {
+	const n = value ?? Number(process.env.ROUTE_SPATIAL_FOLLOWUP_CALLS ?? 4);
+	return Number.isSafeInteger(n) ? Math.max(0, Math.min(4, n)) : 4;
+};
+
 async function refreshScope(
 	db: DataSource,
 	scope: string,
 	aliases: string[],
 	spatialFollowupCalls?: number
 ): Promise<IncidentReport> {
-	const [claim] = await db.query(
-		`UPDATE route_incident_scopes SET next_check=now()+interval '2 minutes',
-report=jsonb_set(report,'{refreshClaimVersion}','6'::jsonb)
- WHERE scope=$1 AND (next_check<=now() OR (checked_at IS NOT NULL
- AND report->>'refreshClaimVersion' IS DISTINCT FROM '6'
- AND (report->>'spatialVersion' IS DISTINCT FROM '2' OR report->>'candidateRankingVersion' IS DISTINCT FROM '1' OR (report->>'discoveryVersion' IS DISTINCT FROM '3'
- AND report->>'status' IN ('NO_RELEVANT_DATA','NO_RAW_RESULTS','FILTERED_RESULTS','PARTIAL','UNAVAILABLE'))))) RETURNING scope`,
-		[scope]
-	);
-	if (!claim) {
-		const [row] = await db.query("SELECT report FROM route_incident_scopes WHERE scope=$1", [
-			scope,
-		]);
-		return row?.report ?? unavailableIncident();
+	const old = await readStoredReport(db, scope);
+	if (
+		old?.job &&
+		old.continuationToken &&
+		["QUEUED", "RUNNING"].includes(old.investigation?.status ?? "")
+	) {
+		void investigateScope(db, scope).catch(() => undefined);
+		return publicReport(old);
 	}
-	const [previous] = await db.query(
-		"SELECT report,commercial_hold FROM route_incident_scopes WHERE scope=$1",
-		[scope]
+	const id = randomUUID();
+	const [claim] = await db.query(
+		`WITH claimed AS (UPDATE route_incident_scopes SET next_check=now()+interval '2 minutes',
+report=jsonb_set(jsonb_set(report,'{refreshClaimVersion}','7'::jsonb),'{claimId}',to_jsonb($2::text))
+ WHERE scope=$1 AND NOT (report ? 'continuationToken' AND COALESCE(report->'investigation'->>'status','') IN ('QUEUED','RUNNING')) AND (next_check<=now() OR (checked_at IS NOT NULL
+ AND report->>'refreshClaimVersion' IS DISTINCT FROM '7')) RETURNING scope) SELECT scope FROM claimed`,
+		[scope, id]
 	);
-	const old = previous?.report as IncidentReport | undefined;
+	if (!claim) return publicReport((await readStoredReport(db, scope)) ?? unavailableIncident());
 	const confirmedAliases = aliases.length ? aliases.slice(0, 10) : (old?.confirmedAliases ?? []);
-	const report = await fetchIncidentReport(scope, confirmedAliases, spatialFollowupCalls);
-	// A still-running old AI image may return a false negative. Do not label it as version 3.
+	const budget = budgetLimit(spatialFollowupCalls);
+	const report = await fetchIncidentReport(scope, confirmedAliases, budget, { deferSpatial: true });
+	const merged = mergeRefresh(scope, old, report, confirmedAliases);
+	const token = report.continuationToken;
+	if (typeof token === "string" && token.length > 0 && token.length <= 524288) {
+		merged.continuationToken = token;
+		merged.job = { id, budget, attempts: 0 };
+		merged.investigation = { status: "QUEUED" };
+	} else {
+		merged.continuationToken = undefined;
+		merged.job = undefined;
+		merged.investigation = { status: report.status === "UNAVAILABLE" ? "FAILED" : "COMPLETE" };
+	}
+	const saved = await saveReport(db, scope, id, merged, false);
+	if (!saved) return publicReport((await readStoredReport(db, scope)) ?? unavailableIncident());
+	if (merged.job) void investigateScope(db, scope).catch(() => undefined);
+	return publicReport(merged);
+}
+
+function mergeRefresh(
+	scope: string,
+	old: StoredReport | undefined,
+	report: StoredReport,
+	aliases: string[]
+) {
 	if (report.discoveryVersion !== 3) {
 		report.searchCoverage = "INCOMPLETE";
 		if (report.status === "NO_RELEVANT_DATA") report.status = "PARTIAL";
 	}
-	report.confirmedAliases = confirmedAliases;
-	report.validatedExtractions = report.validatedExtractions.map((f) => ({
-		...f,
-		discoveryScope: scope,
-	}));
-	// Retain prior material claims by URL until authoritative reopening/review. Search absence is not reopening.
-	if (old) {
-		const byUrl = new Map(report.candidates.map((c) => [c.sourceUrl, c]));
-		for (const c of old.candidates) {
-			const current = byUrl.get(c.sourceUrl);
-			if (!current) byUrl.set(c.sourceUrl, c);
-			else byUrl.set(c.sourceUrl, mergeCandidate(c, current));
-		}
-		report.candidates = [...byUrl.values()].slice(0, 30);
-		const facts = new Map(report.validatedExtractions.map((f) => [f.sourceUrl, f]));
-		for (const f of old.validatedExtractions) {
-			const fresh = facts.get(f.sourceUrl);
-			if (!fresh || f.commercialRestriction || f.accessRestriction === "CLOSED") {
-				const sameEvent =
-					fresh?.eventDate &&
-					fresh.eventDate === f.eventDate &&
-					fresh.location === f.location &&
-					fresh.affectedRoadOrTrail === f.affectedRoadOrTrail &&
-					fresh.administrativeArea === f.administrativeArea;
-				facts.set(f.sourceUrl, {
-					...f,
-					temporalStatus: "RETAINED_REPORT_REVIEW",
-					spatialEvidence:
-						sameEvent && fresh ? retainedSpatialEvidence(f, fresh) : f.spatialEvidence,
-				});
-			} else {
-				facts.set(f.sourceUrl, { ...fresh, spatialEvidence: retainedSpatialEvidence(f, fresh) });
-			}
-		}
-		report.validatedExtractions = [...facts.values()].slice(0, 30);
-		if (report.status !== "AVAILABLE" && report.candidates.length) report.status = "PARTIAL";
+	const byUrl = new Map(report.candidates.map((c) => [c.sourceUrl, c]));
+	for (const c of old?.candidates ?? []) {
+		const current = byUrl.get(c.sourceUrl);
+		byUrl.set(c.sourceUrl, current ? mergeCandidate(c, current) : c);
 	}
-	// Persist only source metadata and validated classifications, not quoted source text.
+	const leads = [...byUrl.values()];
+	const retainedMaterial = leads.filter((c) => c.commercialCandidate === true);
+	const selected = new Set([...new Set([...retainedMaterial, ...leads])].slice(0, 60));
+	report.candidates = leads.filter((lead) => selected.has(lead));
+	report.confirmedAliases = aliases;
+	report.validatedExtractions = mergeFacts(
+		old?.validatedExtractions ?? [],
+		report.validatedExtractions.map((f) => ({
+			...f,
+			discoveryScope: scope,
+		})),
+		true
+	);
+	if (report.status !== "AVAILABLE" && report.candidates.length) report.status = "PARTIAL";
+	return report;
+}
+
+async function saveReport(
+	db: DataSource,
+	scope: string,
+	id: string,
+	report: StoredReport,
+	background: boolean
+) {
+	// Keep source metadata and validated fields only. Never persist article quotations.
 	const persisted = {
 		...report,
-		refreshClaimVersion: 6,
+		refreshClaimVersion: 7,
+		claimId: id,
 		validatedExtractions: report.validatedExtractions.map((f) => ({
+			incidentId: f.incidentId,
+			evidenceId: f.evidenceId,
 			sourceUrl: f.sourceUrl,
 			temporalStatus: f.temporalStatus,
 			commercialRestriction: f.commercialRestriction,
 			accessRestriction: f.accessRestriction,
-			discoveryScope: scope,
+			discoveryScope: f.discoveryScope ?? scope,
 			location: f.location,
 			administrativeArea: f.administrativeArea,
 			affectedRoadOrTrail: f.affectedRoadOrTrail,
@@ -421,6 +533,7 @@ report=jsonb_set(report,'{refreshClaimVersion}','6'::jsonb)
 			physicalCondition: f.physicalCondition,
 			eventDate: f.eventDate,
 			spatialEvidence: f.spatialEvidence,
+			evidenceReferences: f.evidenceReferences,
 			statusObservedDate: f.statusObservedDate,
 			effectiveDate: f.effectiveDate,
 			effectiveUntil: f.effectiveUntil,
@@ -428,12 +541,66 @@ report=jsonb_set(report,'{refreshClaimVersion}','6'::jsonb)
 			verificationStatus: "EVIDENCE_VALIDATED",
 		})),
 	};
-	await db.query(
-		`UPDATE route_incident_scopes SET report=$2::jsonb,checked_at=now(),next_check=now()+CASE WHEN $2::jsonb->>'discoveryVersion' IS DISTINCT FROM '3' THEN interval '2 minutes' WHEN $2::jsonb->>'status' IN ('UNAVAILABLE','PARTIAL','LOCATION_UNCONFIRMED') OR $2::jsonb->'spatialFollowup'->>'status'='INCOMPLETE' THEN interval '5 minutes' WHEN $2::jsonb->>'status' IN ('NO_RELEVANT_DATA','NO_RAW_RESULTS','FILTERED_RESULTS') THEN interval '15 minutes' ELSE interval '1 hour' END,
- commercial_hold=commercial_hold OR $3 WHERE scope=$1`,
-		[scope, JSON.stringify(persisted), materialCommercial(report)]
+	const rows = await db.query(
+		`WITH saved AS (UPDATE route_incident_scopes SET report=$2::jsonb,checked_at=now(),next_check=now()+CASE WHEN $2::jsonb->'investigation'->>'status'='QUEUED' THEN interval '0 seconds' WHEN $2::jsonb->>'discoveryVersion' IS DISTINCT FROM '3' THEN interval '2 minutes' WHEN $2::jsonb->>'status' IN ('UNAVAILABLE','PARTIAL','LOCATION_UNCONFIRMED') OR $2::jsonb->'spatialFollowup'->>'status'='INCOMPLETE' OR $2::jsonb->'investigation'->>'status'='FAILED' THEN interval '5 minutes' WHEN $2::jsonb->>'status' IN ('NO_RELEVANT_DATA','NO_RAW_RESULTS','FILTERED_RESULTS') THEN interval '15 minutes' ELSE interval '1 hour' END,
+ commercial_hold=commercial_hold OR $3 WHERE scope=$1 AND report->>'claimId'=$4 RETURNING scope) SELECT scope FROM saved`,
+		[scope, JSON.stringify(persisted), materialCommercial(report), id]
 	);
-	return report;
+	// Force bound route monitoring to reconsider asynchronously updated evidence.
+	if (background && rows.length)
+		await db.query(
+			"UPDATE route_monitor_state SET next_check=now() WHERE route_id IN (SELECT route_id FROM route_incident_bindings WHERE scope=$1)",
+			[scope]
+		);
+	return rows.length > 0;
+}
+
+/** Persist a bounded continuation, claim atomically across processes, and recover abandoned leases. */
+export async function investigateScope(db: DataSource, scope: string) {
+	const claimId = randomUUID();
+	const [claim] = await db.query(
+		`WITH claimed AS (
+ UPDATE route_incident_scopes SET next_check=now()+interval '2 minutes',
+ report=jsonb_set(jsonb_set(jsonb_set(report,'{claimId}',to_jsonb($2::text)),'{investigation,status}','"RUNNING"'::jsonb),'{job,attempts}',to_jsonb(COALESCE((report->'job'->>'attempts')::int,0)+1))
+ WHERE scope=$1 AND next_check<=now() AND report ? 'continuationToken'
+ AND report->'investigation'->>'status' IN ('QUEUED','RUNNING') RETURNING report)
+ SELECT report FROM claimed`,
+		[scope, claimId]
+	);
+	if (!claim) return;
+	const old = claim.report as StoredReport;
+	const job = old.job;
+	if (!job || !old.continuationToken) return;
+	const result =
+		job.attempts > 2
+			? unavailableIncident()
+			: await fetchIncidentReport(scope, old.confirmedAliases, job.budget, {
+					continuationToken: old.continuationToken,
+				});
+	const failed = result.status === "UNAVAILABLE" || result.discoveryVersion !== 3;
+	const report = mergeRefresh(scope, old, result, old.confirmedAliases ?? []);
+	if (failed && job.attempts < 2) {
+		report.job = job;
+		report.continuationToken = old.continuationToken;
+		report.investigation = { status: "QUEUED" };
+	} else {
+		report.continuationToken = undefined;
+		report.job = undefined;
+		report.investigation = { status: failed ? "FAILED" : "COMPLETE" };
+	}
+	await saveReport(db, scope, claimId, report, true);
+}
+
+/** Existing RouteMonitor resumes due jobs after process restarts; never scans unrequested areas. */
+export async function resumeIncidentInvestigations(db: DataSource) {
+	const rows: { scope: string }[] = await db.query(
+		`SELECT scope FROM route_incident_scopes
+ WHERE next_check<=now() AND report ? 'continuationToken' AND report->'investigation'->>'status' IN ('QUEUED','RUNNING')
+ ORDER BY EXISTS(SELECT 1 FROM route_incident_bindings b JOIN trips t ON t.route_id=b.route_id WHERE b.scope=route_incident_scopes.scope AND t.status='ongoing') DESC,
+ EXISTS(SELECT 1 FROM route_incident_bindings b JOIN trips t ON t.route_id=b.route_id WHERE b.scope=route_incident_scopes.scope AND t.status='published' AND t.starts_at BETWEEN now() AND now()+interval '7 days') DESC,
+ EXISTS(SELECT 1 FROM route_incident_bindings b JOIN trekking_routes r ON r.id=b.route_id WHERE b.scope=route_incident_scopes.scope AND r.status='active') DESC,next_check LIMIT 2`
+	);
+	await Promise.all(rows.map(({ scope }) => investigateScope(db, scope)));
 }
 export async function routeIncidentReport(
 	db: DataSource,
@@ -443,7 +610,15 @@ export async function routeIncidentReport(
 		"SELECT s.report FROM route_incident_bindings b JOIN route_incident_scopes s ON s.scope=b.scope WHERE route_id=$1",
 		[route]
 	);
-	return row?.report;
+	if (!row?.report) return undefined;
+	const report = publicReport(row.report);
+	if (report.validatedExtractions.length)
+		report.fieldReconciliations = await readRouteFieldReconciliation(
+			db,
+			route,
+			report.validatedExtractions
+		).catch(() => []);
+	return report;
 }
 export async function refreshBoundRoute(
 	db: DataSource,
@@ -522,11 +697,13 @@ export function mergeIncidentReports(
 	const followups = [area.spatialFollowup, corridor.spatialFollowup].filter((r) => r !== undefined);
 	const spatialFollowup = followups.length
 		? {
-				status: followups.some((r) => r.status === "INCOMPLETE")
-					? "INCOMPLETE"
-					: followups.some((r) => r.status === "COMPLETE")
-						? "COMPLETE"
-						: followups[0].status,
+				status: followups.some((r) => ["QUEUED", "RUNNING"].includes(r.status))
+					? "QUEUED"
+					: followups.some((r) => r.status === "INCOMPLETE")
+						? "INCOMPLETE"
+						: followups.some((r) => r.status === "COMPLETE")
+							? "COMPLETE"
+							: followups[0].status,
 				planned: followups.reduce((sum, r) => sum + r.planned, 0),
 				completed: followups.reduce((sum, r) => sum + r.completed, 0),
 			}
@@ -548,16 +725,20 @@ export function mergeIncidentReports(
 						: corridor.status,
 		searchCoverage: incomplete ? "INCOMPLETE" : "COMPLETE",
 		parentAreaStatus: area.parentAreaStatus,
+		investigation: [area, corridor].some((r) => r.investigation?.status === "RUNNING")
+			? { status: "RUNNING" }
+			: [area, corridor].some((r) => r.investigation?.status === "QUEUED")
+				? { status: "QUEUED" }
+				: [area, corridor].some((r) => r.investigation?.status === "FAILED")
+					? { status: "FAILED" }
+					: { status: "COMPLETE" },
+		fieldReconciliations: [
+			...(area.fieldReconciliations ?? []),
+			...(corridor.fieldReconciliations ?? []),
+		],
 		spatialFollowup,
 		candidates,
-		validatedExtractions: [
-			...new Map(
-				[...area.validatedExtractions, ...corridor.validatedExtractions].map((f) => [
-					f.sourceUrl,
-					f,
-				])
-			).values(),
-		],
+		validatedExtractions: mergeFacts(area.validatedExtractions, corridor.validatedExtractions),
 	};
 }
 
@@ -613,7 +794,7 @@ export async function discoverIncidentCorridor(
 				);
 				return await refreshIncidentScope(db, scope, [], budget);
 			} catch {
-				return fetchIncidentReport(scope, [], budget);
+				return fallbackIncidentReport(scope);
 			}
 		})
 	);
@@ -640,11 +821,8 @@ export async function discoverIncidentCorridor(
 			: "PARTIAL",
 		searchCoverage: complete ? "COMPLETE" : "INCOMPLETE",
 		spatialFollowup: combined?.spatialFollowup,
+		investigation: combined?.investigation,
 		candidates: combined?.candidates ?? [],
-		validatedExtractions: [
-			...new Map(
-				reports.flatMap((r) => r.validatedExtractions).map((f) => [f.sourceUrl, f])
-			).values(),
-		],
+		validatedExtractions: combined?.validatedExtractions ?? [],
 	};
 }
