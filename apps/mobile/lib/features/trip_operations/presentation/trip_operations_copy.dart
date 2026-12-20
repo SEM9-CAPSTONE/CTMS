@@ -13,6 +13,8 @@ String lifecycleReason(String? code) => switch (code) {
     'Còn yêu cầu SOS chưa xử lý xong. Hãy liên hệ chủ chuyến để đóng SOS trước khi kết thúc.',
   'TRIP_MEMBER_AWAITING_RESCUE' =>
     'Còn thành viên đang chờ cứu trợ. Hãy bàn giao trước khi kết thúc chuyến đi.',
+  'TRIP_EARLY_LEAVE_PENDING' =>
+    'Còn yêu cầu rời đoàn chưa xử lý. Hãy xử lý trong phần Tình trạng đoàn trước khi kết thúc.',
   'TRIP_MEMBERS_UNACCOUNTED' =>
     'Danh sách đoàn đã thay đổi. Vui lòng điểm danh lại trước khi kết thúc.',
   'TRIP_LIFECYCLE_INVALID_STATE' =>

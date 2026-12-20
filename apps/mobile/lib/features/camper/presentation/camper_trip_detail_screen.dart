@@ -17,6 +17,7 @@ import '../../camper_bookings/data/camper_bookings_api.dart';
 import '../../camper_bookings/domain/camper_booking_models.dart';
 import '../../camper_bookings/presentation/booking_order_panel.dart';
 import '../../checkpoint_arrivals/application/checkpoint_arrival_controller.dart';
+import '../../early_leave/presentation/early_leave_card.dart';
 import '../../emergency_broadcasts/presentation/emergency_broadcasts_panel.dart';
 import '../../gps_tracking/application/gps_tracking_controller.dart';
 import '../../gps_tracking/presentation/gps_tracking_panel.dart';
@@ -402,6 +403,7 @@ class _CamperTripDetailScreenState
                 if (showPackage)
                   CamperSafetyPackageCard(tripId: effectiveTripId, tripTitle: tripName),
                 EmergencyBroadcastsPanel(tripId: effectiveTripId),
+                if (_live) EarlyLeaveCard(tripId: effectiveTripId),
                 WeatherRescheduleResponseCard(tripId: effectiveTripId, bookingId: booking.id),
                 TripWeatherPanel(tripId: effectiveTripId, bookingId: booking.id),
                 HostReputationPanel(tripId: effectiveTripId),

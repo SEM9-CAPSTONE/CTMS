@@ -12,6 +12,7 @@ export enum InAppNotificationType {
 	MEMBER_DEVICE_LOST = "trip.member_device_lost",
 	MEMBER_JOURNEY_STOPPED = "trip.member_journey_stopped",
 	MEMBER_JOURNEY_RESUMED = "trip.member_journey_resumed",
+	MEMBER_LEFT_EARLY = "trip.member_left_early",
 	ROUTE_ACCESS_CHANGED = "trekking_route.access_changed",
 	TREKKING_ROUTE_APPROVED = "trekking_route.approved",
 }
