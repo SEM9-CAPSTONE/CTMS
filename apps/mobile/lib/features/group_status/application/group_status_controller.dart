@@ -39,6 +39,12 @@ String groupStatusError(Object error) {
         'Chưa ghi nhận được dừng hành trình. Thành viên phải đã điểm danh và có sự cố được ghi nhận.',
       'JOURNEY_STOP_ALREADY_RESOLVED' =>
         'Tình trạng của thành viên này đã được cập nhật trước đó.',
+      'MEMBER_AWAITING_RESCUE' =>
+        'Thành viên đang chờ cứu trợ. Hãy bàn giao thay vì cho rời đoàn.',
+      'MEMBER_SOS_OPEN' =>
+        'Thành viên còn SOS chưa xử lý xong nên chưa thể rời đoàn.',
+      'EARLY_LEAVE_ALREADY_RESOLVED' || 'MEMBER_ALREADY_LEFT' =>
+        'Yêu cầu rời đoàn này đã được xử lý hoặc đã rút lại.',
       'DEVICE_LOSS_TIME_INVALID' || 'JOURNEY_STOP_TIME_INVALID' =>
         'Giờ trên điện thoại chưa đúng. Hãy chỉnh lại giờ rồi thử lại.',
       _ => null,
@@ -249,6 +255,16 @@ class GroupStatusController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<String?> resumeJourney(String stopId) =>
       _online(() => api.resumeJourney(accountId, tripId, stopId));
+
+  Future<String?> decideEarlyLeave(String requestId, {String? declineReason}) =>
+      _online(
+        () => api.decideEarlyLeave(
+          accountId,
+          tripId,
+          requestId,
+          declineReason: declineReason,
+        ),
+      );
 
   Future<String?> _online(Future<void> Function() request) async {
     try {

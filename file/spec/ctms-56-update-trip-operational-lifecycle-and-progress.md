@@ -310,9 +310,19 @@ The feature and the decisions are in [`docs/features/camper-early-leave.md`](../
 - `lifecycle/end` returns 409 `TRIP_EARLY_LEAVE_PENDING`.
 - A handover (BR-500) settles the member's place, so an undecided request no longer blocks ending.
 
+### Implementation Record (UI)
+
+- Mobile Camper: `apps/mobile/lib/features/early_leave`, a card on the Trip's overview tab while the
+  Trip is ongoing, and a form that sends only when every commitment is accepted. Needs signal; a retry
+  keeps the same request id. The card follows the Porter's decision every 20 seconds.
+- Mobile Porter: approve (in-person check) or decline (reason) on the group card; the roll call is
+  blocked while a request is undecided. Both need signal.
+- Web Host: `EarlyLeaveCard` on the roster tab, also after the Trip ends, and a notification label.
+
 ### Test Evidence
 
-- `test/trips.early-leave.integration-spec.ts`.
+- `test/trips.early-leave.integration-spec.ts`; mobile `test/features/early_leave/`; web
+  `EarlyLeaveCard.test.tsx`.
 
 | Source | Scenario | Expected result |
 | --- | --- | --- |

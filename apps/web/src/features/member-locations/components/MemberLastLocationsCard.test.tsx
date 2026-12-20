@@ -95,6 +95,7 @@ describe("MemberLastLocationsCard (CTMS-066-T02)", () => {
 					displayName: "Camper",
 					memberStatus: "joined",
 					arrivals: [],
+					earlyLeave: null,
 					journeyStop: null,
 					deviceLoss: {
 						id: "loss",
@@ -130,6 +131,7 @@ describe("MemberLastLocationsCard (CTMS-066-T02)", () => {
 					displayName: "An",
 					memberStatus: "joined",
 					arrivals: [],
+					earlyLeave: null,
 					deviceLoss: null,
 					journeyStop: { ...stop, status: "waiting" },
 				},
@@ -138,6 +140,7 @@ describe("MemberLastLocationsCard (CTMS-066-T02)", () => {
 					displayName: "Bình",
 					memberStatus: "left",
 					arrivals: [],
+					earlyLeave: null,
 					deviceLoss: null,
 					journeyStop: {
 						...stop,

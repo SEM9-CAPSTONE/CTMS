@@ -20,6 +20,7 @@ import {
 	ReceivedEmergencyBroadcastsCard,
 	isBroadcastableTripStatus,
 } from "../../emergency-broadcasts";
+import { EarlyLeaveCard } from "../../group-status/components/EarlyLeaveCard";
 import { MemberLastLocationsCard } from "../../member-locations/components/MemberLastLocationsCard";
 import { DepartureBlockStatus } from "../../offline-package-policy/components/DepartureBlockStatus";
 import { ReputationRefreshNotice } from "../../review-reputation/ReputationRefreshNotice";
@@ -562,6 +563,10 @@ export function TripDetailPage({
 							{isRosterVisible && (
 								<div hidden={activeTab !== "roster"} className="space-y-6">
 									{trip.status === "ongoing" && <TeamScheduleProgressCard tripId={trip.id} />}
+									{canManageThisTrip &&
+										(trip.status === "ongoing" || trip.status === "completed") && (
+											<EarlyLeaveCard tripId={trip.id} />
+										)}
 									{trip.status === "ongoing" && <MemberLastLocationsCard tripId={trip.id} />}
 									<TripMemberRoster tripId={trip.id} />
 								</div>

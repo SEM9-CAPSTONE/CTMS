@@ -27,12 +27,25 @@ export interface JourneyStop {
 	receiverName: string | null;
 }
 
+/** A Camper's request to leave by choice, and exactly what they committed to (BR-501). */
+export interface EarlyLeave {
+	id: string;
+	status: "pending" | "approved";
+	reason: string;
+	emergencyPhone: string;
+	commitment: { version: string; items: Array<{ code: string; text: string }> };
+	committedAt: string;
+	resolvedAt: string | null;
+	resolvedByName: string | null;
+}
+
 export interface GroupMember {
 	memberId: string;
 	displayName: string | null;
 	memberStatus: "registered" | "joined" | "left";
 	deviceLoss: DeviceLoss | null;
 	journeyStop: JourneyStop | null;
+	earlyLeave: EarlyLeave | null;
 	arrivals: Array<{
 		checkpointId: string;
 		source: "automatic" | "porter_group" | "porter_proxy";

@@ -43,3 +43,20 @@ Kiểm thử qua HTTP với PostgreSQL thật: `services/api/test/trips.early-le
 | Porter không được phân công, chủ chuyến, Camper khác | Từ chối |
 | Bị thương sau khi đã gửi yêu cầu | Không cho rời theo luồng này; bàn giao cứu trợ như bình thường |
 | Sửa cam kết hoặc quyết định đã lưu | Cơ sở dữ liệu từ chối |
+
+## 5. Giao diện
+
+| Nơi | Chức năng |
+| --- | --- |
+| Mobile Camper, chuyến đang diễn ra, tab Tổng quan | Thẻ “Rời đoàn sớm”: gửi yêu cầu, xem kết quả, rút lại |
+| Mobile Porter, thẻ “Tình trạng đoàn” | Xem lý do và số người thân; xác nhận cho rời đoàn hoặc chưa đồng ý |
+| Mobile Porter, màn điểm danh | Chưa kết thúc được khi còn yêu cầu chưa xử lý |
+| Web Host, tab Điểm danh & Hoàn tất | Thẻ “Thành viên rời đoàn sớm” có nguyên văn cam kết, xem được cả sau khi chuyến kết thúc; thông báo trong chuông |
+
+Gửi yêu cầu và xác nhận đều cần có mạng.
+
+Đã chạy thử trên ứng dụng thật (API, web, bản web của app mobile): Camper cam kết và gửi, Porter bị chặn kết thúc chuyến, Porter xác nhận, chủ chuyến xem cam kết và nhận thông báo, chuyến kết thúc với người còn lại.
+
+## 6. Lưu ý phát hành
+
+API phải phát hành trước hoặc cùng lúc với app và web: bản app mới cần API mới để hiện thẻ “Rời đoàn sớm”.

@@ -17,6 +17,7 @@ const EVENT_LABELS = {
 	[NOTIFICATION_EVENTS.MEMBER_DEVICE_LOST]: "Điện thoại của thành viên gặp sự cố",
 	[NOTIFICATION_EVENTS.MEMBER_JOURNEY_STOPPED]: "Thành viên không thể đi tiếp, đang chờ cứu trợ",
 	[NOTIFICATION_EVENTS.MEMBER_JOURNEY_RESUMED]: "Thành viên đã ổn, không cần cứu trợ nữa",
+	[NOTIFICATION_EVENTS.MEMBER_LEFT_EARLY]: "Thành viên đã tự nguyện rời đoàn sớm",
 	[NOTIFICATION_EVENTS.ROUTE_ACCESS_CHANGED]: "Cần kiểm tra lại điều kiện đi tuyến",
 	[NOTIFICATION_EVENTS.TREKKING_ROUTE_APPROVED]: "Tuyến trekking đã được phê duyệt",
 } as const;

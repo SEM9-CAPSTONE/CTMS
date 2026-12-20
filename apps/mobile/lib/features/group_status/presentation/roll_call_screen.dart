@@ -33,6 +33,9 @@ class _RollCallScreenState extends State<RollCallScreen> {
   late final List<GroupMember> _awaiting = widget.group.members
       .where((member) => member.awaitingRescue)
       .toList();
+  late final List<GroupMember> _asking = widget.group.members
+      .where((member) => member.askingToLeave && !member.awaitingRescue)
+      .toList();
   late final List<GroupMember> _members = widget.group.accountable
       .where((member) => !member.awaitingRescue)
       .toList();
@@ -49,6 +52,7 @@ class _RollCallScreenState extends State<RollCallScreen> {
       return 'Còn yêu cầu SOS chưa xử lý xong. Hãy liên hệ chủ chuyến để đóng SOS.';
     }
     if (_awaiting.isNotEmpty) return 'Chưa bàn giao người chờ cứu trợ.';
+    if (_asking.isNotEmpty) return 'Chưa xử lý yêu cầu rời đoàn.';
     final missing = _members.where((member) => !_done(member)).length;
     return missing == 0 ? null : 'Còn $missing thành viên chưa rõ tình trạng.';
   }
@@ -114,6 +118,15 @@ class _RollCallScreenState extends State<RollCallScreen> {
               severity: CtmsAlertSeverity.danger,
               title: 'Còn thành viên chờ cứu trợ',
               message: _awaitingMessage,
+            ),
+          ],
+          if (_asking.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.lg),
+            CtmsAlertBanner(
+              severity: CtmsAlertSeverity.warning,
+              title: 'Còn yêu cầu rời đoàn chưa xử lý',
+              message:
+                  '${_asking.map((member) => member.name).join(', ')} đang xin rời đoàn. Hãy xác nhận hoặc từ chối trong phần Tình trạng đoàn trước khi kết thúc.',
             ),
           ],
           const SizedBox(height: AppSpacing.lg),
