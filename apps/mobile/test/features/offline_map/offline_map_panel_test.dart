@@ -4,13 +4,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/theme/app_theme.dart';
+import 'package:mobile/features/checkpoint_arrivals/application/checkpoint_arrival_controller.dart';
+import 'package:mobile/features/checkpoint_arrivals/data/checkpoint_arrival_api.dart';
+import 'package:mobile/features/checkpoint_arrivals/data/checkpoint_arrival_store.dart';
+import 'package:mobile/features/checkpoint_arrivals/data/checkpoint_context_provider.dart';
 import 'package:mobile/features/gps_tracking/application/gps_location_source.dart';
+import 'package:mobile/features/gps_tracking/application/gps_tracking_controller.dart';
 import 'package:mobile/features/gps_tracking/domain/gps_tracking_models.dart';
 import 'package:mobile/features/offline_map/application/offline_map_controller.dart';
 import 'package:mobile/features/offline_map/data/offline_map_package_reader.dart';
 import 'package:mobile/features/offline_map/domain/offline_map_models.dart';
 import 'package:mobile/features/offline_map/presentation/offline_map_panel.dart';
 import 'package:mobile/features/offline_map/presentation/offline_map_screen.dart';
+import 'package:mobile/features/offline_map/presentation/widgets/offline_map_canvas.dart';
+
+import '../gps_tracking/gps_fakes.dart';
+
+class _FakeCheckpointApi extends Fake implements CheckpointArrivalApi {}
+
+class _FakeCheckpointContext extends Fake implements CheckpointContextProvider {}
+
+class _FakeCheckpointStore extends Fake implements CheckpointArrivalStore {}
 
 const kTestTripId = 'test-trip-uuid-1234';
 
@@ -540,6 +554,79 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(reader.readCount, greaterThan(initialReadCount));
+    });
+
+    testWidgets('uses route checkpoints on map canvas when integrateArrivals is enabled', (
+      tester,
+    ) async {
+      final testContext = OfflineMapContext(
+        tripId: kTestTripId,
+        packageVersion: 2,
+        packageId: 'pkg-v2',
+        route: createTestContext().route,
+        checkpoints: createTestContext().checkpoints,
+        waypoints: const [],
+      );
+      reader.contextToReturn = testContext;
+      locationSource.permission = GpsPermissionState.granted;
+      locationSource.sampleToReturn = GpsSample(
+        latitude: 11.5005,
+        longitude: 108.5005,
+        accuracyMeters: 5.0,
+        capturedAt: now,
+      );
+
+      final controller = OfflineMapController(
+        tripId: kTestTripId,
+        packageReader: reader,
+        locationSource: locationSource,
+        clock: () => now,
+        autoStart: false,
+      );
+      final gpsController = GpsTrackingController(
+        tripId: kTestTripId,
+        api: FakeGpsTrackingApi(),
+        store: MemoryGpsLogStore(),
+        location: FakeLocationSource(),
+        autoStart: false,
+      );
+      final arrivalController = CheckpointArrivalController(
+        tripId: kTestTripId,
+        gps: gpsController,
+        api: _FakeCheckpointApi(),
+        store: _FakeCheckpointStore(),
+        contextProvider: _FakeCheckpointContext(),
+        autoStart: false,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            offlineMapControllerProvider(kTestTripId).overrideWith((ref) => controller),
+            checkpointArrivalControllerProvider(kTestTripId).overrideWith((ref) => arrivalController),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: OfflineMapPanel(
+                  tripId: kTestTripId,
+                  clock: () => now,
+                  integrateArrivals: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(() async {
+        await controller.start();
+      });
+      await tester.pump();
+
+      final canvas = tester.widget<OfflineMapCanvas>(find.byType(OfflineMapCanvas));
+      expect(canvas.checkpoints, equals(testContext.checkpoints));
+      expect(find.text('Điểm kiểm tra tự động'), findsOneWidget);
     });
   });
 }
