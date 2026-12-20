@@ -297,7 +297,9 @@ class _OfflineMapPanelState extends ConsumerState<OfflineMapPanel>
               mbtilesPath: controller.basemapPath ?? '',
               key: _canvasKey,
               route: state.context!.route,
-              checkpoints: state.context!.itineraryMarkers,
+              checkpoints: widget.integrateArrivals
+                  ? state.context!.checkpoints
+                  : state.context!.itineraryMarkers,
               location: state.location,
               clock: widget.clock,
               height: 250.0,
