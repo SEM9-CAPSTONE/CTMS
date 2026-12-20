@@ -1,5 +1,8 @@
 import { isUUID } from "class-validator";
 import type { DataSource, EntityManager } from "typeorm";
+import type { WeatherRiskRule } from "../modules/weather/entities/weather-risk-rule.entity";
+import { weatherRuleLimitViolations } from "../modules/weather/services/weather-risk-rule-limits";
+import { scoreWeatherReading } from "../modules/weather/services/weather-risk-scoring";
 import dataSource from "../shared/database/data-source";
 import { readableDemoTripTitle, tidyDemoCopyForReview } from "./main.seed";
 import {
@@ -15,6 +18,8 @@ import {
 	PORTER_SEED_ROUTE_NAMES,
 	SEED_ACCOUNTS,
 	SURVIVAL_DOCUMENT_PRESERVED_TABLES,
+	WEATHER_AI_REVIEW_CASES,
+	WEATHER_AI_REVIEW_PROPOSED_RULE,
 	cleanDatabase,
 	porterLifecycleFixtureId,
 	porterSeedTripWindowsOverlap,
@@ -41,6 +46,35 @@ describe("Master seed entry point", () => {
 		await expect(seedMemberLocations(ds)).rejects.toThrow("không đặt lại chuyến đã kết thúc");
 		expect(query).toHaveBeenCalledTimes(2);
 	});
+	it("seeds weather cases the default thresholds and the AI judge differently", () => {
+		const defaults = {
+			...WEATHER_AI_REVIEW_PROPOSED_RULE,
+			rainfallYellowThreshold: 10,
+			rainfallRedThreshold: 50,
+			windYellowThreshold: 40,
+			windRedThreshold: 70,
+			tempLowYellow: 5,
+			visibilityRedThreshold: 1000,
+			rainfallWeight: 0.3,
+			windWeight: 0.25,
+			yellowMaxScore: 1.2,
+		} as WeatherRiskRule;
+		const proposed = WEATHER_AI_REVIEW_PROPOSED_RULE as WeatherRiskRule;
+		const levels = WEATHER_AI_REVIEW_CASES.map((item) => [
+			scoreWeatherReading(item.reading, defaults).riskLevel,
+			item.aiLevel,
+		]);
+		expect(levels).toEqual([
+			["green", "red"],
+			["yellow", "red"],
+			["yellow", "green"],
+			["yellow", "green"],
+		]);
+		expect(
+			WEATHER_AI_REVIEW_CASES.map((item) => scoreWeatherReading(item.reading, proposed).riskLevel)
+		).toEqual(WEATHER_AI_REVIEW_CASES.map((item) => item.aiLevel));
+		expect(weatherRuleLimitViolations(WEATHER_AI_REVIEW_PROPOSED_RULE)).toEqual([]);
+	});
 	it("generates stable RFC-valid UUIDs for operational Trips and related records", () => {
 		const key = "porter-lifecycle:2026-11-21:departure";
 		for (const suffix of ["", ":booking", ":member"]) {
@@ -63,6 +97,7 @@ describe("Master seed entry point", () => {
 		"--review-analysis-only",
 		"--safety-hotspots-only",
 		"--danger-zone-reports-only",
+		"--weather-ai-review-only",
 		"--survival-knowledge-only",
 		"--fresh",
 	])("refuses %s in production before connecting to the database", async (flag) => {

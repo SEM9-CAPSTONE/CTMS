@@ -17,6 +17,7 @@ Run commands from the repository root:
 | `pnpm --filter @ctms/api seed:revenue-analytics` | Revenue history and trip area snapshots. |
 | `pnpm --filter @ctms/api seed:safety-hotspots` | Safety hotspots using existing trips and participants. |
 | `pnpm --filter @ctms/api seed:danger-zone-reports` | Porter danger-zone reports (pending with photos, approved, rejected) on Trips assigned to `porter@ctms.local`; never resets data. |
+| `pnpm --filter @ctms/api seed:weather-ai-review` | Upcoming Trips where the weather thresholds and the AI opinion disagree, and an inactive threshold version for the Admin to review; never resets data. |
 | `pnpm --filter @ctms/api seed:performance-reports` | Booking and trip performance reports. |
 | `pnpm --filter @ctms/api seed:bank-accounts` | Host and camper bank accounts. |
 | `pnpm --filter @ctms/api seed:group-bookings` | Group bookings and equipment. |
@@ -73,3 +74,20 @@ Mở mobile bằng `camper@ctms.local`, vào chi tiết chuyến → **Lộ trì
 ở trên tuyến và chưa có sự kiện trạng thái tuyến. Chọn người để đưa vị trí đó vào giữa sơ đồ.
 Vị trí chuyển thành cũ theo thời gian; chạy lại lệnh trên để thêm lượt đồng bộ mới.
 Lịch sử đã có, tài khoản, thông tin chuyến và toàn bộ số tiền được giữ nguyên.
+
+## Admin so sánh ngưỡng thời tiết với đánh giá của AI
+
+Chạy `pnpm --filter @ctms/api seed:weather-ai-review`. Lệnh không xóa dữ liệu, dùng
+`admin@ctms.local` và `host@ctms.local`. Nên chạy lại trong ngày trình diễn.
+
+Vào web bằng `admin@ctms.local` / `Admin@123`, mở **Quản lý thời tiết**:
+
+- **Cần xem lại ngưỡng**: bốn chuyến sắp đi có mức theo ngưỡng khác với AI, hai chuyến ngưỡng
+  quá lỏng và hai chuyến quá chặt. Bấm **Đã xem** khi xem xong một chuyến.
+- **Cấu hình ngưỡng**: một phiên bản mới do Admin chuẩn bị, chưa kích hoạt. Với phiên bản này,
+  cả bốn tình huống cho kết quả giống AI.
+
+Mức theo ngưỡng do công thức của hệ thống tính. Ý kiến AI là dữ liệu soạn sẵn, không phải kết quả
+quét trực tiếp. Kích hoạt ngưỡng mới chỉ áp dụng cho lần cập nhật dự báo sau. Chạy lại lệnh giữ
+nguyên chuyến còn hạn và lượt đã xem; nếu dự báo thật đã thay số liệu thì thêm lại dự báo, còn nếu
+ngưỡng đang áp dụng đã giống AI thì bỏ qua chuyến đó.
