@@ -8,19 +8,35 @@ import {
 // biome-ignore lint/style/useImportType: constructor-injected by NestJS DI
 import { DataSource, EntityManager } from "typeorm";
 import { AuditLog } from "../../auth/entities/audit-log.entity";
+import { BookingMemberStatus } from "../../bookings/booking-member-status.enum";
+import { TripStatus } from "../../trips/entities/trip.entity";
 import { type User, UserRole, UserStatus } from "../../users/entities/user.entity";
 // biome-ignore lint/style/useImportType: constructor-injected by NestJS DI
 import { UsersRepository } from "../../users/users.repository";
 import type { UpdateHealthProfileDto } from "../dto/update-health-profile.dto";
 import { mergeActivityNotes } from "../entities/activity-profile";
-import { Booking } from "../entities/booking.entity";
+import { Booking, BookingStatus } from "../entities/booking.entity";
+import { EmergencyContact } from "../entities/emergency-contact.entity";
 import type { HealthProfile } from "../entities/health-profile.entity";
+import { TripPorterStatus } from "../entities/trip-porter.entity";
 // biome-ignore lint/style/useImportType: constructor-injected by NestJS DI
 import { HealthProfileRepository } from "../repositories/health-profile.repository";
 
 const ACCOUNT_NOT_ACTIVE_MESSAGE = "Account is not active";
 const ACCESS_DENIED_MESSAGE = "Access denied";
 const CONFLICT_MESSAGE = "CONFLICT";
+
+const ACTIVE_TRIP_STATUSES: readonly TripStatus[] = [TripStatus.PUBLISHED, TripStatus.ONGOING];
+const ACTIVE_BOOKING_STATUSES: readonly BookingStatus[] = [
+	BookingStatus.CONFIRMED,
+	BookingStatus.PENDING_RECONFIRMATION,
+];
+const ACTIVE_MEMBER_STATUSES: readonly BookingMemberStatus[] = [
+	BookingMemberStatus.REGISTERED,
+	BookingMemberStatus.JOINED,
+];
+
+export type HealthProfileViewerRole = UserRole.CAMPER | UserRole.HOST | UserRole.PORTER;
 
 @Injectable()
 export class CamperHealthProfileService {
@@ -99,11 +115,12 @@ export class CamperHealthProfileService {
 			}
 
 			// Optimistic Locking Concurrency Control (BR-242)
-			if (clientVersion < profile.version) {
+			if (clientVersion !== profile.version) {
 				throw new ConflictException(CONFLICT_MESSAGE);
 			}
 
-			const before = this.snapshot(profile);
+			const before = this.auditMetadataSnapshot(profile);
+			const updatedFields = this.collectUpdatedFields(profile, dto);
 
 			// Map updates
 			profile.bloodType = dto.bloodType;
@@ -142,9 +159,9 @@ export class CamperHealthProfileService {
 			profile.version = profile.version + 1;
 
 			const saved = await hpRepository.save(profile);
-			const after = this.snapshot(saved);
+			const after = this.auditMetadataSnapshot(saved, updatedFields);
 
-			// Write audit log (BR-223)
+			// Write privacy-safe audit metadata only (BR-173 / BR-223)
 			await auditLogRepository.save({
 				actorId: userId,
 				action: "health_profile.updated",
@@ -183,14 +200,14 @@ export class CamperHealthProfileService {
 				profile.user = user;
 			}
 
-			const before = this.snapshot(profile);
+			const before = this.auditMetadataSnapshot(profile);
 
 			profile.isConsentGranted = true;
 			profile.consentGrantedAt = new Date();
 			profile.version = profile.version + 1;
 
 			const saved = await hpRepository.save(profile);
-			const after = this.snapshot(saved);
+			const after = this.auditMetadataSnapshot(saved);
 
 			await auditLogRepository.save({
 				actorId: userId,
@@ -230,14 +247,14 @@ export class CamperHealthProfileService {
 				profile.user = user;
 			}
 
-			const before = this.snapshot(profile);
+			const before = this.auditMetadataSnapshot(profile);
 
 			profile.isConsentGranted = false;
 			profile.consentRevokedAt = new Date();
 			profile.version = profile.version + 1;
 
 			const saved = await hpRepository.save(profile);
-			const after = this.snapshot(saved);
+			const after = this.auditMetadataSnapshot(saved);
 
 			await auditLogRepository.save({
 				actorId: userId,
@@ -255,92 +272,181 @@ export class CamperHealthProfileService {
 
 	async getCamperProfile(
 		callerId: string,
-		camperId: string
-	): Promise<{ profile: HealthProfile; activeTripTitle?: string }> {
+		camperId: string,
+		tripId?: string
+	): Promise<{
+		profile: HealthProfile;
+		activeTripTitle?: string;
+		viewerRole: HealthProfileViewerRole;
+		emergencyContacts?: EmergencyContact[];
+	}> {
 		// Caller must be an active account (BR-202)
 		const caller = await this.verifyUserIsActive(callerId);
-
-		const profile = await this.healthProfileRepository.findByUserId(camperId);
-		if (!profile) {
-			throw new NotFoundException("Health profile not found");
-		}
 
 		const camperParticipationCondition = `(booking.userId = :camperId OR EXISTS (
 			SELECT 1 FROM "booking_members" bm
 			WHERE bm."booking_id" = booking.id
 			  AND bm."user_id" = :camperId
-			  AND bm."member_status" <> 'removed'
+			  AND bm."member_status" IN (:...activeMemberStatuses)
 		))`;
 
-		// Owner can always access
-		if (callerId === camperId) {
-			// Find active trip title if exists
-			const activeBooking = await this.dataSource
+		const buildActiveParticipationQuery = () => {
+			const qb = this.dataSource
 				.getRepository(Booking)
 				.createQueryBuilder("booking")
 				.innerJoinAndSelect("booking.trip", "trip")
-				.where(camperParticipationCondition, { camperId })
-				.getOne();
+				.where(camperParticipationCondition, {
+					camperId,
+					activeMemberStatuses: ACTIVE_MEMBER_STATUSES,
+				})
+				.andWhere("booking.status IN (:...activeBookingStatuses)", {
+					activeBookingStatuses: ACTIVE_BOOKING_STATUSES,
+				})
+				.andWhere("trip.status IN (:...activeTripStatuses)", {
+					activeTripStatuses: ACTIVE_TRIP_STATUSES,
+				});
 
-			return { profile, activeTripTitle: activeBooking?.trip.title };
+			if (tripId) {
+				qb.andWhere("trip.id = :tripId", { tripId });
+			}
+
+			return qb;
+		};
+
+		// Owner can always access their own health profile
+		if (callerId === camperId) {
+			const profile = await this.healthProfileRepository.findByUserId(camperId);
+			if (!profile) {
+				throw new NotFoundException("Health profile not found");
+			}
+
+			const activeBooking = await buildActiveParticipationQuery().getOne();
+
+			return {
+				profile,
+				activeTripTitle: activeBooking?.trip.title,
+				viewerRole: UserRole.CAMPER,
+			};
 		}
 
-		// Check if consent has been granted (BR-025 / BR-218)
-		if (!profile.isConsentGranted) {
+		// Authorize third-party role before querying profile to prevent existence oracle (BR-025 / CTMS-009)
+		const callerRoles = this.usersRepository.getGrantedRoles(caller);
+		const isHost = callerRoles.includes(UserRole.HOST);
+		const isPorter = callerRoles.includes(UserRole.PORTER);
+		if (!isHost && !isPorter) {
 			throw new ForbiddenException(ACCESS_DENIED_MESSAGE);
 		}
 
-		// Validate caller relationship to Camper via a Trip (BR-025 / BR-204)
+		// Check consent before exposing profile existence or contents (BR-025 / BR-218)
+		const profile = await this.healthProfileRepository.findByUserId(camperId);
+		if (!profile || !profile.isConsentGranted) {
+			throw new ForbiddenException(ACCESS_DENIED_MESSAGE);
+		}
+
+		// Validate active Trip association; support multi-role accounts (HOST + PORTER)
 		let booking: Booking | null = null;
+		let viewerRole: UserRole.HOST | UserRole.PORTER | null = null;
 
-		const callerRoles = this.usersRepository.getGrantedRoles(caller);
-
-		if (callerRoles.includes(UserRole.ADMIN)) {
-			booking = await this.dataSource
-				.getRepository(Booking)
-				.createQueryBuilder("booking")
-				.innerJoinAndSelect("booking.trip", "trip")
-				.where(camperParticipationCondition, { camperId })
-				.getOne();
-		} else if (callerRoles.includes(UserRole.HOST)) {
-			// Check if host is associated with a Trip this Camper booked or joined as a member
-			booking = await this.dataSource
-				.getRepository(Booking)
-				.createQueryBuilder("booking")
-				.innerJoinAndSelect("booking.trip", "trip")
-				.where(camperParticipationCondition, { camperId })
+		if (isHost) {
+			booking = await buildActiveParticipationQuery()
 				.andWhere("trip.hostId = :callerId", { callerId })
 				.getOne();
-		} else if (callerRoles.includes(UserRole.PORTER)) {
-			// Check if porter is assigned to a Trip this Camper booked or joined as a member
-			booking = await this.dataSource
-				.getRepository(Booking)
-				.createQueryBuilder("booking")
-				.innerJoinAndSelect("booking.trip", "trip")
-				.innerJoin("trip_porters", "tp", "tp.trip_id = trip.id")
-				.where(camperParticipationCondition, { camperId })
-				.andWhere("tp.porter_id = :callerId", { callerId })
-				.getOne();
+			if (booking) {
+				viewerRole = UserRole.HOST;
+			}
 		}
 
-		if (!booking) {
+		if (!booking && isPorter) {
+			booking = await buildActiveParticipationQuery()
+				.innerJoin("trip_porters", "tp", "tp.trip_id = trip.id")
+				.andWhere("tp.porter_id = :callerId", { callerId })
+				.andWhere("tp.status = :assignedPorterStatus", {
+					assignedPorterStatus: TripPorterStatus.ASSIGNED,
+				})
+				.getOne();
+			if (booking) {
+				viewerRole = UserRole.PORTER;
+			}
+		}
+
+		if (!booking || !viewerRole) {
 			throw new ForbiddenException(ACCESS_DENIED_MESSAGE);
 		}
 
-		return { profile, activeTripTitle: booking.trip.title };
+		const emergencyContactRepo = this.dataSource.getRepository(EmergencyContact);
+		const emergencyContacts = emergencyContactRepo
+			? await emergencyContactRepo.find({
+					where: { userId: camperId },
+					order: { createdAt: "ASC" },
+				})
+			: [];
+
+		// Audit third-party read without recording any medical values (BR-173)
+		const auditLogRepo = this.dataSource.getRepository(AuditLog);
+		if (auditLogRepo) {
+			await auditLogRepo.save({
+				actorId: callerId,
+				action: "health_profile.viewed",
+				targetType: "user",
+				targetId: camperId,
+				before: null,
+				after: {
+					tripId: booking.trip.id,
+					viewerRole,
+				},
+				reason: "authorized_trip_safety_access",
+			});
+		}
+
+		return {
+			profile,
+			activeTripTitle: booking.trip.title,
+			viewerRole,
+			emergencyContacts,
+		};
 	}
 
-	private snapshot(entity: HealthProfile) {
+	private collectUpdatedFields(entity: HealthProfile, dto: UpdateHealthProfileDto): string[] {
+		const changed: string[] = [];
+		if (entity.bloodType !== dto.bloodType) changed.push("bloodType");
+		if (entity.physicalFitnessLevel !== dto.physicalFitnessLevel) {
+			changed.push("physicalFitnessLevel");
+		}
+		if (dto.activityProfile) changed.push("activityProfile");
+		if ((entity.dietaryRestrictions || null) !== (dto.dietaryRestrictions || null)) {
+			changed.push("dietaryRestrictions");
+		}
+		if ((entity.emergencyNotes || null) !== (dto.emergencyNotes || null)) {
+			changed.push("emergencyNotes");
+		}
+		if (JSON.stringify(entity.allergies) !== JSON.stringify(dto.allergies)) {
+			changed.push("allergies");
+		}
+		if (JSON.stringify(entity.medicalConditions) !== JSON.stringify(dto.medicalConditions)) {
+			changed.push("medicalConditions");
+		}
+		if (entity.isConsentGranted !== dto.isConsentGranted) {
+			changed.push("isConsentGranted");
+		}
+		return changed;
+	}
+
+	/**
+	 * Privacy-safe audit metadata (BR-173): never writes raw medical fields
+	 * (bloodType, allergies, medicalConditions, medications, notes, dietaryRestrictions, activityProfile).
+	 */
+	private auditMetadataSnapshot(entity: HealthProfile, updatedFields?: string[]) {
 		return {
-			bloodType: entity.bloodType,
-			physicalFitnessLevel: entity.physicalFitnessLevel,
-			activityProfile: entity.activityProfile,
-			dietaryRestrictions: entity.dietaryRestrictions,
-			emergencyNotes: entity.emergencyNotes,
-			allergies: entity.allergies,
-			medicalConditions: entity.medicalConditions,
 			isConsentGranted: entity.isConsentGranted,
+			consentGrantedAt: entity.consentGrantedAt?.toISOString() ?? null,
+			consentRevokedAt: entity.consentRevokedAt?.toISOString() ?? null,
+			allergyCount: entity.allergies?.length ?? 0,
+			medicalConditionCount: entity.medicalConditions?.length ?? 0,
+			hasDietaryRestrictions: Boolean(entity.dietaryRestrictions?.trim()),
+			hasEmergencyNotes: Boolean(entity.emergencyNotes?.trim()),
+			hasActivityProfile: Boolean(entity.activityProfile),
 			version: entity.version,
+			...(updatedFields ? { updatedFields } : {}),
 		};
 	}
 }

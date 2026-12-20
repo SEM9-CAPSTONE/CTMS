@@ -47,7 +47,8 @@ Acceptance Criteria:
 
 - **Camper (Booking owner)**: Views workspace, creates/revokes invitations, removes companion members before Trip start, and retains exclusive authority over payment, cancellation, and refund mutations.
 - **Camper (Invited companion)**: Previews invitation via token, registers/signs in with matching active DiTrek account, accepts or declines invitation, and views Booking details/packing list in read-only mode (`participationRole = "member"`).
-- **Host / Porter / Admin**: Sees active (non-removed) members in Trip Roster, completes Bookings ignoring `removed` members, and accesses consented Health Profiles of both primary owners and active companion members.
+- **Host / Porter**: Sees active (non-removed) members in Trip Roster, completes Bookings ignoring `removed` members, and accesses minimized consented Health Profiles of primary owners and active companion members (`member_status IN ('registered', 'joined')`) on active Trips (`published` / `ongoing`) with active Bookings (`confirmed` / `pending_reconfirmation`), provided the Porter is currently `assigned`.
+- **Admin**: Sees active (non-removed) members in Trip Roster and performs administrative oversight, but has **no direct read access** to Camper Health Profiles (enforced by CTMS-009 / BR-025 / BR-173; Audit Logs expose non-sensitive metadata only).
 - **System**: Enforces ownership, slot limits, email matching, duplicate-trip prevention, and transactional integrity on the backend.
 
 ## 4. Preconditions & Dependencies

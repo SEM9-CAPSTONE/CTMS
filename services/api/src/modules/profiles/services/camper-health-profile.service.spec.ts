@@ -3,8 +3,11 @@ import type { DataSource, EntityManager } from "typeorm";
 import { UserRole, UserStatus } from "../../users/entities/user.entity";
 import type { User } from "../../users/entities/user.entity";
 import type { UsersRepository } from "../../users/users.repository";
+import { toSharedHealthProfileResponse } from "../dto/health-profile-response.dto";
 import type { UpdateHealthProfileDto } from "../dto/update-health-profile.dto";
+import type { EmergencyContact } from "../entities/emergency-contact.entity";
 import { BloodType, FitnessLevel, HealthProfile } from "../entities/health-profile.entity";
+import { TripPorterStatus } from "../entities/trip-porter.entity";
 import type { HealthProfileRepository } from "../repositories/health-profile.repository";
 import { CamperHealthProfileService } from "./camper-health-profile.service";
 
@@ -72,6 +75,7 @@ describe("CamperHealthProfileService", () => {
 	let healthProfileRepository: MockHealthProfileRepository;
 	let transactionalHealthProfileRepository: MockHealthProfileRepository;
 	let auditLogRepository: { save: jest.Mock };
+	let emergencyContactRepository: { find: jest.Mock };
 	let bookingRepository: { createQueryBuilder: jest.Mock };
 	let manager: { withRepository: jest.Mock; getRepository: jest.Mock };
 	let dataSource: { transaction: jest.Mock; getRepository: jest.Mock };
@@ -99,6 +103,7 @@ describe("CamperHealthProfileService", () => {
 			save: jest.fn((input) => Promise.resolve(input)),
 		};
 		auditLogRepository = { save: jest.fn() };
+		emergencyContactRepository = { find: jest.fn().mockResolvedValue([]) };
 		bookingRepository = {
 			createQueryBuilder: jest.fn(),
 		};
@@ -125,6 +130,12 @@ describe("CamperHealthProfileService", () => {
 			getRepository: jest.fn().mockImplementation((entityClass) => {
 				if (entityClass.name === "Booking") {
 					return bookingRepository;
+				}
+				if (entityClass.name === "EmergencyContact") {
+					return emergencyContactRepository;
+				}
+				if (entityClass.name === "AuditLog") {
+					return auditLogRepository;
 				}
 				return null;
 			}),
@@ -337,9 +348,32 @@ describe("CamperHealthProfileService", () => {
 					reason: "self_service_health_profile_update",
 				})
 			);
+
+			// BR-173: audit log must never contain raw medical fields
+			const savedAudit = auditLogRepository.save.mock.calls[0][0] as {
+				before: Record<string, unknown>;
+				after: Record<string, unknown>;
+			};
+			for (const forbidden of [
+				"bloodType",
+				"allergies",
+				"medicalConditions",
+				"dietaryRestrictions",
+				"emergencyNotes",
+				"activityProfile",
+			]) {
+				expect(savedAudit.before).not.toHaveProperty(forbidden);
+				expect(savedAudit.after).not.toHaveProperty(forbidden);
+			}
+			expect(savedAudit.after).toMatchObject({
+				version: 2,
+				isConsentGranted: true,
+				allergyCount: 1,
+				hasDietaryRestrictions: true,
+			});
 		});
 
-		it("throws ConflictException on stale client version (optimistic locking)", async () => {
+		it("throws ConflictException on mismatched client version (both stale and ahead)", async () => {
 			const activeUser = buildUser();
 			const existingProfile = buildHealthProfile({ version: 2 });
 			transactionalUsersRepository.findOneWithRolesById.mockResolvedValue(activeUser);
@@ -356,6 +390,9 @@ describe("CamperHealthProfileService", () => {
 			};
 
 			await expect(service.updateProfile(CAMPER_ID, dto, 1)).rejects.toBeInstanceOf(
+				ConflictException
+			);
+			await expect(service.updateProfile(CAMPER_ID, dto, 999)).rejects.toBeInstanceOf(
 				ConflictException
 			);
 		});
@@ -400,45 +437,142 @@ describe("CamperHealthProfileService", () => {
 	});
 
 	describe("getCamperProfile", () => {
+		const createMockQb = (result: unknown = null) => ({
+			innerJoinAndSelect: jest.fn().mockReturnThis(),
+			innerJoin: jest.fn().mockReturnThis(),
+			where: jest.fn().mockReturnThis(),
+			andWhere: jest.fn().mockReturnThis(),
+			getOne: jest.fn().mockResolvedValue(result),
+		});
+
 		it("allows camper to view own health profile", async () => {
 			const activeUser = buildUser();
 			usersRepository.findOneWithRolesById.mockResolvedValue(activeUser);
 			healthProfileRepository.findByUserId.mockResolvedValue(buildHealthProfile());
 
-			// Mock Booking Query Builder return empty
-			const mockQueryBuilder = {
-				innerJoinAndSelect: jest.fn().mockReturnThis(),
-				where: jest.fn().mockReturnThis(),
-				getOne: jest.fn().mockResolvedValue(null),
-			};
+			const mockQueryBuilder = createMockQb(null);
 			bookingRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder);
 
-			const { profile } = await service.getCamperProfile(CAMPER_ID, CAMPER_ID);
+			const { profile, viewerRole } = await service.getCamperProfile(CAMPER_ID, CAMPER_ID);
 
 			expect(profile.userId).toBe(CAMPER_ID);
+			expect(viewerRole).toBe(UserRole.CAMPER);
 		});
 
-		it("allows Host to view camper's profile when booking relationship exists and consent is granted", async () => {
+		it("allows Host to view camper's profile with active trip/booking filters, returns minimized DTO and logs access", async () => {
 			const hostUser = buildUser({ id: CALLER_ID, role: UserRole.HOST });
-			const camperProfile = buildHealthProfile({ isConsentGranted: true });
+			const camperProfile = buildHealthProfile({
+				isConsentGranted: true,
+				bloodType: BloodType.O_PLUS,
+				activityProfile: {
+					comfortableDistanceKm: 10,
+					comfortableWalkingMinutes: 240,
+					activityNotes: "Riêng tư cá nhân",
+					confirmedAt: "2026-08-08T00:00:00.000Z",
+				},
+			});
 			usersRepository.findOneWithRolesById.mockResolvedValue(hostUser);
 			healthProfileRepository.findByUserId.mockResolvedValue(camperProfile);
+			emergencyContactRepository.find.mockResolvedValue([
+				{
+					id: "ec-1",
+					userId: CAMPER_ID,
+					name: "Trần Thị Lan",
+					relationship: "Mẹ",
+					phone: "+84911111111",
+					email: "lan@example.com",
+				} as EmergencyContact,
+			]);
 
-			// Mock booking relation matching
-			const mockQueryBuilder = {
-				innerJoinAndSelect: jest.fn().mockReturnThis(),
-				where: jest.fn().mockReturnThis(),
-				andWhere: jest.fn().mockReturnThis(),
-				getOne: jest.fn().mockResolvedValue({
-					trip: { title: "Mount Everest Expedition" },
-				}),
-			};
+			const mockQueryBuilder = createMockQb({
+				trip: { id: "trip-1", title: "Khám phá bán đảo Sơn Trà" },
+			});
 			bookingRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder);
 
-			const { profile, activeTripTitle } = await service.getCamperProfile(CALLER_ID, CAMPER_ID);
+			const { profile, activeTripTitle, viewerRole, emergencyContacts } =
+				await service.getCamperProfile(CALLER_ID, CAMPER_ID, "trip-1");
 
 			expect(profile.userId).toBe(CAMPER_ID);
-			expect(activeTripTitle).toBe("Mount Everest Expedition");
+			expect(activeTripTitle).toBe("Khám phá bán đảo Sơn Trà");
+			expect(viewerRole).toBe(UserRole.HOST);
+			expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+				"booking.status IN (:...activeBookingStatuses)",
+				expect.any(Object)
+			);
+			expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+				"trip.status IN (:...activeTripStatuses)",
+				expect.any(Object)
+			);
+			expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith("trip.id = :tripId", {
+				tripId: "trip-1",
+			});
+
+			// Must audit the third-party read without logging medical values
+			expect(auditLogRepository.save).toHaveBeenCalledWith(
+				expect.objectContaining({
+					actorId: CALLER_ID,
+					action: "health_profile.viewed",
+					targetId: CAMPER_ID,
+					after: { tripId: "trip-1", viewerRole: UserRole.HOST },
+				})
+			);
+
+			// Shared response must minimize fields (no activityProfile, no accountStatus, no version, no contact email)
+			const shared = toSharedHealthProfileResponse(profile, activeTripTitle, emergencyContacts);
+			expect(shared).not.toHaveProperty("activityProfile");
+			expect(shared).not.toHaveProperty("accountStatus");
+			expect(shared).not.toHaveProperty("version");
+			expect(shared.consent).not.toHaveProperty("grantedAt");
+			expect(shared.consent).not.toHaveProperty("revokedAt");
+			expect(shared.emergencyContacts).toEqual([
+				{ name: "Trần Thị Lan", relationship: "Mẹ", phone: "+84911111111" },
+			]);
+			expect(shared.emergencyContacts[0]).not.toHaveProperty("email");
+		});
+
+		it("allows multi-role HOST+PORTER user to access via assigned PORTER role when not trip Host", async () => {
+			const dualRoleUser = buildUser({ id: CALLER_ID, role: UserRole.HOST });
+			usersRepository.findOneWithRolesById.mockResolvedValue(dualRoleUser);
+			usersRepository.getGrantedRoles.mockReturnValue([UserRole.HOST, UserRole.PORTER]);
+			healthProfileRepository.findByUserId.mockResolvedValue(
+				buildHealthProfile({ isConsentGranted: true })
+			);
+
+			const hostQb = createMockQb(null);
+			const porterQb = createMockQb({
+				trip: { id: "trip-2", title: "Chinh phục Bạch Mã" },
+			});
+			bookingRepository.createQueryBuilder
+				.mockReturnValueOnce(hostQb)
+				.mockReturnValueOnce(porterQb);
+
+			const result = await service.getCamperProfile(CALLER_ID, CAMPER_ID);
+
+			expect(result.viewerRole).toBe(UserRole.PORTER);
+			expect(result.activeTripTitle).toBe("Chinh phục Bạch Mã");
+			expect(porterQb.andWhere).toHaveBeenCalledWith("tp.status = :assignedPorterStatus", {
+				assignedPorterStatus: TripPorterStatus.ASSIGNED,
+			});
+		});
+
+		it("denies access to ADMIN even if consent is granted (CTMS-009) without leaking existence", async () => {
+			const adminUser = buildUser({ id: CALLER_ID, role: UserRole.ADMIN });
+			usersRepository.findOneWithRolesById.mockResolvedValue(adminUser);
+
+			await expect(service.getCamperProfile(CALLER_ID, CAMPER_ID)).rejects.toBeInstanceOf(
+				ForbiddenException
+			);
+			expect(healthProfileRepository.findByUserId).not.toHaveBeenCalled();
+		});
+
+		it("returns 403 (not 404) to Host when target camper has no health profile (no existence oracle)", async () => {
+			const hostUser = buildUser({ id: CALLER_ID, role: UserRole.HOST });
+			usersRepository.findOneWithRolesById.mockResolvedValue(hostUser);
+			healthProfileRepository.findByUserId.mockResolvedValue(null);
+
+			await expect(service.getCamperProfile(CALLER_ID, CAMPER_ID)).rejects.toBeInstanceOf(
+				ForbiddenException
+			);
 		});
 
 		it("denies access to Host when consent is revoked (isConsentGranted = false)", async () => {
@@ -452,19 +586,13 @@ describe("CamperHealthProfileService", () => {
 			);
 		});
 
-		it("denies access to Host when no booking relation exists", async () => {
+		it("denies access to Host when no active booking relation exists", async () => {
 			const hostUser = buildUser({ id: CALLER_ID, role: UserRole.HOST });
 			const camperProfile = buildHealthProfile({ isConsentGranted: true });
 			usersRepository.findOneWithRolesById.mockResolvedValue(hostUser);
 			healthProfileRepository.findByUserId.mockResolvedValue(camperProfile);
 
-			// Mock booking relation not matching
-			const mockQueryBuilder = {
-				innerJoinAndSelect: jest.fn().mockReturnThis(),
-				where: jest.fn().mockReturnThis(),
-				andWhere: jest.fn().mockReturnThis(),
-				getOne: jest.fn().mockResolvedValue(null),
-			};
+			const mockQueryBuilder = createMockQb(null);
 			bookingRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder);
 
 			await expect(service.getCamperProfile(CALLER_ID, CAMPER_ID)).rejects.toBeInstanceOf(
@@ -472,15 +600,14 @@ describe("CamperHealthProfileService", () => {
 			);
 		});
 
-		it("denies access to unrelated camper", async () => {
+		it("denies access to unrelated camper without querying profile existence", async () => {
 			const otherCamper = buildUser({ id: CALLER_ID, role: UserRole.CAMPER });
-			const camperProfile = buildHealthProfile({ isConsentGranted: true });
 			usersRepository.findOneWithRolesById.mockResolvedValue(otherCamper);
-			healthProfileRepository.findByUserId.mockResolvedValue(camperProfile);
 
 			await expect(service.getCamperProfile(CALLER_ID, CAMPER_ID)).rejects.toBeInstanceOf(
 				ForbiddenException
 			);
+			expect(healthProfileRepository.findByUserId).not.toHaveBeenCalled();
 		});
 	});
 });

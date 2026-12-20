@@ -244,14 +244,23 @@ describe("Camper Health Profile (integration, real Postgres)", () => {
 			version: 2,
 		});
 
-		// Check audit log
+		// Check audit log (BR-173: metadata only, never raw medical data)
 		const audits = await dataSource.query(
 			'SELECT * FROM "audit_logs" WHERE "target_id" = $1 AND "action" = $2',
 			[userId, "health_profile.updated"]
 		);
 		expect(audits).toHaveLength(1);
 		expect(audits[0].before).toMatchObject({ version: 1 });
-		expect(audits[0].after).toMatchObject({ version: 2, bloodType: "O+" });
+		expect(audits[0].after).toMatchObject({
+			version: 2,
+			isConsentGranted: true,
+			allergyCount: 1,
+			medicalConditionCount: 1,
+		});
+		expect(audits[0].after).not.toHaveProperty("bloodType");
+		expect(audits[0].after).not.toHaveProperty("allergies");
+		expect(audits[0].after).not.toHaveProperty("medicalConditions");
+		expect(audits[0].after).not.toHaveProperty("emergencyNotes");
 	});
 
 	it("rejects concurrent updates with stale version (BR-242)", async () => {
@@ -464,15 +473,15 @@ describe("Camper Health Profile (integration, real Postgres)", () => {
 					12,
 					0,
 					0,
-					'draft'
+					'published'
 				)
 				`,
 				[tripId, "Mount Fansipan Expedition", hostId, routeId]
 			);
 
-			// Link porter to trip
+			// Link porter to trip as assigned
 			await dataSource.query(
-				`INSERT INTO "trip_porters" ("trip_id", "porter_id") VALUES ($1, $2)`,
+				`INSERT INTO "trip_porters" ("trip_id", "porter_id", "status") VALUES ($1, $2, 'assigned')`,
 				[tripId, porterId]
 			);
 
@@ -483,10 +492,10 @@ describe("Camper Health Profile (integration, real Postgres)", () => {
 				.expect(200);
 		});
 
-		it("rejects access when consent is not granted, even if linked to a trip", async () => {
-			// Link camper to trip (booking exists)
+		it("rejects access when consent is not granted, even if linked to an active trip", async () => {
+			// Link camper to trip (confirmed booking)
 			await dataSource.query(
-				`INSERT INTO "bookings" ("id", "trip_id", "user_id") VALUES (gen_random_uuid(), $1, $2)`,
+				`INSERT INTO "bookings" ("id", "trip_id", "user_id", "status") VALUES (gen_random_uuid(), $1, $2, 'confirmed')`,
 				[tripId, camperId]
 			);
 
@@ -502,10 +511,10 @@ describe("Camper Health Profile (integration, real Postgres)", () => {
 				.expect(403);
 		});
 
-		it("allows access to associated Host or Porter when consent is granted", async () => {
-			// Link camper to trip
+		it("allows access to associated Host or assigned Porter when consent is granted and minimizes fields", async () => {
+			// Link camper to trip with confirmed booking
 			await dataSource.query(
-				`INSERT INTO "bookings" ("id", "trip_id", "user_id") VALUES (gen_random_uuid(), $1, $2)`,
+				`INSERT INTO "bookings" ("id", "trip_id", "user_id", "status") VALUES (gen_random_uuid(), $1, $2, 'confirmed')`,
 				[tripId, camperId]
 			);
 
@@ -515,13 +524,16 @@ describe("Camper Health Profile (integration, real Postgres)", () => {
 				.set("Authorization", `Bearer ${camperToken}`)
 				.expect(200);
 
-			// Host should be able to view and get activeTripScope returned
+			// Host should be able to view minimized profile and get activeTripScope returned
 			const resHost = await request(app.getHttpServer())
 				.get(`/api/camper/health-profile/${camperId}`)
 				.set("Authorization", `Bearer ${hostToken}`)
 				.expect(200);
 
 			expect(resHost.body.consent.activeTripScope).toBe("Mount Fansipan Expedition");
+			expect(resHost.body).not.toHaveProperty("activityProfile");
+			expect(resHost.body).not.toHaveProperty("accountStatus");
+			expect(resHost.body).not.toHaveProperty("version");
 
 			// Porter should be able to view
 			const resPorter = await request(app.getHttpServer())
@@ -530,6 +542,61 @@ describe("Camper Health Profile (integration, real Postgres)", () => {
 				.expect(200);
 
 			expect(resPorter.body.consent.activeTripScope).toBe("Mount Fansipan Expedition");
+		});
+
+		it("denies access when booking is cancelled, trip is completed, porter is unassigned, or caller is admin", async () => {
+			const admin = await registerAndActivateUser("admin-ac", UserRole.ADMIN);
+
+			await dataSource.query(
+				`INSERT INTO "bookings" ("id", "trip_id", "user_id", "status") VALUES (gen_random_uuid(), $1, $2, 'cancelled')`,
+				[tripId, camperId]
+			);
+			await request(app.getHttpServer())
+				.post("/api/camper/health-profile/consent/grant")
+				.set("Authorization", `Bearer ${camperToken}`)
+				.expect(200);
+
+			// Cancelled booking -> Host & Porter rejected
+			await request(app.getHttpServer())
+				.get(`/api/camper/health-profile/${camperId}`)
+				.set("Authorization", `Bearer ${hostToken}`)
+				.expect(403);
+			await request(app.getHttpServer())
+				.get(`/api/camper/health-profile/${camperId}`)
+				.set("Authorization", `Bearer ${porterToken}`)
+				.expect(403);
+
+			// Admin is never allowed direct read access
+			await request(app.getHttpServer())
+				.get(`/api/camper/health-profile/${camperId}`)
+				.set("Authorization", `Bearer ${admin.accessToken}`)
+				.expect(403);
+
+			// Confirmed booking but unassigned porter -> Porter rejected
+			await dataSource.query(`UPDATE "bookings" SET "status" = 'confirmed' WHERE "trip_id" = $1`, [
+				tripId,
+			]);
+			await dataSource.query(
+				`UPDATE "trip_porters" SET "status" = 'unassigned' WHERE "trip_id" = $1 AND "porter_id" = $2`,
+				[tripId, porterId]
+			);
+			await request(app.getHttpServer())
+				.get(`/api/camper/health-profile/${camperId}`)
+				.set("Authorization", `Bearer ${porterToken}`)
+				.expect(403);
+
+			// Completed trip -> Host also rejected
+			await dataSource.query(`UPDATE "trips" SET "status" = 'completed' WHERE "id" = $1`, [tripId]);
+			await request(app.getHttpServer())
+				.get(`/api/camper/health-profile/${camperId}`)
+				.set("Authorization", `Bearer ${hostToken}`)
+				.expect(403);
+
+			// Invalid UUID -> 400 Bad Request (not 500)
+			await request(app.getHttpServer())
+				.get("/api/camper/health-profile/not-a-uuid")
+				.set("Authorization", `Bearer ${hostToken}`)
+				.expect(400);
 		});
 
 		it("rejects unrelated hosts, porters, or other campers", async () => {

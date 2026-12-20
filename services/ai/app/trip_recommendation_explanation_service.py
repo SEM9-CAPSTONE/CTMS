@@ -18,11 +18,6 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-class AnonymizedMedicalCondition(StrictModel):
-    name: str = Field(min_length=1, max_length=120)
-    medication: str | None = Field(default=None, max_length=160)
-
-
 class ExplanationTripContext(StrictModel):
     title: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=600)
@@ -37,13 +32,16 @@ class ExplanationTripContext(StrictModel):
 
 
 class AnonymizedCamperContext(StrictModel):
-    """Strictly non-PII context: no name, email, phone, date of birth, address or account id."""
+    """Strictly non-PII and non-medical context (CTMS-106 BR-266):
+    never accepts raw medicalConditions, medications, allergies, bloodType,
+    emergencyNotes, activityNotes, name, email, phone, dateOfBirth, address or userId.
+    """
 
     fitnessLevel: str = Field(min_length=1, max_length=80)
     comfortableDistanceKm: float | None = Field(default=None, ge=0, le=200)
     comfortableWalkingMinutes: int | None = Field(default=None, ge=0, le=1440)
-    activityNotes: str | None = Field(default=None, max_length=400)
-    medicalConditions: list[AnonymizedMedicalCondition] = Field(default_factory=list, max_length=10)
+    hasActivityNotes: bool = False
+    hasMedicalConditions: bool = False
     experienceYears: int | None = Field(default=None, ge=0, le=80)
     preferredTripTypes: list[str] = Field(default_factory=list, max_length=4)
     preferredDifficulties: list[str] = Field(default_factory=list, max_length=4)
@@ -84,8 +82,8 @@ Bạn nhận dữ liệu đã ẩn danh của một Camper (không có tên, kh�
 NHIỆM VỤ:
 Viết phần phân tích cá nhân hóa thật tự nhiên, hữu ích bằng tiếng Việt:
 1. "insight": 2-3 câu ngắn gọn, tự nhiên, phân tích cụ thể vì sao chuyến đi này (cảnh quan, loại hình trong ngày/qua đêm, cự ly, độ khó, khu vực, ngân sách) hợp hoặc cần cân nhắc so với thể lực, sở thích, kinh nghiệm và tình trạng vận động/bệnh nền (nếu có) của người dùng.
-2. "preparationTips": 2-3 gợi ý chuẩn bị CỤ THỂ, thiết thực gắn với đúng đặc điểm chuyến đi này và hồ sơ người dùng (ví dụ: phân bổ sức theo ngày cho chuyến qua đêm, giữ ấm sáng sớm khi săn mây, mang theo đúng loại thuốc đã khai báo ở ngăn dễ lấy, trao đổi trước với chủ chuyến/người dẫn đoàn).
-3. "cautionNote": 1 câu lưu ý ngắn gọn nếu healthAssessment.status là "needs_review" hoặc hồ sơ có bệnh nền / lưu ý vận động; trả null nếu không có điểm cần lưu ý đặc biệt.
+2. "preparationTips": 2-3 gợi ý chuẩn bị CỤ THỂ, thiết thực gắn với đúng đặc điểm chuyến đi này và hồ sơ người dùng (ví dụ: phân bổ sức theo ngày cho chuyến qua đêm, giữ ấm sáng sớm khi săn mây, chuẩn bị đầy đủ thuốc cá nhân cần thiết ở ngăn dễ lấy nếu hasMedicalConditions là true, trao đổi trước với chủ chuyến/người dẫn đoàn).
+3. "cautionNote": 1 câu lưu ý ngắn gọn nếu healthAssessment.status là "needs_review" hoặc hasMedicalConditions / hasActivityNotes là true; trả null nếu không có điểm cần lưu ý đặc biệt.
 
 QUY TẮC BẮT BUỘC:
 - CHỈ dùng số liệu và thông tin có trong dữ liệu đầu vào; KHÔNG bịa thêm địa danh, độ cao, số liệu hoặc thông tin cá nhân không có.

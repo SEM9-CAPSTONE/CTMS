@@ -1,11 +1,30 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/api/api_client.dart';
 import 'package:mobile/core/storage/token_storage.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:mobile/features/auth/application/auth_controller.dart';
+import 'package:mobile/features/auth/domain/auth_user.dart';
+import 'package:mobile/features/auth/domain/user_role.dart';
 import 'package:mobile/features/camper/profile/application/camper_profile_controller.dart';
 import 'package:mobile/features/camper/profile/data/camper_profile_repository.dart';
 import 'package:mobile/features/camper/profile/domain/camper_profile.dart';
+
+const _userA = AuthUser(
+  id: 'user-1',
+  fullName: 'Nguyen Van B',
+  email: 'camper@example.com',
+  role: UserRole.camper,
+  roles: [UserRole.camper],
+);
+
+const _userB = AuthUser(
+  id: 'user-2',
+  fullName: 'Le Thi Hoa',
+  email: 'hoa@example.com',
+  role: UserRole.camper,
+  roles: [UserRole.camper],
+);
 
 const _profile = CamperProfile(
   id: 'user-1',
@@ -27,28 +46,58 @@ const _profile = CamperProfile(
   ],
 );
 
+const _profileB = CamperProfile(
+  id: 'user-2',
+  email: 'hoa@example.com',
+  phone: '+84933333333',
+  fullName: 'Le Thi Hoa',
+  dateOfBirth: '',
+  gender: 'female',
+  address: 'Đà Nẵng',
+  bio: '',
+  emergencyContacts: [],
+);
+
+class _FakeAuthController extends AuthController {
+  _FakeAuthController(this._initial);
+
+  final AuthUser? _initial;
+
+  @override
+  Future<AuthUser?> build() async => _initial;
+
+  void switchUser(AuthUser? user) {
+    state = AsyncData(user);
+  }
+}
+
 class _RecordingCamperProfileRepository extends CamperProfileRepository {
-  _RecordingCamperProfileRepository()
+  _RecordingCamperProfileRepository(this._currentUserGetter)
     : super(ApiClient(TokenStorage(const FlutterSecureStorage())));
 
+  final AuthUser? Function() _currentUserGetter;
   int getCallCount = 0;
   int updateCallCount = 0;
   UpdateCamperProfileInput? lastInput;
 
+  CamperProfile get _active =>
+      _currentUserGetter()?.id == _userB.id ? _profileB : _profile;
+
   @override
   Future<CamperProfile> getProfile() async {
     getCallCount++;
-    return _profile;
+    return _active;
   }
 
   @override
   Future<CamperProfile> updateProfile(UpdateCamperProfileInput input) async {
     updateCallCount++;
     lastInput = input;
+    final current = _active;
     return CamperProfile(
-      id: _profile.id,
-      email: _profile.email,
-      phone: _profile.phone,
+      id: current.id,
+      email: current.email,
+      phone: current.phone,
       fullName: input.fullName,
       dateOfBirth: input.dateOfBirth,
       gender: input.gender,
@@ -62,12 +111,17 @@ class _RecordingCamperProfileRepository extends CamperProfileRepository {
 void main() {
   group('CamperProfileController', () {
     test('loads current profile and emergency-contact data', () async {
-      final repository = _RecordingCamperProfileRepository();
+      final auth = _FakeAuthController(_userA);
+      final repository = _RecordingCamperProfileRepository(() => auth.state.valueOrNull);
       final container = ProviderContainer(
-        overrides: [camperProfileRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(() => auth),
+          camperProfileRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
 
+      await container.read(authControllerProvider.future);
       final profile = await container.read(camperProfileControllerProvider.future);
 
       expect(profile?.fullName, 'Nguyen Van B');
@@ -76,11 +130,16 @@ void main() {
     });
 
     test('updates profile through the API contract payload', () async {
-      final repository = _RecordingCamperProfileRepository();
+      final auth = _FakeAuthController(_userA);
+      final repository = _RecordingCamperProfileRepository(() => auth.state.valueOrNull);
       final container = ProviderContainer(
-        overrides: [camperProfileRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(() => auth),
+          camperProfileRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
+      await container.read(authControllerProvider.future);
       await container.read(camperProfileControllerProvider.future);
 
       final input = UpdateCamperProfileInput(
@@ -103,11 +162,16 @@ void main() {
     });
 
     test('a second concurrent save is ignored', () async {
-      final repository = _RecordingCamperProfileRepository();
+      final auth = _FakeAuthController(_userA);
+      final repository = _RecordingCamperProfileRepository(() => auth.state.valueOrNull);
       final container = ProviderContainer(
-        overrides: [camperProfileRepositoryProvider.overrideWithValue(repository)],
+        overrides: [
+          authControllerProvider.overrideWith(() => auth),
+          camperProfileRepositoryProvider.overrideWithValue(repository),
+        ],
       );
       addTearDown(container.dispose);
+      await container.read(authControllerProvider.future);
       await container.read(camperProfileControllerProvider.future);
 
       final input = UpdateCamperProfileInput(
@@ -125,6 +189,30 @@ void main() {
       ]);
 
       expect(repository.updateCallCount, 1);
+    });
+
+    test('clears emergency contacts on logout and isolates accounts on switch', () async {
+      final auth = _FakeAuthController(_userA);
+      final repository = _RecordingCamperProfileRepository(() => auth.state.valueOrNull);
+      final container = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(() => auth),
+          camperProfileRepositoryProvider.overrideWithValue(repository),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(authControllerProvider.future);
+      final loadedA = await container.read(camperProfileControllerProvider.future);
+      expect(loadedA?.emergencyContacts.single.phone, '+84911111111');
+
+      auth.switchUser(null);
+      expect(await container.read(camperProfileControllerProvider.future), isNull);
+
+      auth.switchUser(_userB);
+      final loadedB = await container.read(camperProfileControllerProvider.future);
+      expect(loadedB?.id, _userB.id);
+      expect(loadedB?.emergencyContacts, isEmpty);
     });
   });
 }

@@ -122,6 +122,21 @@ export function MedicalConditionsList({
 								className="h-9 w-full rounded-xl border border-[#dfe8df] bg-white px-3 text-xs text-[#10221b] outline-none transition focus:border-[#164027] focus:ring-2 focus:ring-[#164027]/10"
 							/>
 						</div>
+
+						{/* Condition Notes */}
+						<div className="sm:col-span-12 flex flex-col gap-1">
+							<label htmlFor="conditionNotes" className="text-[11px] font-bold text-[#4a5e51]">
+								Ghi chú bổ sung (tùy chọn)
+							</label>
+							<input
+								id="conditionNotes"
+								type="text"
+								value={notes}
+								onChange={(e) => setNotes(e.target.value)}
+								placeholder="Ví dụ: Cần dùng thuốc khi leo dốc kéo dài hoặc thay đổi độ cao..."
+								className="h-9 w-full rounded-xl border border-[#dfe8df] bg-white px-3 text-xs text-[#10221b] outline-none transition focus:border-[#164027] focus:ring-2 focus:ring-[#164027]/10"
+							/>
+						</div>
 					</div>
 
 					<div className="flex justify-end pt-1">

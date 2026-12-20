@@ -130,32 +130,47 @@ Consent revoked
 
 ## 9. API / Integration Contract
 
-TBD — Technical Design.
+All endpoints require `JwtAuthGuard` + `RolesGuard` with an `ACTIVE` account and return `Cache-Control: no-store`.
 
-No additional medical fields or consent states are invented by this spec.
+- `GET /api/camper/health-profile` (`CAMPER`): Returns the authenticated Camper's full `HealthProfileResponseDto` (creates default with `isConsentGranted = false` on first read).
+- `PUT /api/camper/health-profile?version=N` (`CAMPER`): Updates the authenticated Camper's profile with strict optimistic locking (`clientVersion === profile.version`, otherwise `409 Conflict`). Writes metadata-only `audit_logs` (`health_profile.updated`) with no raw medical fields.
+- `POST /api/camper/health-profile/consent/grant` & `POST /api/camper/health-profile/consent/revoke` (`CAMPER`): Toggles `isConsentGranted`, increments `version`, and writes metadata-only `audit_logs`.
+- `GET /api/camper/health-profile/:userId?tripId=<uuid>` (`CAMPER`, `HOST`, `PORTER` — **`ADMIN` explicitly denied with `403`**):
+  - Validates `:userId` and optional `tripId` via `ParseUUIDPipe` (`400 Bad Request` on malformed UUID).
+  - When `callerId === userId`: returns full `HealthProfileResponseDto`.
+  - When `callerId !== userId`:
+    1. Checks `HOST` or `PORTER` role **before** querying profile existence (prevents existence oracle; returns `403 Forbidden`).
+    2. Requires profile to exist and `isConsentGranted === true` (otherwise `403 Forbidden`, never `404`).
+    3. Requires an active Trip relationship: `trip.status IN ('published', 'ongoing')` (matching `tripId` if provided), `booking.status IN ('confirmed', 'pending_reconfirmation')`, Camper as booking owner or companion with `member_status IN ('registered', 'joined')`, and caller either `trip.host_id = callerId` (`HOST`) or `trip_porters.porter_id = callerId AND trip_porters.status = 'assigned'` (`PORTER`; supports multi-role `HOST` + `PORTER` accounts).
+    4. Returns minimized `SharedHealthProfileResponseDto` (`camperId`, `camperName`, `bloodType`, `physicalFitnessLevel`, `dietaryRestrictions`, `emergencyNotes`, `allergies`, `medicalConditions`, minimized `emergencyContacts` with `name`/`relationship`/`phone` and **no `email`**, `consent.isConsentGranted`, `consent.activeTripScope`, `updatedAt`). Omits `activityProfile`, `accountStatus`, `version`, `consent.grantedAt`, `consent.revokedAt`.
+    5. Records metadata-only `audit_logs` entry `health_profile.viewed` (`tripId`, `viewerRole`) with zero raw medical payload.
 
 ## 10. Error & Edge Cases
 
 | Case                                                          | Expected Behavior                                                               |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Unrelated Host requests Camper health data                    | Deny.                                                                           |
-| Unrelated Porter requests data                                | Deny.                                                                           |
-| Related Host/Porter but consent absent                        | Deny.                                                                           |
-| Consent revoked immediately before read                       | Deny according to current authoritative consent.                                |
-| Audit event generated                                         | Do not copy unnecessary health payload.                                         |
-| Offline package contains health data after consent revocation | Mark sensitive portion invalid/outdated and purge/lock at next sync/connection. |
+| Unrelated Host requests Camper health data                    | Deny (`403 Forbidden`).                                                         |
+| Unrelated or unassigned Porter requests data                  | Deny (`403 Forbidden`).                                                         |
+| Admin or another Camper requests Camper health data           | Deny (`403 Forbidden`) before querying profile existence.                       |
+| Completed/cancelled/draft Trip or cancelled/expired Booking   | Deny (`403 Forbidden`).                                                         |
+| Companion member marked `removed`, `no_show`, or `left`       | Deny (`403 Forbidden`).                                                         |
+| Malformed non-UUID `:userId` or `tripId`                      | Reject with `400 Bad Request`.                                                  |
+| Related Host/Porter but consent absent                        | Deny (`403 Forbidden`).                                                         |
+| Consent revoked immediately before read                       | Deny according to current authoritative consent (`403 Forbidden`).              |
+| Audit event generated (`updated`, `consent_*`, `viewed`)      | Record metadata only (`version`, counts, `updatedFields`, `tripId`); mask legacy raw fields on read. |
+| Offline package or local client cache after consent revocation / logout | Offline Safety Package excludes medical data; Mobile fail-closed store purges on revoke and Riverpod auth-scoped controllers clear on logout/account switch. |
 
 ## 11. Acceptance & Test Matrix
 
 | Source           | Scenario                             | Expected Result                                   | Test Type   |
 | ---------------- | ------------------------------------ | ------------------------------------------------- | ----------- |
-| PB AC-1          | Camper stores supported medical data | Persisted.                                        | Integration |
-| PB AC-3 / BR-025 | Related Host/Porter + consent        | Authorized minimum-necessary data available.      | Integration |
-| BR-025           | Unrelated Host/Porter                | Access denied.                                    | Security    |
-| BR-025           | Related actor without consent        | Access denied.                                    | Security    |
-| BR-173           | Inspect audit log                    | Unnecessary health payload absent.                | Security    |
-| PB AC-4, BR-026 / BR-206 | Revoke consent                       | Server access stops immediately.                  | E2E         |
-| BR-206           | Existing offline medical data        | Marked invalid/outdated; purge/lock on next sync. | E2E         |
+| PB AC-1          | Camper stores supported medical data | Persisted with strict optimistic lock (`===`).    | Unit / Integration |
+| PB AC-3 / BR-025 | Related Host or assigned Porter + active Trip/Booking + consent | Authorized minimized `SharedHealthProfileResponseDto` + `health_profile.viewed` audit. | Unit / HTTP / Integration |
+| BR-025           | Unrelated Host/Porter, unassigned Porter, completed Trip, cancelled Booking | Access denied (`403`).                            | Security    |
+| BR-025 / BR-154  | Admin or another Camper calls API or opens Web/Mobile profile route | Denied (`403` API, blocked at UI route/view guard without API call). | Security    |
+| BR-167           | Host/Porter reads shared profile     | `activityProfile`, `accountStatus`, `version`, consent timestamps, contact `email` omitted. | Security    |
+| BR-173           | Inspect `audit_logs` & `GET /api/audit-logs` | No raw medical or emergency-contact values persisted or exposed. | Security    |
+| PB AC-4, BR-026 / BR-206 | Revoke consent or switch Mobile account | Server access stops immediately; Mobile offline store purges and account state isolates. | Unit / E2E  |
 
 ## 12. Open Decisions
 

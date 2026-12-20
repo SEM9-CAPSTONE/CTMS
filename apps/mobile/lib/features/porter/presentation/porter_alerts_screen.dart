@@ -44,17 +44,19 @@ class PorterAlertsScreen extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.lg),
           _AlertItemCard(
-            title: 'Camper cần hỗ trợ y tế đặc biệt',
-            time: '08:00 • Đoàn 24 khách',
+            title: 'Quyền truy cập thông tin y tế đoàn',
+            time: 'Áp dụng cho chuyến đi đang phụ trách',
             description:
-                'Camper Nguyễn Hoàng Nam có tiền sử hen suyễn nhẹ khi thay đổi độ cao đột ngột. Thuốc cắt cơn cá nhân mang theo trong balo.',
-            status: 'Y tế & Sức khỏe',
-            statusType: CtmsStatus.danger,
+                'Dữ liệu sức khỏe cá nhân của thành viên chỉ được hiển thị từ hệ thống khi thành viên đã bật quyền chia sẻ và thuộc chuyến đi bạn đang được phân công.',
+            status: 'Y tế & Bảo mật',
+            statusType: CtmsStatus.info,
             icon: Icons.medical_services_outlined,
-            actionLabel: 'Xem hồ sơ sức khỏe',
+            actionLabel: 'Kiểm tra danh sách chuyến',
             onAction: () {
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Đang mở thông tin y tế bảo mật')),
+                const SnackBar(
+                  content: Text('Thông tin y tế chỉ được xem trong phạm vi chuyến đi được phân công'),
+                ),
               );
             },
           ),

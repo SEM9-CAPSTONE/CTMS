@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_client.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../auth/domain/user_role.dart';
 import '../../camper/application/ai_feedback_queue.dart';
 import '../../camper/profile/data/camper_health_profile_repository.dart';
 import '../../checkpoint_arrivals/application/checkpoint_arrival_controller.dart';
@@ -577,7 +578,12 @@ final reconnectionSyncCoordinatorProvider = Provider<ReconnectionSyncCoordinator
   final checkpointStore = ref.watch(checkpointArrivalStoreProvider);
   final checkpointApi = ref.watch(checkpointArrivalApiProvider);
   final medicalStore = ref.watch(offlineMedicalStoreProvider);
-  final healthRepo = ref.watch(camperHealthProfileRepositoryProvider);
+  final isCamper =
+      user != null &&
+      (user.role == UserRole.camper || user.roles.contains(UserRole.camper));
+  final healthRepo = isCamper
+      ? ref.watch(camperHealthProfileRepositoryProvider)
+      : null;
 
   final coordinator = ReconnectionSyncCoordinator(
     connectivitySource: connectivitySource,

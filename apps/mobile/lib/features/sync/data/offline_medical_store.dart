@@ -14,7 +14,12 @@ abstract class OfflineMedicalStore {
 }
 
 class MemoryOfflineMedicalStore implements OfflineMedicalStore {
-  bool _consentActive = true;
+  MemoryOfflineMedicalStore({this.ownerUserId});
+
+  final String? ownerUserId;
+  // Fail-closed by default (BR-230): medical data cannot be stored or read
+  // unless sharing consent has been explicitly confirmed as active.
+  bool _consentActive = false;
   Map<String, Object?>? _medicalData;
 
   @override
@@ -47,7 +52,7 @@ class MemoryOfflineMedicalStore implements OfflineMedicalStore {
 }
 
 final offlineMedicalStoreProvider = Provider<OfflineMedicalStore>((ref) {
-  // Can be backed by secure storage or memory per authenticated user
-  ref.watch(authControllerProvider);
-  return MemoryOfflineMedicalStore();
+  // Scoped strictly to the currently authenticated user; rebuilt & cleared on logout/account switch.
+  final user = ref.watch(authControllerProvider).valueOrNull;
+  return MemoryOfflineMedicalStore(ownerUserId: user?.id);
 });

@@ -55,33 +55,68 @@ export class PaginatedAuditLogsResponseDto {
 	pagination!: AuditLogsPaginationDto;
 }
 
+const SENSITIVE_KEY_SUBSTRINGS = [
+	"password",
+	"passwordhash",
+	"password_hash",
+	"code",
+	"codehash",
+	"code_hash",
+	"token",
+	"tokenhash",
+	"token_hash",
+	"refreshtoken",
+	"refresh_token",
+	"accesstoken",
+	"access_token",
+];
+
+const SENSITIVE_EXACT_KEYS = new Set([
+	"bloodtype",
+	"blood_type",
+	"physicalfitnesslevel",
+	"physical_fitness_level",
+	"allergies",
+	"medicalconditions",
+	"medical_conditions",
+	"medication",
+	"emergencynotes",
+	"emergency_notes",
+	"dietaryrestrictions",
+	"dietary_restrictions",
+	"activityprofile",
+	"activity_profile",
+	"activitynotes",
+	"activity_notes",
+	"emergencycontacts",
+	"emergency_contacts",
+]);
+
+function maskValue(value: unknown): unknown {
+	if (Array.isArray(value)) {
+		return value.map((item) => maskValue(item));
+	}
+	if (typeof value === "object" && value !== null) {
+		return maskSensitiveFields(value as Record<string, unknown>);
+	}
+	return value;
+}
+
 export function maskSensitiveFields(
 	obj: Record<string, unknown> | null
 ): Record<string, unknown> | null {
 	if (!obj) return null;
-	const sensitiveKeys = [
-		"password",
-		"passwordhash",
-		"password_hash",
-		"code",
-		"codehash",
-		"code_hash",
-		"token",
-		"tokenhash",
-		"token_hash",
-		"refreshtoken",
-		"refresh_token",
-		"accesstoken",
-		"access_token",
-	];
 
-	const sanitized = { ...obj };
+	const sanitized: Record<string, unknown> = { ...obj };
 	for (const key of Object.keys(sanitized)) {
 		const lowerKey = key.toLowerCase();
-		if (sensitiveKeys.some((sKey) => lowerKey.includes(sKey))) {
+		if (
+			SENSITIVE_EXACT_KEYS.has(lowerKey) ||
+			SENSITIVE_KEY_SUBSTRINGS.some((sKey) => lowerKey.includes(sKey))
+		) {
 			sanitized[key] = "[MASKED]";
 		} else if (typeof sanitized[key] === "object" && sanitized[key] !== null) {
-			sanitized[key] = maskSensitiveFields(sanitized[key] as Record<string, unknown>);
+			sanitized[key] = maskValue(sanitized[key]);
 		}
 	}
 	return sanitized;
