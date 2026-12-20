@@ -1,5 +1,9 @@
 import type { DataSource } from "typeorm";
 import {
+	type PersistentFieldIncident,
+	readPersistentFieldIncidents,
+} from "../../incidents/field-incident-reconciliation";
+import {
 	type DiscoverySpatialFact,
 	type SpatialIncident,
 	officialSpatialIncidents,
@@ -10,6 +14,10 @@ import type { PorterOperationalRoute } from "../dto/porter-trip-operations-respo
 export type TripIncidentSnapshot = {
 	asOf: string | null;
 	status: "CURRENT" | "STALE" | "UNAVAILABLE";
+	/** Published CTMS field zones use a separate persisted source and freshness contract. */
+	fieldIncidents?: PersistentFieldIncident[];
+	fieldAsOf?: string | null;
+	fieldStatus?: "CURRENT" | "UNAVAILABLE";
 	incidents: Pick<
 		SpatialIncident,
 		| "category"
@@ -48,7 +56,20 @@ export async function readTripIncidentSnapshot(
 	db: DataSource,
 	route: PorterOperationalRoute | null
 ): Promise<TripIncidentSnapshot | undefined> {
-	if (process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED !== "true" || !route) return undefined;
+	if (!route) return undefined;
+	// No Host identity is passed for participant views: never disclose private reports.
+	// A missing external binding, a disabled feature flag or provider failure does not
+	// suppress persisted Admin-published field zones.
+	const fieldIncidents = await readPersistentFieldIncidents(db, route.geometry).catch(
+		() => undefined
+	);
+	const fieldSnapshot = {
+		fieldIncidents,
+		fieldAsOf: fieldIncidents === undefined ? null : new Date().toISOString(),
+		fieldStatus: fieldIncidents === undefined ? ("UNAVAILABLE" as const) : ("CURRENT" as const),
+	};
+	const unavailableWithField = (): TripIncidentSnapshot => ({ ...unavailable(), ...fieldSnapshot });
+	if (process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED !== "true") return unavailableWithField();
 	try {
 		const [row] = await db.query(
 			`SELECT s.checked_at AS "checkedAt", s.next_check AS "nextCheck", s.report->>'status' AS status,
@@ -59,11 +80,12 @@ export async function readTripIncidentSnapshot(
 			 WHERE r.id=$1 AND ST_AsGeoJSON(r.route_geom)::jsonb=$2::jsonb`,
 			[route.id, JSON.stringify(route.geometry)]
 		);
-		if (!row) return unavailable();
+		if (!row) return unavailableWithField();
 		const checked = row.checkedAt ? new Date(row.checkedAt).getTime() : Number.NaN;
 		const next = row.nextCheck ? new Date(row.nextCheck).getTime() : Number.NaN;
 		const now = Date.now();
 		const snapshot: TripIncidentSnapshot = {
+			...fieldSnapshot,
 			asOf: Number.isFinite(checked) ? new Date(checked).toISOString() : null,
 			status: !Number.isFinite(checked)
 				? "UNAVAILABLE"
@@ -154,6 +176,6 @@ export async function readTripIncidentSnapshot(
 		snapshot.incidents = snapshot.incidents.slice(0, 30);
 		return snapshot;
 	} catch {
-		return unavailable();
+		return unavailableWithField();
 	}
 }

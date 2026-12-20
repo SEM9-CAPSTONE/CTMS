@@ -76,7 +76,7 @@ describe("Terrain duration advice", () => {
 		expect(terrainAdvice(line, "").warning).toBe(false);
 		expect(terrainAdvice(line, "0").warning).toBe(false);
 	});
-	it("uses the server's elevation-aware partial minimum separately from the estimate", () => {
+	it("uses one combined estimate for validation even with an older partial response", () => {
 		const partial: TerrainResult = {
 			...result,
 			estimateBasis: "PARTIAL",
@@ -87,10 +87,11 @@ describe("Terrain duration advice", () => {
 		};
 		expect(terrainAdvice(line, "237", partial)).toMatchObject({
 			warning: true,
-			minimumMinutes: 430,
+			minimumMinutes: 535,
 			estimatedMinutes: 535,
 		});
-		expect(terrainAdvice(line, "430", partial).warning).toBe(false);
+		expect(terrainAdvice(line, "430", partial).warning).toBe(true);
+		expect(terrainAdvice(line, "535", partial).warning).toBe(false);
 	});
 });
 

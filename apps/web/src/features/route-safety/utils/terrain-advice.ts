@@ -26,11 +26,16 @@ export function terrainAdvice(
 		1,
 		Math.ceil(Number(((distanceMeters / 1000 / TERRAIN_WALKING_KMH) * 60).toFixed(9)))
 	);
-	const minimumMinutes =
-		terrain?.status === "READY" && Number.isFinite(terrain.minimumMinutes)
-			? Math.max(basicMinutes, terrain.minimumMinutes)
-			: basicMinutes;
-	const estimatedMinutes = terrain?.estimatedMinutes ?? basicMinutes;
+	// A single duration is used for display and validation. Prefer the backend
+	// estimate, including PARTIAL and distance-only results. Accept the legacy
+	// minimum field only when the estimate is missing.
+	const estimatedMinutes =
+		terrain && Number.isSafeInteger(terrain.estimatedMinutes) && terrain.estimatedMinutes > 0
+			? terrain.estimatedMinutes
+			: terrain && Number.isSafeInteger(terrain.minimumMinutes) && terrain.minimumMinutes > 0
+				? terrain.minimumMinutes
+				: basicMinutes;
+	const minimumMinutes = estimatedMinutes;
 	const warning = speedKmh !== null && minutes < minimumMinutes;
 	return { valid, distanceMeters, speedKmh, estimatedMinutes, minimumMinutes, warning };
 }

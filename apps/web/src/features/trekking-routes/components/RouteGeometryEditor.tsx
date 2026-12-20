@@ -232,6 +232,17 @@ export function RouteGeometryEditor({
 				className="relative mt-4 h-96 overflow-hidden rounded-xl border border-[#cbd9ce] bg-[linear-gradient(135deg,#dcebdd,#f7faf5_48%,#cfe3da)]"
 			>
 				<div ref={map.containerRef} style={{ position: "absolute", inset: 0 }} />
+				{!map.fallback &&
+					spatialIncidents.some(
+						(i) =>
+							i.precision === "UNRESOLVED" &&
+							i.category !== "COMMERCIAL" &&
+							i.applicability !== "NO_INTERSECTION"
+					) && (
+						<output className="pointer-events-none absolute left-3 top-3 max-w-[65%] rounded-md border border-amber-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-amber-900 shadow-sm">
+							Có báo cáo sự cố chưa định vị được trên bản đồ.
+						</output>
+					)}
 				{map.fallback && (
 					<RouteGeometryFallback
 						value={value}

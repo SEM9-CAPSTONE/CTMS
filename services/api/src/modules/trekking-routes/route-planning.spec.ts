@@ -158,6 +158,7 @@ describe("owner discovery API with synthetic data", () => {
 				features: [
 					{
 						id: "poi.1",
+						place_type: ["poi"],
 						text: "Đỉnh Vân Hạc",
 						place_name: "Đỉnh Vân Hạc, Ngọc Sơn, Việt Nam",
 						center: [105, 21],

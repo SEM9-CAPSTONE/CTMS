@@ -70,6 +70,7 @@ export interface VerifiedZoneCollection {
 
 export interface RouteSafetyResult {
 	spatialIncidents?: import("./spatial-incident").SpatialIncident[];
+	fieldIncidents?: import("../incidents/field-incident-reconciliation").PersistentFieldIncident[];
 	incident?: import("./incident-discovery").IncidentReport;
 	eligibility?: ReturnType<typeof import("./eligibility").assess>;
 	accessDecisions?: Array<{ revision: string; effect: string; reason: string }>;

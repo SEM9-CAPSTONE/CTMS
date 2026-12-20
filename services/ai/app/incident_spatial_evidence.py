@@ -6,10 +6,14 @@ Only narrow explicit forms are supported; unsupported language remains unresolve
 import hashlib
 import os
 import re
-from datetime import date as calendar_date
+from datetime import date as calendar_date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from app.incident_discovery import build_evidence_index, location_parts
+from app.incident_discovery import (
+    DATE_FIELDS, MODEL_FIELDS, PERSIST, ExtractionValidationError, build_evidence_index,
+    date_role_supported, evidence_context, evidence_dates, has_phrase, location_parts, resolve_evidence_references,
+    search_name, temporal_access_validation, validate_extraction,
+)
 
 
 def limit(name, default, maximum):
@@ -33,6 +37,111 @@ def chainage(value):
 
 def chainages(text):
     return {int(m[1]) * 1000 + int(m[2] or 0) for m in re.finditer(KM, text, re.I)}
+
+
+def deterministic_spatial_extract(url, content, scope):
+    """Parse explicit physical incident statements in authorized original text.
+
+    Return the same evidence-index contract as Gemini, with no guessed values.
+    Complex, conditional, multi-event and ambiguous statements are left to the
+    semantic extractor. A parsed incident is still a report, not an access decision.
+    """
+    name, areas = location_parts(scope)
+    if not areas:
+        return []
+    index = build_evidence_index(content, url)
+
+    def literal(text, value):
+        match = re.search(r"(?<!\w)" + re.escape(value) + r"(?!\w)", text, re.I)
+        return match.group() if match else None
+
+    # Only explicit named roads or numbered road references, not generic "road",
+    # the destination centroid or the route currently drawn by the Host.
+    proper = r"[A-ZÀ-ỸĐ][^\W\d_]*\b(?:[ \t]+[A-ZÀ-ỸĐ][^\W\d_]*\b){0,5}"
+    road_pattern = re.compile(
+        r"\b(?:(?i:quốc lộ|tỉnh lộ|đường tỉnh|QL|ĐT)\s*\d{1,4}[A-Za-z]?\b|"
+        r"(?i:đường(?:\s+(?:mòn|tuần tra|lên đỉnh|lên))?|đèo)\s+" + proper + r")",
+    )
+    hazard_pattern = re.compile(r"\b(?:sạt lở(?: đất)?|sập cầu|đứt đường|sập đường|lũ quét|landslide)\b", re.I)
+    excluded = re.compile(r"\b(?:không|chưa|nguy cơ|có thể|dự kiến|giả định|nếu|đề phòng|"
+                          r"đã khắc phục|đã sửa xong|mở lại|thông tuyến|cảnh báo|diễn tập|"
+                          r"gần|cách|lân cận|khoảng|ước tính|potential|risk|not|near)\b", re.I)
+    accepted = []
+    for segment in index.values():
+        text, ref = segment["text"], segment["id"]
+        # A 500-character evidence chunk can be a clipped sentence. Never
+        # interpret an isolated fragment after dropping its qualifiers.
+        if evidence_context(content, text).strip() != text:
+            continue
+        # All geographic and incident anchors must be explicit in the same sentence.
+        # Do not link a road from one event to a marker in another event.
+        destination = literal(text, name) or literal(text, search_name(name))
+        if not destination and len(areas) == 2:
+            destination = literal(text, areas[1]) or literal(text, search_name(areas[1]))
+        admin = literal(text, areas[0]) or literal(text, search_name(areas[0]))
+        hazards = list(hazard_pattern.finditer(text))
+        if (not destination or not admin or len(hazards) != 1 or excluded.search(text)
+                or not re.search(r"\b(?:xảy ra|bị|ghi nhận|điểm sạt lở|sạt lở tại|sạt lở ở|landslide at)\b", text, re.I)):
+            continue
+        hazard = hazards[0].group()
+        markers = list(re.finditer(KM, text, re.I))
+        roads = list(road_pattern.finditer(text))
+        road = text[roads[0].start():roads[0].end()] if len(roads) == 1 else None
+        location = None
+        if markers:
+            if not road or len(markers) > 2:
+                continue
+            first = markers[0]
+            # Require a direct location statement, not merely a marker elsewhere
+            # in a sentence describing the approach, a checkpoint or a detour.
+            if first.start() > hazards[0].end():
+                between_hazard = text[hazards[0].end():first.start()]
+                if not re.fullmatch(r"[^;,]{0,80}\b(?:tại|ở|đoạn|at)\s*", between_hazard, re.I):
+                    continue
+            else:
+                between_hazard = text[markers[-1].end():hazards[0].start()]
+                if not re.fullmatch(r"[^;,]{0,80}\b(?:bị|xảy ra|ghi nhận)\s*", between_hazard, re.I):
+                    continue
+            if len(markers) == 1:
+                location = markers[0].group()
+            else:
+                between = text[markers[0].end():markers[1].start()]
+                if not re.fullmatch(r"\s*(?:đến|–|-)\s*", between, re.I):
+                    continue
+                location = text[markers[0].start():markers[1].end()]
+        else:
+            # Specific named landmark only; a park/administrative area name is
+            # not a point. Coordinates can also use an explicit named road.
+            if re.match(r"(?:đỉnh|thác|cầu|đèo|hang|hồ|trạm|cổng)\s+", destination, re.I) and re.search(
+                    r"(?:tại|ở)\s+" + re.escape(destination) + r"(?!\w)", text, re.I):
+                location = destination
+            elif road and (PAIR.search(text) or REVERSE_PAIR.search(text)) and CRS.search(text):
+                location = road
+            else:
+                continue
+        model = {field: None for field in MODEL_FIELDS}
+        model.update(sourceUrl=url, incidentType=hazard, location=location,
+                     administrativeArea=admin, affectedRoadOrTrail=road)
+        if has_phrase(text, PERSIST):
+            model["currentStatus"] = "PERSISTING"
+        for field in DATE_FIELDS:
+            dates = [value for value in evidence_dates(text) if date_role_supported(field, value, text)]
+            if len(dates) == 1:
+                model[field] = dates[0]
+        model["evidenceReferences"] = {f: [ref] if model[f] is not None else [] for f in MODEL_FIELDS}
+        try:
+            resolved, references = resolve_evidence_references(model, url, content, index)
+            facts = validate_extraction(resolved, url, content)
+        except ExtractionValidationError:
+            continue
+        spatial = spatial_evidence(url, content, facts)
+        if not any(key in spatial["fields"] for key in ("chainage", "coordinates", "landmark", "roadSection")):
+            continue
+        accepted.append({"extracted": facts, "evidenceReferences": references,
+                         "accessValidation": temporal_access_validation(facts, datetime.now(timezone(timedelta(hours=7))).date())})
+        if len(accepted) == 3:
+            break
+    return accepted
 
 
 def spatial_evidence(url, content, facts):
@@ -65,7 +174,7 @@ def spatial_evidence(url, content, facts):
             a, b = chainage(span[1]), chainage(span[4])
             if a is not None and b is not None and a < b and chainages(location_quote) == {a, b}:
                 claim("chainage", {"fromMeters": a, "toMeters": b}, quotes.get("location"))
-        elif facts.get("spatialPrecision") == "named_place" and re.search(r"(?:tại|ở)\s+" + re.escape(place), location_quote, re.I) and not re.search(r"(?:gần|cách|lân cận|khu vực)\s+" + re.escape(place), location_quote, re.I):
+        elif (facts.get("spatialPrecision") == "named_place" or (place != road and re.match(r"(?:đỉnh|thác|cầu|đèo|hang|hồ|trạm|cổng)\s+", place, re.I))) and re.search(r"(?:tại|ở)\s+" + re.escape(place), location_quote, re.I) and not re.search(r"(?:gần|cách|lân cận|khu vực)\s+" + re.escape(place), location_quote, re.I):
             claim("landmark", place, quotes.get("location"))
         elif (tied_road and place != road and start is None and not span
               and (place.lower().startswith("đoạn ") or re.search(r"đoạn\s+" + re.escape(place), location_quote, re.I))):

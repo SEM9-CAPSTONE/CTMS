@@ -200,10 +200,11 @@ retained. Missing administration in a search excerpt is shown as uncertainty,
 not geographic verification. The stricter authorized extraction and official
 access checks still apply.
 
-Optional extraction requires `ROUTE_DISCOVERY_GEMINI_CONFIRMED=true`, the
-existing Gemini configuration and `ROUTE_DISCOVERY_AUTHORIZED_CONTENT_FILE`
+Optional extraction requires `ROUTE_DISCOVERY_AUTHORIZED_CONTENT_FILE`
 pointing to a local, operator-controlled UTF-8 JSON manifest accessible to the
-AI process. Do not commit the manifest or mount unauthorized content. A sample
+AI process. Deterministic spatial extraction runs without Gemini; enable
+`ROUTE_DISCOVERY_GEMINI_CONFIRMED=true` and the existing Gemini configuration
+only for semantic fallback. Do not commit the manifest or mount unauthorized content. A sample
 shape for *independently authored content* (not a real source or permission):
 
 ```json
@@ -217,10 +218,17 @@ shape for *independently authored content* (not a real source or permission):
 }
 ```
 
-No manifest means discovery-only; the system does not crawl the link or
+If the operator has a documented right to retrieve and process a specific article
+through Tavily Extract, its exact URL entry may instead specify
+`"allowTavilyExtract": true` alongside `permissionRef`, `allowExtraction` and
+`allowDisplayFacts`, without a `content` field. This enables at most two bounded
+Tavily Extract calls per discovery investigation, using the existing Tavily key
+and quota. Original retrieved content remains in memory; only validated facts
+and evidence references are saved. This opt-in does not grant rights itself.
+No manifest means discovery-only; the system does not crawl unauthorized links or
 automatically obtain source rights. A request is bounded to five or six primary
 search plans, at most two fallback searches, three concurrent searches, eight
-candidate links and two authorized extractions (12 seconds search and 20 seconds
+candidate links and two Gemini extractions (12 seconds search and 20 seconds
 extraction budgets). Rejected or unavailable
 extraction leaves only unverified metadata. Evidence-validated facts are reported
 claims, not proof of current status, route applicability, or tour authorization.

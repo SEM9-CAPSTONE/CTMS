@@ -46,7 +46,7 @@ vi.mock("./RouteGeometryEditor", () => ({
 }));
 
 describe("CreateTrekkingRouteForm", () => {
-	it("updates automatic duration on edits and preserves overrides until reset", async () => {
+	it("updates automatic duration on edits and preserves manual overrides", async () => {
 		render(<CreateTrekkingRouteForm isSubmitting={false} error={null} onSubmit={vi.fn()} />);
 		const field = screen.getByLabelText("Thời lượng dự kiến (phút)") as HTMLInputElement;
 		const draw = () => fireEvent.click(screen.getByText("Draw test route"));
@@ -58,8 +58,8 @@ describe("CreateTrekkingRouteForm", () => {
 		fireEvent.change(field, { target: { value: "535" } });
 		draw();
 		expect(field.value).toBe("535");
-		fireEvent.click(screen.getByText("Dùng thời lượng tự tính"));
-		await waitFor(() => expect(field.value).toBe(short));
+		expect(screen.queryByText("Dùng thời lượng tự tính")).toBeNull();
+		expect(field.value).toBe("535");
 	});
 	it("rejects a duration below the distance minimum and allows correcting it", async () => {
 		const submit = vi.fn().mockResolvedValue(null);
@@ -71,7 +71,9 @@ describe("CreateTrekkingRouteForm", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Draw test route" }));
 		fireEvent.click(screen.getByRole("button", { name: "Lưu tuyến" }));
 		await waitFor(() =>
-			expect(screen.getByRole("alert")).toHaveTextContent("Thời lượng di chuyển phải từ")
+			expect(screen.getByRole("alert")).toHaveTextContent(
+				/Thời lượng di chuyển dự kiến tối thiểu \d+ phút\./
+			)
 		);
 		expect(submit).not.toHaveBeenCalled();
 		fireEvent.change(screen.getByLabelText("Thời lượng dự kiến (phút)"), {

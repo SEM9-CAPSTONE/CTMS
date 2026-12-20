@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection metadata
 import { DataSource, type EntityManager } from "typeorm";
+import { readPersistentFieldIncidents } from "../incidents/field-incident-reconciliation";
 import type { GeoLineString } from "../trekking-routes/entities/trekking-route.entity";
 import {
 	LATEST_REVIEW_AUDIT_JOIN,
@@ -74,6 +75,20 @@ export class RouteSafetyRepository {
 	}
 	async spatialIncidents(geometry: GeoLineString) {
 		return officialSpatialIncidents(this.db, geometry);
+	}
+	async fieldIncidents(
+		hostId: string,
+		routeId: string | undefined,
+		geometry: GeoLineString,
+		proximityMeters: number,
+		review = false
+	) {
+		return readPersistentFieldIncidents(this.db, geometry, {
+			hostId,
+			routeId,
+			proximityMeters,
+			review,
+		});
 	}
 	async access(geometry: GeoLineString) {
 		return this.db.query(
@@ -164,16 +179,6 @@ export class RouteSafetyRepository {
 		 UNION ALL
 		 SELECT ${VERIFIED_DANGER_ZONE_COLUMNS} FROM verified_zones v CROSS JOIN route r
 		 WHERE ST_DWithin(v.geom,r.geom,$4+COALESCE(v.radius_m,0))
-		 UNION ALL
-		 SELECT 'incident:' || i.id, 'FIELD_OBSERVATION', 'CTMS', i.id::text, i.category::text,
-		 CASE WHEN i.severity::text='critical' THEN 'VERY_HIGH' ELSE upper(i.severity::text) END, NULL::text,
-		 i.location, 'field_observation', i.description, i.occurred_at, NULL, i.received_at,
-		 NULL, NULL, i.received_at,
-		 CASE WHEN i.status::text IN ('resolved','closed') THEN 'RESOLVED' ELSE 'ACTIVE' END,
-		 'UNVERIFIED', i.location_accuracy_meters, NULL::float8, NULL::jsonb
-		 FROM trip_incidents i JOIN trips t ON t.id=i.trip_id CROSS JOIN route r
-		 WHERE NOT $8::boolean AND t.host_id=$2 AND ($3::uuid IS NULL OR t.route_id=$3)
-		 AND i.location IS NOT NULL AND ST_DWithin(i.location,r.geom,$4)
 		)
 		SELECT c.id,c."sourceType",c.source,c."sourceReference",c."hazardType",c.severity,c."routeName",
 		 ST_AsGeoJSON(c.geom::geometry)::json AS geometry,c."geometryRole",c.description,

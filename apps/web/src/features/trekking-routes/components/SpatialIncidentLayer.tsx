@@ -10,6 +10,11 @@ type Feature = {
 	properties: { id?: string; kind: string; approximate?: boolean };
 };
 type FeatureCollection = { type: "FeatureCollection"; features: Feature[] };
+const approximate = (i: SpatialIncident) =>
+	["ESTIMATED_POINT", "APPROXIMATE_SEGMENT", "APPROXIMATE_AREA"].includes(i.precision) ||
+	i.geometryRole === "REFERENCE_COVERAGE" ||
+	i.geometryRole === "GEOGRAPHIC_ADVISORY";
+
 export function spatialIncidentFeatures(
 	incidents: SpatialIncident[],
 	alternative?: XY[]
@@ -26,11 +31,17 @@ export function spatialIncidentFeatures(
 			features.push({
 				type: "Feature",
 				geometry: i.geometry,
-				properties: { id: i.id, kind: "hazard", approximate: i.precision === "APPROXIMATE_AREA" },
+				properties: { id: i.id, kind: "hazard", approximate: approximate(i) },
+			});
+		if (i.uncertaintyGeometry)
+			features.push({
+				type: "Feature",
+				geometry: i.uncertaintyGeometry,
+				properties: { id: i.id, kind: "reference", approximate: true },
 			});
 		if (
 			i.blockedGeometry &&
-			i.precision !== "APPROXIMATE_AREA" &&
+			!approximate(i) &&
 			i.effect === "BLOCKED" &&
 			i.applicability === "CONFIRMED_INTERSECTION" &&
 			(i.category === "PHYSICAL" || i.category === "PEDESTRIAN")
@@ -72,16 +83,26 @@ export function SpatialIncidentLayer({
 		const data = spatialIncidentFeatures(incidents, alternative);
 		if (!data.features.length) return;
 		const id = "route-spatial-incidents";
-		const layers = [`${id}-area`, `${id}-line`, `${id}-blocked`, `${id}-alternative`];
+		const layers = [
+			`${id}-area`,
+			`${id}-line`,
+			`${id}-uncertainty`,
+			`${id}-blocked`,
+			`${id}-alternative`,
+		];
 		map.addSource(id, { type: "geojson", data });
 		map.addLayer({
 			id: layers[0],
 			type: "fill",
 			source: id,
-			filter: ["all", ["==", ["geometry-type"], "Polygon"], ["==", ["get", "kind"], "hazard"]],
+			filter: [
+				"all",
+				["==", ["geometry-type"], "Polygon"],
+				["in", ["get", "kind"], ["literal", ["hazard", "reference"]]],
+			],
 			paint: {
 				"fill-color": "#f5b62d",
-				"fill-opacity": ["case", ["==", ["get", "approximate"], true], 0.1, 0.25],
+				"fill-opacity": ["case", ["==", ["get", "approximate"], true], 0.08, 0.25],
 				"fill-outline-color": "#d97706",
 			},
 		});
@@ -89,18 +110,43 @@ export function SpatialIncidentLayer({
 			id: layers[1],
 			type: "line",
 			source: id,
-			filter: ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "kind"], "hazard"]],
+			filter: [
+				"all",
+				["==", ["geometry-type"], "LineString"],
+				["==", ["get", "kind"], "hazard"],
+				["!=", ["get", "approximate"], true],
+			],
 			paint: { "line-color": "#d97706", "line-width": 5 },
 		});
 		map.addLayer({
 			id: layers[2],
 			type: "line",
 			source: id,
+			filter: [
+				"all",
+				["==", ["geometry-type"], "LineString"],
+				[
+					"any",
+					["==", ["get", "kind"], "reference"],
+					["all", ["==", ["get", "kind"], "hazard"], ["==", ["get", "approximate"], true]],
+				],
+			],
+			paint: {
+				"line-color": "#d97706",
+				"line-width": 6,
+				"line-opacity": 0.65,
+				"line-dasharray": [2, 1.5],
+			},
+		});
+		map.addLayer({
+			id: layers[3],
+			type: "line",
+			source: id,
 			filter: ["==", ["get", "kind"], "blocked"],
 			paint: { "line-color": "#dc2626", "line-width": 7 },
 		});
 		map.addLayer({
-			id: layers[3],
+			id: layers[4],
 			type: "line",
 			source: id,
 			filter: ["==", ["get", "kind"], "alternative"],
@@ -113,7 +159,7 @@ export function SpatialIncidentLayer({
 				setSelected(featureId);
 			}
 		};
-		const clickable = layers.slice(0, 3);
+		const clickable = layers.slice(0, 4);
 		for (const layer of clickable) map.on("click", layer, select);
 		let disposed = false;
 		const markers: Marker[] = [];
@@ -128,14 +174,17 @@ export function SpatialIncidentLayer({
 					el.type = "button";
 					el.dataset.safetyUi = "";
 					el.className = "flex size-11 items-center justify-center bg-transparent";
-					el.ariaLabel = category[incident.category];
+					el.ariaLabel = `${category[incident.category]}${approximate(incident) ? " - vị trí ước tính" : ""}`;
 					el.append(
 						createSafetySymbol(
 							"hazard",
-							incident.effect === "BLOCKED" && incident.category !== "COMMERCIAL"
+							incident.effect === "BLOCKED" &&
+								incident.applicability === "CONFIRMED_INTERSECTION" &&
+								!approximate(incident) &&
+								incident.category !== "COMMERCIAL"
 								? "#dc2626"
 								: "#ffcc00",
-							false
+							approximate(incident)
 						)
 					);
 					el.onpointerdown = (e) => e.stopPropagation();
@@ -183,15 +232,19 @@ export function SpatialIncidentLayer({
 				incident.temporalStatus ?? ""
 			) && <p>Thông tin cũ hoặc cần kiểm tra lại hiện trạng.</p>}
 			<p>
-				{incident.precision === "APPROXIMATE_AREA"
-					? incident.category === "INFORMATION"
-						? "Khu vực tra cứu, chưa xác định vị trí sự cố"
-						: "Phạm vi tham khảo"
-					: incident.effect === "UNVERIFIED"
-						? "Vị trí có căn cứ; hiện trạng chưa xác minh"
-						: incident.applicability === "CONFIRMED_INTERSECTION"
-							? "Vị trí giao với tuyến đã xác định"
-							: "Cần xác minh phạm vi áp dụng"}
+				{incident.precision === "ESTIMATED_POINT"
+					? "Vị trí ước tính theo các mốc lý trình; đoạn nét đứt là phạm vi tham chiếu, không phải khu vực sạt lở."
+					: incident.precision === "APPROXIMATE_SEGMENT"
+						? "Đoạn đường tham chiếu theo các mốc lý trình; chưa xác định chính xác phạm vi sự cố."
+						: incident.precision === "APPROXIMATE_AREA"
+							? incident.category === "INFORMATION"
+								? "Khu vực tra cứu, chưa xác định vị trí sự cố"
+								: "Phạm vi tham khảo"
+							: incident.effect === "UNVERIFIED"
+								? "Vị trí có căn cứ; hiện trạng chưa xác minh"
+								: incident.applicability === "CONFIRMED_INTERSECTION"
+									? "Vị trí giao với tuyến đã xác định"
+									: "Cần xác minh phạm vi áp dụng"}
 			</p>
 			{incident.sourceUrl.startsWith("https://") && (
 				<a
@@ -213,6 +266,19 @@ export function SpatialIncidentLayer({
 					Nguồn vị trí
 				</a>
 			)}
+			{incident.referenceUrls
+				?.filter((url) => url !== incident.referenceUrl && url.startsWith("https://"))
+				.map((url, index) => (
+					<a
+						key={url}
+						className="ml-3 underline"
+						href={url}
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						Mốc tham chiếu {index + 2}
+					</a>
+				))}
 		</aside>
 	);
 }

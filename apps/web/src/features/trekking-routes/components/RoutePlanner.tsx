@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { httpClient } from "../../../core/api";
 import type { RouteSafetyResult, SpatialIncident } from "../../route-safety/types";
 import type { CreatedTrekkingRoute } from "../types";
+import { type IncidentReference, IncidentReferencePanel } from "./IncidentReferencePanel";
 
 type XY = [number, number];
 export type DestinationView = {
 	bbox?: [number, number, number, number];
 	center: XY;
 	edges?: XY[][];
-	points?: { position: XY; name: string; start: boolean }[];
+	points?: { position: XY; name: string; start: boolean; approach?: boolean }[];
 	line?: XY[];
+	referencesSelected?: boolean;
 	spatialIncidents?: SpatialIncident[];
 	alternativeLine?: XY[];
 	routeId?: string;
@@ -29,6 +31,9 @@ type Choice = {
 	incidentDiscoveryAvailable?: boolean;
 };
 type Option = Omit<CreatedTrekkingRoute, "status"> & {
+	estimatedDurationMinutes?: number;
+	minimumDurationMinutes?: number;
+	durationEstimateBasis?: string;
 	from?: { name: string; position: XY };
 	to?: { name: string; position: XY };
 	source?: "MAPTILER" | "OSM" | "CTMS" | "SURVEY";
@@ -94,6 +99,13 @@ export type IncidentDiscovery = {
 		matchedCount: number;
 		lifecycle: "REPORTED" | "CONFLICTING" | "UNKNOWN";
 	}[];
+	fieldIncidents?: {
+		id: string;
+		category: string;
+		verificationStatus: "FIELD_OBSERVATION" | "ADMIN_VERIFIED";
+		lifecycleStatus: "ACTIVE" | "STALE" | "UNKNOWN" | "RESOLVED";
+		applicability: string;
+	}[];
 	spatialIncidents?: SpatialIncident[];
 	alternative?: Option;
 	rerouteStatus?: string;
@@ -103,11 +115,9 @@ export type IncidentDiscovery = {
 		findings?: Option["findings"];
 		accessDecisions?: Option["accessDecisions"];
 	};
-	candidates: {
-		sourceUrl: string;
+	candidates: (IncidentReference & {
 		incidentId?: string;
 		evidenceId?: string;
-		sourceDomain: string;
 		extractionStatus: string;
 		geographicStatus?: string;
 		spatialApplicability?: string;
@@ -117,7 +127,7 @@ export type IncidentDiscovery = {
 		reopeningSearchSignal?: boolean;
 		commercialCandidate?: boolean;
 		mentionedChainageMeters?: number[];
-	}[];
+	})[];
 	validatedExtractions: {
 		sourceUrl: string;
 		incidentId?: string;
@@ -292,14 +302,26 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 		);
 	const physical = unplotted.filter((c) => c.physicalSearchSignal || c.accessSearchSignal);
 	const commercial = unplotted.filter((c) => c.commercialCandidate);
-	const chainages = new Map<number, number>();
-	for (const source of physical)
-		for (const m of new Set(source.mentionedChainageMeters ?? []))
-			if (Number.isSafeInteger(m) && m >= 0) chainages.set(m, (chainages.get(m) ?? 0) + 1);
+	// Count distinct domains mentioning a marker, not repeated search hits.
+	// This is a discovery signal only: articles may be syndicated or concern different events.
+	const chainages = new Map<number, Set<string>>();
+	for (const source of physical) {
+		const domain = source.sourceDomain.toLowerCase().replace(/^www\./, "");
+		if (!domain) continue;
+		for (const m of new Set(source.mentionedChainageMeters ?? [])) {
+			if (!Number.isSafeInteger(m) || m < 0) continue;
+			const domains = chainages.get(m) ?? new Set<string>();
+			domains.add(domain);
+			chainages.set(m, domains);
+		}
+	}
 	const commonMarkers = [...chainages]
-		.sort((a, b) => b[1] - a[1] || a[0] - b[0])
+		.sort((a, b) => b[1].size - a[1].size || a[0] - b[0])
 		.slice(0, 3)
-		.map(([m]) => chainageLabel(m));
+		.map(
+			([m, domains]) =>
+				`${chainageLabel(m)}${domains.size > 1 ? ` (${domains.size} tên miền)` : ""}`
+		);
 	const visibleEntries = distinct.filter(
 		({ source, fact }) =>
 			unplotted.includes(source) &&
@@ -312,178 +334,123 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 						: false
 			)
 	);
-	const sourceDetails = visibleEntries.map(({ source, fact }) => {
-		return (
-			<div
-				key={fact ? factKey(fact) : sourceKey(source)}
-				className="mt-2 border-t border-amber-200 pt-2"
+	const reportedConditions = [
+		...new Set(
+			visibleEntries.flatMap(({ fact }) => {
+				if (!fact) return [];
+				const condition = [
+					fact.incidentType,
+					fact.physicalCondition,
+					reportedAccess[fact.accessRestriction ?? ""],
+					reportedCommercial[fact.commercialRestriction ?? ""],
+					fact.location,
+					fact.affectedRoadOrTrail,
+					fact.restrictionScope,
+				]
+					.filter(Boolean)
+					.join(" · ");
+				if (!condition) return [];
+				const historical =
+					fact.temporalStatus === "HISTORICAL_REPORT" ||
+					fact.temporalStatus === "EXPIRED_REPORT_REVIEW";
+				const date = fact.statusObservedDate ?? fact.eventDate;
+				return [
+					condition +
+						(date ? ` (${date})` : "") +
+						(historical ? " — thông tin cũ hoặc hết hiệu lực." : " — chưa xác minh hiện trạng."),
+				];
+			})
+		),
+	];
+	return (
+		<div className="flex min-w-0 flex-col gap-2 text-sm">
+			<aside
+				className="order-2 px-1 text-xs text-amber-900"
+				aria-label="Thông tin từ nguồn bên ngoài"
 			>
-				{!fact &&
-					(source.physicalSearchSignal ||
-						source.commercialCandidate ||
-						source.accessSearchSignal ||
-						source.reopeningSearchSignal) && (
-						<p className="font-medium">
-							{[
-								source.physicalSearchSignal && "Dấu hiệu gián đoạn đường đi",
-								source.commercialCandidate && "Dấu hiệu hạn chế tổ chức tour",
-								source.accessSearchSignal && "Dấu hiệu hạn chế đi lại",
-								source.reopeningSearchSignal && "Thông tin đề cập mở lại",
-							]
-								.filter(Boolean)
-								.join(" · ")}
-						</p>
-					)}
-				{source.sourceUrl.startsWith("https://") && (
-					<a
-						className="underline"
-						href={source.sourceUrl}
-						target="_blank"
-						rel="noopener noreferrer"
-					>
-						{source.sourceDomain}
-					</a>
+				{investigating(result) && <output className="block">Đang tra cứu vị trí sự cố…</output>}
+				{result.investigation?.status === "FAILED" && (
+					<p>Tra cứu bổ sung chưa hoàn tất; thông tin đã tìm được vẫn được giữ lại.</p>
 				)}
-				<p>{fact ? "Đã đối chiếu bằng chứng; chưa xác minh áp dụng" : "Nguồn chưa xác minh"}</p>
-				{source.geographicStatus === "ADMIN_CONTEXT_UNRESOLVED" && (
-					<p>Chưa xác minh địa bàn của nguồn.</p>
-				)}
-				{source.geographicStatus === "ADMIN_CONTEXT_SEPARATE" && (
-					<p>Địa bàn được nhắc riêng; chưa xác minh phạm vi.</p>
-				)}
-				{!fact && source.extractionStatus === "NO_AUTHORIZED_CONTENT" && (
-					<p>Chưa có nội dung nguồn được phép xử lý tự động.</p>
-				)}
-				{source.sourcePublishedDate && (
-					<p>Ngày đăng theo nguồn tìm kiếm: {source.sourcePublishedDate.slice(0, 10)}.</p>
-				)}
-				{!!source.mentionedChainageMeters?.length && (
+				{result.fieldReconciliations?.some((r) => r.matchedCount > 0) && (
 					<p>
-						Kết quả tìm kiếm nhắc {source.mentionedChainageMeters.map(chainageLabel).join(", ")} ·
-						chưa xác định vị trí trên tuyến.
+						Có ghi nhận thực địa có thể liên quan; chưa xác nhận cùng sự cố.
+						{result.fieldReconciliations.some((r) => r.lifecycle === "CONFLICTING") &&
+							" Các ghi nhận đang mâu thuẫn."}
 					</p>
 				)}
-				{fact && (
-					<>
-						{(fact.location || fact.affectedRoadOrTrail) && (
-							<p>{[fact.location, fact.affectedRoadOrTrail].filter(Boolean).join(" · ")}</p>
-						)}
-						<p>
-							{[
-								fact.incidentType,
-								fact.physicalCondition,
-								reportedAccess[fact.accessRestriction ?? ""],
-								reportedCommercial[fact.commercialRestriction ?? ""],
-							]
-								.filter(Boolean)
-								.join(" · ")}
-						</p>
-						{fact.commercialRestriction && (
-							<p>
-								{fact.restrictionScope
-									? `Phạm vi được nguồn nêu: ${fact.restrictionScope}`
-									: "Chưa xác định phạm vi hạn chế thương mại."}
-							</p>
-						)}
-						<p>
-							{fact.eventDate && `Ngày xảy ra: ${fact.eventDate}. `}
-							{fact.statusObservedDate
-								? `Ngày ghi nhận: ${fact.statusObservedDate}. `
-								: "Chưa rõ ngày ghi nhận. "}
-							{fact.temporalStatus === "HISTORICAL_REPORT" ||
-							fact.temporalStatus === "EXPIRED_REPORT_REVIEW"
-								? "Thông tin cũ hoặc đã hết hiệu lực được nêu."
-								: "Cần kiểm tra lại hiện trạng."}
-						</p>
-					</>
+				{result.fieldIncidents?.some(
+					(incident) =>
+						incident.lifecycleStatus !== "RESOLVED" &&
+						incident.verificationStatus === "FIELD_OBSERVATION"
+				) && <p>Có ghi nhận thực địa có thể liên quan; chưa xác minh vị trí sự cố.</p>}
+				{physical.length > 0 && (
+					<p>
+						Có nguồn đề cập gián đoạn hoặc hạn chế đi lại.{" "}
+						{commonMarkers.length ? `Mốc được nhắc đến: ${commonMarkers.join(", ")}. ` : ""}Chưa xác
+						định vị trí sự cố trên tuyến và hiện trạng.
+					</p>
 				)}
-			</div>
-		);
-	});
-	const grouped = new Map<string, typeof sourceDetails>();
-	for (const [index, { fact }] of visibleEntries.entries()) {
-		// Only accepted extraction identities may group evidence; leads stay separate.
-		const key = fact?.incidentId ?? `unmatched:${index}`;
-		const prior = grouped.get(key) ?? [];
-		prior.push(sourceDetails[index]);
-		grouped.set(key, prior);
-	}
-	return (
-		<aside
-			className="my-3 rounded-xl border border-amber-200 bg-amber-50 p-3"
-			aria-label="Thông tin từ nguồn bên ngoài"
-		>
-			<strong>
-				{result.candidates.length ? "Cảnh báo từ nguồn bên ngoài" : "Thông tin sự cố"}
-			</strong>
-			{investigating(result) && <output className="block">Đang tra cứu vị trí sự cố…</output>}
-			{result.investigation?.status === "FAILED" && (
-				<p>Tra cứu bổ sung chưa hoàn tất; thông tin đã tìm được vẫn được giữ lại.</p>
-			)}
-			{result.fieldReconciliations?.some((r) => r.matchedCount > 0) && (
-				<p>
-					Có ghi nhận thực địa có thể liên quan; chưa xác nhận cùng sự cố.
-					{result.fieldReconciliations.some((r) => r.lifecycle === "CONFLICTING") &&
-						" Các ghi nhận đang mâu thuẫn."}
-				</p>
-			)}
-			{physical.length > 0 && (
-				<p>
-					Có nguồn đề cập gián đoạn hoặc hạn chế đi lại.{" "}
-					{commonMarkers.length ? `Mốc được nhắc đến: ${commonMarkers.join(", ")}. ` : ""}Chưa xác
-					định vị trí sự cố trên tuyến và hiện trạng.
-				</p>
-			)}
-			{physical.length > 0 && result.spatialFollowup?.status === "INCOMPLETE" && (
-				<p>Tra cứu vị trí sự cố chưa hoàn tất; thông tin đã tìm được vẫn được giữ lại.</p>
-			)}
-			{commercial.length > 0 && (
-				<p>Có thông tin về hạn chế tổ chức tour; chưa xác minh áp dụng cho chuyến đi.</p>
-			)}
-			{result.status === "UNAVAILABLE" && (
-				<p>Không kết nối được nguồn sự cố. Thử chọn lại địa điểm sau.</p>
-			)}
-			{result.status === "LOCATION_UNCONFIRMED" && (
-				<p>Chưa xác định được địa bàn dọc tuyến để tra cứu sự cố.</p>
-			)}
-			{result.status === "PARTIAL" && (
-				<p>
-					{result.candidates.length
-						? "Một số khu vực dọc tuyến chưa tra cứu được."
-						: "Chưa tìm được nguồn phù hợp; một số khu vực dọc tuyến chưa tra cứu được."}
-				</p>
-			)}
-			{result.status === "NO_RELEVANT_DATA" && (
-				<p>Chưa tìm được nguồn phù hợp; không có nghĩa là tuyến an toàn.</p>
-			)}
-			{result.status === "NO_RAW_RESULTS" && (
-				<p>Tra cứu hoàn tất nhưng nguồn tìm kiếm không trả kết quả; chưa kết luận an toàn.</p>
-			)}
-			{result.status === "FILTERED_RESULTS" && (
-				<p>Có kết quả tìm kiếm nhưng chưa đạt điều kiện liên quan hoặc liên kết hợp lệ.</p>
-			)}
-			{result.parentAreaStatus === "UNRESOLVED" && (
-				<p>Chưa xác định thêm khu vực quản lý cấp trên.</p>
-			)}
-			{unplotted.length > 0 ? (
-				<details>
-					<summary>Xem {unplotted.length} nguồn tham khảo</summary>
-					{[...grouped.entries()].map(([key, details]) =>
-						details.length > 1 ? (
-							<details key={key} className="mt-2">
-								<summary>Thông tin cùng sự cố · {details.length} nguồn</summary>
-								{details}
-							</details>
-						) : (
-							details
-						)
-					)}
-				</details>
-			) : null}
-		</aside>
+				{physical.length > 0 && result.spatialFollowup?.status === "INCOMPLETE" && (
+					<p>Tra cứu vị trí sự cố chưa hoàn tất; thông tin đã tìm được vẫn được giữ lại.</p>
+				)}
+				{commercial.length > 0 && (
+					<p>Có thông tin về hạn chế tổ chức tour; chưa xác minh áp dụng cho chuyến đi.</p>
+				)}
+				{result.status === "UNAVAILABLE" && (
+					<p>Không kết nối được nguồn sự cố. Thử chọn lại địa điểm sau.</p>
+				)}
+				{result.status === "LOCATION_UNCONFIRMED" && (
+					<p>Chưa xác định được địa bàn dọc tuyến để tra cứu sự cố.</p>
+				)}
+				{result.status === "PARTIAL" && (
+					<p>
+						{result.candidates.length
+							? "Một số khu vực dọc tuyến chưa tra cứu được."
+							: "Chưa tìm được nguồn phù hợp; một số khu vực dọc tuyến chưa tra cứu được."}
+					</p>
+				)}
+				{result.status === "NO_RELEVANT_DATA" && (
+					<p>Chưa tìm được nguồn phù hợp; không có nghĩa là tuyến an toàn.</p>
+				)}
+				{result.status === "NO_RAW_RESULTS" && (
+					<p>Tra cứu hoàn tất nhưng nguồn tìm kiếm không trả kết quả; chưa kết luận an toàn.</p>
+				)}
+				{result.status === "FILTERED_RESULTS" && (
+					<p>Có kết quả tìm kiếm nhưng chưa đạt điều kiện liên quan hoặc liên kết hợp lệ.</p>
+				)}
+				{result.parentAreaStatus === "UNRESOLVED" && (
+					<p>Chưa xác định thêm khu vực quản lý cấp trên.</p>
+				)}
+				{unplotted.some((source) => source.geographicStatus === "ADMIN_CONTEXT_UNRESOLVED") && (
+					<p>Chưa xác minh địa bàn của nguồn.</p>
+				)}
+				{reportedConditions.length > 0 && <p>{reportedConditions.join(" ")}</p>}
+			</aside>
+			<IncidentReferencePanel
+				sources={[
+					...result.candidates,
+					...distinct.map(({ source }) => source),
+					...plotted.map((incident) => ({
+						sourceUrl: incident.sourceUrl,
+						sourceDomain: "",
+					})),
+				]}
+			/>
+		</div>
 	);
 }
 type Search = { items: Choice[]; provider?: string; state: string };
+type Suggestions = {
+	context?: DestinationView;
+	items: Option[];
+	discovery?: string;
+	analysisStatus?: "PENDING" | "COMPLETE";
+	incidentRouteContextAvailable?: boolean;
+	sources?: { maptiler?: string; maptilerDetails?: string };
+};
+const MAX_SUGGESTION_POLLS = 40;
+const SUGGESTION_POLL_MS = 1500;
 const missing = "Chưa đủ dữ liệu để nối các điểm trên tuyến.";
 export function RoutePlanner({
 	onUse,
@@ -497,11 +464,13 @@ export function RoutePlanner({
 	isIncidentContextCurrent?: (corridor: boolean) => boolean;
 }) {
 	const [text, setText] = useState("");
+	const [composing, setComposing] = useState(false);
 	const [confirmed, setConfirmed] = useState<Choice>();
 	const [corridorAvailable, setCorridorAvailable] = useState(false);
 	const [locations, setLocations] = useState<Choice[]>([]);
 	const [routes, setRoutes] = useState<Option[]>([]);
 	const [selected, select] = useState<Option>();
+	const selectedRef = useRef<Option>();
 	const [message, notify] = useState("");
 	const [incidents, setIncidents] = useState<IncidentDiscovery>();
 	const view = useRef<DestinationView>();
@@ -511,6 +480,8 @@ export function RoutePlanner({
 	const areaReport = useRef<IncidentDiscovery>();
 	const corridorReport = useRef<IncidentDiscovery>();
 	const areaToken = useRef<string>();
+	const suggestionTimer = useRef<ReturnType<typeof setTimeout>>();
+	const routeContextAvailable = useRef(false);
 	function publishIncidents() {
 		const area = areaReport.current;
 		const corridor = corridorReport.current;
@@ -535,6 +506,13 @@ export function RoutePlanner({
 						fieldReconciliations: [
 							...(area.fieldReconciliations ?? []),
 							...(corridor.fieldReconciliations ?? []),
+						],
+						fieldIncidents: [
+							...new Map(
+								[...(area.fieldIncidents ?? []), ...(corridor.fieldIncidents ?? [])].map(
+									(incident) => [incident.id, incident]
+								)
+							).values(),
 						],
 						investigation: investigating(area)
 							? (area.investigation ?? { status: "RUNNING" })
@@ -599,20 +577,39 @@ export function RoutePlanner({
 		return !keepIncident.current || (isIncidentContextCurrent?.(corridor) ?? true);
 	}
 	const input = text.trim().normalize("NFC").replace(/\s+/g, " ");
-	useEffect(() => {
-		if (confirmed || input.length < 3) return;
-		const controller = new AbortController();
-		current.current = controller;
-		const { signal } = controller;
-		const timeout = setTimeout(async () => {
+	const resolveLocations = useCallback(
+		async (query: string, signal: AbortSignal, explicit = false) => {
+			if (signal.aborted) return;
 			notify("Đang tìm địa điểm…");
 			try {
-				const result = await httpClient.post<Search>(
+				let result = await httpClient.post<Search>(
 					"/trekking-routes/locations/resolve",
-					{ query: input },
+					{ query, ...(explicit ? { explicit: true } : {}) },
 					{ signal }
 				);
 				if (signal.aborted) return;
+				if (!explicit && !result.items.length && result.provider !== "RATE_LIMITED") {
+					// Deepen the automatic search only after a second quiet period.
+					// Public Nominatim remains reserved for explicit requests.
+					await new Promise<void>((resolve) => {
+						const timer = setTimeout(() => {
+							signal.removeEventListener("abort", cancel);
+							resolve();
+						}, 700);
+						function cancel() {
+							clearTimeout(timer);
+							resolve();
+						}
+						signal.addEventListener("abort", cancel, { once: true });
+					});
+					if (signal.aborted) return;
+					result = await httpClient.post<Search>(
+						"/trekking-routes/locations/resolve",
+						{ query, automaticFallback: true },
+						{ signal }
+					);
+					if (signal.aborted) return;
+				}
 				setLocations(result.items);
 				notify(
 					result.provider === "RATE_LIMITED"
@@ -620,23 +617,39 @@ export function RoutePlanner({
 						: result.state === "PROVIDER_UNAVAILABLE"
 							? "Không kết nối được dịch vụ bản đồ. Bạn vẫn có thể tự vẽ tuyến."
 							: result.items.length
-								? result.provider && !["AVAILABLE", "EMPTY"].includes(result.provider)
-									? "Tạm thời không khả dụng."
-									: ""
+								? ""
 								: "Không tìm thấy địa điểm phù hợp. Thử thêm tên xã hoặc tỉnh."
 				);
 			} catch {
 				if (!signal.aborted) notify("Không thể tìm địa điểm lúc này. Vui lòng thử lại.");
 			}
-		}, 350);
+		},
+		[]
+	);
+	function submitLocationSearch() {
+		if (confirmed || composing || input.length < 3) return;
+		current.current?.abort();
+		const controller = new AbortController();
+		current.current = controller;
+		void resolveLocations(input, controller.signal, true);
+	}
+	useEffect(() => {
+		if (confirmed || input.length < 3) return;
+		const controller = new AbortController();
+		current.current = controller;
+		const { signal } = controller;
+		// Vietnamese IMEs can leave composition active until the next key or blur.
+		// Search the stable visible text without requiring Enter to commit it.
+		const timeout = setTimeout(() => void resolveLocations(input, signal), composing ? 850 : 350);
 		return () => {
 			clearTimeout(timeout);
 			controller.abort();
 		};
-	}, [input, confirmed]);
+	}, [input, confirmed, composing, resolveLocations]);
 	useEffect(
 		() => () => {
 			current.current?.abort();
+			clearTimeout(suggestionTimer.current);
 			if (!keepIncident.current) {
 				incidentRequest.current?.abort();
 				corridorRequest.current?.abort();
@@ -646,6 +659,7 @@ export function RoutePlanner({
 	);
 	function clear() {
 		current.current?.abort();
+		clearTimeout(suggestionTimer.current);
 		incidentRequest.current?.abort();
 		corridorRequest.current?.abort();
 		areaReport.current = undefined;
@@ -653,6 +667,7 @@ export function RoutePlanner({
 		areaToken.current = undefined;
 		setConfirmed(undefined);
 		setCorridorAvailable(false);
+		routeContextAvailable.current = false;
 		keepIncident.current = false;
 		view.current = undefined;
 		onView?.();
@@ -660,11 +675,22 @@ export function RoutePlanner({
 		setIncidents(undefined);
 		onIncidentContext?.();
 		select(undefined);
+		selectedRef.current = undefined;
 		setLocations([]);
 		notify("");
 	}
-	function preview(item: Option, choice = confirmed, canDiscover = corridorAvailable) {
+	function preview(
+		item: Option,
+		choice = confirmed,
+		canDiscover = corridorAvailable,
+		referencesSelected = true
+	) {
+		if (selectedRef.current?.id !== item.id)
+			setRoutes((previous) =>
+				previous.filter((candidate) => !candidate.alternative || candidate.id === item.id)
+			);
 		select(item);
+		selectedRef.current = item;
 		const coordinates = item.geometry.coordinates;
 		if (coordinates.length < 2) return;
 		const origin = { name: item.from?.name, position: coordinates[0] };
@@ -673,6 +699,7 @@ export function RoutePlanner({
 			...view.current,
 			center: view.current?.center ?? coordinates[0],
 			line: coordinates,
+			referencesSelected,
 			spatialIncidents: item.spatialIncidents,
 			alternativeLine: undefined,
 			origin,
@@ -682,8 +709,8 @@ export function RoutePlanner({
 		onView?.(view.current);
 		corridorRequest.current?.abort();
 		corridorReport.current = undefined;
-		if (!choice || !canDiscover) return;
 		publishIncidents();
+		if (!choice || !canDiscover) return;
 		const controller = new AbortController();
 		corridorRequest.current = controller;
 		pollDiscovery(
@@ -703,11 +730,10 @@ export function RoutePlanner({
 						};
 						onView?.(view.current);
 						const alternative = result.alternative;
-						if (alternative)
-							setRoutes((previous) => [
-								...previous.filter((r) => r.id !== alternative.id),
-								alternative,
-							]);
+						setRoutes((previous) => [
+							...previous.filter((r) => !r.alternative || r.id === item.id),
+							...(alternative && alternative.id !== item.id ? [alternative] : []),
+						]);
 					}
 					if (result.routeAssessment && !keepIncident.current) {
 						const a = result.routeAssessment;
@@ -720,6 +746,7 @@ export function RoutePlanner({
 							spatialIncidents: result.spatialIncidents,
 						};
 						select(updated);
+						selectedRef.current = updated;
 						setRoutes((previous) => previous.map((r) => (r.id === item.id ? updated : r)));
 					}
 					publishIncidents();
@@ -767,64 +794,177 @@ export function RoutePlanner({
 			onView?.(view.current);
 		}
 		notify("Đang tìm đường mòn, điểm xuất phát và kiểm tra các tuyến kết nối…");
-		try {
-			const result = await httpClient.post<{
-				context?: DestinationView;
-				items: Option[];
-				discovery?: string;
-				incidentRouteContextAvailable?: boolean;
-				sources?: { maptiler?: string; maptilerDetails?: string };
-			}>("/trekking-routes/suggestions", { token: choice.token }, { signal: controller.signal });
-			if (controller.signal.aborted) return;
-			const valid = result.items.filter((item) => item.eligible);
-			setRoutes(result.items);
-			setCorridorAvailable(!!result.incidentRouteContextAvailable);
-			if (choice.center) {
-				view.current = { ...result.context, center: choice.center, bbox: choice.bbox };
-				onView?.(view.current);
+		let attempts = 0;
+		const loadSuggestions = async () => {
+			try {
+				const result = await httpClient.post<Suggestions>(
+					"/trekking-routes/suggestions",
+					{ token: choice.token, progressive: true },
+					{ signal: controller.signal }
+				);
+				if (controller.signal.aborted) return;
+				const pending = result.analysisStatus === "PENDING";
+				const valid = result.items.filter((item) => item.eligible);
+				const currentRoute = selectedRef.current;
+				const incomingSelected = result.items.find((item) => item.id === currentRoute?.id);
+				const geometryChanged =
+					currentRoute &&
+					incomingSelected &&
+					JSON.stringify(currentRoute.geometry.coordinates) !==
+						JSON.stringify(incomingSelected.geometry.coordinates);
+				// Partial rows are already reviewed by the backend. Keep any more recent
+				// corridor restriction and never reset a Host's selected route on a poll.
+				setRoutes((previous) => {
+					const incoming = result.items.map((item) => {
+						const old = previous.find((candidate) => candidate.id === item.id);
+						return old &&
+							!old.eligible &&
+							JSON.stringify(old.geometry.coordinates) === JSON.stringify(item.geometry.coordinates)
+							? {
+									...item,
+									eligible: false,
+									findings: old.findings ?? item.findings,
+									accessDecisions: old.accessDecisions ?? item.accessDecisions,
+									spatialIncidents: old.spatialIncidents ?? item.spatialIncidents,
+								}
+							: item;
+					});
+					return pending
+						? [...new Map([...previous, ...incoming].map((item) => [item.id, item])).values()]
+						: [
+								...incoming,
+								...previous.filter(
+									(item) => item.alternative && !incoming.some((next) => next.id === item.id)
+								),
+							];
+				});
+				const becameAvailable =
+					!!result.incidentRouteContextAvailable && !routeContextAvailable.current;
+				routeContextAvailable.current = !!result.incidentRouteContextAvailable;
+				setCorridorAvailable(routeContextAvailable.current);
+				if (choice.center) {
+					view.current = {
+						...view.current,
+						...result.context,
+						center: view.current?.center ?? choice.center,
+						bbox: choice.bbox,
+						...(currentRoute
+							? {
+									line: view.current?.line,
+									origin: view.current?.origin,
+									destination: view.current?.destination,
+									spatialIncidents: view.current?.spatialIncidents,
+									alternativeLine: view.current?.alternativeLine,
+									routeId: view.current?.routeId,
+								}
+							: {}),
+					};
+					onView?.(view.current);
+				}
+				if (!currentRoute && valid.length === 1)
+					preview(valid[0], choice, routeContextAvailable.current, false);
+				else if (incomingSelected && currentRoute && (becameAvailable || geometryChanged))
+					preview(
+						geometryChanged
+							? incomingSelected
+							: {
+									...incomingSelected,
+									eligible: incomingSelected.eligible && currentRoute.eligible,
+									findings: currentRoute.findings ?? incomingSelected.findings,
+									accessDecisions: currentRoute.accessDecisions ?? incomingSelected.accessDecisions,
+									spatialIncidents:
+										currentRoute.spatialIncidents ?? incomingSelected.spatialIncidents,
+								},
+						choice,
+						routeContextAvailable.current,
+						view.current?.referencesSelected ?? false
+					);
+				else if (
+					currentRoute &&
+					incomingSelected &&
+					!incomingSelected.eligible &&
+					currentRoute.eligible
+				) {
+					const updated = { ...incomingSelected, eligible: false };
+					selectedRef.current = updated;
+					select(updated);
+				} else if (!pending && currentRoute && !incomingSelected && !currentRoute.alternative) {
+					corridorRequest.current?.abort();
+					corridorReport.current = undefined;
+					selectedRef.current = undefined;
+					select(undefined);
+					if (choice.center)
+						view.current = { ...result.context, center: choice.center, bbox: choice.bbox };
+					else view.current = undefined;
+					onView?.(view.current);
+					publishIncidents();
+				} else if (currentRoute && incomingSelected) {
+					const updated = {
+						...incomingSelected,
+						eligible: incomingSelected.eligible && currentRoute.eligible,
+						findings: currentRoute.findings ?? incomingSelected.findings,
+						accessDecisions: currentRoute.accessDecisions ?? incomingSelected.accessDecisions,
+						spatialIncidents: currentRoute.spatialIncidents ?? incomingSelected.spatialIncidents,
+					};
+					selectedRef.current = updated;
+					select(updated);
+				}
+				if (pending && attempts++ < MAX_SUGGESTION_POLLS) {
+					notify(
+						result.items.length
+							? "Đang tiếp tục tìm các tuyến phù hợp. Bạn có thể chọn tuyến đã có."
+							: "Đang tìm lộ trình đi bộ."
+					);
+					suggestionTimer.current = setTimeout(() => void loadSuggestions(), SUGGESTION_POLL_MS);
+					return;
+				}
+				if (pending) {
+					notify("Tra cứu tuyến chưa hoàn tất; các tuyến đã tìm được vẫn được giữ lại.");
+					return;
+				}
+				const note: Record<string, string> = {
+					OVERPASS_TIMEOUT:
+						"Quá thời gian tải mạng đường mòn. Vị trí đã chọn vẫn được giữ trên bản đồ.",
+					SPATIAL_ERROR: "Đã tải mạng đường nhưng chưa kiểm tra được vùng hạn chế.",
+					SPATIAL_TIMEOUT: "Quá thời gian kiểm tra vùng hạn chế của tuyến.",
+					OVERPASS_HTML: "Overpass trả về trang web thay vì dữ liệu đường mòn.",
+					OVERPASS_GATEWAY: "Máy chủ Overpass tạm thời không phản hồi.",
+					NO_START: "Có đường đi nhưng chưa xác định được lối vào.",
+					NO_END: "Chưa xác định được đích đến trên mạng đường.",
+					DISCONNECTED: "Không có đường đi bộ liên tục giữa các điểm đã tìm thấy.",
+					NO_NETWORK: "Không tìm thấy đoạn đường đi bộ phù hợp trong vùng tìm kiếm.",
+					RATE_LIMITED: "Nguồn đường mòn đang giới hạn lượt tìm. Vui lòng thử lại sau.",
+					PROVIDER_UNAVAILABLE:
+						"Không tải được mạng đường từ Overpass. Vị trí đã chọn vẫn được giữ trên bản đồ.",
+					SOURCE_NOT_AUTHORIZED: "Chưa có nguồn đường mòn được cấp quyền sử dụng.",
+					INCOMPLETE: "Dữ liệu đường mòn chưa đầy đủ.",
+					NO_VALID_ALTERNATIVE: "Chưa tìm thấy đường thay thế phù hợp.",
+				};
+				notify(
+					[
+						choice.label,
+						!result.items.length &&
+							result.sources?.maptiler &&
+							(result.sources.maptilerDetails?.includes("GEOCODING_")
+								? "MapTiler chưa tải đủ các mốc trên đường."
+								: result.sources.maptiler === "NO_START"
+									? "MapTiler chưa xác định được lối vào."
+									: result.sources.maptiler === "NO_END"
+										? "MapTiler chưa xác định được đích đến."
+										: result.sources.maptiler === "ENDPOINT_MISMATCH"
+											? "Lộ trình đi bộ lệch khỏi điểm đã tìm thấy."
+											: "Chưa có lộ trình đi bộ phù hợp từ MapTiler."),
+						note[result.discovery ?? ""] || (!result.items.length ? missing : ""),
+					]
+						.filter(Boolean)
+						.join(" ")
+				);
+			} catch {
+				if (!controller.signal.aborted)
+					notify("Không thể tải thêm tuyến. Bản đồ và các tuyến đã tìm được vẫn được giữ lại.");
 			}
-			if (valid.length === 1) preview(valid[0], choice, !!result.incidentRouteContextAvailable);
-			const note: Record<string, string> = {
-				OVERPASS_TIMEOUT:
-					"Quá thời gian tải mạng đường mòn. Vị trí đã chọn vẫn được giữ trên bản đồ.",
-				SPATIAL_ERROR: "Đã tải mạng đường nhưng chưa kiểm tra được vùng hạn chế.",
-				SPATIAL_TIMEOUT: "Quá thời gian kiểm tra vùng hạn chế của tuyến.",
-				OVERPASS_HTML: "Overpass trả về trang web thay vì dữ liệu đường mòn.",
-				OVERPASS_GATEWAY: "Máy chủ Overpass tạm thời không phản hồi.",
-				NO_START: "Có đường đi nhưng chưa xác định được lối vào.",
-				NO_END: "Chưa xác định được đích đến trên mạng đường.",
-				DISCONNECTED: "Không có đường đi bộ liên tục giữa các điểm đã tìm thấy.",
-				NO_NETWORK: "Không tìm thấy đoạn đường đi bộ phù hợp trong vùng tìm kiếm.",
-				RATE_LIMITED: "Nguồn đường mòn đang giới hạn lượt tìm. Vui lòng thử lại sau.",
-				PROVIDER_UNAVAILABLE:
-					"Không tải được mạng đường từ Overpass. Vị trí đã chọn vẫn được giữ trên bản đồ.",
-				SOURCE_NOT_AUTHORIZED: "Chưa có nguồn đường mòn được cấp quyền sử dụng.",
-				INCOMPLETE: "Dữ liệu đường mòn chưa đầy đủ.",
-				NO_VALID_ALTERNATIVE: "Chưa tìm thấy đường thay thế phù hợp.",
-			};
-			notify(
-				[
-					choice.label,
-					!result.items.length &&
-						result.sources?.maptiler &&
-						(result.sources.maptilerDetails?.includes("GEOCODING_")
-							? "MapTiler chưa tải đủ các mốc trên đường."
-							: result.sources.maptiler === "NO_START"
-								? "MapTiler chưa xác định được lối vào."
-								: result.sources.maptiler === "NO_END"
-									? "MapTiler chưa xác định được đích đến."
-									: result.sources.maptiler === "ENDPOINT_MISMATCH"
-										? "Lộ trình đi bộ lệch khỏi điểm đã tìm thấy."
-										: "Chưa có lộ trình đi bộ phù hợp từ MapTiler."),
-					note[result.discovery ?? ""] || (!result.items.length ? missing : ""),
-				]
-					.filter(Boolean)
-					.join(" ")
-			);
-		} catch {
-			if (!controller.signal.aborted)
-				notify("Không thể tải tuyến. Bản đồ vẫn giữ địa điểm đã chọn.");
-		}
+		};
+		await loadSuggestions();
 	}
 	return (
 		<section className="relative z-30 rounded-2xl border border-emerald-200 bg-white p-5 text-sm">
@@ -833,21 +973,34 @@ export function RoutePlanner({
 					Tìm cung trekking hoặc địa điểm
 				</label>
 			</div>
-			<input
-				id="trek-location"
-				className="my-2 w-full rounded-xl border p-3"
-				placeholder="Nhập tên cung, địa danh hoặc địa chỉ"
-				maxLength={120}
-				value={confirmed?.label ?? text}
-				onKeyDown={(e) => {
-					if (e.key === "Enter") e.preventDefault();
-				}}
-				onChange={(e) => {
-					if (confirmed || input !== e.target.value.trim().normalize("NFC").replace(/\s+/g, " "))
-						clear();
-					setText(e.target.value);
-				}}
-			/>
+			<div className="relative">
+				<input
+					id="trek-location"
+					className="my-2 w-full rounded-xl border p-3"
+					placeholder="Nhập tên cung, địa danh hoặc địa chỉ"
+					maxLength={120}
+					value={confirmed?.label ?? text}
+					onCompositionStart={() => {
+						current.current?.abort();
+						setComposing(true);
+					}}
+					onCompositionEnd={(e) => {
+						setText(e.currentTarget.value);
+						setComposing(false);
+					}}
+					onKeyDown={(e) => {
+						if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+							e.preventDefault();
+							submitLocationSearch();
+						}
+					}}
+					onChange={(e) => {
+						if (confirmed || input !== e.target.value.trim().normalize("NFC").replace(/\s+/g, " "))
+							clear();
+						setText(e.target.value);
+					}}
+				/>
+			</div>
 			<p aria-live="polite">{message}</p>
 			<div className="absolute inset-x-0 top-full max-h-72 overflow-auto rounded-xl bg-white shadow-lg">
 				{(["MAP", "CTMS"] as const).map(
@@ -896,12 +1049,13 @@ export function RoutePlanner({
 								else onView?.({ ...view.current, center: pt.position });
 							}}
 						>
-							{pt.start ? "Lối vào" : "Điểm đến"} · {pt.name}
+							{pt.start ? (pt.approach ? "Điểm tiếp cận đề xuất" : "Lối vào") : "Điểm đến"} ·{" "}
+							{pt.name}
 						</button>
 					))}
 				</div>
 			)}
-			{incidents && <IncidentNotices result={incidents} />}
+			{incidents && selected && !onIncidentContext && <IncidentNotices result={incidents} />}
 			{routes.map((r) => (
 				<button
 					data-source={r.source}
