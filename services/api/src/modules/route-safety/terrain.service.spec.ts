@@ -132,11 +132,12 @@ describe("TerrainService", () => {
 		});
 	});
 	describe("validateMinimumDuration", () => {
-		it("rejects a duration below the distance floor before spending API quota", async () => {
-			await expect(service().validateMinimumDuration("host", line, 1)).rejects.toMatchObject({
-				response: { code: "ROUTE_DURATION_TOO_SHORT" },
+		it("rejects even a very short duration using the same analyzed estimate", async () => {
+			const api = service();
+			const result = await api.analyze("host", line);
+			await expect(api.validateMinimumDuration("host", line, 1)).rejects.toMatchObject({
+				response: { code: "ROUTE_DURATION_TOO_SHORT", minimumMinutes: result.estimatedMinutes },
 			});
-			expect(fetchMock).not.toHaveBeenCalled();
 		});
 		it("keeps the distance floor usable when elevation fails", async () => {
 			fetchMock.mockRejectedValueOnce(new Error("network"));
@@ -145,9 +146,12 @@ describe("TerrainService", () => {
 		it("enforces the complete estimate when it exceeds the distance floor", async () => {
 			const api = service();
 			const analyzed = await api.analyze("host", line);
-			jest
-				.spyOn(api, "analyze")
-				.mockResolvedValue({ ...analyzed, minimumMinutes: 300, estimateBasis: "TCVN" });
+			jest.spyOn(api, "analyze").mockResolvedValue({
+				...analyzed,
+				minimumMinutes: 300,
+				estimatedMinutes: 300,
+				estimateBasis: "TCVN",
+			});
 			await expect(api.validateMinimumDuration("host", line, 299)).rejects.toMatchObject({
 				response: { minimumMinutes: 300 },
 			});
@@ -172,7 +176,7 @@ describe("TerrainService", () => {
 			expect(result.estimateBasis).toBe("PARTIAL");
 			expect(result.unknownDistanceMeters).toBeCloseTo(result.distanceMeters);
 			expect(result.minimumMinutes).toBeGreaterThanOrEqual(419);
-			expect(result.estimatedMinutes).toBeGreaterThan(result.minimumMinutes);
+			expect(result.estimatedMinutes).toBe(result.minimumMinutes);
 			await expect(api.validateMinimumDuration("host", line, 237)).rejects.toMatchObject({
 				response: { code: "ROUTE_DURATION_TOO_SHORT", minimumMinutes: result.minimumMinutes },
 			});
@@ -214,7 +218,7 @@ describe("Terrain calculations", () => {
 			descentMeters: 30,
 			maxSlopePercent: 60,
 			estimatedMinutes: 26,
-			minimumMinutes: 24,
+			minimumMinutes: 26,
 			estimateBasis: "PARTIAL",
 		});
 		expect(result.profile[2].slopePercent).toBe(-30);

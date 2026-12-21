@@ -40,16 +40,9 @@ export class TerrainService {
 		geometry: GeoLineString,
 		minutes: number
 	): Promise<void> {
-		const sampled = this.sampleRoute(geometry);
-		const basic = estimateRouteDuration(
-			[{ distanceMeters: sampled.distanceMeters, terrain: "UNKNOWN" }],
-			null,
-			null
-		);
-		if (!Number.isSafeInteger(minutes) || minutes < basic.minimumMinutes)
-			this.durationError(basic.minimumMinutes);
 		const result = await this.analyze(hostId, geometry);
-		if (minutes < result.minimumMinutes) this.durationError(result.minimumMinutes);
+		if (!Number.isSafeInteger(minutes) || minutes < result.minimumMinutes)
+			this.durationError(result.minimumMinutes);
 	}
 
 	private durationError(minimumMinutes: number): never {
@@ -105,6 +98,7 @@ export class TerrainService {
 		};
 		const apiKey = this.config.get<string>("MAPTILER_API_KEY");
 		if (!apiKey) return fallback;
+		const cancellation = new AbortController();
 		try {
 			if (
 				sampled.samples.some(
@@ -112,34 +106,42 @@ export class TerrainService {
 				)
 			)
 				throw new Error("Outside elevation coverage");
-			const signal = AbortSignal.timeout(TERRAIN.timeoutMs);
-			const profile: TerrainSample[] = [];
-			for (let offset = 0; offset < sampled.samples.length; offset += TERRAIN.batchSize) {
-				const batch = sampled.samples.slice(offset, offset + TERRAIN.batchSize);
-				const locations = batch.map((s) => s.coordinates.join(",")).join(";");
-				const url = new URL(`https://api.maptiler.com/elevation/${locations}.json`);
-				url.searchParams.set("key", apiKey);
-				const response = await fetch(url, { signal, redirect: "error" });
-				if (!response.ok) throw new Error("Elevation unavailable");
-				const rows: unknown = await response.json();
-				if (!Array.isArray(rows) || rows.length !== batch.length)
-					throw new Error("Incomplete elevation response");
-				for (let i = 0; i < rows.length; i++) {
-					const row: unknown = rows[i];
-					if (
-						!Array.isArray(row) ||
-						row.length !== 3 ||
-						!row.every((n: unknown) => typeof n === "number" && Number.isFinite(n)) ||
-						Math.abs(row[0] - batch[i].coordinates[0]) > 0.00001 ||
-						Math.abs(row[1] - batch[i].coordinates[1]) > 0.00001 ||
-						row[2] < -12000 ||
-						row[2] > 10000
-					)
-						throw new Error("Invalid elevation response");
-					profile.push({ ...batch[i], elevationMeters: row[2], slopePercent: 0 });
+			const signal = AbortSignal.any([cancellation.signal, AbortSignal.timeout(TERRAIN.timeoutMs)]);
+			const readElevation = async (): Promise<TerrainSample[]> => {
+				const profile: TerrainSample[] = [];
+				for (let offset = 0; offset < sampled.samples.length; offset += TERRAIN.batchSize) {
+					const batch = sampled.samples.slice(offset, offset + TERRAIN.batchSize);
+					const locations = batch.map((s) => s.coordinates.join(",")).join(";");
+					const url = new URL(`https://api.maptiler.com/elevation/${locations}.json`);
+					url.searchParams.set("key", apiKey);
+					const response = await fetch(url, { signal, redirect: "error" });
+					if (!response.ok) throw new Error("Elevation unavailable");
+					const rows: unknown = await response.json();
+					if (!Array.isArray(rows) || rows.length !== batch.length)
+						throw new Error("Incomplete elevation response");
+					for (let i = 0; i < rows.length; i++) {
+						const row: unknown = rows[i];
+						if (
+							!Array.isArray(row) ||
+							row.length !== 3 ||
+							!row.every((n: unknown) => typeof n === "number" && Number.isFinite(n)) ||
+							Math.abs(row[0] - batch[i].coordinates[0]) > 0.00001 ||
+							Math.abs(row[1] - batch[i].coordinates[1]) > 0.00001 ||
+							row[2] < -12000 ||
+							row[2] > 10000
+						)
+							throw new Error("Invalid elevation response");
+						profile.push({ ...batch[i], elevationMeters: row[2], slopePercent: 0 });
+					}
 				}
-			}
-			const legs = await this.walkingTerrain.collect(geometry, sampled.samples, signal);
+				return profile;
+			};
+			// Road/surface matching depends on the sampled coordinates, not the elevation
+			// response. Run both under one deadline without increasing batch concurrency.
+			const [profile, legs] = await Promise.all([
+				readElevation(),
+				this.walkingTerrain.collect(geometry, sampled.samples, signal),
+			]);
 			const result = summarizeTerrain(
 				profile,
 				sampled.distanceMeters,
@@ -149,6 +151,7 @@ export class TerrainService {
 			await this.cache.set(key, result);
 			return result;
 		} catch {
+			cancellation.abort();
 			return { ...fallback, status: "UNAVAILABLE" };
 		}
 	}

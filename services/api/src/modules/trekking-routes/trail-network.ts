@@ -15,6 +15,14 @@ export type Element = {
 	nodes?: number[];
 	members?: { type: string; ref: number; role: string }[];
 };
+export type MappedDestination = {
+	name: string;
+	position: [number, number];
+	start: boolean;
+	ref: string;
+	sourceUrl: string;
+	kind: string;
+};
 type Edge = {
 	a: number;
 	b: number;
@@ -29,13 +37,33 @@ const fold = (s: string) =>
 		.normalize("NFD")
 		.replace(/\p{M}/gu, "")
 		.toLowerCase()
-		.replace(/đ/g, "d")
+		.replace(/\u0111/g, "d")
 		.replace(/[^a-z0-9]+/g, " ")
 		.trim();
 const matches = (t: Tags, q: string) =>
 	["name", "name:vi", "name:en", "alt_name", "official_name", "destination"].some((k) =>
 		` ${fold(t[k] ?? "")} `.includes(` ${q} `)
 	);
+const pedestrianHighways = ["footway", "path", "steps", "track", "pedestrian"];
+const localHighways = ["residential", "living_street", "service", "unclassified"];
+const largerRoads = [
+	"tertiary",
+	"tertiary_link",
+	"secondary",
+	"secondary_link",
+	"primary",
+	"primary_link",
+];
+export function pedestrianWay(t: Tags) {
+	if (t.motorroad === "yes" || (t.sidewalk === "no" && largerRoads.includes(t.highway)))
+		return false;
+	if (pedestrianHighways.includes(t.highway) || localHighways.includes(t.highway)) return true;
+	// A major carriageway must explicitly allow pedestrians; generic road access alone is insufficient.
+	return (
+		largerRoads.includes(t.highway) &&
+		["yes", "designated", "permissive", "public"].includes(t.foot)
+	);
+}
 function denied(t: Tags) {
 	return !!(
 		t["foot:forward"] ||
@@ -129,7 +157,7 @@ export function graph(
 				(!["yes", "designated", "permissive", "public"].includes(t.foot ?? t.access ?? "") ||
 					!!t.bridge ||
 					!!t.tunnel)) ||
-			!["footway", "path", "steps", "track", "pedestrian"].includes(t.highway) ||
+			!pedestrianWay(t) ||
 			denied(t)
 		)
 			continue;
@@ -153,6 +181,11 @@ export function graph(
 						meters *
 						(1 +
 							(t.highway === "steps" ? 0.25 : 0) +
+							(localHighways.includes(t.highway)
+								? 0.3
+								: largerRoads.includes(t.highway)
+									? 0.7
+									: 0) +
 							(t.sac_scale && t.sac_scale !== "hiking" ? 0.5 : 0) +
 							(t.bridge || t.tunnel ? 0.3 : 0) +
 							(t.incline && /^-?\d+(\.\d+)?%$/.test(t.incline)
@@ -407,8 +440,94 @@ export class TrailNetwork {
 	private until = 0;
 	private cache = new Map<string, { expires: number; data: Element[] & { stamp: number } }>();
 	private pending = new Map<string, Promise<Element[] & { stamp: number }>>();
-	read(center: number[], referenceBbox?: number[]) {
+	/** Independently mapped POIs in the confirmed area, including nodes not on a trail edge.
+	 * A bbox is a search bound, not proof of park membership or pedestrian access. */
+	async discoverPoints(center: number[], bbox: number[]): Promise<MappedDestination[]> {
+		const elements = await this.read(center, bbox, false, true);
+		const points: MappedDestination[] = [];
+		for (const e of elements) {
+			const t = e.tags ?? {};
+			const name = t["name:vi"] || t.name || t.official_name;
+			if (
+				e.type !== "node" ||
+				!Number.isSafeInteger(e.id) ||
+				denied(t) ||
+				!name?.trim() ||
+				name.length > 120 ||
+				typeof e.lon !== "number" ||
+				typeof e.lat !== "number" ||
+				!Number.isFinite(e.lon) ||
+				!Number.isFinite(e.lat) ||
+				e.lon < bbox[0] ||
+				e.lon > bbox[2] ||
+				e.lat < bbox[1] ||
+				e.lat > bbox[3]
+			)
+				continue;
+			const start =
+				t.highway === "trailhead" ||
+				t.information === "trailhead" ||
+				t.information === "visitor_centre" ||
+				t.entrance === "main";
+			const kind =
+				t.tourism === "viewpoint" || (t.man_made === "tower" && t["tower:type"] === "observation")
+					? "VIEWPOINT"
+					: t.natural === "peak"
+						? "PEAK"
+						: t.waterway === "waterfall"
+							? "WATERFALL"
+							: t.natural === "cave_entrance" ||
+									t.tourism === "attraction" ||
+									["monument", "ruins", "archaeological_site"].includes(t.historic)
+								? "OTHER"
+								: undefined;
+			if (!start && !kind) continue;
+			points.push({
+				name,
+				position: [e.lon, e.lat],
+				start,
+				ref: `osm.node.${e.id}`,
+				sourceUrl: `https://www.openstreetmap.org/node/${e.id}`,
+				kind: kind ?? "OTHER",
+			});
+		}
+		// Stable bounded discovery, with close-by mapped entrances first.
+		const ranked = points.sort(
+			(a, b) =>
+				Number(b.start) - Number(a.start) ||
+				Math.hypot(a.position[0] - center[0], a.position[1] - center[1]) -
+					Math.hypot(b.position[0] - center[0], b.position[1] - center[1]) ||
+				a.ref.localeCompare(b.ref)
+		);
+		return [
+			...ranked.filter((p) => p.start).slice(0, 6),
+			...ranked.filter((p) => !p.start).slice(0, 34),
+		];
+	}
+	read(
+		center: number[],
+		referenceBbox?: number[],
+		includeMixedRoads = false,
+		poiOnly = false,
+		referenceRoads: string[] = []
+	) {
 		const [lon, lat] = center;
+		const roads =
+			referenceBbox && !poiOnly
+				? [
+						...new Set(
+							referenceRoads.filter(
+								(name) =>
+									typeof name === "string" &&
+									name.trim().length >= 3 &&
+									name.length <= 120 &&
+									[...name].every((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127)
+							)
+						),
+					]
+						.slice(0, 3)
+						.sort()
+				: [];
 		if (referenceBbox) {
 			const [w, s, e, n] = referenceBbox;
 			if (
@@ -426,7 +545,7 @@ export class TrailNetwork {
 			)
 				return Promise.reject(Error("LOCATION_UNCONFIRMED"));
 		}
-		const key = `ctms:osm:v2:${createHash("sha256")
+		const key = `ctms:osm:v4:${createHash("sha256")
 			.update(
 				JSON.stringify([
 					center,
@@ -434,6 +553,9 @@ export class TrailNetwork {
 					process.env.ROUTE_SAFETY_OVERPASS_FALLBACK_URL,
 					process.env.ROUTE_OSM_REUSE_POLICY,
 					process.env.ROUTE_OSM_EXTRACTS,
+					includeMixedRoads,
+					...(poiOnly ? ["poi-only"] : []),
+					...(roads.length ? ["named-reference-roads", roads] : []),
 					...(referenceBbox ? ["incident-references", referenceBbox] : []),
 				])
 			)
@@ -473,22 +595,44 @@ export class TrailNetwork {
 			const dy = 12000 / 111195;
 			const dx = dy / Math.cos((lat * Math.PI) / 180);
 			const area = `(${[lat - dy, lon - dx, lat + dy, lon + dx].join(",")})`;
-			const pathsQuery = `[out:json][timeout:15];way${area}[highway~"^(path|footway|steps|pedestrian|track)$"]->.paths;(.paths;node(w.paths);`;
+			const pathsQuery = includeMixedRoads
+				? `[out:json][timeout:15];(way${area}[highway~"^(path|footway|steps|pedestrian|track|residential|living_street|service|unclassified)$"];way${area}[highway~"^(tertiary|secondary|primary)(_link)?$"][foot~"^(yes|designated|permissive|public)$"];)->.paths;(.paths;node(w.paths);`
+				: `[out:json][timeout:15];way${area}[highway~"^(path|footway|steps|pedestrian|track)$"]->.paths;(.paths;node(w.paths);`;
 			const output = ");out body qt 18001;";
 			const referenceArea =
 				referenceBbox &&
 				`(${[referenceBbox[1], referenceBbox[0], referenceBbox[3], referenceBbox[2]].join(",")})`;
+			const namedRoadQueries = referenceArea
+				? roads
+						.flatMap((road) =>
+							["name", "ref", "official_name", "name:vi"].flatMap((tag) =>
+								[
+									"[highway]",
+									"[boundary]",
+									'[leisure~"^(park|nature_reserve)$"]',
+									"[landuse=forest]",
+									"[natural=wood]",
+								].map(
+									(kind) =>
+										`way${referenceArea}${kind}[${JSON.stringify(tag)}=${JSON.stringify(road)}];`
+								)
+							)
+						)
+						.join("")
+				: "";
 			// Include parent highway ways of explicitly mapped milestones, not just hiking ways.
 			// This does not add road edges to the pedestrian routing graph.
 			const referenceQuery =
 				referenceArea &&
-				`[out:json][timeout:15];node${referenceArea}[highway=milestone]->.markers;(.markers;way(bn.markers)[highway];node${referenceArea}[name][tourism];node${referenceArea}[name][natural];node${referenceArea}[name][waterway];node${referenceArea}[name][highway=trailhead];);out body qt 18001;`;
+				(poiOnly
+					? `[out:json][timeout:6];(node${referenceArea}[name][tourism~"^(viewpoint|attraction)$"];node${referenceArea}[name][natural~"^(peak|cave_entrance)$"];node${referenceArea}[name][waterway=waterfall];node${referenceArea}[name][highway=trailhead];node${referenceArea}[name][information~"^(trailhead|visitor_centre)$"];node${referenceArea}[name][entrance=main];node${referenceArea}[name][man_made=tower]["tower:type"=observation];node${referenceArea}[name][historic~"^(monument|ruins|archaeological_site)$"];);out body qt 18001;`
+					: `[out:json][timeout:15];node${referenceArea}[highway=milestone]->.markers;(way(bn.markers)[highway];${namedRoadQueries})->.roads;(.markers;.roads;node(w.roads);node${referenceArea}[name][tourism];node${referenceArea}[name][natural];node${referenceArea}[name][waterway];node${referenceArea}[name][highway=trailhead];node${referenceArea}[name][information];node${referenceArea}[name][entrance=main];node${referenceArea}[name][man_made=tower]["tower:type"=observation];node${referenceArea}[name][historic];);out body qt 18001;`);
 			url.searchParams.set(
 				"data",
 				referenceQuery || `${pathsQuery}rel(bw.paths)[route~"^(hiking|foot)$"];${output}`
 			);
 			const opts = {
-				signal: AbortSignal.timeout(19000),
+				signal: AbortSignal.timeout(poiOnly ? 8000 : 19000),
 				headers: { "User-Agent": "CTMS/1 route discovery", Accept: "application/json" },
 			};
 			const checkTimeout = (raw: unknown) => {
@@ -503,10 +647,12 @@ export class TrailNetwork {
 					const primary = discoveryFailure(error);
 					if (
 						!backup ||
+						(poiOnly && opts.signal.aborted) ||
 						!(
 							[
 								"OVERPASS_TIMEOUT",
 								"OVERPASS_HTML",
+								"OVERPASS_INVALID_JSON",
 								"ENOTFOUND",
 								"EAI_AGAIN",
 								"ECONNRESET",
@@ -522,7 +668,7 @@ export class TrailNetwork {
 					target.searchParams.set("data", referenceQuery || pathsQuery + output);
 					return readProviderJson(target, {
 						...opts,
-						signal: AbortSignal.timeout(19000),
+						signal: poiOnly ? opts.signal : AbortSignal.timeout(19000),
 						method: "GET",
 					})
 						.then(checkTimeout)
@@ -571,7 +717,14 @@ export class TrailNetwork {
 			.split(",")[0]
 			.replace(/^(vườn quốc gia|khu bảo tồn thiên nhiên|đỉnh núi|đỉnh)\s+/iu, "");
 		const g = graph(
-			await this.read(center),
+			await this.read(center, undefined, true).catch((error) => {
+				if (
+					discoveryFailure(error) === "INCOMPLETE" ||
+					discoveryFailure(error) === "RESPONSE_TOO_LARGE"
+				)
+					return this.read(center);
+				throw error;
+			}),
 			/^(vuon quoc gia|khu bao ton|cong vien|rung quoc gia) /.test(fold(label))
 				? label.split(",")[0]
 				: query,

@@ -1,9 +1,11 @@
 import type { DataSource } from "typeorm";
+import type { Element } from "../trekking-routes/trail-network";
 import {
 	geometryPrecision,
 	parseChainage,
 	parseExplicitCoordinates,
 	resolveDiscoverySearchArea,
+	resolveDiscoverySearchReferences,
 	resolveDiscoverySpatial,
 	resolveOsmIncidentReference,
 	resolveSpatialReference,
@@ -177,6 +179,148 @@ const spatialFact = {
 };
 const spatialScope = `${scope}|${alignment.administrativeArea}`;
 const spatialBbox = [104.99, 20.99, 105.02, 21.02];
+it("maps even a single explicit search road token only with independent chainage evidence", async () => {
+	const tokens = [{ scope: spatialScope, road: alignment.name, meters: 9000 }];
+	const first = {
+		sourceUrl: "https://example.invalid/a",
+		physicalSearchSignal: true,
+		searchRoadTokens: tokens,
+	};
+	const second = { ...first, sourceUrl: "https://other.invalid/b" };
+	const read = jest.fn().mockResolvedValue([
+		{ type: "node", id: 1, lon: 105.005, lat: 21, tags: { highway: "milestone", ref: "Km9" } },
+		{ type: "node", id: 2, lon: 105.01, lat: 21 },
+		{ type: "way", id: 10, nodes: [1, 2], tags: { highway: "track", name: alignment.name } },
+	]);
+	query.mockResolvedValue([{ nearby: true }]);
+	const [single] = await resolveDiscoverySearchReferences(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[first],
+		spatialBbox,
+		read
+	);
+	expect(read).toHaveBeenCalledWith([alignment.name]);
+	expect(single).toMatchObject({
+		geometry: point,
+		precision: "ESTIMATED_POINT",
+		geometryRole: "REFERENCE_COVERAGE",
+		verificationStatus: "UNVERIFIED",
+		effect: "UNVERIFIED",
+		applicability: "POTENTIAL_APPLICABILITY",
+	});
+	expect(single.blockedGeometry).toBeUndefined();
+	expect(single.referenceUrls).toEqual(
+		expect.arrayContaining([first.sourceUrl, "https://www.openstreetmap.org/node/1"])
+	);
+	const [incident] = await resolveDiscoverySearchReferences(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[first, second],
+		spatialBbox,
+		read
+	);
+	expect(incident).toMatchObject({
+		geometry: point,
+		precision: "ESTIMATED_POINT",
+		geometryRole: "REFERENCE_COVERAGE",
+		verificationStatus: "UNVERIFIED",
+		effect: "UNVERIFIED",
+		applicability: "POTENTIAL_APPLICABILITY",
+	});
+	expect(incident.blockedGeometry).toBeUndefined();
+	const roadWithoutMilestone = async (): Promise<Element[]> => [
+		{ type: "node", id: 1, lon: 105.005, lat: 21 },
+		{ type: "node", id: 2, lon: 105.01, lat: 21 },
+		{ type: "way", id: 10, nodes: [1, 2], tags: { highway: "track", name: alignment.name } },
+	];
+	query.mockResolvedValue([{ valid: true, nearby: true }]);
+	expect(
+		await resolveDiscoverySearchReferences(
+			db,
+			alignment.geometry,
+			spatialScope,
+			[first],
+			spatialBbox,
+			roadWithoutMilestone
+		)
+	).toEqual([]);
+	const [roadReference] = await resolveDiscoverySearchReferences(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[first, second],
+		spatialBbox,
+		roadWithoutMilestone
+	);
+	expect(roadReference).toMatchObject({
+		geometry: { type: "LineString" },
+		category: "INFORMATION",
+		geometryRole: "REFERENCE_COVERAGE",
+		effect: "UNVERIFIED",
+	});
+	expect(roadReference.blockedGeometry).toBeUndefined();
+});
+it("estimates from a documented Km0 on a unique named road, never the Host origin", async () => {
+	const fact = {
+		...spatialFact,
+		location: "Km1",
+		spatialEvidence: {
+			...spatialFact.spatialEvidence,
+			fields: {
+				roadReference: claim(alignment.name),
+				chainage: claim({ fromMeters: 1000 }),
+				chainageOrigin: claim({
+					name: "Cổng Rừng",
+					road: alignment.name,
+					meters: 0 as const,
+					sourceUrl: "https://example.invalid/road-origin",
+				}),
+			},
+		},
+	};
+	const elements: Element[] = [
+		{ type: "node", id: 1, lon: 105, lat: 21, tags: { name: "Cổng Rừng" } },
+		{ type: "node", id: 2, lon: 105.015, lat: 21 },
+		{ type: "way", id: 10, nodes: [1, 2], tags: { highway: "track", name: alignment.name } },
+	];
+	query.mockResolvedValueOnce([{ geometry: point }]).mockResolvedValueOnce([{ intersects: true }]);
+	const [result] = await resolveDiscoverySpatial(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[fact],
+		spatialBbox,
+		async () => elements
+	);
+	expect(result).toMatchObject({
+		geometry: point,
+		precision: "ESTIMATED_POINT",
+		accuracyKind: "ORIGIN_CHAINAGE",
+		effect: "UNVERIFIED",
+		applicability: "POTENTIAL_APPLICABILITY",
+		referenceUrls: ["https://www.openstreetmap.org/node/1", "https://example.invalid/road-origin"],
+	});
+	expect(result.blockedGeometry).toBeUndefined();
+	expect(result.uncertaintyGeometry).toBeUndefined();
+	expect(query.mock.calls[0][1].slice(1)).toEqual([1000, 1000]);
+	const ambiguous: Element[] = [
+		...elements,
+		{ type: "node", id: 3, lon: 105.005, lat: 21.01 },
+		{ type: "way", id: 11, nodes: [1, 3], tags: { highway: "track", name: alignment.name } },
+	];
+	const [unresolved] = await resolveDiscoverySpatial(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[fact],
+		spatialBbox,
+		async () => ambiguous
+	);
+	expect(unresolved.precision).toBe("UNRESOLVED");
+});
 it("renders a source-backed coordinate as an advisory historical point, not a block", async () => {
 	query.mockResolvedValue([{ intersects: true }]);
 	const [result] = await resolveDiscoverySpatial(

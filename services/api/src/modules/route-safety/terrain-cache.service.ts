@@ -37,7 +37,7 @@ export class TerrainCacheService implements OnModuleDestroy {
 					Number.isFinite(result.minimumMinutes) &&
 					result.minimumMinutes > 0 &&
 					Number.isFinite(result.estimatedMinutes) &&
-					result.estimatedMinutes >= result.minimumMinutes &&
+					result.estimatedMinutes === result.minimumMinutes &&
 					Array.isArray(result.legs)
 				) {
 					this.remember(key, result);

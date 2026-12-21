@@ -51,7 +51,8 @@ export function assess(
 	terrain?: import("./terrain.types").TerrainResult,
 	declared?: { minutes: number; difficulty: string },
 	incident?: import("./incident-discovery").IncidentReport,
-	commercial: Decision[] = []
+	commercial: Decision[] = [],
+	fieldIncidents?: import("../incidents/field-incident-reconciliation").PersistentFieldIncident[]
 ) {
 	const geometryHash = digest(line.coordinates);
 	const count = line.coordinates.length - 1;
@@ -313,6 +314,39 @@ export function assess(
 				undefined,
 				f.id
 			);
+	}
+	for (const field of fieldIncidents ?? []) {
+		if (field.verificationStatus === "FIELD_OBSERVATION") {
+			// A reporter position is never incident geometry or authority to restrict access.
+			add(
+				"safety",
+				"WARNING",
+				"FIELD_OBSERVATION_UNCONFIRMED",
+				field.reason,
+				undefined,
+				undefined,
+				field.id
+			);
+		} else if (
+			field.applicability === "CONFIRMED_INTERSECTION" &&
+			!features.some(
+				(feature) =>
+					feature.sourceType === "ADMIN_VERIFIED" &&
+					feature.sourceReference === field.sourceReference &&
+					feature.intersects
+			)
+		) {
+			// Existing Admin-published zones are warnings, not newly inferred closures.
+			add(
+				"safety",
+				"WARNING",
+				"FIELD_ZONE_APPLICABLE",
+				field.reason,
+				undefined,
+				undefined,
+				field.id
+			);
+		}
 	}
 	if (features.length > SAFETY_FEATURE_LIMIT)
 		add("coverage", "UNVERIFIED", "TRUNCATED", "Dữ liệu vượt giới hạn hiển thị.");

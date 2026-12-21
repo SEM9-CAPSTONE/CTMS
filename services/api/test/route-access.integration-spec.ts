@@ -24,6 +24,103 @@ import {
 import { rerouteBlockedRoute } from "../src/modules/trekking-routes/local-rerouting";
 import type { Element, TrailNetwork } from "../src/modules/trekking-routes/trail-network";
 
+it("interpolates documented Km0 along an OSM road using real PostGIS without an asserted hazard footprint", async () => {
+	const connectionString = process.env.DATABASE_URL;
+	if (!connectionString || !new URL(connectionString).pathname.endsWith("_test"))
+		throw Error("Test database required");
+	const client = new Client({ connectionString, connectionTimeoutMillis: 3000 });
+	await client.connect();
+	try {
+		await client.query("CREATE EXTENSION IF NOT EXISTS postgis");
+		const db = {
+			query: async (sql: string, params?: unknown[]) => (await client.query(sql, params)).rows,
+		};
+		// Synthetic road and independently documented origin, not a real hazard.
+		const road = "Đường Thử Nghiệm Mây Tím";
+		const scope = "Rừng Thử Nghiệm|Nam Sơn";
+		const bbox = [104.99, 20.99, 105.02, 21.03];
+		const elements: Element[] = [
+			{ type: "node", id: 1, lon: 105, lat: 21, tags: { name: "Cổng Rừng" } },
+			{ type: "node", id: 2, lon: 105, lat: 21.02 },
+			{ type: "way", id: 10, nodes: [1, 2], tags: { highway: "track", name: road } },
+		];
+		const line = {
+			type: "LineString" as const,
+			coordinates: [
+				[105, 21.004],
+				[105, 21.02],
+			] as [number, number][],
+		};
+		const claim = <T>(value: T) => ({ value, evidenceReferences: ["E123456789abc-1"] });
+		const fact = {
+			sourceUrl: "https://example.invalid/incident",
+			location: "Km1",
+			affectedRoadOrTrail: road,
+			administrativeArea: "Nam Sơn",
+			incidentType: "Sạt lở",
+			spatialEvidence: {
+				version: 1 as const,
+				status: "EVIDENCE_VALIDATED" as const,
+				fields: {
+					roadReference: claim(road),
+					chainage: claim({ fromMeters: 1000 }),
+					chainageOrigin: claim({
+						name: "Cổng Rừng",
+						road,
+						sourceUrl: "https://example.invalid/origin",
+						meters: 0 as const,
+					}),
+				},
+			},
+		};
+		const [result] = await resolveDiscoverySpatial(
+			db,
+			line,
+			scope,
+			[fact],
+			bbox,
+			async () => elements
+		);
+		expect(result).toMatchObject({
+			precision: "ESTIMATED_POINT",
+			accuracyKind: "ORIGIN_CHAINAGE",
+			geometryRole: "REFERENCE_COVERAGE",
+			applicability: "POTENTIAL_APPLICABILITY",
+			effect: "UNVERIFIED",
+			geometry: { type: "Point" },
+		});
+		expect(result.blockedGeometry).toBeUndefined();
+		expect(result.uncertaintyGeometry).toBeUndefined();
+		const [distance] = await db.query(
+			"SELECT ST_Distance(ST_SetSRID(ST_MakePoint(105,21),4326)::geography, ST_GeomFromGeoJSON($1::text)::geography) AS meters",
+			[JSON.stringify(result.geometry)]
+		);
+		expect(Math.abs(distance.meters - 1000)).toBeLessThan(1);
+
+		const [outside] = await resolveDiscoverySpatial(
+			db,
+			line,
+			scope,
+			[
+				{
+					...fact,
+					location: "Km3",
+					spatialEvidence: {
+						...fact.spatialEvidence,
+						fields: { ...fact.spatialEvidence.fields, chainage: claim({ fromMeters: 3000 }) },
+					},
+				},
+			],
+			bbox,
+			async () => elements
+		);
+		expect(outside.precision).toBe("UNRESOLVED");
+		expect(outside.geometry).toBeUndefined();
+	} finally {
+		await client.end();
+	}
+});
+
 it("resolves only unique authorized containing areas using PostGIS", async () => {
 	const connectionString = process.env.DATABASE_URL;
 	if (!connectionString || !new URL(connectionString).pathname.endsWith("_test"))

@@ -63,6 +63,24 @@ it("does not render an advisory search boundary as a map feature", () => {
 	expect(features).toEqual([]);
 });
 
+it("renders an origin-chainage estimate as an approximate point, never a fabricated area", () => {
+	const features = spatialIncidentFeatures([
+		{
+			...point,
+			precision: "ESTIMATED_POINT",
+			accuracyKind: "ORIGIN_CHAINAGE",
+			geometryRole: "REFERENCE_COVERAGE",
+			applicability: "POTENTIAL_APPLICABILITY",
+			effect: "UNVERIFIED",
+		},
+	]).features;
+	expect(features).toHaveLength(1);
+	expect(features[0]).toMatchObject({
+		geometry: point.geometry,
+		properties: { kind: "hazard", approximate: true },
+	});
+});
+
 it("marks only an evidenced approximate area without rendering a blocked edge", () => {
 	const features = spatialIncidentFeatures([
 		{

@@ -49,25 +49,26 @@ describe("TCVN 14602 route duration", () => {
 		).toMatchObject({
 			verticalMinutes: null,
 			estimateBasis: "DISTANCE_ONLY",
-			minimumMinutes: 150,
+			estimatedMinutes: 200,
+			minimumMinutes: 200,
 		});
 	});
-	it("uses a conservative component floor with unknown terrain", () => {
+	it("uses one combined duration with unknown terrain", () => {
 		expect(
 			estimateRouteDuration([{ distanceMeters: 10_000, terrain: "UNKNOWN" }], 300, 200)
 		).toMatchObject({
 			estimatedMinutes: 215,
-			minimumMinutes: 150,
+			minimumMinutes: 215,
 			estimateBasis: "PARTIAL",
 			unknownDistanceMeters: 10_000,
 		});
 	});
-	it("retains the elevation floor despite unknown surface metadata (Bach Ma regression)", () => {
+	it("keeps the minimum equal to the combined estimate despite unknown surface metadata (Bach Ma regression)", () => {
 		expect(
 			estimateRouteDuration([{ distanceMeters: 13_980, terrain: "UNKNOWN" }], 1292, 210)
 		).toMatchObject({
 			estimatedMinutes: 535,
-			minimumMinutes: 430,
+			minimumMinutes: 535,
 			estimateBasis: "PARTIAL",
 		});
 	});
@@ -81,14 +82,14 @@ describe("TCVN 14602 route duration", () => {
 				100,
 				100
 			)
-		).toMatchObject({ minimumMinutes: 240, estimatedMinutes: 265, estimateBasis: "PARTIAL" });
+		).toMatchObject({ minimumMinutes: 265, estimatedMinutes: 265, estimateBasis: "PARTIAL" });
 	});
-	it("does not enforce a complete estimate when elevation sampling is sparse", () => {
+	it("marks sparse elevation sampling partial without changing the duration formula", () => {
 		expect(
 			estimateRouteDuration([{ distanceMeters: 10_000, terrain: "MODERATE" }], 300, 200, false)
 		).toMatchObject({
 			estimatedMinutes: 265,
-			minimumMinutes: 150,
+			minimumMinutes: 265,
 			estimateBasis: "PARTIAL",
 		});
 	});

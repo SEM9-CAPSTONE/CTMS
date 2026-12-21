@@ -267,6 +267,59 @@ def scoped_commercial_candidate(row, location):
                for part in [str(row.get("title") or "")] + re.split(r"(?<=[.!?])\s+|\n+", str(row.get("content") or "")))
 
 
+def search_road_tokens(row, location):
+    """Lexical lookup keys, not article extraction or incident facts.
+
+    Retain only a road identifier and a directly associated kilometre token.
+    Never retain excerpts, coordinates, status, dates or inferred start points.
+    The API must independently resolve the road and milestone before display.
+    """
+    upper = r"[A-ZĐÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂƯƠẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỴÝỶỸ]"
+    road_pattern = re.compile(
+        r"\b(?:(?i:quốc lộ|tỉnh lộ|đường tỉnh|QL|ĐT)\s*\d{1,4}[A-Za-z]?\b|"
+        r"(?i:đường(?:\s+(?:mòn|tuần tra|lên đỉnh|lên))?|đèo)\s+"
+        + upper + r"[^\W\d_]*(?:[ \t]+" + upper + r"[^\W\d_]*){0,5})"
+    )
+    marker_pattern = re.compile(r"\bkm\s*(\d{1,3})(?:\s*\+\s*(\d{1,3}))?(?![\w+]|\s*\+)", re.I)
+    name, _ = location_parts(location)
+    hints = []
+    for part in (row.get("title"), row.get("content")):
+        if not isinstance(part, str):
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+|\[\.\.\.\]", part[:12000]):
+            if not scope_phrase(sentence, name) and not scope_phrase(sentence, search_name(name)):
+                continue
+            if not re.search(r"\b(?:sạt lở|sập cầu|đứt đường|sập đường|lũ quét|landslide)\b", sentence, re.I):
+                continue
+            if re.search(r"\b(?:không|chưa|nguy cơ|có thể|giả định|ước tính|gần|cách|mở lại|khắc phục|not|near|risk)\b", sentence, re.I):
+                continue
+            roads = list(road_pattern.finditer(sentence))
+            markers = list(marker_pattern.finditer(sentence))
+            if len(roads) != 1 or len(markers) != 1:
+                continue
+            marker = markers[0]
+            # A chainage in a headline may describe the approach, not the incident.
+            # Require a local physical-event/marker relation in either direction.
+            hazard = re.search(r"\b(?:sạt lở|sập cầu|đứt đường|sập đường|lũ quét|landslide)\b", sentence, re.I)
+            if hazard.end() <= marker.start():
+                relation = sentence[hazard.end():marker.start()]
+                if not re.fullmatch(r"[^;,]{0,80}\b(?:tại|ở|đoạn|at)\s*", relation, re.I):
+                    continue
+            elif marker.end() <= hazard.start():
+                relation = sentence[marker.end():hazard.start()]
+                if not re.fullmatch(r"[^;,]{0,80}\b(?:bị|xảy ra|ghi nhận)\s*", relation, re.I):
+                    continue
+            else:
+                continue
+            token = {"scope": location, "road": roads[0].group().strip(),
+                     "meters": int(marker[1]) * 1000 + int(marker[2] or 0)}
+            if token not in hints:
+                hints.append(token)
+            if len(hints) >= 3:
+                return hints
+    return hints
+
+
 def pilot_candidates(payload, location, *, discovery=False, aliases=(), diagnostics=None):
     rows = payload.get("results")
     if not isinstance(rows, list):
@@ -314,6 +367,8 @@ def pilot_candidates(payload, location, *, discovery=False, aliases=(), diagnost
                          "geographicStatus": decision, "routeAccess": "UNVERIFIED",
                          "sourcePriority":source_priority(row),
                          **signals, "mentionedChainageMeters": markers,
+                         **({"searchRoadTokens": search_road_tokens(row, location)}
+                            if discovery and decision == "LOCATION_CANDIDATE_REVIEW" and signals["physicalSearchSignal"] else {}),
                          "commercialRestrictionCandidate":scoped_commercial_candidate(row, location)})
     hits.sort(key=lambda r: r["sourcePriority"] != "GOVERNMENT_DOMAIN_REVIEW")
     if diagnostics is not None:
@@ -426,6 +481,13 @@ async def search(client, provider, key, location, confirmed, known_query=None, p
                     aliases=plan.get("aliases", ()), diagnostics=detail if strict_links else None)
                 if strict_links:
                     row["filterDiagnostics"] = detail
+                if strict_links and plan.get("chainageOriginSearch"):
+                    # Reference-only pages are not incident candidates. Return
+                    # links for the separate authorized-content lookup, not snippets.
+                    row["referenceLinks"] = list(dict.fromkeys(
+                        url for item in payload.get("results", []) if isinstance(item, dict)
+                        for url in [discovery_url(item.get("url"))[0]] if url
+                    ))[:5]
                 row["geographicDecisions"] = counts
                 if plan["intent"] != "AREA_COMMERCIAL_RESTRICTION":
                     hits.sort(key=lambda hit: (not bool(hit.get("mentionedChainageMeters")), not hit.get("physicalSearchSignal"), hit["sourcePriority"] != "GOVERNMENT_DOMAIN_REVIEW"))

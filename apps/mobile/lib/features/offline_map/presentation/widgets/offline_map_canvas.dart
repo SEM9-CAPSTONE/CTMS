@@ -938,6 +938,18 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                           ),
                         CircleLayer(
                           circles: [
+                            for (final incident in widget.advisoryIncidents)
+                              if (incident.precision == 'ADMIN_ZONE_POINT' &&
+                                  incident.mapPoints.length == 1 &&
+                                  incident.publishedRadiusMeters != null)
+                                CircleMarker(
+                                  point: ll.LatLng(incident.mapPoints.first.latitude, incident.mapPoints.first.longitude),
+                                  radius: incident.publishedRadiusMeters!,
+                                  useRadiusInMeter: true,
+                                  color: const Color(0x30E8A020),
+                                  borderColor: const Color(0xFFE8A020),
+                                  borderStrokeWidth: 1.5,
+                                ),
                             for (final cp in widget.checkpoints)
                               CircleMarker(
                                 point: ll.LatLng(cp.latitude, cp.longitude),
@@ -1124,15 +1136,22 @@ class OfflineMapCanvasState extends State<OfflineMapCanvas>
                         zoomScale: _zoomScale,
                       ),
                     ),
-                    if (widget.advisoryIncidents.isNotEmpty)
-                      IgnorePointer(
-                        child: CustomPaint(
-                          size: canvasSize,
-                          painter: _AdvisoryIncidentPainter(widget.advisoryIncidents, (point) =>
-                            viewport.geoToScreen(point.latitude, point.longitude, panOffset: _panOffset, zoomScale: _zoomScale)),
+                  ),
+                  if (widget.advisoryIncidents.isNotEmpty)
+                    IgnorePointer(
+                      child: CustomPaint(
+                        size: canvasSize,
+                        painter: _AdvisoryIncidentPainter(
+                          widget.advisoryIncidents,
+                          (point) => viewport.geoToScreen(
+                            point.latitude,
+                            point.longitude,
+                            panOffset: _panOffset,
+                            zoomScale: _zoomScale,
+                          ),
                         ),
                       ),
-                  ),
+                    ),
 
                   // 2. Dynamic Foreground layer (GPS marker & Checkpoint pins)
                   AnimatedBuilder(

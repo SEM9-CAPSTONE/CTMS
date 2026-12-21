@@ -23,7 +23,10 @@ export const createTrekkingRouteFormSchema = z.object({
 		.string()
 		.trim()
 		.regex(/^\d+$/, "Thời lượng phải là số nguyên dương")
-		.refine((value) => Number(value) > 0, "Thời lượng phải lớn hơn 0"),
+		.refine(
+			(value) => Number.isSafeInteger(Number(value)) && Number(value) > 0,
+			"Thời lượng phải là số nguyên dương hợp lệ"
+		),
 	geometry: lineStringSchema,
 });
 

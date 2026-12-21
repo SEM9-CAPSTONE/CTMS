@@ -127,15 +127,24 @@ export class RouteSafetyService {
 				feature.properties.lifecycleStatus === "ACTIVE" &&
 				feature.properties.sourceType !== "RESOURCE"
 		);
-		const riskLevel = active.reduce<SafetySeverity>(
-			(level, feature) =>
-				SEVERITY_ORDER[feature.properties.severity] > SEVERITY_ORDER[level]
-					? feature.properties.severity
-					: level,
+		const fieldIncidents = await this.repository
+			.fieldIncidents?.(hostId, dto.routeId, dto.geometry, proximity, review)
+			.catch(() => undefined);
+		const nearbyFieldAdvisories = (fieldIncidents ?? []).filter(
+			(field) =>
+				field.verificationStatus === "FIELD_OBSERVATION" &&
+				field.lifecycleStatus === "ACTIVE" &&
+				field.applicability === "POTENTIAL_APPLICABILITY"
+		);
+		const riskLevel = [
+			...active.map((feature) => feature.properties.severity),
+			...nearbyFieldAdvisories.map((field) => field.severity),
+		].reduce<SafetySeverity>(
+			(level, severity) => (SEVERITY_ORDER[severity] > SEVERITY_ORDER[level] ? severity : level),
 			"UNKNOWN"
 		);
 		const version = createHash("sha256")
-			.update(JSON.stringify(features))
+			.update(JSON.stringify({ features, fieldIncidents: fieldIncidents ?? null }))
 			.digest("hex")
 			.slice(0, 24);
 		const evidence = dto.routeId
@@ -207,6 +216,7 @@ export class RouteSafetyService {
 			riskLevel,
 			accessDecisions,
 			spatialIncidents,
+			fieldIncidents,
 			incident,
 			eligibility: assess(
 				dto.geometry,
@@ -220,15 +230,19 @@ export class RouteSafetyService {
 				terrain,
 				declared,
 				incident,
-				commercial
+				commercial,
+				fieldIncidents
 			),
 			summary: {
 				activeWarnings: active.filter(
 					(feature) => feature.properties.sourceType === "OFFICIAL_CURRENT"
 				).length,
-				nearbyIncidents: active.filter(
-					(feature) => feature.properties.sourceType === "FIELD_OBSERVATION"
-				).length,
+				nearbyIncidents:
+					active.filter((feature) => feature.properties.sourceType === "FIELD_OBSERVATION").length +
+					nearbyFieldAdvisories.reduce(
+						(total, field) => total + (field.fieldObservationCount ?? 0),
+						0
+					),
 				hostDefinedDangerZones: active.filter(
 					(feature) => feature.properties.sourceType === "HOST_DEFINED"
 				).length,

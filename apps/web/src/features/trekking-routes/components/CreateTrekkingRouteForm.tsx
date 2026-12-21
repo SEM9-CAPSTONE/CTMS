@@ -2,7 +2,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
-import { RouteDurationAdvice } from "../../route-safety/components/RouteDurationAdvice";
 import { useRouteTerrain } from "../../route-safety/hooks/useRouteTerrain";
 import type { CreateRouteError } from "../hooks/useCreateTrekkingRoute";
 import {
@@ -95,19 +94,30 @@ export function CreateTrekkingRouteForm({
 		duration
 	);
 	const [manualDuration, setManualDuration] = useState(Boolean(route));
-	const suggestion = useRef<{ key: string; minutes: number }>();
-	const geometryKey = JSON.stringify(geometry);
-	const original = suggestion.current?.key === geometryKey ? suggestion.current.minutes : undefined;
-	const terrain = assessment.data?.status === "READY" ? assessment.data : undefined;
-	const estimate =
-		assessment.valid && !geometryBlocked
-			? Math.max(
-					assessment.minimumMinutes,
-					terrain?.estimatedMinutes ?? original ?? assessment.estimatedMinutes
-				)
-			: undefined;
+	const suggestion = useRef<{
+		key: string;
+		minutes: number;
+	}>();
+	const geometryKey = JSON.stringify(geometry.coordinates);
+	const activeSuggestion = suggestion.current?.key === geometryKey ? suggestion.current : undefined;
+	const submittedGeometry = useRef<string>();
+	const original = activeSuggestion?.minutes;
+	const showReferences = original !== undefined || view?.referencesSelected === true;
+	// The suggestion and any subsequent terrain result belong to exactly this geometry.
+	// A partial distance-only lookup must never replace an accepted route duration.
+	const serverMinimum =
+		submittedGeometry.current === geometryKey ? (error?.minimumMinutes ?? 0) : 0;
+	const minimumMinutes = Math.max(
+		assessment.data
+			? assessment.estimatedMinutes
+			: (activeSuggestion?.minutes ?? assessment.estimatedMinutes),
+		activeSuggestion?.minutes ?? 0,
+		serverMinimum
+	);
+	const estimate = assessment.valid && !geometryBlocked ? minimumMinutes : undefined;
+	const waitingForDuration = !manualDuration && !activeSuggestion && assessment.loading;
 	useEffect(() => {
-		if (manualDuration || geometryBlocked || isSubmitting) return;
+		if (manualDuration || geometryBlocked || isSubmitting || waitingForDuration) return;
 		if (estimate === undefined && geometry.coordinates.length >= 2) return;
 		const next = estimate === undefined ? "" : String(estimate);
 		if (getValues("expectedDurationMinutes") !== next)
@@ -118,19 +128,19 @@ export function CreateTrekkingRouteForm({
 		manualDuration,
 		geometryBlocked,
 		isSubmitting,
+		waitingForDuration,
 		getValues,
 		setValue,
 	]);
-	const submittedGeometry = useRef<string>();
 	const lastIntent = useRef<RouteSaveIntent>(ROUTE_SAVE_INTENTS.SAVE);
 	const serverDurationError =
 		!geometryBlocked &&
 		error?.minimumMinutes &&
-		submittedGeometry.current === JSON.stringify(geometry) &&
+		submittedGeometry.current === geometryKey &&
 		Number(duration) > 0 &&
 		Number(duration) < error.minimumMinutes;
-	const minimumMinutes =
-		serverDurationError && error?.minimumMinutes ? error.minimumMinutes : assessment.minimumMinutes;
+	const durationWarning =
+		assessment.valid && Number(duration) > 0 && Number(duration) < minimumMinutes;
 
 	return (
 		<form
@@ -139,15 +149,16 @@ export function CreateTrekkingRouteForm({
 				if (
 					isSubmitting ||
 					blockedRef.current ||
+					waitingForDuration ||
 					JSON.stringify(values.geometry.coordinates) !==
 						JSON.stringify(getValues("geometry").coordinates)
 				)
 					return;
-				if (assessment.warning || serverDurationError) {
+				if (Number(values.expectedDurationMinutes) < minimumMinutes || serverDurationError) {
 					setFocus("expectedDurationMinutes");
 					return;
 				}
-				submittedGeometry.current = JSON.stringify(values.geometry);
+				submittedGeometry.current = JSON.stringify(values.geometry.coordinates);
 				const submitter = (event?.nativeEvent as SubmitEvent | undefined)?.submitter;
 				lastIntent.current =
 					submitter instanceof HTMLButtonElement && submitter.value === ROUTE_SAVE_INTENTS.SUBMIT
@@ -169,7 +180,8 @@ export function CreateTrekkingRouteForm({
 					isIncidentContextCurrent={(corridor) =>
 						mounted.current &&
 						plannerEpoch === plannerEpochRef.current &&
-						(!corridor || suggestion.current?.key === JSON.stringify(getValues("geometry")))
+						(!corridor ||
+							suggestion.current?.key === JSON.stringify(getValues("geometry").coordinates))
 					}
 					onIncidentContext={(token, report) => {
 						if (mounted.current && plannerEpoch === plannerEpochRef.current)
@@ -184,12 +196,21 @@ export function CreateTrekkingRouteForm({
 						);
 						drawingRef.current = item.drawing ?? undefined;
 						if (!getValues("name")) setValue("name", item.name);
+						const calculated = item.estimatedDurationMinutes ?? item.expectedDurationMinutes;
+						const savedOverride =
+							item.source === "CTMS" && item.expectedDurationMinutes !== calculated;
 						suggestion.current = {
-							key: JSON.stringify(item.geometry),
-							minutes: item.expectedDurationMinutes,
+							key: JSON.stringify(item.geometry.coordinates),
+							minutes: calculated,
 						};
-						if (!manualDuration)
-							setValue("expectedDurationMinutes", String(item.expectedDurationMinutes));
+						setManualDuration(savedOverride);
+						setValue(
+							"expectedDurationMinutes",
+							String(savedOverride ? item.expectedDurationMinutes : calculated),
+							{
+								shouldValidate: true,
+							}
+						);
 						if (item.source !== "MAPTILER" && item.source !== "OSM" && item.source !== "SURVEY")
 							setValue("difficulty", item.difficulty);
 						setValue("geometry", structuredClone(item.geometry), {
@@ -201,59 +222,66 @@ export function CreateTrekkingRouteForm({
 					}}
 				/>
 			)}
-			{geometry.coordinates.length > 0 && incidentContext.report && (
-				<IncidentNotices
-					result={
-						original !== undefined
-							? incidentContext.report
-							: { ...incidentContext.report, spatialIncidents: undefined }
-					}
-				/>
-			)}
 			{source && !route && geometry.coordinates.length > 0 && (
 				<p className="text-sm text-emerald-900">
 					Bạn đang chỉnh sửa bản sao. Tuyến gốc vẫn được giữ nguyên.
 				</p>
 			)}
-			<div className="min-w-0">
-				<Controller
-					name="geometry"
-					control={control}
-					render={({ field }) => (
-						<RouteGeometryEditor
-							destination={geometry.coordinates.length ? undefined : view}
-							discoveryIncidents={
-								original !== undefined
-									? incidentContext.report?.spatialIncidents?.filter(
-											(i) => i.effect === "UNVERIFIED"
-										)
-									: undefined
-							}
-							revision={revision}
-							routeId={route?.id}
-							value={field.value}
-							initialDrawing={drawingRef.current}
-							disabled={isSubmitting}
-							onChange={(next, drawing) => {
-								if (!next.coordinates.length) {
-									setSource(undefined);
-									if (getValues("geometry").coordinates.length) {
-										plannerEpochRef.current++;
-										setIncidentContext({});
-									}
+			<div
+				className={
+					incidentContext.report && showReferences
+						? "grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26%)]"
+						: "min-w-0"
+				}
+			>
+				<div className="min-w-0">
+					<Controller
+						name="geometry"
+						control={control}
+						render={({ field }) => (
+							<RouteGeometryEditor
+								destination={geometry.coordinates.length ? undefined : view}
+								discoveryIncidents={
+									original !== undefined
+										? incidentContext.report?.spatialIncidents?.filter(
+												(i) => i.effect === "UNVERIFIED"
+											)
+										: undefined
 								}
-								setView(undefined);
-								suggestion.current = undefined;
-								drawingRef.current = drawing;
-								field.onChange(next);
-							}}
-							onBlockedChange={(blocked) => {
-								blockedRef.current = blocked;
-								setGeometryBlocked(blocked);
-							}}
-						/>
-					)}
-				/>
+								revision={revision}
+								routeId={route?.id}
+								value={field.value}
+								initialDrawing={drawingRef.current}
+								disabled={isSubmitting}
+								onChange={(next, drawing) => {
+									const changed =
+										JSON.stringify(next.coordinates) !==
+										JSON.stringify(getValues("geometry").coordinates);
+									if (!next.coordinates.length) {
+										setSource(undefined);
+										if (getValues("geometry").coordinates.length) {
+											plannerEpochRef.current++;
+											setIncidentContext({});
+											setManualDuration(false);
+											setValue("expectedDurationMinutes", "");
+										}
+									}
+									setView(undefined);
+									if (changed) suggestion.current = undefined;
+									drawingRef.current = drawing;
+									field.onChange(next);
+								}}
+								onBlockedChange={(blocked) => {
+									blockedRef.current = blocked;
+									setGeometryBlocked(blocked);
+								}}
+							/>
+						)}
+					/>
+				</div>
+				{incidentContext.report && showReferences && (
+					<IncidentNotices result={incidentContext.report} />
+				)}
 			</div>
 			{errors.geometry && (
 				<p role="alert" className="text-sm font-bold text-red-600">
@@ -297,7 +325,7 @@ export function CreateTrekkingRouteForm({
 							aria-label="Thời lượng dự kiến (phút)"
 							aria-invalid={
 								Boolean(errors.expectedDurationMinutes) ||
-								assessment.warning ||
+								durationWarning ||
 								Boolean(serverDurationError)
 							}
 							inputMode="numeric"
@@ -310,21 +338,16 @@ export function CreateTrekkingRouteForm({
 								{errors.expectedDurationMinutes.message}
 							</span>
 						)}
-						{!errors.expectedDurationMinutes && (
-							<RouteDurationAdvice
-								invalid={assessment.warning || Boolean(serverDurationError)}
-								minimumMinutes={minimumMinutes}
-							/>
-						)}
-						{manualDuration && estimate !== undefined && (
-							<button
-								type="button"
-								disabled={isSubmitting}
-								onClick={() => setManualDuration(false)}
-								className="mt-1 block text-xs font-bold text-[#164027] underline"
-							>
-								Dùng thời lượng tự tính
-							</button>
+						{!errors.expectedDurationMinutes &&
+							(durationWarning || Boolean(serverDurationError)) && (
+								<span role="alert" className="mt-1 block text-xs font-normal text-red-600">
+									Thời lượng di chuyển dự kiến tối thiểu {minimumMinutes} phút.
+								</span>
+							)}
+						{waitingForDuration && (
+							<span className="mt-1 block text-xs text-[#34483b]">
+								Đang tính thời lượng theo tuyến đường mới…
+							</span>
 						)}
 					</label>
 					<label className="text-sm font-bold text-[#34483b] sm:col-span-3">
@@ -370,7 +393,7 @@ export function CreateTrekkingRouteForm({
 				<RouteFormActions
 					isEditing={Boolean(route)}
 					isSubmitting={isSubmitting}
-					geometryBlocked={geometryBlocked}
+					geometryBlocked={geometryBlocked || waitingForDuration}
 					isSendingForApproval={isSendingForApproval}
 					canSubmitForApproval={Boolean(onSubmitForApproval)}
 				/>

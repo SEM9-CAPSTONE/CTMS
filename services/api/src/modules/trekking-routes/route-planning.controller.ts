@@ -10,13 +10,16 @@ import {
 	Req,
 	UseGuards,
 } from "@nestjs/common";
-import { IsString, IsUUID, MaxLength } from "class-validator";
+import { IsBoolean, IsOptional, IsString, IsUUID, MaxLength } from "class-validator";
 import Redis from "ioredis";
 import { DataSource } from "typeorm";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
-import { readRouteFieldReconciliation } from "../incidents/field-incident-reconciliation";
+import {
+	readPersistentFieldIncidents,
+	readRouteFieldReconciliation,
+} from "../incidents/field-incident-reconciliation";
 import {
 	discoverIncidentCorridor,
 	fallbackIncidentReport,
@@ -28,24 +31,34 @@ import {
 	verifyIncidentCoordinateContext,
 } from "../route-safety/incident-discovery";
 import { ROUTE_CONTEXT } from "../route-safety/route-context.policy";
+import { estimateRouteDuration } from "../route-safety/route-duration.policy";
 import { RouteSafetyService } from "../route-safety/route-safety.service";
 import type { RouteSafetyResult } from "../route-safety/route-safety.types";
+import { isSafetyGeometry } from "../route-safety/safety-input";
 import {
 	resolveDiscoverySearchArea,
+	resolveDiscoverySearchReferences,
 	resolveDiscoverySpatial,
 } from "../route-safety/spatial-incident";
+import { terrainDistance } from "../route-safety/terrain.policy";
 import { TerrainService } from "../route-safety/terrain.service";
 import { UserRole } from "../users/entities/user.entity";
 import { rerouteBlockedRoute } from "./local-rerouting";
+import { discoverItineraryReferences, resolveLocationFeatures } from "./location-resolution";
 import { discoverLandmarks, screenLandmarks } from "./maptiler-trails";
 import { surveySuggestions } from "./survey-catalog";
 import { TrailReadError, discoveryFailure, sharedTrailNetwork } from "./trail-network";
 
 class Search {
 	@IsString() @MaxLength(120) query!: string;
+	@IsOptional() @IsBoolean() explicit?: boolean;
+	@IsOptional() @IsBoolean() automaticFallback?: boolean;
 }
 class Selection {
 	@IsUUID() token!: string;
+}
+class SuggestionSelection extends Selection {
+	@IsOptional() @IsBoolean() progressive?: boolean;
 }
 class RouteSelection extends Selection {
 	@IsString() @MaxLength(128) routeId!: string;
@@ -62,6 +75,9 @@ type Place = {
 	center?: number[];
 	ids: string[];
 	discoveryScope?: string;
+	provider?: string;
+	featureTypes?: string[];
+	provenance?: unknown;
 };
 type Feature = {
 	id?: string;
@@ -78,7 +94,7 @@ export const foldPlace = (s: string) =>
 		.normalize("NFD")
 		.replace(/\p{M}/gu, "")
 		.toLowerCase()
-		.replace(/đ/g, "d")
+		.replace(/\u0111/g, "d")
 		.replace(/[^a-z0-9]+/g, " ")
 		.trim();
 const matches = (s: string, q: string) => ` ${foldPlace(s)} `.includes(` ${q} `);
@@ -132,7 +148,24 @@ export class RoutePlanningController {
 			}[];
 		}
 	>();
-	private cooldown = 0;
+	private readonly pendingSuggestions = new Map<
+		string,
+		{
+			until: number;
+			partial?: {
+				context: unknown;
+				sources: Record<string, string>;
+				label: string;
+				location: string;
+				incidentRouteContextAvailable: boolean;
+				discovery: string;
+				state: string;
+				items: unknown[];
+			};
+			value?: Awaited<ReturnType<RoutePlanningController["computeSuggestions"]>>;
+			task?: ReturnType<RoutePlanningController["computeSuggestions"]>;
+		}
+	>();
 	constructor(
 		@Inject(DataSource) private readonly db: DataSource,
 		@Optional() @Inject(TerrainService) private terrain?: TerrainService,
@@ -170,6 +203,8 @@ export class RoutePlanningController {
 		for (const [key, v] of this.selections) if (v.until <= now) this.selections.delete(key);
 		for (const [key, v] of this.routeContexts) if (v.until <= now) this.routeContexts.delete(key);
 		for (const [key, v] of this.limits) if (v.until <= now) this.limits.delete(key);
+		for (const [key, v] of this.pendingSuggestions)
+			if (v.until <= now) this.pendingSuggestions.delete(key);
 		const limit = this.limits.get(host) ?? { count: 0, until: now + 60000 };
 		this.limits.set(host, limit);
 		if (++limit.count > 40)
@@ -186,10 +221,16 @@ export class RoutePlanningController {
 		const text = body.query.normalize("NFC").trim().replace(/\s+/g, " ");
 		const q = foldPlace(text);
 		if (q.length < 3 || !/[a-z]/.test(q)) return { state: "LOCATION_NOT_FOUND", items: [] };
-		const owned: { id: string; name: string }[] = await this.db.query(
-			`SELECT id,name FROM trekking_routes WHERE ${eligible} ORDER BY updated_at DESC,id`,
-			[host]
-		);
+		const [owned, resolved] = await Promise.all([
+			this.db.query<{ id: string; name: string }[]>(
+				`SELECT id,name FROM trekking_routes WHERE ${eligible} ORDER BY updated_at DESC,id`,
+				[host]
+			),
+			resolveLocationFeatures(text, this.redis, {
+				allowNominatim: body.explicit === true,
+				allowWebHints: body.explicit === true || body.automaticFallback === true,
+			}),
+		]);
 		const routes = owned
 			.filter((r) => matches(r.name, q))
 			.sort((a, b) => Number(foldPlace(b.name) === q) - Number(foldPlace(a.name) === q));
@@ -202,85 +243,23 @@ export class RoutePlanningController {
 				source: "CTMS",
 				ids: routes.slice(0, 20).map((r) => r.id),
 			});
-		const key = process.env.MAPTILER_API_KEY;
-		let provider = "PROVIDER_UNAVAILABLE";
-		if (key && Date.now() < this.cooldown) provider = "RATE_LIMITED";
-		else if (key)
-			try {
-				const url = new URL(`https://api.maptiler.com/geocoding/${encodeURIComponent(text)}.json`);
-				url.search = new URLSearchParams({
-					country: "vn",
-					language: "vi",
-					limit: "5",
-					key,
-				}).toString();
-				const res = await fetch(url, { signal: AbortSignal.timeout(3500), redirect: "error" });
-				if (res.status === 429) {
-					const wait = res.headers.get("retry-after") || "60";
-					this.cooldown = Math.max(
-						Date.now() + 1000,
-						(/^\d+$/.test(wait) ? Date.now() + Number(wait) * 1000 : Date.parse(wait)) ||
-							Date.now() + 60000
-					);
-					provider = "RATE_LIMITED";
-				} else if (res.ok) {
-					provider = "INVALID_RESPONSE";
-					const data = await res.json();
-					if (
-						Array.isArray(data?.features) &&
-						data.features.every(
-							(f: Feature) =>
-								typeof f?.place_name === "string" &&
-								Array.isArray(f.center) &&
-								f.center.length === 2 &&
-								f.center.every(Number.isFinite)
-						)
-					) {
-						provider = data.features.length ? "AVAILABLE" : "EMPTY";
-						for (const f of data.features.slice(0, 5) as Feature[]) {
-							if (
-								!relevantPlace(f, q) ||
-								places.some(
-									(p) => p.label === f.place_name && String(p.center) === String(f.center)
-								)
-							)
-								continue;
-							places.push({
-								label: f.place_name,
-								locationId: typeof f.id === "string" ? f.id : undefined,
-								canonicalName: f.text || f.place_name,
-								aliases: Array.isArray(f.properties?.aliases)
-									? f.properties.aliases
-											.filter((a): a is string => typeof a === "string")
-											.slice(0, 10)
-									: [],
-								administrativeContext: f.context,
-								center: f.center,
-								bbox:
-									Array.isArray(f.bbox) &&
-									f.bbox.length === 4 &&
-									f.bbox.every(Number.isFinite) &&
-									f.bbox[0] >= 102 &&
-									f.bbox[2] <= 110 &&
-									f.bbox[1] >= 8 &&
-									f.bbox[3] <= 24 &&
-									f.bbox[0] < f.bbox[2] &&
-									f.bbox[1] < f.bbox[3] &&
-									f.bbox[0] <= f.center[0] &&
-									f.bbox[2] >= f.center[0] &&
-									f.bbox[1] <= f.center[1] &&
-									f.bbox[3] >= f.center[1]
-										? f.bbox
-										: undefined,
-								source: "MAP",
-								ids: [],
-							});
-						}
-					}
-				}
-			} catch {
-				/* No key-bearing URLs in logs. Owner results remain usable. */
-			}
+		const provider = resolved.provider;
+		for (const f of resolved.features.slice(0, 6)) {
+			places.push({
+				label: f.place_name,
+				locationId: f.id,
+				canonicalName: f.text || f.place_name,
+				aliases: f.properties?.aliases ?? [],
+				administrativeContext: f.context,
+				center: f.center,
+				bbox: f.bbox,
+				source: "MAP",
+				provider: f.provider,
+				featureTypes: f.place_type,
+				provenance: { provider: f.provider, sourceUrl: f.sourceUrl },
+				ids: [],
+			});
+		}
 		const items = await Promise.all(
 			places.map(async (place) => {
 				if (incidentDiscoveryEnabled() && place.source === "MAP") {
@@ -314,6 +293,8 @@ export class RoutePlanningController {
 					aliases: place.aliases,
 					administrativeContext: place.administrativeContext,
 					source: place.source,
+					provider: place.provider,
+					provenance: place.provenance,
 					...(incidentDiscoveryEnabled()
 						? { incidentDiscoveryAvailable: !!place.discoveryScope }
 						: {}),
@@ -396,6 +377,30 @@ export class RoutePlanningController {
 		const official = assessment?.spatialIncidents ?? [];
 		const mergedReport = mergeIncidentReports(areaReport, report);
 		const facts = mergedReport.validatedExtractions;
+		// This extent is exclusively a provider query window, not incident geometry.
+		// A geocoded POI often has no usable bbox; search the actual selected route.
+		const routePositions: [number, number][] = route.geometry.coordinates;
+		const referenceBounds =
+			cached.center && routePositions.length >= 2
+				? [
+						Math.max(102, Math.min(cached.center[0], ...routePositions.map((p) => p[0])) - 0.005),
+						Math.max(8, Math.min(cached.center[1], ...routePositions.map((p) => p[1])) - 0.005),
+						Math.min(110, Math.max(cached.center[0], ...routePositions.map((p) => p[0])) + 0.005),
+						Math.min(24, Math.max(cached.center[1], ...routePositions.map((p) => p[1])) + 0.005),
+					]
+				: undefined;
+		const searchReferenceBounds =
+			referenceBounds &&
+			referenceBounds[2] - referenceBounds[0] <= 0.5 &&
+			referenceBounds[3] - referenceBounds[1] <= 0.5
+				? referenceBounds
+				: cached.bbox;
+		const fieldIncidents =
+			assessment?.fieldIncidents ??
+			(await readPersistentFieldIncidents(this.db, route.geometry, {
+				hostId: host,
+				...(route.source === "CTMS" ? { routeId: route.id } : {}),
+			}).catch(() => []));
 		if (route.source === "CTMS" && facts.length)
 			mergedReport.fieldReconciliations = await readRouteFieldReconciliation(
 				this.db,
@@ -410,7 +415,7 @@ export class RoutePlanningController {
 			facts,
 			cached.bbox,
 			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center && cached.bbox
-				? () => this.network.read(cached.center, cached.bbox)
+				? (roads) => this.network.read(cached.center, cached.bbox, false, false, roads)
 				: undefined,
 			verifyIncidentCoordinateContext
 		);
@@ -423,8 +428,21 @@ export class RoutePlanningController {
 			),
 			cached.bbox
 		);
+		const searchReferences = await resolveDiscoverySearchReferences(
+			this.db,
+			route.geometry,
+			cached.scope,
+			mergedReport.candidates.filter(
+				(c) => !advisory.some((a) => a.sourceUrl === c.sourceUrl && a.geometry)
+			),
+			searchReferenceBounds,
+			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center && searchReferenceBounds
+				? (roads) => this.network.read(cached.center, searchReferenceBounds, false, false, roads)
+				: undefined
+		);
 		const spatialIncidents = [
 			...official,
+			...searchReferences,
 			...(searchArea ? [searchArea] : []),
 			...advisory.filter(
 				(a) => !official.some((o) => o.sourceUrl === a.sourceUrl && o.category === a.category)
@@ -448,6 +466,8 @@ export class RoutePlanningController {
 					drawing: { mode: "manual"; waypoints: Point[] };
 					lengthMeters: number;
 					expectedDurationMinutes: number;
+					minimumDurationMinutes: number;
+					estimatedDurationMinutes: number;
 					ascent: number | null;
 					descent: number | null;
 					eligible: true;
@@ -516,6 +536,8 @@ export class RoutePlanningController {
 							drawing: { mode: "manual", waypoints: replacement.waypoints },
 							lengthMeters: replacement.lengthMeters,
 							expectedDurationMinutes: terrain.estimatedMinutes,
+							minimumDurationMinutes: terrain.minimumMinutes,
+							estimatedDurationMinutes: terrain.estimatedMinutes,
 							ascent: terrain.ascentMeters,
 							descent: terrain.descentMeters,
 							eligible: true,
@@ -553,6 +575,7 @@ export class RoutePlanningController {
 		const eligibility = assessment?.eligibility;
 		return {
 			...mergedReport,
+			fieldIncidents,
 			spatialIncidents,
 			rerouteStatus,
 			alternative,
@@ -580,9 +603,11 @@ export class RoutePlanningController {
 	}
 	@Post("suggestions")
 	@HttpCode(200)
-	async suggestions(@Req() req: Actor, @Body() body: Selection) {
+	async suggestions(@Req() req: Actor, @Body() body: SuggestionSelection) {
 		const host = req.user.userId;
-		await this.check(host);
+		const key = `${host}:${body.token}`;
+		const existing = this.pendingSuggestions.get(key);
+		if (!existing || existing.until <= Date.now()) await this.check(host);
 		const local = this.selections.get(body.token);
 		const cached = local
 			? null
@@ -594,6 +619,59 @@ export class RoutePlanningController {
 				code: "LOCATION_UNCONFIRMED",
 				message: "Vui lòng chọn lại địa điểm.",
 			});
+		let job = this.pendingSuggestions.get(key);
+		if (!job) {
+			job = { until: Date.now() + 120000 };
+			this.pendingSuggestions.set(key, job);
+			const entry = job;
+			entry.task = this.computeSuggestions(host, body, selection, (partial) => {
+				entry.partial = partial;
+			})
+				.then((value) => {
+					entry.value = value;
+					entry.until = Date.now() + 30000;
+					return value;
+				})
+				.catch((error) => {
+					// Failed work must not poison later requests.
+					if (this.pendingSuggestions.get(key) === entry) this.pendingSuggestions.delete(key);
+					throw error;
+				});
+			void entry.task.catch(() => undefined);
+		}
+		if (body.progressive && !job.value) {
+			return {
+				...(job.partial ?? {
+					label: selection.place.label,
+					items: [],
+					sources: {},
+					discovery: "DISCOVERING",
+					state: "DISCOVERING",
+					location: "LOCATION_CONFIRMED",
+					incidentRouteContextAvailable: false,
+					context: undefined,
+				}),
+				analysisStatus: "PENDING" as const,
+			};
+		}
+		return { ...(job.value ?? (await job.task)), analysisStatus: "COMPLETE" as const };
+	}
+
+	private async computeSuggestions(
+		host: string,
+		body: Selection,
+		selection: { host: string; place: Place },
+		publish: (partial: {
+			context: unknown;
+			sources: Record<string, string>;
+			label: string;
+			location: string;
+			incidentRouteContextAvailable: boolean;
+			discovery: string;
+			state: string;
+			items: unknown[];
+		}) => void
+	) {
 		const { ids, center, label } = selection.place;
 		const rows = ids.length
 			? await this.db.query(
@@ -610,6 +688,7 @@ export class RoutePlanningController {
 		const seen = new Set<string>();
 		const items = rows
 			.filter((r: { geometry: unknown; name: string }) => {
+				if (!isSafetyGeometry(r.geometry) || r.geometry.type !== "LineString") return false;
 				const key = JSON.stringify([r.name, r.geometry]);
 				if (seen.has(key)) return false;
 				seen.add(key);
@@ -638,7 +717,141 @@ export class RoutePlanningController {
 					discovery = "PROVIDER_UNAVAILABLE";
 				}
 			}
-			const landmarks = await discoverLandmarks({ center, label, bbox: selection.place.bbox });
+			const place = selection.place;
+			const [, administrativeArea, parentArea] = (place.discoveryScope ?? "").split("|");
+			// The geocoder bbox of a point landmark is not an access corridor.
+			const confirmedArea =
+				place.bbox &&
+				place.bbox[2] - place.bbox[0] >= 0.01 &&
+				place.bbox[3] - place.bbox[1] >= 0.01 &&
+				place.bbox[2] - place.bbox[0] <= 0.5 &&
+				place.bbox[3] - place.bbox[1] <= 0.5
+					? place.bbox
+					: undefined;
+			const referenceBounds = confirmedArea ?? [
+				Math.max(102, center[0] - 0.18),
+				Math.max(8, center[1] - 0.17),
+				Math.min(110, center[0] + 0.18),
+				Math.min(24, center[1] + 0.17),
+			];
+			// A named park can be returned as a point by a geocoder. Search nearby
+			// mapped places without treating that search window as a park boundary.
+			const namedArea =
+				/^(vuon quoc gia|khu bao ton|cong vien|rung quoc gia|national park|nature reserve)\b/.test(
+					foldPlace(place.canonicalName ?? label)
+				);
+			const poiBounds = confirmedArea ?? (namedArea ? referenceBounds : undefined);
+			const readMappedPoints = (bounds: number[]) =>
+				process.env.ROUTE_OSM_REUSE_POLICY?.trim()
+					? this.network
+							.discoverPoints(center, bounds)
+							.then((points) => {
+								sources.osmPoints = points.length ? "AVAILABLE" : "EMPTY";
+								return points;
+							})
+							.catch((error) => {
+								sources.osmPoints = discoveryFailure(error);
+								return [];
+							})
+					: Promise.resolve([]);
+			const mappedPoints = poiBounds ? readMappedPoints(poiBounds) : Promise.resolve([]);
+			// A point destination can have a mapped trailhead even without an area bbox.
+			// Query only if the geocoder and source-backed references found no start.
+			const pointAccessBounds = [
+				Math.max(102, center[0] - 0.08),
+				Math.max(8, center[1] - 0.08),
+				Math.min(110, center[0] + 0.08),
+				Math.min(24, center[1] + 0.08),
+			];
+			const references = discoverItineraryReferences(label, this.redis)
+				.then(async (report) => {
+					sources.itineraries = report.status;
+					const candidates = [...report.references]
+						.sort((a, b) => Number(a.role === "LANDMARK") - Number(b.role === "LANDMARK"))
+						.slice(0, 6);
+					const referenceOptions = (reference: (typeof candidates)[number]) => {
+						const roadOnly =
+							reference.role === "ORIGIN" &&
+							/^(duong|street|road|quoc lo|tinh lo) /.test(foldPlace(reference.name));
+						return { center, bbox: referenceBounds, landmarkOnly: !roadOnly, roadOnly };
+					};
+					const resolved = await Promise.all(
+						candidates.map(async (reference) => {
+							const result = await resolveLocationFeatures(reference.name, this.redis, {
+								...referenceOptions(reference),
+								allowWebHints: false,
+							}).catch(() => undefined);
+							if (!result || result.features.length !== 1) return undefined;
+							return {
+								feature: result.features[0],
+								role: reference.role,
+								sourceUrl: reference.sourceUrl,
+								evidenceId: reference.evidenceId,
+							};
+						})
+					);
+					// Only one additional geocoding fallback per discovery; the existing
+					// resolver enforces the Nominatim usage policy and rate limit.
+					const missingOrigin = resolved.some((r) => r?.role === "ORIGIN")
+						? -1
+						: candidates.findIndex((r, i) => !resolved[i] && r.role === "ORIGIN");
+					const missing =
+						missingOrigin >= 0
+							? missingOrigin
+							: candidates.findIndex((r, i) => !resolved[i] && r.role !== "ORIGIN");
+					if (missing >= 0) {
+						const ref = candidates[missing];
+						const fallback = await resolveLocationFeatures(ref.name, this.redis, {
+							...referenceOptions(ref),
+							allowWebHints: false,
+							allowNominatim: true,
+						}).catch(() => undefined);
+						if (fallback?.features.length === 1)
+							resolved[missing] = {
+								feature: fallback.features[0],
+								role: ref.role,
+								sourceUrl: ref.sourceUrl,
+								evidenceId: ref.evidenceId,
+							};
+					}
+					return resolved.filter((v): v is NonNullable<typeof v> => !!v);
+				})
+				.catch(() => {
+					sources.itineraries = "PROVIDER_UNAVAILABLE";
+					return [];
+				});
+			const landmarks = await discoverLandmarks({
+				center,
+				label,
+				bbox: place.bbox,
+				parentArea,
+				administrativeArea,
+				references,
+				mappedPoints,
+				findPointAccess: !poiBounds ? () => readMappedPoints(pointAccessBounds) : undefined,
+				findRoadAccess: async () => {
+					// Use only a road explicitly present in the geocoder's confirmed address.
+					// Do not use an administrative centroid or invent a road origin.
+					const road = place.label
+						.split(",")
+						.slice(1)
+						.map((part) => part.trim())
+						.find((part) => /^(duong|street|road|quoc lo|tinh lo) /.test(foldPlace(part)));
+					if (!road) return [];
+					const result = await resolveLocationFeatures(road, this.redis, {
+						center,
+						bbox: pointAccessBounds,
+						roadOnly: true,
+						allowNominatim: true,
+					});
+					sources.roadAccess = result.provider;
+					return result.features.length === 1 ? result.features : [];
+				},
+				selected:
+					place.locationId && place.canonicalName && place.featureTypes
+						? { id: place.locationId, name: place.canonicalName, types: place.featureTypes }
+						: undefined,
+			});
 			sources.maptiler = landmarks.state;
 			if (landmarks.errors.length) sources.maptilerDetails = landmarks.errors.join(",");
 			if (landmarks.points.length)
@@ -659,6 +872,9 @@ export class RoutePlanningController {
 			} catch {
 				sources.maptiler = "SPATIAL_ERROR";
 			}
+			// OSM POIs already participate in the bounded MapTiler routing batch.
+			// Do not download a second, full road graph merely because other POIs
+			// were not part of that batch. Reserve it for routing failure.
 			if (routed) {
 				discovery = "CANDIDATES";
 				sources.osm = "NOT_REQUESTED";
@@ -701,8 +917,27 @@ export class RoutePlanningController {
 					}
 				}
 				sources.osm = sources.postgis ? "NETWORK_LOADED" : discovery;
+				if (routed) discovery = "CANDIDATES";
 				if (discovery === "SOURCE_NOT_AUTHORIZED" && landmarks.state !== "NOT_CONFIGURED")
 					discovery = landmarks.state;
+			}
+			// These are independently resolved references, not a verified itinerary or ordered path.
+			const resolvedReferences = await references;
+			if (resolvedReferences.length) {
+				context = {
+					...(context && typeof context === "object" ? context : {}),
+					itineraryReferences: resolvedReferences.map(
+						({ feature, role, sourceUrl, evidenceId }) => ({
+							name: feature.text,
+							position: feature.center,
+							locationId: feature.id,
+							provider: feature.provider,
+							role,
+							sourceUrl,
+							evidenceId,
+						})
+					),
+				};
 			}
 		}
 		const restricted = items.find(
@@ -728,70 +963,11 @@ export class RoutePlanningController {
 		}
 		if (center) {
 			// Keep blocked originals visible without dropping their usable detours.
-			const previews = items.filter((item: { eligible: boolean }) => item.eligible).slice(0, 3);
+			const previews = items.filter((item: { eligible: boolean }) => item.eligible).slice(0, 6);
 			const blocked = items
 				.filter((item: { eligible: boolean }) => !item.eligible)
-				.slice(0, 3 - previews.length);
+				.slice(0, 6 - previews.length);
 			items.splice(0, items.length, ...previews, ...blocked);
-		}
-		// Personal matches without a geocoded center still need the same safety assessment.
-		for (const item of items) {
-			const terrain = center
-				? await this.terrain?.analyze(host, item.geometry).catch(() => undefined)
-				: undefined;
-			const assessment = await this.safety
-				?.analyze(host, {
-					geometry: item.geometry,
-					...(item.source === "CTMS" ? { routeId: item.id } : {}),
-				})
-				.catch(() => undefined);
-			const eligibility = assessment?.eligibility;
-			const findings = eligibility?.findings ?? [];
-			// Keep a restriction already found by screening if detailed analysis fails.
-			const accessDecisions =
-				assessment?.accessDecisions ??
-				(item.access !== "UNKNOWN" && item.reason
-					? [
-							{
-								effect: item.access,
-								reason: item.reason,
-								...(item.revision ? { revision: item.revision } : {}),
-							},
-						]
-					: []);
-			Object.assign(item, {
-				assessmentAvailable: Boolean(eligibility),
-				// PARTIAL is the existing engine's coverage contract, not an all-clear.
-				coverage: assessment?.coverage ?? "UNAVAILABLE",
-				safetySources: assessment?.sources ?? [],
-				spatialIncidents: assessment?.spatialIncidents,
-				findings,
-				warnings: findings.filter((finding) => finding.status === "WARNING"),
-				accessDecisions,
-				safetySummary: assessment?.summary,
-				assessedAt: assessment?.analyzedAt,
-				designStatus: eligibility?.designStatus ?? "UNVERIFIED",
-				operationStatus: eligibility?.operationStatus ?? "UNVERIFIED",
-				terrainStatus: terrain?.status ?? "UNAVAILABLE",
-				assessment: eligibility?.status ?? "UNVERIFIED",
-				eligible:
-					item.eligible &&
-					(eligibility?.designStatus ?? eligibility?.status) !== "BLOCKED" &&
-					eligibility?.existingGate !== "HOLD" &&
-					!accessDecisions.some((decision) =>
-						["BLOCKED", "RESTRICTED", "HOLD"].includes(decision.effect)
-					),
-				ascent: terrain?.ascentMeters,
-				descent: terrain?.descentMeters,
-				grade: terrain?.legs.some((l) => l.terrain === "HARD")
-					? "Khó"
-					: terrain?.legs.length && terrain.legs.every((l) => l.terrain !== "UNKNOWN")
-						? terrain.legs.some((l) => l.terrain === "MODERATE")
-							? "Trung bình"
-							: "Dễ"
-						: null,
-				expectedDurationMinutes: terrain?.estimatedMinutes ?? item.expectedDurationMinutes,
-			});
 		}
 		if (incidentDiscoveryEnabled() && items.length) {
 			const snapshot = {
@@ -830,6 +1006,115 @@ export class RoutePlanningController {
 				?.set(`planning:incident-routes:${body.token}`, JSON.stringify(snapshot), "EX", 300)
 				.catch(() => null);
 		}
+		// Personal matches without a geocoded center still need the same safety assessment.
+		const reviewed = new Set<unknown>();
+		const reviewItem = async (item: (typeof items)[number]) => {
+			const [terrain, assessment] = await Promise.all([
+				this.terrain?.analyze(host, item.geometry).catch(() => undefined),
+				this.safety
+					?.analyze(host, {
+						geometry: item.geometry,
+						...(item.source === "CTMS" ? { routeId: item.id } : {}),
+					})
+					.catch(() => undefined),
+			]);
+			const fieldIncidents =
+				assessment?.fieldIncidents ??
+				(await readPersistentFieldIncidents(this.db, item.geometry, {
+					hostId: host,
+					...(item.source === "CTMS" ? { routeId: item.id } : {}),
+				}).catch(() => []));
+			// Use the same geodesic distance as TerrainService for its distance-only
+			// fallback, rather than the displayed PostGIS route length.
+			const coordinates: [number, number][] = item.geometry.coordinates;
+			const durationDistance = coordinates.reduce(
+				(sum, point, index) =>
+					index === 0 ? sum : sum + terrainDistance(coordinates[index - 1], point),
+				0
+			);
+			const durationEstimate =
+				terrain ??
+				estimateRouteDuration(
+					[
+						{
+							distanceMeters: durationDistance,
+							terrain: "UNKNOWN",
+						},
+					],
+					null,
+					null
+				);
+			const minimum = durationEstimate.minimumMinutes;
+			const estimated = durationEstimate.estimatedMinutes;
+			const saved = item.source === "CTMS" ? Number(item.expectedDurationMinutes) : null;
+			const eligibility = assessment?.eligibility;
+			const findings = eligibility?.findings ?? [];
+			// Keep a restriction already found by screening if detailed analysis fails.
+			const accessDecisions =
+				assessment?.accessDecisions ??
+				(item.access !== "UNKNOWN" && item.reason
+					? [
+							{
+								effect: item.access,
+								reason: item.reason,
+								...(item.revision ? { revision: item.revision } : {}),
+							},
+						]
+					: []);
+			Object.assign(item, {
+				assessmentAvailable: Boolean(eligibility),
+				// PARTIAL is the existing engine's coverage contract, not an all-clear.
+				coverage: assessment?.coverage ?? "UNAVAILABLE",
+				safetySources: assessment?.sources ?? [],
+				spatialIncidents: assessment?.spatialIncidents,
+				fieldIncidents,
+				findings,
+				warnings: findings.filter((finding) => finding.status === "WARNING"),
+				accessDecisions,
+				safetySummary: assessment?.summary,
+				assessedAt: assessment?.analyzedAt,
+				designStatus: eligibility?.designStatus ?? "UNVERIFIED",
+				operationStatus: eligibility?.operationStatus ?? "UNVERIFIED",
+				terrainStatus: terrain?.status ?? "UNAVAILABLE",
+				assessment: eligibility?.status ?? "UNVERIFIED",
+				eligible:
+					item.eligible &&
+					(eligibility?.designStatus ?? eligibility?.status) !== "BLOCKED" &&
+					eligibility?.existingGate !== "HOLD" &&
+					!accessDecisions.some((decision) =>
+						["BLOCKED", "RESTRICTED", "HOLD"].includes(decision.effect)
+					),
+				ascent: terrain?.ascentMeters,
+				descent: terrain?.descentMeters,
+				grade: terrain?.legs.some((l) => l.terrain === "HARD")
+					? "Khó"
+					: terrain?.legs.length && terrain.legs.every((l) => l.terrain !== "UNKNOWN")
+						? terrain.legs.some((l) => l.terrain === "MODERATE")
+							? "Trung bình"
+							: "Dễ"
+						: null,
+				expectedDurationMinutes:
+					saved !== null && Number.isSafeInteger(saved) && saved >= minimum
+						? saved
+						: Math.max(minimum, estimated),
+				estimatedDurationMinutes: estimated,
+				minimumDurationMinutes: minimum,
+				durationEstimateBasis: durationEstimate.estimateBasis,
+			});
+			reviewed.add(item);
+			publish({
+				context,
+				sources,
+				label,
+				location: "LOCATION_CONFIRMED",
+				incidentRouteContextAvailable: incidentDiscoveryEnabled() && items.length > 0,
+				discovery,
+				state: "CANDIDATES",
+				items: items.filter((candidate: unknown) => reviewed.has(candidate)),
+			});
+		};
+		for (let offset = 0; offset < items.length; offset += 3)
+			await Promise.all(items.slice(offset, offset + 3).map(reviewItem));
 		return {
 			context,
 			sources,

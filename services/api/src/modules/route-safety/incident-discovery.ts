@@ -163,6 +163,14 @@ export type IncidentReport = {
 	candidates: {
 		sourceUrl: string;
 		sourceDomain?: string;
+		metadataAuthorized?: true;
+		sourceTitle?: string;
+		sourceDescription?: string;
+		sourcePublisher?: string;
+		sourceFaviconUrl?: string;
+		sourceThumbnailUrl?: string;
+		sourceFaviconAuthorized?: true;
+		sourceThumbnailAuthorized?: true;
 		geographicStatus?: string;
 		spatialApplicability?: string;
 		sourcePublishedDate?: string | null;
@@ -174,6 +182,7 @@ export type IncidentReport = {
 		reopeningSearchSignal?: boolean;
 		searchScopes?: string[];
 		mentionedChainageMeters?: number[];
+		searchRoadTokens?: { scope: string; road: string; meters: number }[];
 		spatialFollowupLeadIds?: string[];
 	}[];
 	validatedExtractions: (DiscoverySpatialFact & {
@@ -214,8 +223,49 @@ const publicReport = ({
 	...report
 }: StoredReport): IncidentReport => ({
 	...report,
+	candidates: report.candidates.map(authorizedCandidateMetadata),
 	validatedExtractions: report.validatedExtractions.map(identifyIncident),
 });
+/** Only operator-authorized display metadata from the internal AI service.
+ * Search snippets are not display metadata and are never copied into this contract. */
+function authorizedCandidateMetadata(candidate: IncidentReport["candidates"][number]) {
+	const {
+		metadataAuthorized,
+		sourceTitle,
+		sourceDescription,
+		sourcePublisher,
+		sourceFaviconUrl,
+		sourceThumbnailUrl,
+		sourceFaviconAuthorized,
+		sourceThumbnailAuthorized,
+		...lead
+	} = candidate;
+	if (metadataAuthorized !== true) return lead;
+	const bounded = (value: unknown, max: number) =>
+		typeof value === "string" && value.trim() ? value.slice(0, max) : undefined;
+	const safeAsset = (value: unknown) => {
+		if (typeof value !== "string" || value.length > 2048) return undefined;
+		try {
+			const url = new URL(value);
+			return url.protocol === "https:" && !url.username && !url.password ? url.href : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	const favicon = sourceFaviconAuthorized === true ? safeAsset(sourceFaviconUrl) : undefined;
+	const thumbnail = sourceThumbnailAuthorized === true ? safeAsset(sourceThumbnailUrl) : undefined;
+	return {
+		...lead,
+		metadataAuthorized: true as const,
+		sourceTitle: bounded(sourceTitle, 300),
+		sourceDescription: bounded(sourceDescription, 500),
+		sourcePublisher: bounded(sourcePublisher, 150),
+		...(favicon ? { sourceFaviconUrl: favicon, sourceFaviconAuthorized: true as const } : {}),
+		...(thumbnail
+			? { sourceThumbnailUrl: thumbnail, sourceThumbnailAuthorized: true as const }
+			: {}),
+	};
+}
 function canonical(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(canonical);
 	if (value && typeof value === "object")
@@ -278,9 +328,18 @@ function mergeCandidate(
 	old: IncidentReport["candidates"][number],
 	next: IncidentReport["candidates"][number]
 ) {
-	return {
+	return authorizedCandidateMetadata({
 		...old,
 		...next,
+		// Revoked/missing metadata authorization on a fresh lead must not inherit old display text.
+		metadataAuthorized: next.metadataAuthorized,
+		sourceTitle: next.sourceTitle,
+		sourceDescription: next.sourceDescription,
+		sourcePublisher: next.sourcePublisher,
+		sourceFaviconUrl: next.sourceFaviconUrl,
+		sourceThumbnailUrl: next.sourceThumbnailUrl,
+		sourceFaviconAuthorized: next.sourceFaviconAuthorized,
+		sourceThumbnailAuthorized: next.sourceThumbnailAuthorized,
 		commercialCandidate: old.commercialCandidate || next.commercialCandidate,
 		physicalSearchSignal: old.physicalSearchSignal || next.physicalSearchSignal,
 		accessSearchSignal: old.accessSearchSignal || next.accessSearchSignal,
@@ -294,7 +353,19 @@ function mergeCandidate(
 		mentionedChainageMeters: [
 			...new Set([...(old.mentionedChainageMeters ?? []), ...(next.mentionedChainageMeters ?? [])]),
 		].slice(0, 12),
-	};
+		...(old.searchRoadTokens?.length || next.searchRoadTokens?.length
+			? {
+					searchRoadTokens: Array.from(
+						new Map(
+							[...(old.searchRoadTokens ?? []), ...(next.searchRoadTokens ?? [])].map((token) => [
+								JSON.stringify([token.scope, token.road, token.meters]),
+								token,
+							])
+						).values()
+					).slice(0, 6),
+				}
+			: {}),
+	});
 }
 
 function retainedSpatialEvidence(
@@ -313,11 +384,25 @@ function retainedSpatialEvidence(
 	if (!next || next.status === "INSUFFICIENT") return prior ?? next;
 	const a = prior?.fields.coordinates?.value;
 	const b = next.fields.coordinates?.value;
+	const originA = prior?.fields.chainageOrigin?.value;
+	const originB = next.fields.chainageOrigin?.value;
 	if (
 		prior?.status === "CONFLICT" ||
+		(originA &&
+			originB &&
+			(originA.name.normalize("NFC").trim().toLocaleLowerCase("vi") !==
+				originB.name.normalize("NFC").trim().toLocaleLowerCase("vi") ||
+				originA.road !== originB.road)) ||
 		(a && b && (a.longitude !== b.longitude || a.latitude !== b.latitude || a.crs !== b.crs))
 	)
 		return { ...next, status: "CONFLICT" as const };
+	if (
+		prior?.fields.chainageOrigin &&
+		!originB &&
+		prior.fields.roadReference?.value === next.fields.roadReference?.value &&
+		next.fields.chainage
+	)
+		return { ...next, fields: { ...next.fields, chainageOrigin: prior.fields.chainageOrigin } };
 	return next;
 }
 
@@ -354,7 +439,7 @@ export async function fetchIncidentReport(
 		if (!response.ok) return unavailableIncident();
 		const result = await response.json();
 		return Array.isArray(result.candidates) && Array.isArray(result.validatedExtractions)
-			? result
+			? { ...result, candidates: result.candidates.map(authorizedCandidateMetadata) }
 			: unavailableIncident();
 	} catch {
 		return unavailableIncident();
@@ -446,9 +531,9 @@ async function refreshScope(
 	const id = randomUUID();
 	const [claim] = await db.query(
 		`WITH claimed AS (UPDATE route_incident_scopes SET next_check=now()+interval '2 minutes',
-report=jsonb_set(jsonb_set(report,'{refreshClaimVersion}','7'::jsonb),'{claimId}',to_jsonb($2::text))
+report=jsonb_set(jsonb_set(report,'{refreshClaimVersion}','10'::jsonb),'{claimId}',to_jsonb($2::text))
  WHERE scope=$1 AND NOT (report ? 'continuationToken' AND COALESCE(report->'investigation'->>'status','') IN ('QUEUED','RUNNING')) AND (next_check<=now() OR (checked_at IS NOT NULL
- AND report->>'refreshClaimVersion' IS DISTINCT FROM '7')) RETURNING scope) SELECT scope FROM claimed`,
+ AND report->>'refreshClaimVersion' IS DISTINCT FROM '10')) RETURNING scope) SELECT scope FROM claimed`,
 		[scope, id]
 	);
 	if (!claim) return publicReport((await readStoredReport(db, scope)) ?? unavailableIncident());
@@ -514,12 +599,15 @@ async function saveReport(
 	// Keep source metadata and validated fields only. Never persist article quotations.
 	const persisted = {
 		...report,
-		refreshClaimVersion: 7,
+		refreshClaimVersion: 10,
 		claimId: id,
 		validatedExtractions: report.validatedExtractions.map((f) => ({
 			incidentId: f.incidentId,
 			evidenceId: f.evidenceId,
 			sourceUrl: f.sourceUrl,
+			extractionMethod: f.extractionMethod,
+			sourceContentMode: f.sourceContentMode,
+			sourcePermissionId: f.sourcePermissionId,
 			temporalStatus: f.temporalStatus,
 			commercialRestriction: f.commercialRestriction,
 			accessRestriction: f.accessRestriction,

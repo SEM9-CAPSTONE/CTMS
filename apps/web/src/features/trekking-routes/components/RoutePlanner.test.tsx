@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { IncidentReferencePanel } from "./IncidentReferencePanel";
 import { IncidentNotices, RoutePlanner } from "./RoutePlanner";
 const post = vi.hoisted(() => vi.fn());
 vi.mock("../../../core/api", () => ({ httpClient: { post } }));
@@ -9,6 +10,42 @@ beforeEach(() => {
 });
 afterEach(() => {
 	vi.useRealTimers();
+});
+it("shows the newest dated references first and puts undated links last", () => {
+	const common = { sourceDomain: "example.com" };
+	render(
+		<IncidentReferencePanel
+			sources={[
+				{
+					...common,
+					sourceUrl: "https://example.com/old",
+					sourcePublishedDate: "2025-01-01",
+					sourcePriority: "GOVERNMENT_DOMAIN_REVIEW",
+				},
+				{
+					...common,
+					sourceUrl: "https://example.com/undated",
+					sourcePriority: "GOVERNMENT_DOMAIN_REVIEW",
+				},
+				{ ...common, sourceUrl: "https://example.com/new" },
+				{ ...common, sourceUrl: "https://example.com/middle", sourcePublishedDate: "2026-10-01" },
+				{ ...common, sourceUrl: "https://example.com/new", sourcePublishedDate: "2026-12-07" },
+			]}
+		/>
+	);
+	const hrefs = () => screen.getAllByRole("link").map((link) => link.getAttribute("href"));
+	expect(hrefs()).toEqual([
+		"https://example.com/new",
+		"https://example.com/middle",
+		"https://example.com/old",
+	]);
+	fireEvent.click(screen.getByRole("button", { name: "Hiện tất cả" }));
+	expect(hrefs()).toEqual([
+		"https://example.com/new",
+		"https://example.com/middle",
+		"https://example.com/old",
+		"https://example.com/undated",
+	]);
 });
 it("distinguishes source-backed physical, access, commercial and reopening leads without confirming them", () => {
 	const common = {
@@ -36,15 +73,25 @@ it("distinguishes source-backed physical, access, commercial and reopening leads
 			}}
 		/>
 	);
-	expect(screen.getByText("Dấu hiệu gián đoạn đường đi")).toBeTruthy();
-	expect(screen.getByText(/Mốc được nhắc đến: Km12/)).toBeTruthy();
-	expect(screen.getByText("Xem 4 nguồn tham khảo").closest("details")?.open).toBe(false);
-	expect(screen.getByText("Dấu hiệu hạn chế đi lại")).toBeTruthy();
-	expect(screen.getByText("Dấu hiệu hạn chế tổ chức tour")).toBeTruthy();
-	expect(screen.getByText("Thông tin đề cập mở lại")).toBeTruthy();
-	expect(screen.getByText(/Km12 · chưa xác định vị trí trên tuyến/)).toBeTruthy();
+	expect(screen.queryByText(/Có nguồn đề cập gián đoạn hoặc hạn chế đi lại/)).toBeNull();
+	expect(screen.queryByText(/Mốc được nhắc đến: Km12/)).toBeNull();
+	const references = within(screen.getByRole("region", { name: "Nguồn tham khảo" }));
+	expect(references.getByText("4")).toBeTruthy();
+	expect(references.getAllByRole("link")).toHaveLength(3);
+	const toggle = references.getByRole("button", { name: "Hiện tất cả" });
+	expect(toggle.getAttribute("aria-expanded")).toBe("false");
+	fireEvent.click(toggle);
+	expect(references.getAllByRole("link")).toHaveLength(4);
+	const list = references.getByRole("list");
+	list.scrollTop = 48;
+	fireEvent.click(references.getByRole("button", { name: "Ẩn bớt" }));
+	expect(references.getAllByRole("link")).toHaveLength(3);
+	expect(list.scrollTop).toBe(0);
+	expect(screen.queryByText("Chi tiết sự cố")).toBeNull();
+	expect(screen.getByText(/Có thông tin về hạn chế tổ chức tour/)).toBeTruthy();
+	expect(screen.queryByText(/Chưa xác định vị trí sự cố trên tuyến và hiện trạng/)).toBeNull();
 	expect(screen.getByText("Chưa xác định thêm khu vực quản lý cấp trên.")).toBeTruthy();
-	expect(screen.getAllByText("Nguồn chưa xác minh")).toHaveLength(4);
+	expect(screen.getAllByRole("link")).toHaveLength(3);
 });
 const candidate = {
 	id: "a",
@@ -259,13 +306,18 @@ it("shows incident sources independently of route selection and hides rejected f
 	});
 	post.mockResolvedValueOnce({ items: [candidate] });
 	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Đèo Sao Bạc" })));
-	expect(screen.getByText("Nguồn chưa xác minh")).toBeTruthy();
-	expect(screen.getByText(/Km9\+250 · chưa xác định vị trí trên tuyến/)).toBeTruthy();
+	expect(screen.queryByText(/Có nguồn đề cập gián đoạn hoặc hạn chế đi lại/)).toBeNull();
+	expect(screen.queryByText(/Mốc được nhắc đến: Km9\+250/)).toBeNull();
 	expect(screen.queryByText("unsupported fact")).toBeNull();
-	expect(screen.getByText("Nguồn báo đóng đường")).toBeTruthy();
-	expect(screen.getByText("Xem 2 nguồn tham khảo").closest("details")?.open).toBe(false);
-	fireEvent.click(screen.getByText("Xem 2 nguồn tham khảo"));
-	expect(screen.getAllByRole("link")).toHaveLength(2);
+	expect(screen.getByText(/Nguồn báo đóng đường — thông tin cũ hoặc hết hiệu lực/)).toBeTruthy();
+	const references = within(screen.getByRole("region", { name: "Nguồn tham khảo" }));
+	expect(references.getByText("2")).toBeTruthy();
+	expect(references.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+		"https://example.com/rejected",
+		"https://example.com/accepted",
+	]);
+	expect(references.queryByRole("button", { name: "Hiện tất cả" })).toBeNull();
+	expect(screen.queryByText("Chi tiết sự cố")).toBeNull();
 	fireEvent.click(screen.getByText("Sử dụng tuyến"));
 	expect(use).toHaveBeenCalledWith(candidate);
 });
@@ -376,7 +428,7 @@ it("reuses area results while switching destination and ignores late corridor re
 		})
 	);
 	expect(screen.getByText("area.example")).toBeTruthy();
-	expect(screen.getByText("Chưa xác minh địa bàn của nguồn.")).toBeTruthy();
+	expect(screen.queryByText("Chưa xác minh địa bàn của nguồn.")).toBeNull();
 	expect(screen.getByText("Một số khu vực dọc tuyến chưa tra cứu được.")).toBeTruthy();
 	expect(screen.getByText("second.example")).toBeTruthy();
 	expect(screen.queryByText("old.example")).toBeNull();
@@ -651,7 +703,7 @@ it("retains initial evidence if background lookup fails and cancels polling on i
 	expect(post.mock.calls.filter(([url]) => url.endsWith("/incident-discovery"))).toHaveLength(2);
 });
 
-it("groups only accepted shared incident identities and retains multiple facts from one source", () => {
+it("summarizes distinct reported conditions without duplicating source links", () => {
 	const common = { sourceDomain: "example.com", extractionStatus: "EVIDENCE_VALIDATED" };
 	const a = "https://example.com/a";
 	const b = "https://example.com/b";
@@ -689,7 +741,7 @@ it("groups only accepted shared incident identities and retains multiple facts f
 			}}
 		/>
 	);
-	expect(screen.getByText("Thông tin cùng sự cố · 2 nguồn").closest("details")?.open).toBe(false);
-	expect(screen.getAllByText("Sạt lở cũ")).toHaveLength(2);
-	expect(screen.getByText("Cây đổ")).toBeTruthy();
+	expect(screen.queryByText("Chi tiết sự cố")).toBeNull();
+	expect(screen.getByText(/Sạt lở cũ.*Cây đổ/)).toBeTruthy();
+	expect(screen.getAllByRole("link")).toHaveLength(2);
 });

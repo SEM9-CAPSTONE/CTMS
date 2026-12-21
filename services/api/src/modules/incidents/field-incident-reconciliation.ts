@@ -1,7 +1,15 @@
 import type { DataSource } from "typeorm";
-import { SAFETY_DEFAULT_INCIDENT_AGE_MINUTES } from "../route-safety/route-safety.policy";
+import {
+	SAFETY_DEFAULT_INCIDENT_AGE_MINUTES,
+	SEVERITY_ORDER,
+	configuredNumber,
+	routeSafetyProximity,
+} from "../route-safety/route-safety.policy";
+import type { SafetyGeometry, SafetySeverity } from "../route-safety/route-safety.types";
+import { isSafetyGeometry } from "../route-safety/safety-input";
 import { type SpatialEvidence, parseChainage } from "../route-safety/spatial-incident";
 import { VERIFIED_DANGER_ZONES_CTE } from "../route-safety/verified-danger-zones.sql";
+import type { GeoLineString } from "../trekking-routes/entities/trekking-route.entity";
 import { IncidentCategory, IncidentLocationStatus, IncidentStatus } from "./incidents.enums";
 
 export interface FieldExternalIncident {
@@ -49,6 +57,223 @@ export interface FieldReconciliation {
 	lifecycle: "REPORTED" | "CONFLICTING" | "UNKNOWN";
 	verificationStatus: "FIELD_OBSERVATION" | "ADMIN_ZONE_REFERENCE";
 	relationship: "CANDIDATE_IDENTITY_MATCH";
+}
+
+/** Persistent CTMS field reports are independent of external discovery. For an unverified
+ * report only the authorized owning Host receives an aggregate advisory, never the location
+ * of the reporter. Admin-published danger zones retain their own geometry and authority. */
+export interface PersistentFieldIncident {
+	id: string;
+	category: "PHYSICAL" | "INFORMATION";
+	hazardType: string;
+	severity: SafetySeverity;
+	verificationStatus: "FIELD_OBSERVATION" | "ADMIN_VERIFIED";
+	lifecycleStatus: "ACTIVE" | "STALE" | "UNKNOWN";
+	observedAt: string | null;
+	reviewedAt?: string;
+	applicability: "POTENTIAL_APPLICABILITY" | "CONFIRMED_INTERSECTION" | "UNRESOLVED_SCOPE";
+	geometry?: SafetyGeometry;
+	geometryRole?: "ADMIN_VERIFIED_ZONE";
+	radiusMeters?: number;
+	source: "CTMS";
+	sourceReference?: string;
+	fieldObservationCount?: number;
+	gpsAccuracyMeters?: number;
+	photoAvailable?: boolean;
+	reason: string;
+}
+
+export type PersistentFieldContext = {
+	/** A trusted, authenticated Host identity. Never read this from caller-supplied request data. */
+	hostId?: string;
+	routeId?: string;
+	tripId?: string;
+	review?: boolean;
+	proximityMeters?: number;
+};
+
+const FIELD_ZONE_CTE = `${VERIFIED_DANGER_ZONES_CTE}, published_field_zones AS (
+	SELECT DISTINCT ON (v.id) v.*, p.observed_at AS field_observed_at, p.id AS proposal_id,
+	 p.incident_id AS field_incident_id
+	FROM verified_zones v JOIN danger_zone_proposals p
+	 ON p.danger_zone_id=v.id AND p.route_id=v.route_id AND p.reviewed_at=v.approved_at
+	 AND p.status='APPROVED' AND p.source IN ('INCIDENT','PORTER')
+	ORDER BY v.id,p.id
+)`;
+
+const physicalFieldCategories = new Set([
+	"route_obstruction",
+	"slippery_or_landslide",
+	"damaged_barrier",
+	"weather_hazard",
+	"wildlife",
+]);
+const fieldCategoryGroup = (hazardType: string): PersistentFieldIncident["category"] =>
+	physicalFieldCategories.has(hazardType.toLowerCase()) ? "PHYSICAL" : "INFORMATION";
+const iso = (value: Date | string | null): string | null => {
+	if (!value) return null;
+	const time = new Date(value).getTime();
+	return Number.isFinite(time) ? new Date(time).toISOString() : null;
+};
+const fieldSeverity = (value: string): SafetySeverity => {
+	const upper = value.toUpperCase();
+	if (upper === "CRITICAL") return "VERY_HIGH";
+	return Object.hasOwn(SEVERITY_ORDER, upper) ? (upper as SafetySeverity) : "UNKNOWN";
+};
+
+/** Query actual route geography rather than the current search area or external extraction.
+ * The configured proximity is used for relevance only, never to create a hazard buffer.
+ * No field report is promoted to an official access decision by this function. */
+export async function readPersistentFieldIncidents(
+	db: Pick<DataSource, "query">,
+	geometry: GeoLineString,
+	context: PersistentFieldContext = {}
+): Promise<PersistentFieldIncident[]> {
+	if (geometry.type !== "LineString" || !isSafetyGeometry(geometry)) return [];
+	const proximity = routeSafetyProximity(
+		context.proximityMeters === undefined
+			? process.env.ROUTE_SAFETY_PROXIMITY_METERS
+			: String(context.proximityMeters)
+	);
+	const rows = (await db.query(
+		`WITH ${FIELD_ZONE_CTE}, route AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1),4326)::geography AS geom)
+		SELECT v.id::text AS id, lower(COALESCE(v.approved_hazard_type,'other')) AS "hazardType",
+		 v.severity::text AS severity, v.field_observed_at AS "observedAt", v.approved_at AS "reviewedAt",
+		 ST_AsGeoJSON(v.geom::geometry)::jsonb AS geometry, v.radius_m AS "radiusMeters",
+		 ST_DWithin(v.geom,r.geom,COALESCE(v.radius_m,0)) AS intersects
+		FROM published_field_zones v CROSS JOIN route r
+		WHERE ST_DWithin(v.geom,r.geom,$2+COALESCE(v.radius_m,0))
+		ORDER BY intersects DESC,v.approved_at DESC,v.id LIMIT 500`,
+		[JSON.stringify(geometry), proximity]
+	)) as Array<{
+		id: string;
+		hazardType: string;
+		severity: string;
+		observedAt: Date | string | null;
+		reviewedAt: Date | string;
+		geometry: unknown;
+		radiusMeters: number | string | null;
+		intersects: boolean;
+	}>;
+	const published: PersistentFieldIncident[] = rows.flatMap((row) => {
+		if (!isSafetyGeometry(row.geometry)) return [];
+		const radius = row.radiusMeters === null ? undefined : Number(row.radiusMeters);
+		return [
+			{
+				id: `field-zone:${row.id}`,
+				category: fieldCategoryGroup(row.hazardType),
+				hazardType: row.hazardType,
+				severity: fieldSeverity(row.severity),
+				source: "CTMS",
+				sourceReference: row.id,
+				verificationStatus: "ADMIN_VERIFIED",
+				lifecycleStatus: "ACTIVE",
+				observedAt: iso(row.observedAt),
+				reviewedAt: iso(row.reviewedAt) ?? undefined,
+				applicability: row.intersects ? "CONFIRMED_INTERSECTION" : "POTENTIAL_APPLICABILITY",
+				geometry: row.geometry,
+				geometryRole: "ADMIN_VERIFIED_ZONE",
+				radiusMeters:
+					radius !== undefined && Number.isFinite(radius) && radius > 0 ? radius : undefined,
+				reason:
+					"Vùng nguy hiểm từ báo cáo hiện trường đã được Admin công bố; không phải xác nhận đường bị cấm hoặc sự cố còn diễn ra.",
+			},
+		];
+	});
+	// Public map/participant snapshots see published zones only. Admin review historically
+	// excludes raw Trip reports; keep that distinction. Only the owning Host sees the rest.
+	if (!context.hostId || context.review) return published;
+	const reports = (await db.query(
+		`WITH ${FIELD_ZONE_CTE}, route AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1),4326)::geography AS geom),
+		observations AS (
+		 SELECT i.category::text AS "hazardType",i.severity::text AS severity,i.occurred_at AS "observedAt",
+		 i.status::text AS status,i.location_accuracy_meters AS "accuracyMeters",
+		 i.media_uploaded_at IS NOT NULL AS "photoAvailable",
+		 (i.location IS NOT NULL AND i.location_status='fresh' AND ST_DWithin(i.location,r.geom,$2)) AS nearby
+		 FROM trip_incidents i JOIN trips t ON t.id=i.trip_id CROSS JOIN route r
+		 WHERE t.host_id=$3 AND ($5::uuid IS NULL OR t.id=$5)
+		 AND i.category::text IN ('route_obstruction','slippery_or_landslide','damaged_barrier','weather_hazard','wildlife')
+		 AND (t.route_id=$4 OR (i.location IS NOT NULL AND i.location_status='fresh' AND ST_DWithin(i.location,r.geom,$2)))
+		 AND NOT EXISTS(SELECT 1 FROM published_field_zones v WHERE v.field_incident_id=i.id)
+		 UNION ALL
+		 SELECT lower(p.hazard_type::text),p.severity::text,p.observed_at,'open',p.location_accuracy_meters,
+		 EXISTS(SELECT 1 FROM danger_zone_proposal_photos photo WHERE photo.proposal_id=p.id),
+		 ST_DWithin(p.geom,r.geom,$2)
+		 FROM danger_zone_proposals p JOIN trips t ON t.id=p.trip_id AND t.route_id=p.route_id CROSS JOIN route r
+		 WHERE t.host_id=$3 AND ($5::uuid IS NULL OR t.id=$5)
+		 AND p.source='PORTER' AND p.incident_id IS NULL AND p.status<>'REJECTED'
+		 AND p.hazard_type::text IN ('ROUTE_OBSTRUCTION','SLIPPERY_OR_LANDSLIDE','DAMAGED_BARRIER','WILDLIFE')
+		 AND (t.route_id=$4 OR ST_DWithin(p.geom,r.geom,$2))
+		 AND NOT EXISTS(SELECT 1 FROM published_field_zones v WHERE v.proposal_id=p.id)
+		) SELECT * FROM observations ORDER BY "observedAt" DESC LIMIT 500`,
+		[
+			JSON.stringify(geometry),
+			proximity,
+			context.hostId,
+			context.routeId ?? null,
+			context.tripId ?? null,
+		]
+	)) as Array<{
+		hazardType: string;
+		severity: string;
+		observedAt: Date | string | null;
+		status: string;
+		accuracyMeters: number | string | null;
+		photoAvailable: boolean;
+		nearby: boolean | null;
+	}>;
+	const now = Date.now();
+	const age =
+		configuredNumber(
+			process.env.ROUTE_SAFETY_INCIDENT_AGE_MINUTES,
+			SAFETY_DEFAULT_INCIDENT_AGE_MINUTES,
+			1,
+			525600
+		) * 60_000;
+	const groups = new Map<string, PersistentFieldIncident>();
+	for (const row of reports) {
+		const observedAt = iso(row.observedAt);
+		const elapsed = observedAt ? now - Date.parse(observedAt) : Number.NaN;
+		// Resolving a report is a handling decision, not proof of road reopening.
+		const lifecycleStatus =
+			!Number.isFinite(elapsed) || elapsed < 0 || ["resolved", "closed"].includes(row.status)
+				? "UNKNOWN"
+				: elapsed >= age
+					? "STALE"
+					: "ACTIVE";
+		const applicability = row.nearby ? "POTENTIAL_APPLICABILITY" : "UNRESOLVED_SCOPE";
+		const id = `field-advisory:${row.hazardType}:${lifecycleStatus}:${applicability}`;
+		const severity = fieldSeverity(row.severity);
+		const accuracy = row.accuracyMeters === null ? undefined : Number(row.accuracyMeters);
+		const validAccuracy =
+			accuracy !== undefined && Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : undefined;
+		const previous = groups.get(id);
+		if (previous) {
+			previous.fieldObservationCount = (previous.fieldObservationCount ?? 0) + 1;
+			if (SEVERITY_ORDER[severity] > SEVERITY_ORDER[previous.severity])
+				previous.severity = severity;
+			if (validAccuracy !== undefined)
+				previous.gpsAccuracyMeters = Math.max(previous.gpsAccuracyMeters ?? 0, validAccuracy);
+			previous.photoAvailable ||= row.photoAvailable;
+		} else
+			groups.set(id, {
+				id,
+				category: fieldCategoryGroup(row.hazardType),
+				hazardType: row.hazardType,
+				severity,
+				verificationStatus: "FIELD_OBSERVATION",
+				lifecycleStatus,
+				source: "CTMS",
+				observedAt,
+				applicability,
+				fieldObservationCount: 1,
+				gpsAccuracyMeters: validAccuracy,
+				photoAvailable: row.photoAvailable,
+				reason:
+					"Báo cáo hiện trường chưa xác minh vị trí sự cố; GPS là vị trí người báo cáo, không phải tọa độ sự cố.",
+			});
+	}
+	return [...published, ...groups.values()];
 }
 
 const normalized = (value: string) =>

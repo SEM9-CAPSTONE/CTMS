@@ -41,19 +41,23 @@ describe("CTMS-52 permission-scoped trip incident advisory", () => {
 			geometry: { type: "Point", coordinates: [106, 16] },
 			photoUrl: "private",
 		};
-		const query = jest.fn().mockResolvedValue([
-			{
-				checkedAt: new Date(Date.now() - 1000),
-				nextCheck: new Date(Date.now() + 60_000),
-				status: "AVAILABLE",
-				candidates: [
-					candidate,
-					candidate,
-					{ sourceUrl: "javascript:alert(1)" },
-					{ sourceUrl: "https://example.com/?token=private" },
-				],
-			},
-		]);
+		const query = jest
+			.fn()
+			.mockResolvedValueOnce([])
+			.mockResolvedValueOnce([
+				{
+					checkedAt: new Date(Date.now() - 1000),
+					nextCheck: new Date(Date.now() + 60_000),
+					status: "AVAILABLE",
+					candidates: [
+						candidate,
+						candidate,
+						{ sourceUrl: "javascript:alert(1)" },
+						{ sourceUrl: "https://example.com/?token=private" },
+					],
+				},
+			])
+			.mockResolvedValueOnce([]);
 		const snapshot = await readTripIncidentSnapshot({ query } as unknown as DataSource, route);
 		expect(snapshot?.status).toBe("CURRENT");
 		expect(snapshot?.incidents.map((i) => i.category)).toEqual(["PHYSICAL", "COMMERCIAL"]);
@@ -63,18 +67,23 @@ describe("CTMS-52 permission-scoped trip incident advisory", () => {
 			)
 		).toBe(true);
 		expect(JSON.stringify(snapshot)).not.toMatch(/private|geometry|photoUrl|reporterId/);
-		expect(query.mock.calls[0][0]).toContain("ST_AsGeoJSON(r.route_geom)::jsonb=$2::jsonb");
-		expect(query.mock.calls[0][1]).toEqual([route.id, JSON.stringify(route.geometry)]);
+		expect(query.mock.calls[0][0]).toContain("published_field_zones");
+		expect(query.mock.calls[1][0]).toContain("ST_AsGeoJSON(r.route_geom)::jsonb=$2::jsonb");
+		expect(query.mock.calls[1][1]).toEqual([route.id, JSON.stringify(route.geometry)]);
 	});
 	it("retains warnings as stale when the cache refresh is partial", async () => {
-		const query = jest.fn().mockResolvedValue([
-			{
-				checkedAt: new Date(Date.now() - 1000),
-				nextCheck: new Date(Date.now() + 60_000),
-				status: "PARTIAL",
-				candidates: [{ sourceUrl }],
-			},
-		]);
+		const query = jest
+			.fn()
+			.mockResolvedValueOnce([])
+			.mockResolvedValueOnce([
+				{
+					checkedAt: new Date(Date.now() - 1000),
+					nextCheck: new Date(Date.now() + 60_000),
+					status: "PARTIAL",
+					candidates: [{ sourceUrl }],
+				},
+			])
+			.mockResolvedValueOnce([]);
 		const snapshot = await readTripIncidentSnapshot({ query } as unknown as DataSource, route);
 		expect(snapshot).toMatchObject({ status: "STALE", incidents: [{ sourceUrl }] });
 	});
@@ -95,6 +104,7 @@ describe("CTMS-52 permission-scoped trip incident advisory", () => {
 		try {
 			const query = jest
 				.fn()
+				.mockResolvedValueOnce([])
 				.mockResolvedValueOnce([
 					{
 						checkedAt: new Date(Date.now() - 1000),
@@ -141,6 +151,7 @@ describe("CTMS-52 permission-scoped trip incident advisory", () => {
 	it("displays the existing official decision independently of absent external discovery", async () => {
 		const query = jest
 			.fn()
+			.mockResolvedValueOnce([])
 			.mockResolvedValueOnce([{ checkedAt: null, candidates: null }])
 			.mockResolvedValueOnce([
 				{
@@ -161,6 +172,7 @@ describe("CTMS-52 permission-scoped trip incident advisory", () => {
 	it("does not label an in-flight investigation as a current completed lookup", async () => {
 		const query = jest
 			.fn()
+			.mockResolvedValueOnce([])
 			.mockResolvedValueOnce([
 				{
 					checkedAt: new Date(),
@@ -176,20 +188,56 @@ describe("CTMS-52 permission-scoped trip incident advisory", () => {
 		);
 	});
 	it("fails closed as unavailable when the database fails or geometry changed", async () => {
-		const query = jest.fn().mockRejectedValueOnce(new Error("database")).mockResolvedValueOnce([]);
-		for (let i = 0; i < 2; i++)
-			expect(await readTripIncidentSnapshot({ query } as unknown as DataSource, route)).toEqual({
+		const query = jest.fn().mockRejectedValue(new Error("database"));
+		expect(await readTripIncidentSnapshot({ query } as unknown as DataSource, route)).toMatchObject(
+			{
 				status: "UNAVAILABLE",
 				asOf: null,
 				incidents: [],
-			});
-	});
-	it("preserves the feature flag and avoids the database when disabled", async () => {
-		process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = "false";
-		const query = jest.fn();
+				fieldStatus: "UNAVAILABLE",
+				fieldAsOf: null,
+			}
+		);
+		const changed = jest.fn().mockResolvedValue([]);
 		expect(
-			await readTripIncidentSnapshot({ query } as unknown as DataSource, route)
-		).toBeUndefined();
-		expect(query).not.toHaveBeenCalled();
+			await readTripIncidentSnapshot({ query: changed } as unknown as DataSource, route)
+		).toMatchObject({
+			status: "UNAVAILABLE",
+			asOf: null,
+			incidents: [],
+			fieldStatus: "CURRENT",
+			fieldIncidents: [],
+		});
+	});
+	it("disables external discovery but retains Admin-published field zones independently", async () => {
+		process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = "false";
+		const query = jest.fn().mockResolvedValueOnce([
+			{
+				id: "published-zone",
+				hazardType: "slippery_or_landslide",
+				severity: "HIGH",
+				observedAt: new Date(),
+				reviewedAt: new Date(),
+				geometry: { type: "Point", coordinates: [106, 16] },
+				radiusMeters: 10,
+				intersects: true,
+			},
+		]);
+		expect(await readTripIncidentSnapshot({ query } as unknown as DataSource, route)).toMatchObject(
+			{
+				status: "UNAVAILABLE",
+				incidents: [],
+				fieldStatus: "CURRENT",
+				fieldIncidents: [
+					{
+						id: "field-zone:published-zone",
+						verificationStatus: "ADMIN_VERIFIED",
+						geometryRole: "ADMIN_VERIFIED_ZONE",
+					},
+				],
+			}
+		);
+		expect(query).toHaveBeenCalledTimes(1);
+		expect(query.mock.calls[0][0]).toContain("published_field_zones");
 	});
 });

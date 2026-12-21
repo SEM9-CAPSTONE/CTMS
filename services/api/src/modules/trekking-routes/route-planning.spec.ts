@@ -158,6 +158,7 @@ describe("owner discovery API with synthetic data", () => {
 				features: [
 					{
 						id: "poi.1",
+						place_type: ["poi"],
 						text: "Đỉnh Vân Hạc",
 						place_name: "Đỉnh Vân Hạc, Ngọc Sơn, Việt Nam",
 						center: [105, 21],
@@ -595,15 +596,33 @@ describe("owner discovery API with synthetic data", () => {
 		];
 		query
 			.mockResolvedValueOnce(rows)
-			.mockResolvedValueOnce(
-				rows.map((r) => ({ ...r, access: r.id === "2" ? "BLOCKED" : "UNKNOWN" }))
-			);
+			.mockResolvedValueOnce([
+				...rows.map((r) => ({
+					...r,
+					geometry: {
+						type: "LineString",
+						coordinates: [
+							[105, 21],
+							[105.01, 21],
+						],
+					},
+					access: r.id === "2" ? "BLOCKED" : "UNKNOWN",
+				})),
+				{ id: "3", name: "Invalid geometry fixture", access: "UNKNOWN" },
+			])
+			.mockResolvedValue([]);
 		const { body } = await send("locations/resolve", { query: "nui chua" }).expect(200);
 		const token = body.items[0].token;
 		await send("suggestions", { token }, "other").expect(400);
 		const result = await send("suggestions", { token }).expect(200);
 		expect(result.body.items.map((i: { eligible: boolean }) => i.eligible)).toEqual([true, false]);
-		expect(query.mock.calls.at(-1)[1][0]).toBe("owner");
+		expect(query).toHaveBeenCalledWith(expect.stringContaining("id=ANY($2::uuid[])"), [
+			"owner",
+			["1", "2"],
+			null,
+			null,
+		]);
+		query.mockReset();
 	});
 	it("assesses personal routes without a center and keeps blockers while isolating failed assessments", async () => {
 		const geometry = {
@@ -675,13 +694,9 @@ describe("owner discovery API with synthetic data", () => {
 					],
 				})
 			)
-			.mockResolvedValueOnce(Response.json({ features: [] }))
-			.mockResolvedValueOnce(Response.json({ features: [] }))
-			.mockResolvedValueOnce(Response.json({ features: [] }))
-			.mockResolvedValueOnce(Response.json({ features: [] }))
-			.mockResolvedValueOnce(Response.json({ features: [] }))
-			.mockResolvedValueOnce(
-				Response.json({
+			.mockImplementation(async (url) => {
+				if (!new URL(String(url)).searchParams.has("data")) return Response.json({ features: [] });
+				return Response.json({
 					osm3s: { timestamp_osm_base: new Date().toISOString() },
 					elements: [
 						{
@@ -702,13 +717,14 @@ describe("owner discovery API with synthetic data", () => {
 						{ type: "way", id: 4, nodes: [1, 2], tags: { highway: "path" } },
 						{ type: "way", id: 5, nodes: [2, 3], tags: { highway: "steps" } },
 					],
-				})
-			);
+				});
+			});
 		try {
 			query
 				.mockResolvedValueOnce([])
 				.mockResolvedValueOnce([])
-				.mockResolvedValueOnce([{ meters: 2080 }]);
+				.mockResolvedValueOnce([{ meters: 2080 }])
+				.mockResolvedValue([]);
 			const { body } = await send("locations/resolve", { query: "Rừng Xanh" }).expect(200);
 			expect(body.items[0].center).toEqual([105, 21]);
 			const result = await send("suggestions", { token: body.items[0].token }).expect(200);
@@ -728,6 +744,7 @@ describe("owner discovery API with synthetic data", () => {
 		} finally {
 			mock.mockRestore();
 			Reflect.deleteProperty(process.env, "MAPTILER_API_KEY");
+			query.mockReset();
 		}
 	});
 	it("checks Vietnam context and compound names", () => {

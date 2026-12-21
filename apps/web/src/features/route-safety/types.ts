@@ -81,7 +81,9 @@ export type SpatialIncident = {
 	evidenceId?: string;
 	precision:
 		| "VERIFIED_POINT"
+		| "ESTIMATED_POINT"
 		| "VERIFIED_SEGMENT"
+		| "APPROXIMATE_SEGMENT"
 		| "VERIFIED_AREA"
 		| "APPROXIMATE_AREA"
 		| "UNRESOLVED";
@@ -93,9 +95,13 @@ export type SpatialIncident = {
 	category: "PHYSICAL" | "PEDESTRIAN" | "COMMERCIAL" | "INFORMATION";
 	effect: string;
 	geometry?: IncidentGeometry | null;
+	uncertaintyGeometry?: IncidentGeometry | null;
+	geometryRole?: "INCIDENT_LOCATION" | "REFERENCE_COVERAGE" | "GEOGRAPHIC_ADVISORY";
+	accuracyKind?: string;
 	blockedGeometry?: IncidentGeometry | null;
 	sourceUrl: string;
 	referenceUrl?: string;
+	referenceUrls?: string[];
 	eventDate?: string | null;
 	temporalStatus?: string;
 	verificationStatus?: string;
