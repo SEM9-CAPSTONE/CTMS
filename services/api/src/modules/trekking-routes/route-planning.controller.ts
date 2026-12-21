@@ -36,6 +36,7 @@ import { RouteSafetyService } from "../route-safety/route-safety.service";
 import type { RouteSafetyResult } from "../route-safety/route-safety.types";
 import { isSafetyGeometry } from "../route-safety/safety-input";
 import {
+	type SearchReferenceDiagnostic,
 	resolveDiscoverySearchArea,
 	resolveDiscoverySearchReferences,
 	resolveDiscoverySpatial,
@@ -428,6 +429,7 @@ export class RoutePlanningController {
 			),
 			cached.bbox
 		);
+		const spatialReferenceDiagnostics: SearchReferenceDiagnostic[] = [];
 		const searchReferences = await resolveDiscoverySearchReferences(
 			this.db,
 			route.geometry,
@@ -438,7 +440,8 @@ export class RoutePlanningController {
 			searchReferenceBounds,
 			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center && searchReferenceBounds
 				? (roads) => this.network.read(cached.center, searchReferenceBounds, false, false, roads)
-				: undefined
+				: undefined,
+			spatialReferenceDiagnostics
 		);
 		const spatialIncidents = [
 			...official,
@@ -577,6 +580,7 @@ export class RoutePlanningController {
 			...mergedReport,
 			fieldIncidents,
 			spatialIncidents,
+			spatialReferenceDiagnostics,
 			rerouteStatus,
 			alternative,
 			routeId: route.id,

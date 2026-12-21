@@ -214,6 +214,41 @@ it("maps even a single explicit search road token only with independent chainage
 	expect(single.referenceUrls).toEqual(
 		expect.arrayContaining([first.sourceUrl, "https://www.openstreetmap.org/node/1"])
 	);
+	const aliasLead = {
+		...first,
+		searchRoadTokens: [{ scope: spatialScope, road: "Quốc lộ 12A", meters: 9000 }],
+	};
+	const aliasRoad: Element[] = [
+		{ type: "node", id: 1, lon: 105.005, lat: 21, tags: { highway: "milestone", ref: "Km9" } },
+		{ type: "node", id: 2, lon: 105.01, lat: 21 },
+		{ type: "way", id: 10, nodes: [1, 2], tags: { highway: "secondary", ref: "QL12A" } },
+	];
+	expect(
+		await resolveDiscoverySearchReferences(
+			db,
+			alignment.geometry,
+			spatialScope,
+			[aliasLead],
+			spatialBbox,
+			async () => aliasRoad
+		)
+	).toMatchObject([{ geometry: point, precision: "ESTIMATED_POINT", effect: "UNVERIFIED" }]);
+	const conflictingAlias: Element[] = [
+		...aliasRoad,
+		{ type: "node", id: 3, lon: 105.005, lat: 21.01 },
+		{ type: "node", id: 4, lon: 105.01, lat: 21.01 },
+		{ type: "way", id: 11, nodes: [3, 4], tags: { highway: "secondary", ref: "QL12A" } },
+	];
+	expect(
+		await resolveDiscoverySearchReferences(
+			db,
+			alignment.geometry,
+			spatialScope,
+			[aliasLead],
+			spatialBbox,
+			async () => conflictingAlias
+		)
+	).toEqual([]);
 	const [incident] = await resolveDiscoverySearchReferences(
 		db,
 		alignment.geometry,
@@ -237,6 +272,26 @@ it("maps even a single explicit search road token only with independent chainage
 		{ type: "way", id: 10, nodes: [1, 2], tags: { highway: "track", name: alignment.name } },
 	];
 	query.mockResolvedValue([{ valid: true, nearby: true }]);
+	const diagnostics: import("./spatial-incident").SearchReferenceDiagnostic[] = [];
+	const [singleReference] = await resolveDiscoverySearchReferences(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[first],
+		spatialBbox,
+		roadWithoutMilestone,
+		diagnostics
+	);
+	expect(singleReference).toMatchObject({
+		category: "INFORMATION",
+		geometryRole: "REFERENCE_COVERAGE",
+		effect: "UNVERIFIED",
+	});
+	expect(singleReference.blockedGeometry).toBeUndefined();
+	expect(diagnostics).toMatchObject([
+		{ status: "ROAD_REFERENCE_ONLY", mappedWays: 1, mappedMilestones: 0 },
+	]);
+	diagnostics.length = 0;
 	expect(
 		await resolveDiscoverySearchReferences(
 			db,
@@ -244,9 +299,26 @@ it("maps even a single explicit search road token only with independent chainage
 			spatialScope,
 			[first],
 			spatialBbox,
-			roadWithoutMilestone
+			async () => [],
+			diagnostics
 		)
 	).toEqual([]);
+	expect(diagnostics).toMatchObject([{ status: "ROAD_NOT_MAPPED", mappedWays: 0 }]);
+	diagnostics.length = 0;
+	expect(
+		await resolveDiscoverySearchReferences(
+			db,
+			alignment.geometry,
+			spatialScope,
+			[first],
+			spatialBbox,
+			async () => {
+				throw Error("rate limited");
+			},
+			diagnostics
+		)
+	).toEqual([]);
+	expect(diagnostics).toMatchObject([{ status: "OSM_UNAVAILABLE" }]);
 	const [roadReference] = await resolveDiscoverySearchReferences(
 		db,
 		alignment.geometry,

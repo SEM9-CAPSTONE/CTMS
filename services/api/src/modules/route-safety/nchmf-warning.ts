@@ -11,40 +11,58 @@ const severity = (value: unknown): SafetySeverity | null => {
 	return result;
 };
 
-export function parseNchmfWarnings(value: unknown, now: number): NchmfWarning[] {
+export function nchmfCommuneId(value: unknown): number | undefined {
+	const id = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+	return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+
+function parseWarning(raw: unknown, now: number): NchmfWarning {
+	const row = objectRecord(raw);
+	const communeId = nchmfCommuneId(row.commune_id);
+	if (communeId === undefined) throw new Error("Invalid NCHMF commune identity");
+	const dataTime = nchmfDate(row.thoigian);
+	const issuedAt = nchmfDate(row.ngay_capnhat);
+	if (
+		(row.sogiodubao !== NCHMF.forecastHours && row.sogiodubao !== String(NCHMF.forecastHours)) ||
+		Date.parse(issuedAt) > now
+	) {
+		throw new Error("Invalid NCHMF issue time or horizon");
+	}
+	const validUntil = new Date(
+		Date.parse(dataTime) + NCHMF.forecastHours * NCHMF.hourMs
+	).toISOString();
+	if (Date.parse(dataTime) > now || Date.parse(validUntil) <= now)
+		throw new Error("NCHMF snapshot is not current");
+	return {
+		communeId,
+		name: [row.commune_name, row.district_name, row.provinceName]
+			.filter((part): part is string => typeof part === "string")
+			.join(", ")
+			.slice(0, 500),
+		dataTime,
+		issuedAt,
+		validUntil,
+		landslide: severity(row.nguycosatlo),
+		flashFlood: severity(row.nguycoluquet),
+	};
+}
+
+export function parseNchmfWarningSnapshot(value: unknown, now: number) {
 	if (!Array.isArray(value) || value.length > NCHMF.maxWarningRows) {
 		throw new Error("Invalid NCHMF warning list");
 	}
 	const warnings = new Map<number, NchmfWarning>();
+	let rejected = 0;
+	let firstError: unknown;
 	for (const raw of value) {
-		const row = objectRecord(raw);
-		if (!Number.isSafeInteger(row.commune_id) || Number(row.commune_id) <= 0) {
-			throw new Error("Invalid NCHMF commune identity");
+		let warning: NchmfWarning;
+		try {
+			warning = parseWarning(raw, now);
+		} catch (error) {
+			rejected++;
+			firstError ??= error;
+			continue;
 		}
-		const dataTime = nchmfDate(row.thoigian);
-		const issuedAt = nchmfDate(row.ngay_capnhat);
-		if (row.sogiodubao !== NCHMF.forecastHours || Date.parse(issuedAt) > now) {
-			throw new Error("Invalid NCHMF issue time or horizon");
-		}
-		const validUntil = new Date(
-			Date.parse(dataTime) + NCHMF.forecastHours * NCHMF.hourMs
-		).toISOString();
-		// Refetching old data never grants it a new validity window.
-		if (Date.parse(dataTime) > now || Date.parse(validUntil) <= now) {
-			throw new Error("NCHMF snapshot is not current");
-		}
-		const warning: NchmfWarning = {
-			communeId: Number(row.commune_id),
-			name: [row.commune_name, row.district_name, row.provinceName]
-				.filter((part): part is string => typeof part === "string")
-				.join(", ")
-				.slice(0, 500),
-			dataTime,
-			issuedAt,
-			validUntil,
-			landslide: severity(row.nguycosatlo),
-			flashFlood: severity(row.nguycoluquet),
-		};
 		// The public feed repeats old commune IDs for their new administrative mappings.
 		const previous = warnings.get(warning.communeId);
 		if (previous && previous.dataTime !== warning.dataTime) {
@@ -61,7 +79,14 @@ export function parseNchmfWarnings(value: unknown, now: number): NchmfWarning[] 
 		}
 		warnings.set(warning.communeId, warning);
 	}
-	return [...warnings.values()];
+	if (rejected && !warnings.size) throw firstError;
+	return { warnings: [...warnings.values()], rejected };
+}
+
+export function parseNchmfWarnings(value: unknown, now: number): NchmfWarning[] {
+	const snapshot = parseNchmfWarningSnapshot(value, now);
+	if (snapshot.rejected) throw new Error("Invalid NCHMF warning list");
+	return snapshot.warnings;
 }
 
 export function warningCandidates(

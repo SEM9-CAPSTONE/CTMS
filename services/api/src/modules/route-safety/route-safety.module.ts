@@ -1,7 +1,9 @@
 import { Module } from "@nestjs/common";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
+import { NchmfBoundaryCacheService } from "./nchmf-boundary-cache.service";
 import { NchmfSafetyService } from "./nchmf-safety.service";
+import { NchmfWmtsService } from "./nchmf-wmts";
 import { OsmWaterService } from "./osm-water.service";
 import { RouteSafetyController } from "./route-safety.controller";
 import { RouteSafetyRepository } from "./route-safety.repository";
@@ -23,6 +25,8 @@ import { WalkingTerrainService } from "./walking-terrain.service";
 		RouteSafetyService,
 		SafetyImportService,
 		NchmfSafetyService,
+		NchmfBoundaryCacheService,
+		NchmfWmtsService,
 		VndmsSafetyService,
 		OsmWaterService,
 		JwtAuthGuard,

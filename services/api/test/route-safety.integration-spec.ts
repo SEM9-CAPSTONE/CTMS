@@ -5,10 +5,17 @@ import { Test } from "@nestjs/testing";
 import request from "supertest";
 import { DataSource } from "typeorm";
 import { AppModule } from "../src/modules/app.module";
+import {
+	type CommuneBoundary,
+	NCHMF_BOUNDARY_MAX_AGE_MS,
+	NchmfBoundaryCacheService,
+} from "../src/modules/route-safety/nchmf-boundary-cache.service";
 import { NchmfSafetyService } from "../src/modules/route-safety/nchmf-safety.service";
+import { mergeNchmfTileCoverage } from "../src/modules/route-safety/nchmf-wmts";
 import { OsmWaterService } from "../src/modules/route-safety/osm-water.service";
 import type { SafetyCandidate } from "../src/modules/route-safety/route-safety.types";
 import { parseSafetyInput } from "../src/modules/route-safety/safety-input";
+import { TerrainCacheService } from "../src/modules/route-safety/terrain-cache.service";
 import { VndmsSafetyService } from "../src/modules/route-safety/vndms-safety.service";
 import { validationExceptionFactory } from "../src/shared/pipes/validation-exception-factory";
 import { assertSafeTestDatabase } from "./support/assert-safe-test-database";
@@ -46,8 +53,12 @@ describe("Route Safety v2 PostGIS and authorization", () => {
 		],
 	};
 	const token = (id: string, role = "host") => jwt.sign({ sub: id, roles: [role] });
+	const externalEvidenceSettings = ["ROUTE_OSM_REUSE_POLICY", "ROUTE_SURVEY_CATALOG"] as const;
+	const previousEvidenceSettings = externalEvidenceSettings.map((key) => process.env[key]);
 	beforeAll(async () => {
 		process.env.ROUTE_SAFETY_APPROVED_SOURCES = source;
+		// Test PostGIS and authorization with fixtures, not the developer's live trail catalog.
+		for (const key of externalEvidenceSettings) process.env[key] = "";
 		const module = await Test.createTestingModule({ imports: [AppModule] })
 			.overrideProvider(NchmfSafetyService)
 			.useValue(liveProvider)
@@ -59,6 +70,8 @@ describe("Route Safety v2 PostGIS and authorization", () => {
 			.useValue({
 				collect: async () => ({ source: { source: "OSM", status: "EMPTY" }, candidates: [] }),
 			})
+			.overrideProvider(TerrainCacheService)
+			.useValue({ get: async () => undefined, set: async () => undefined })
 			.compile();
 		app = module.createNestApplication();
 		app.setGlobalPrefix("api");
@@ -115,6 +128,11 @@ describe("Route Safety v2 PostGIS and authorization", () => {
 		);
 	}, 60000);
 	afterAll(async () => {
+		for (const [index, key] of externalEvidenceSettings.entries()) {
+			const previous = previousEvidenceSettings[index];
+			if (previous === undefined) delete process.env[key];
+			else process.env[key] = previous;
+		}
 		if (db) {
 			await db.query("DELETE FROM trip_incidents WHERE trip_id=ANY($1::uuid[])", [tripIds]);
 			await db.query("DELETE FROM trips WHERE id=ANY($1::uuid[])", [tripIds]);
@@ -158,6 +176,124 @@ describe("Route Safety v2 PostGIS and authorization", () => {
 			.get("/api/route-safety/verified-zones")
 			.set("Authorization", `Bearer ${token(user, role)}`)
 			.query(bounds);
+	it("clips buffered WMTS fragments, unions matching commune identities and preserves gaps", async () => {
+		const polygon = (west: number, east: number): CommuneBoundary["geometry"] => ({
+			type: "Polygon",
+			coordinates: [
+				[
+					[west, 12],
+					[east, 12],
+					[east, 12.1],
+					[west, 12.1],
+					[west, 12],
+				],
+			],
+		});
+		const fragments = [
+			{ id: 42, geometry: polygon(107.9, 108.15), bbox: [108, 12, 108.1, 12.1] },
+			{ id: 42, geometry: polygon(108.05, 108.2), bbox: [108.1, 12, 108.2, 12.1] },
+			{ id: 42, geometry: polygon(108.3, 108.4), bbox: [108.3, 12, 108.4, 12.1] },
+			{ id: 43, geometry: polygon(108.5, 108.6), bbox: [108.5, 12, 108.6, 12.1] },
+		];
+		const { boundaries: merged, complete } = await mergeNchmfTileCoverage(db, fragments);
+		expect(complete).toBe(true);
+		expect(merged.map((b) => b.id).sort()).toEqual([42, 43]);
+		const boundary = merged.find((b) => b.id === 42);
+		expect(boundary?.geometry.type).toBe("MultiPolygon");
+		const [result] = await db.query(
+			"SELECT ST_Area(g) AS area, ST_Covers(g,ST_SetSRID(ST_Point(108.25,12.05),4326)) AS gap FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1),4326) AS g) x",
+			[JSON.stringify(boundary?.geometry)]
+		);
+		expect(Number(result.area)).toBeCloseTo(0.03, 6);
+		expect(result.gap).toBe(false);
+		// A malformed fragment for the same gid must not silently produce LIVE coverage.
+		const partial = await mergeNchmfTileCoverage(db, [
+			...fragments,
+			{
+				id: 42,
+				bbox: [108, 12, 108.1, 12.1],
+				geometry: {
+					type: "Polygon",
+					coordinates: [
+						[
+							[108, 12],
+							[108.1, 12.1],
+							[108, 12.1],
+							[108.1, 12],
+							[108, 12],
+						],
+					],
+				},
+			},
+		]);
+		expect(partial.complete).toBe(false);
+		expect(partial.boundaries.map((b) => b.id).sort()).toEqual([42, 43]);
+	});
+	it("persists only valid NCHMF polygons and isolates provider, age and spatial scope", async () => {
+		const cache = new NchmfBoundaryCacheService(db);
+		const key = `test-${randomUUID()}`;
+		const now = Date.now();
+		const timestamp = (ms: number) => new Date(ms).toISOString();
+		const boundary: CommuneBoundary = {
+			id: 101,
+			geometry: {
+				type: "Polygon",
+				coordinates: [
+					[
+						[108, 12],
+						[108.02, 12],
+						[108.02, 12.02],
+						[108, 12.02],
+						[108, 12],
+					],
+				],
+			},
+		};
+		const bbox = [107.99, 11.99, 108.01, 12.01];
+		try {
+			expect(await cache.store(key, [boundary], timestamp(now))).toBe(1);
+			expect(
+				await cache.store(
+					key,
+					[{ ...boundary, id: 102 }],
+					timestamp(now - NCHMF_BOUNDARY_MAX_AGE_MS - 1)
+				)
+			).toBe(1);
+			expect(
+				await cache.store(
+					key,
+					[
+						{
+							...boundary,
+							id: 103,
+							geometry: {
+								type: "Polygon",
+								coordinates: [
+									[
+										[108, 12],
+										[108.02, 12.02],
+										[108.02, 12],
+										[108, 12.02],
+										[108, 12],
+									],
+								],
+							},
+						},
+					],
+					timestamp(now)
+				)
+			).toBe(0);
+			expect(await cache.store(key, [boundary], timestamp(now - 1000))).toBe(0);
+			const rows = await cache.nearby(key, [101, 102, 103], bbox, now);
+			expect(rows.map((row) => row.id)).toEqual([101]);
+			expect(rows[0].geometry.type).toBe("MultiPolygon");
+			expect(await cache.nearby(`${key}-other`, [101], bbox, now)).toEqual([]);
+			expect(await cache.nearby(key, [101], [105, 20, 105.1, 20.1], now)).toEqual([]);
+			expect(await cache.nearby(key, [101], bbox, now + NCHMF_BOUNDARY_MAX_AGE_MS + 1)).toEqual([]);
+		} finally {
+			await db.query("DELETE FROM nchmf_commune_boundaries WHERE provider_key=$1", [key]);
+		}
+	});
 	it("allows Admin review safety context only after the saved route enters the queue", async () => {
 		const path = `/api/route-safety/review/${route}?source=OSM`;
 		await request(app.getHttpServer()).get(path).expect(401);
@@ -586,7 +722,7 @@ describe("Route Safety v2 PostGIS and authorization", () => {
 			.expect(201);
 		expect(response.body.summary.hostDefinedDangerZones).toBe(1);
 	});
-	it("only exposes positioned incidents on Trips belonging to the requesting Host", async () => {
+	it("only exposes private field advisories for Trips belonging to the requesting Host without publishing raw GPS", async () => {
 		for (const owner of [host, other]) {
 			const trip = randomUUID();
 			tripIds.push(trip);
@@ -599,13 +735,13 @@ describe("Route Safety v2 PostGIS and authorization", () => {
 			);
 			await db.query(
 				`INSERT INTO trip_incidents(id,trip_id,reporter_id,category,severity,description,occurred_at,location,location_status,location_accuracy_meters,location_captured_at)
-			 VALUES ($1,$2,$3,'route_obstruction','high','Trail blocked',now(),ST_SetSRID(ST_MakePoint(108.005,12),4326)::geography,'fresh',5,now())`,
-				[randomUUID(), trip, admin]
+			 VALUES ($1,$2,$3,'route_obstruction',$4,'Trail blocked',now(),ST_SetSRID(ST_MakePoint(108.005,12),4326)::geography,'fresh',5,now())`,
+				[randomUUID(), trip, admin, owner === host ? "high" : "critical"]
 			);
 			await db.query(
 				`INSERT INTO trip_incidents(id,trip_id,reporter_id,category,severity,description,occurred_at,location_status)
-			 VALUES ($1,$2,$3,'route_obstruction','high','No position',now(),'unavailable')`,
-				[randomUUID(), trip, admin]
+			 VALUES ($1,$2,$3,'route_obstruction',$4,'No position',now(),'unavailable')`,
+				[randomUUID(), trip, admin, owner === host ? "high" : "critical"]
 			);
 		}
 		const response = await request(app.getHttpServer())
@@ -614,11 +750,31 @@ describe("Route Safety v2 PostGIS and authorization", () => {
 			.send({ routeId: route, geometry: line })
 			.expect(201);
 		expect(response.body.summary.nearbyIncidents).toBe(1);
-		const fields = response.body.features.features.filter(
+		const rawFeatures = response.body.features.features.filter(
 			(f: { properties: { sourceType: string } }) => f.properties.sourceType === "FIELD_OBSERVATION"
 		);
-		expect(fields).toHaveLength(1);
-		expect(fields[0].properties.verificationStatus).toBe("UNVERIFIED");
+		expect(rawFeatures).toHaveLength(0);
+		const fields = response.body.fieldIncidents.filter(
+			(f: { verificationStatus: string }) => f.verificationStatus === "FIELD_OBSERVATION"
+		);
+		expect(fields).toHaveLength(2);
+		expect(fields).toEqual(
+			expect.arrayContaining(
+				["POTENTIAL_APPLICABILITY", "UNRESOLVED_SCOPE"].map((applicability) =>
+					expect.objectContaining({
+						hazardType: "route_obstruction",
+						severity: "HIGH",
+						lifecycleStatus: "ACTIVE",
+						applicability,
+						fieldObservationCount: 1,
+					})
+				)
+			)
+		);
+		for (const field of fields) {
+			expect(field).not.toHaveProperty("geometry");
+			expect(field).not.toHaveProperty("sourceReference");
+		}
 	});
 	it.each([false, true])(
 		"reads nearby zones across own routes for saved=%s without changing source data",

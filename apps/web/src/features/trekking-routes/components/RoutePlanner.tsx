@@ -120,6 +120,7 @@ export type IncidentDiscovery = {
 	}[];
 	spatialIncidents?: SpatialIncident[];
 	alternative?: Option;
+	spatialReferenceDiagnostics?: { status: string; providerFailure?: string }[];
 	rerouteStatus?: string;
 	routeAssessment?: {
 		blocked: boolean;
@@ -190,6 +191,7 @@ function pollDiscovery(
 ) {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let attempts = 0;
+	let retriedSpatialRateLimit = false;
 	const active = () => !signal.aborted && isCurrent();
 	const run = async () => {
 		if (!active()) return;
@@ -197,7 +199,19 @@ function pollDiscovery(
 			const report = await httpClient.post<IncidentDiscovery>(endpoint, body, { signal });
 			if (!active()) return;
 			onResult(report);
-			if (!investigating(report)) return;
+			if (!investigating(report)) {
+				// One bounded follow-up for the selected route only. The server
+				// independently enforces each provider's Retry-After deadline.
+				if (
+					body.routeId &&
+					!retriedSpatialRateLimit &&
+					report.spatialReferenceDiagnostics?.some((d) => d.providerFailure === "RATE_LIMITED")
+				) {
+					retriedSpatialRateLimit = true;
+					timer = setTimeout(() => void run(), 65000);
+				}
+				return;
+			}
 			if (attempts++ >= MAX_DISCOVERY_POLLS) onFailure();
 			else timer = setTimeout(() => void run(), POLL_DELAY_MS);
 		} catch {
@@ -257,6 +271,33 @@ function retainPartialResult(
 		status: next.status === "UNAVAILABLE" && previous.candidates.length ? "PARTIAL" : next.status,
 	};
 }
+// Area, corridor and location follow-up can describe the same incomplete search.
+// Display one status; retain the underlying evidence and independent safety notices.
+function incidentSearchNotice(result: IncidentDiscovery, hasUnplottedPhysical: boolean) {
+	if (investigating(result)) return "Đang tra cứu vị trí sự cố…";
+	if (result.status === "UNAVAILABLE")
+		return "Không kết nối được nguồn sự cố. Thử chọn lại địa điểm sau.";
+	if (result.status === "LOCATION_UNCONFIRMED")
+		return "Chưa xác định được địa bàn dọc tuyến để tra cứu sự cố.";
+	if (
+		result.status === "PARTIAL" ||
+		result.searchCoverage === "INCOMPLETE" ||
+		result.investigation?.status === "FAILED" ||
+		(hasUnplottedPhysical && result.spatialFollowup?.status === "INCOMPLETE")
+	)
+		return result.candidates.length || result.validatedExtractions.length
+			? "Tra cứu sự cố dọc tuyến chưa đầy đủ."
+			: "Chưa tìm được nguồn phù hợp; tra cứu sự cố dọc tuyến chưa đầy đủ.";
+	if (result.status === "NO_RELEVANT_DATA")
+		return "Chưa tìm được nguồn phù hợp; không có nghĩa là tuyến an toàn.";
+	if (result.status === "NO_RAW_RESULTS")
+		return "Tra cứu hoàn tất nhưng nguồn tìm kiếm không trả kết quả; chưa kết luận an toàn.";
+	if (result.status === "FILTERED_RESULTS")
+		return "Có kết quả tìm kiếm nhưng chưa đạt điều kiện liên quan hoặc liên kết hợp lệ.";
+	if (result.parentAreaStatus === "UNRESOLVED")
+		return "Chưa xác định thêm khu vực quản lý cấp trên.";
+}
+
 export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 	const plotted =
 		result.spatialIncidents?.filter(
@@ -320,6 +361,7 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 		);
 	const physical = unplotted.filter((c) => c.physicalSearchSignal || c.accessSearchSignal);
 	const commercial = unplotted.filter((c) => c.commercialCandidate);
+	const searchNotice = incidentSearchNotice(result, physical.length > 0);
 	const visibleEntries = distinct.filter(
 		({ source, fact }) =>
 			unplotted.includes(source) &&
@@ -366,10 +408,12 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 				className="order-2 px-1 text-xs text-amber-900"
 				aria-label="Thông tin từ nguồn bên ngoài"
 			>
-				{investigating(result) && <output className="block">Đang tra cứu vị trí sự cố…</output>}
-				{result.investigation?.status === "FAILED" && (
-					<p>Tra cứu bổ sung chưa hoàn tất; thông tin đã tìm được vẫn được giữ lại.</p>
-				)}
+				{searchNotice &&
+					(investigating(result) ? (
+						<output className="block">{searchNotice}</output>
+					) : (
+						<p>{searchNotice}</p>
+					))}
 				{result.fieldReconciliations?.some((r) => r.matchedCount > 0) && (
 					<p>
 						Có ghi nhận thực địa có thể liên quan; chưa xác nhận cùng sự cố.
@@ -382,36 +426,8 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 						incident.lifecycleStatus !== "RESOLVED" &&
 						incident.verificationStatus === "FIELD_OBSERVATION"
 				) && <p>Có ghi nhận thực địa có thể liên quan; chưa xác minh vị trí sự cố.</p>}
-				{physical.length > 0 && result.spatialFollowup?.status === "INCOMPLETE" && (
-					<p>Tra cứu vị trí sự cố chưa hoàn tất; thông tin đã tìm được vẫn được giữ lại.</p>
-				)}
 				{commercial.length > 0 && (
 					<p>Có thông tin về hạn chế tổ chức tour; chưa xác minh áp dụng cho chuyến đi.</p>
-				)}
-				{result.status === "UNAVAILABLE" && (
-					<p>Không kết nối được nguồn sự cố. Thử chọn lại địa điểm sau.</p>
-				)}
-				{result.status === "LOCATION_UNCONFIRMED" && (
-					<p>Chưa xác định được địa bàn dọc tuyến để tra cứu sự cố.</p>
-				)}
-				{result.status === "PARTIAL" && (
-					<p>
-						{result.candidates.length
-							? "Một số khu vực dọc tuyến chưa tra cứu được."
-							: "Chưa tìm được nguồn phù hợp; một số khu vực dọc tuyến chưa tra cứu được."}
-					</p>
-				)}
-				{result.status === "NO_RELEVANT_DATA" && (
-					<p>Chưa tìm được nguồn phù hợp; không có nghĩa là tuyến an toàn.</p>
-				)}
-				{result.status === "NO_RAW_RESULTS" && (
-					<p>Tra cứu hoàn tất nhưng nguồn tìm kiếm không trả kết quả; chưa kết luận an toàn.</p>
-				)}
-				{result.status === "FILTERED_RESULTS" && (
-					<p>Có kết quả tìm kiếm nhưng chưa đạt điều kiện liên quan hoặc liên kết hợp lệ.</p>
-				)}
-				{result.parentAreaStatus === "UNRESOLVED" && (
-					<p>Chưa xác định thêm khu vực quản lý cấp trên.</p>
 				)}
 				{reportedConditions.length > 0 && <p>{reportedConditions.join(" ")}</p>}
 			</aside>

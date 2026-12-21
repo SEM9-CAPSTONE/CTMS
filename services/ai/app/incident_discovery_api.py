@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from app.incident_discovery import (
     exact_phrase, geographic_relevance, gemini_extract, location_parts,
     discovery_url, public_url, query_plan, search, scope_phrase, build_evidence_index,
-    SEARCH, EXTRACT, STATUS_RULES, commercial_restriction_candidate, has_phrase, request, fold,
+    SEARCH, EXTRACT, STATUS_RULES, commercial_restriction_candidate, has_phrase, request, fold, publication_date,
 )
 from app.survival_answers import require_token
 from app.incident_spatial_evidence import documented_chainage_origins, deterministic_spatial_extract, followup_plans, limit, spatial_evidence
@@ -277,6 +277,11 @@ def select_discovery_candidates(candidates, limit=8):
         match = next((c for c in ranked if c.get(category)), None)
         if match and len(selected) < limit:
             selected.append(match)
+    # Preserve category coverage, but reserve remaining capacity for recent dated
+    # articles before undated leads, irrespective of publisher rank.
+    dated = sorted((c for c in ranked if publication_date(c.get("sourcePublishedDate"))),
+                   key=lambda c: publication_date(c["sourcePublishedDate"]), reverse=True)
+    selected.extend(c for c in dated if c not in selected)
     selected.extend(c for c in ranked if c not in selected)
     return sorted(selected[:limit], key=rank)
 
@@ -359,8 +364,8 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 scope = report.get("areaScope") or report.get("location")
                 if scope and scope not in candidate["searchScopes"]:
                     candidate["searchScopes"].append(scope)
-                if not candidate["sourcePublishedDate"]:
-                    candidate["sourcePublishedDate"] = hit.get("publishedDate")
+                if not publication_date(candidate.get("sourcePublishedDate")):
+                    candidate["sourcePublishedDate"] = publication_date(hit.get("publishedDate"))
                 candidate["commercialCandidate"] |= bool(hit.get("commercialRestrictionCandidate"))
                 for signal in ("physicalSearchSignal", "accessSearchSignal", "reopeningSearchSignal"):
                     candidate[signal] |= bool(hit.get(signal))
@@ -444,6 +449,8 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 candidate["extractionStatus"] = "NO_RELEVANT_FACTS"
             return False
         candidate["extractionStatus"] = "EVIDENCE_VALIDATED"
+        if not publication_date(candidate.get("sourcePublishedDate")):
+            candidate["sourcePublishedDate"] = publication_date(facts.get("publicationDate"))
         spatial = spatial_evidence(url, content, facts)
         ids = incident_identity(url, facts, spatial, item.get("evidenceReferences"))
         if not any(f.get("evidenceId") == ids["evidenceId"] for f in result["validatedExtractions"]):
