@@ -5,11 +5,23 @@ import type { CreatedTrekkingRoute } from "../types";
 import { type IncidentReference, IncidentReferencePanel } from "./IncidentReferencePanel";
 
 type XY = [number, number];
+type NamedPoint = {
+	name: string;
+	position: XY;
+	rawName?: string;
+	provider?: "MAPTILER" | "NOMINATIM" | "OSM";
+	ref?: string;
+	sourceUrl?: string;
+};
+const pointProvenance = (point?: NamedPoint) =>
+	point?.provider
+		? [point.provider, point.rawName ?? point.name, point.ref].filter(Boolean).join(" · ")
+		: undefined;
 export type DestinationView = {
 	bbox?: [number, number, number, number];
 	center: XY;
 	edges?: XY[][];
-	points?: { position: XY; name: string; start: boolean; approach?: boolean }[];
+	points?: (NamedPoint & { start: boolean; approach?: boolean })[];
 	line?: XY[];
 	referencesSelected?: boolean;
 	spatialIncidents?: SpatialIncident[];
@@ -34,8 +46,8 @@ type Option = Omit<CreatedTrekkingRoute, "status"> & {
 	estimatedDurationMinutes?: number;
 	minimumDurationMinutes?: number;
 	durationEstimateBasis?: string;
-	from?: { name: string; position: XY };
-	to?: { name: string; position: XY };
+	from?: NamedPoint;
+	to?: NamedPoint;
 	source?: "MAPTILER" | "OSM" | "CTMS" | "SURVEY";
 	attribution?: string;
 	assessment?: string;
@@ -153,9 +165,6 @@ const reportedCommercial: Record<string, string> = {
 	CONDITIONAL: "Nguồn báo hoạt động thương mại có điều kiện",
 	PROHIBITED: "Nguồn báo cấm hoạt động thương mại",
 };
-function chainageLabel(m: number) {
-	return `Km${Math.floor(m / 1000)}${m % 1000 ? `+${String(m % 1000).padStart(3, "0")}` : ""}`;
-}
 type Source = IncidentDiscovery["candidates"][number];
 type Fact = IncidentDiscovery["validatedExtractions"][number];
 function sourceKey(source: Source) {
@@ -224,7 +233,16 @@ function retainPartialResult(
 		...next,
 		candidates: [
 			...new Map(
-				[...previous.candidates, ...next.candidates].map((c) => [sourceKey(c), c])
+				[
+					...previous.candidates,
+					...next.candidates.map((c) => ({
+						...c,
+						sourcePublishedDate:
+							c.sourcePublishedDate ??
+							previous.candidates.find((prior) => sourceKey(prior) === sourceKey(c))
+								?.sourcePublishedDate,
+					})),
+				].map((c) => [sourceKey(c), c])
 			).values(),
 		],
 		validatedExtractions: [
@@ -302,26 +320,6 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 		);
 	const physical = unplotted.filter((c) => c.physicalSearchSignal || c.accessSearchSignal);
 	const commercial = unplotted.filter((c) => c.commercialCandidate);
-	// Count distinct domains mentioning a marker, not repeated search hits.
-	// This is a discovery signal only: articles may be syndicated or concern different events.
-	const chainages = new Map<number, Set<string>>();
-	for (const source of physical) {
-		const domain = source.sourceDomain.toLowerCase().replace(/^www\./, "");
-		if (!domain) continue;
-		for (const m of new Set(source.mentionedChainageMeters ?? [])) {
-			if (!Number.isSafeInteger(m) || m < 0) continue;
-			const domains = chainages.get(m) ?? new Set<string>();
-			domains.add(domain);
-			chainages.set(m, domains);
-		}
-	}
-	const commonMarkers = [...chainages]
-		.sort((a, b) => b[1].size - a[1].size || a[0] - b[0])
-		.slice(0, 3)
-		.map(
-			([m, domains]) =>
-				`${chainageLabel(m)}${domains.size > 1 ? ` (${domains.size} tên miền)` : ""}`
-		);
 	const visibleEntries = distinct.filter(
 		({ source, fact }) =>
 			unplotted.includes(source) &&
@@ -384,13 +382,6 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 						incident.lifecycleStatus !== "RESOLVED" &&
 						incident.verificationStatus === "FIELD_OBSERVATION"
 				) && <p>Có ghi nhận thực địa có thể liên quan; chưa xác minh vị trí sự cố.</p>}
-				{physical.length > 0 && (
-					<p>
-						Có nguồn đề cập gián đoạn hoặc hạn chế đi lại.{" "}
-						{commonMarkers.length ? `Mốc được nhắc đến: ${commonMarkers.join(", ")}. ` : ""}Chưa xác
-						định vị trí sự cố trên tuyến và hiện trạng.
-					</p>
-				)}
 				{physical.length > 0 && result.spatialFollowup?.status === "INCOMPLETE" && (
 					<p>Tra cứu vị trí sự cố chưa hoàn tất; thông tin đã tìm được vẫn được giữ lại.</p>
 				)}
@@ -421,9 +412,6 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 				)}
 				{result.parentAreaStatus === "UNRESOLVED" && (
 					<p>Chưa xác định thêm khu vực quản lý cấp trên.</p>
-				)}
-				{unplotted.some((source) => source.geographicStatus === "ADMIN_CONTEXT_UNRESOLVED") && (
-					<p>Chưa xác minh địa bàn của nguồn.</p>
 				)}
 				{reportedConditions.length > 0 && <p>{reportedConditions.join(" ")}</p>}
 			</aside>
@@ -537,6 +525,7 @@ export function RoutePlanner({
 											? {
 													...prior,
 													...c,
+													sourcePublishedDate: c.sourcePublishedDate ?? prior.sourcePublishedDate,
 													physicalSearchSignal:
 														prior.physicalSearchSignal || c.physicalSearchSignal,
 													commercialCandidate: prior.commercialCandidate || c.commercialCandidate,
@@ -1031,6 +1020,7 @@ export function RoutePlanner({
 						<button
 							key={JSON.stringify([pt.name, pt.position, pt.start])}
 							type="button"
+							title={pointProvenance(pt)}
 							className="underline"
 							onClick={() => {
 								// A landmark may identify an existing suggestion, not a new route.
@@ -1063,7 +1053,15 @@ export function RoutePlanner({
 					type="button"
 					data-restricted={!r.eligible}
 					aria-pressed={selected?.id === r.id}
-					title={!r.eligible ? routeRestriction(r) : undefined}
+					title={
+						[
+							!r.eligible ? routeRestriction(r) : undefined,
+							pointProvenance(r.from),
+							pointProvenance(r.to),
+						]
+							.filter(Boolean)
+							.join("\n") || undefined
+					}
 					className="mt-2 block w-full rounded-lg border p-3 text-left aria-pressed:bg-emerald-50 data-[restricted=true]:text-amber-900"
 					onClick={() => preview(r)}
 				>

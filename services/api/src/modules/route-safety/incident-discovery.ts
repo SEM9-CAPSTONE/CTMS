@@ -182,6 +182,7 @@ export type IncidentReport = {
 		reopeningSearchSignal?: boolean;
 		searchScopes?: string[];
 		mentionedChainageMeters?: number[];
+		searchRoadTokens?: { scope: string; road: string; meters: number }[];
 		spatialFollowupLeadIds?: string[];
 	}[];
 	validatedExtractions: (DiscoverySpatialFact & {
@@ -352,6 +353,18 @@ function mergeCandidate(
 		mentionedChainageMeters: [
 			...new Set([...(old.mentionedChainageMeters ?? []), ...(next.mentionedChainageMeters ?? [])]),
 		].slice(0, 12),
+		...(old.searchRoadTokens?.length || next.searchRoadTokens?.length
+			? {
+					searchRoadTokens: Array.from(
+						new Map(
+							[...(old.searchRoadTokens ?? []), ...(next.searchRoadTokens ?? [])].map((token) => [
+								JSON.stringify([token.scope, token.road, token.meters]),
+								token,
+							])
+						).values()
+					).slice(0, 6),
+				}
+			: {}),
 	});
 }
 
@@ -371,11 +384,25 @@ function retainedSpatialEvidence(
 	if (!next || next.status === "INSUFFICIENT") return prior ?? next;
 	const a = prior?.fields.coordinates?.value;
 	const b = next.fields.coordinates?.value;
+	const originA = prior?.fields.chainageOrigin?.value;
+	const originB = next.fields.chainageOrigin?.value;
 	if (
 		prior?.status === "CONFLICT" ||
+		(originA &&
+			originB &&
+			(originA.name.normalize("NFC").trim().toLocaleLowerCase("vi") !==
+				originB.name.normalize("NFC").trim().toLocaleLowerCase("vi") ||
+				originA.road !== originB.road)) ||
 		(a && b && (a.longitude !== b.longitude || a.latitude !== b.latitude || a.crs !== b.crs))
 	)
 		return { ...next, status: "CONFLICT" as const };
+	if (
+		prior?.fields.chainageOrigin &&
+		!originB &&
+		prior.fields.roadReference?.value === next.fields.roadReference?.value &&
+		next.fields.chainage
+	)
+		return { ...next, fields: { ...next.fields, chainageOrigin: prior.fields.chainageOrigin } };
 	return next;
 }
 
@@ -504,9 +531,9 @@ async function refreshScope(
 	const id = randomUUID();
 	const [claim] = await db.query(
 		`WITH claimed AS (UPDATE route_incident_scopes SET next_check=now()+interval '2 minutes',
-report=jsonb_set(jsonb_set(report,'{refreshClaimVersion}','8'::jsonb),'{claimId}',to_jsonb($2::text))
+report=jsonb_set(jsonb_set(report,'{refreshClaimVersion}','10'::jsonb),'{claimId}',to_jsonb($2::text))
  WHERE scope=$1 AND NOT (report ? 'continuationToken' AND COALESCE(report->'investigation'->>'status','') IN ('QUEUED','RUNNING')) AND (next_check<=now() OR (checked_at IS NOT NULL
- AND report->>'refreshClaimVersion' IS DISTINCT FROM '8')) RETURNING scope) SELECT scope FROM claimed`,
+ AND report->>'refreshClaimVersion' IS DISTINCT FROM '10')) RETURNING scope) SELECT scope FROM claimed`,
 		[scope, id]
 	);
 	if (!claim) return publicReport((await readStoredReport(db, scope)) ?? unavailableIncident());
@@ -572,7 +599,7 @@ async function saveReport(
 	// Keep source metadata and validated fields only. Never persist article quotations.
 	const persisted = {
 		...report,
-		refreshClaimVersion: 8,
+		refreshClaimVersion: 10,
 		claimId: id,
 		validatedExtractions: report.validatedExtractions.map((f) => ({
 			incidentId: f.incidentId,
@@ -580,6 +607,7 @@ async function saveReport(
 			sourceUrl: f.sourceUrl,
 			extractionMethod: f.extractionMethod,
 			sourceContentMode: f.sourceContentMode,
+			sourcePermissionId: f.sourcePermissionId,
 			temporalStatus: f.temporalStatus,
 			commercialRestriction: f.commercialRestriction,
 			accessRestriction: f.accessRestriction,

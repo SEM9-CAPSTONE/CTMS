@@ -34,8 +34,10 @@ import { ROUTE_CONTEXT } from "../route-safety/route-context.policy";
 import { estimateRouteDuration } from "../route-safety/route-duration.policy";
 import { RouteSafetyService } from "../route-safety/route-safety.service";
 import type { RouteSafetyResult } from "../route-safety/route-safety.types";
+import { isSafetyGeometry } from "../route-safety/safety-input";
 import {
 	resolveDiscoverySearchArea,
+	resolveDiscoverySearchReferences,
 	resolveDiscoverySpatial,
 } from "../route-safety/spatial-incident";
 import { terrainDistance } from "../route-safety/terrain.policy";
@@ -375,6 +377,24 @@ export class RoutePlanningController {
 		const official = assessment?.spatialIncidents ?? [];
 		const mergedReport = mergeIncidentReports(areaReport, report);
 		const facts = mergedReport.validatedExtractions;
+		// This extent is exclusively a provider query window, not incident geometry.
+		// A geocoded POI often has no usable bbox; search the actual selected route.
+		const routePositions: [number, number][] = route.geometry.coordinates;
+		const referenceBounds =
+			cached.center && routePositions.length >= 2
+				? [
+						Math.max(102, Math.min(cached.center[0], ...routePositions.map((p) => p[0])) - 0.005),
+						Math.max(8, Math.min(cached.center[1], ...routePositions.map((p) => p[1])) - 0.005),
+						Math.min(110, Math.max(cached.center[0], ...routePositions.map((p) => p[0])) + 0.005),
+						Math.min(24, Math.max(cached.center[1], ...routePositions.map((p) => p[1])) + 0.005),
+					]
+				: undefined;
+		const searchReferenceBounds =
+			referenceBounds &&
+			referenceBounds[2] - referenceBounds[0] <= 0.5 &&
+			referenceBounds[3] - referenceBounds[1] <= 0.5
+				? referenceBounds
+				: cached.bbox;
 		const fieldIncidents =
 			assessment?.fieldIncidents ??
 			(await readPersistentFieldIncidents(this.db, route.geometry, {
@@ -408,8 +428,21 @@ export class RoutePlanningController {
 			),
 			cached.bbox
 		);
+		const searchReferences = await resolveDiscoverySearchReferences(
+			this.db,
+			route.geometry,
+			cached.scope,
+			mergedReport.candidates.filter(
+				(c) => !advisory.some((a) => a.sourceUrl === c.sourceUrl && a.geometry)
+			),
+			searchReferenceBounds,
+			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center && searchReferenceBounds
+				? (roads) => this.network.read(cached.center, searchReferenceBounds, false, false, roads)
+				: undefined
+		);
 		const spatialIncidents = [
 			...official,
+			...searchReferences,
 			...(searchArea ? [searchArea] : []),
 			...advisory.filter(
 				(a) => !official.some((o) => o.sourceUrl === a.sourceUrl && o.category === a.category)
@@ -655,6 +688,7 @@ export class RoutePlanningController {
 		const seen = new Set<string>();
 		const items = rows
 			.filter((r: { geometry: unknown; name: string }) => {
+				if (!isSafetyGeometry(r.geometry) || r.geometry.type !== "LineString") return false;
 				const key = JSON.stringify([r.name, r.geometry]);
 				if (seen.has(key)) return false;
 				seen.add(key);

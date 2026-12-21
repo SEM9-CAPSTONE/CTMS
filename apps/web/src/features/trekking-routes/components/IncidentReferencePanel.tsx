@@ -12,7 +12,6 @@ export interface IncidentReference {
 	accessSearchSignal?: boolean;
 	commercialCandidate?: boolean;
 	reopeningSearchSignal?: boolean;
-	// The discovery service only publishes this metadata under an explicit source rights grant.
 	metadataAuthorized?: boolean;
 	sourcePublisher?: string;
 	sourceTitle?: string;
@@ -41,6 +40,19 @@ export function referenceKey(value: string): string | undefined {
 	const url = new URL(safe);
 	url.hash = "";
 	return url.href;
+}
+
+function publishedRank(source: IncidentReference): number {
+	const value = source.sourcePublishedDate ?? "";
+	if (!/^\d{4}-\d{2}-\d{2}(?:T[0-9:.+Z-]+)?$/.test(value)) return Number.NEGATIVE_INFINITY;
+	const day = value.slice(0, 10);
+	const calendarDate = Date.parse(day);
+	const timestamp = Date.parse(value);
+	return Number.isFinite(timestamp) &&
+		Number.isFinite(calendarDate) &&
+		new Date(calendarDate).toISOString().slice(0, 10) === day
+		? timestamp
+		: Number.NEGATIVE_INFINITY;
 }
 
 function PublisherIcon({ src }: { src?: string }) {
@@ -112,6 +124,14 @@ function SourceRow({ source }: { source: IncidentReference }) {
 				<div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-600">
 					<PublisherIcon key={favicon ?? "local"} src={favicon} />
 					<span className="truncate">{publisher}</span>
+					{Number.isFinite(publishedRank(source)) && (
+						<time
+							className="shrink-0 tabular-nums"
+							dateTime={source.sourcePublishedDate ?? undefined}
+						>
+							{source.sourcePublishedDate?.slice(0, 10).split("-").reverse().join("/")}
+						</time>
+					)}
 				</div>
 				<a
 					href={source.sourceUrl}
@@ -145,10 +165,6 @@ function SourceRow({ source }: { source: IncidentReference }) {
 	);
 }
 
-/**
- * The provider supplies prioritized source order. Keep the same content viewport
- * when expanding so the single-map layout does not move as sources are disclosed.
- */
 export function IncidentReferencePanel({ sources }: { sources: IncidentReference[] }) {
 	const [expanded, setExpanded] = useState(false);
 	const content = useRef<HTMLUListElement>(null);
@@ -157,9 +173,17 @@ export function IncidentReferencePanel({ sources }: { sources: IncidentReference
 		const key = referenceKey(source.sourceUrl);
 		if (!key) continue;
 		const prior = unique.get(key);
-		// Preserve priority, but use an authorized metadata record if a duplicate lead had none.
-		if (!prior || (!prior.metadataAuthorized && source.metadataAuthorized))
-			unique.set(key, { ...source, sourceDomain: new URL(key).hostname });
+		if (!prior || (!prior.metadataAuthorized && source.metadataAuthorized)) {
+			unique.set(key, {
+				...source,
+				sourceDomain: new URL(key).hostname,
+				sourcePublishedDate: Number.isFinite(publishedRank(source))
+					? source.sourcePublishedDate
+					: prior?.sourcePublishedDate,
+			});
+		} else if (!Number.isFinite(publishedRank(prior)) && Number.isFinite(publishedRank(source))) {
+			unique.set(key, { ...prior, sourcePublishedDate: source.sourcePublishedDate });
+		}
 	}
 	const geographicRank = (source: IncidentReference) =>
 		source.geographicStatus === "LOCATION_CANDIDATE_REVIEW"
@@ -167,14 +191,10 @@ export function IncidentReferencePanel({ sources }: { sources: IncidentReference
 			: source.geographicStatus === "ADMIN_CONTEXT_SEPARATE"
 				? 1
 				: 2;
-	const publishedRank = (source: IncidentReference) => {
-		const timestamp = Date.parse(source.sourcePublishedDate ?? "");
-		return Number.isFinite(timestamp) ? timestamp : 0;
-	};
-	// Match the existing discovery ordering across independently returned area and corridor
-	// results. It is a reading priority only, never a safety confidence assessment.
 	const all = [...unique.entries()].sort(
 		([, a], [, b]) =>
+			publishedRank(b) - publishedRank(a) ||
+			0 ||
 			Number(
 				!!(
 					b.physicalSearchSignal ||
@@ -194,8 +214,7 @@ export function IncidentReferencePanel({ sources }: { sources: IncidentReference
 			Number(b.sourcePriority === "GOVERNMENT_DOMAIN_REVIEW") -
 				Number(a.sourcePriority === "GOVERNMENT_DOMAIN_REVIEW") ||
 			geographicRank(a) - geographicRank(b) ||
-			Number(!!b.mentionedChainageMeters?.length) - Number(!!a.mentionedChainageMeters?.length) ||
-			publishedRank(b) - publishedRank(a)
+			Number(!!b.mentionedChainageMeters?.length) - Number(!!a.mentionedChainageMeters?.length)
 	);
 	const visible = expanded ? all : all.slice(0, 3);
 	return (

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from app.incident_discovery import (
     DATE_FIELDS, MODEL_FIELDS, PERSIST, ExtractionValidationError, build_evidence_index,
     date_role_supported, evidence_context, evidence_dates, has_phrase, location_parts, resolve_evidence_references,
-    search_name, temporal_access_validation, validate_extraction,
+    search_name, temporal_access_validation, validate_extraction, scope_phrase,
 )
 
 
@@ -37,6 +37,45 @@ def chainage(value):
 
 def chainages(text):
     return {int(m[1]) * 1000 + int(m[2] or 0) for m in re.finditer(KM, text, re.I)}
+
+
+def documented_chainage_origins(url, content, road, scope):
+    """Explicit Km0 relationships only, from authorized original content.
+
+    A named gate/feature must be independently located on this road by OSM.
+    Neither an itinerary start nor a search result's AI summary is an anchor.
+    """
+    if not isinstance(road, str) or not road.strip():
+        return []
+    name, areas = location_parts(scope)
+    if not areas or not scope_phrase(content, areas[0]):
+        return []
+    road_literal = re.escape(road)
+    km0 = r"\bKm\s*0(?:\s*\+\s*0{1,3})?(?![\w+]|\s*\+)"
+    landmark = r"(?P<origin>[^,;:.!?()\n]{3,120}?)"
+    patterns = (
+        rf"{km0}\s+(?:của\s+|trên\s+)?{road_literal}\s+(?:là|tại|ở|đặt tại|nằm tại)\s+{landmark}",
+        rf"{road_literal}\s+(?:có\s+)?{km0}\s+(?:là|tại|ở|đặt tại|nằm tại)\s+{landmark}",
+        rf"{road_literal}\s+(?:bắt đầu tại|bắt đầu từ|có điểm đầu tại)\s+{landmark}\s*\(\s*{km0}\s*\)",
+    )
+    claims = []
+    for segment in build_evidence_index(content, url).values():
+        sentence = segment["text"]
+        if (evidence_context(content, sentence).strip() != sentence
+                or not scope_phrase(sentence, name) and not scope_phrase(sentence, areas[0])
+                or chainages(sentence) != {0}
+                or re.search(r"\b(?:không|chưa|giả định|ước tính|khoảng|gần|dự kiến|có thể|nếu|not|near|approximately)\b", sentence, re.I)):
+            continue
+        for pattern in patterns:
+            match = re.search(pattern + r"(?=\s*[,;.!?]|\s*$)", sentence, re.I)
+            if not match:
+                continue
+            origin = match["origin"].strip()
+            if not re.match(r"(?:cổng|trạm|cầu|ngã ba|ngã tư|điểm|bến|đèo|gate|bridge|junction)\s+\S", origin, re.I):
+                continue
+            claims.append({"value": {"name": origin, "road": road, "sourceUrl": url, "meters": 0},
+                           "evidenceReferences": [segment["id"]]})
+    return claims
 
 
 def deterministic_spatial_extract(url, content, scope):
@@ -318,12 +357,23 @@ def followup_plans(candidates, facts, primary, aliases=(), *, as_of=None):
                                        fact.get("incidentId"), fact.get("affectedRoadOrTrail"),
                                        fact.get("location"))).encode()).hexdigest()[:20]
         incident = fact.get("incidentType") or next(iter(candidate.get("incidentSearchTerms") or []), None) or ("sự cố đường" if candidate.get("physicalSearchSignal") else "hạn chế đi lại")
-        label = " ".join(dict.fromkeys(v for v in [name, *areas[:1], fact.get("affectedRoadOrTrail"),
+        # A road token improves the search query only. It is not an extracted
+        # incident fact and does not transfer event identity or access status.
+        roads = {t["road"] for c, _ in group["members"] for t in c.get("searchRoadTokens", [])
+                 if t.get("scope") == scope and t.get("meters") == marker and t.get("road")}
+        road_hint = next(iter(roads)) if len(roads) == 1 else None
+        label = " ".join(dict.fromkeys(v for v in [name, *areas[:1], fact.get("affectedRoadOrTrail") or road_hint,
                                                    km or fact.get("location"), date, incident] if v))
         for intent, suffix in (("SPATIAL_COORDINATES", "tọa độ vị trí GPS"), ("SPATIAL_REFERENCE", "lý trình mốc đường vị trí sự cố")):
             query = label[:350-len(suffix)-1] + " " + suffix
+            origin_search = (intent == "SPATIAL_REFERENCE" and km and interval
+                             and fact.get("affectedRoadOrTrail")
+                             and not fact.get("spatialEvidence", {}).get("fields", {}).get("chainageOrigin"))
+            if origin_search:
+                query = " ".join(dict.fromkeys([name, *areas[:1], fact["affectedRoadOrTrail"], "Km0 điểm đầu lý trình"]))[:350]
             planned.append({"intent": intent, "query": query, "time_range": None,
                             "searchScope": scope, "aliases": list(aliases) if scope == primary else [],
+                            "chainageOriginSearch": bool(origin_search),
                             "leadId": identity, "targetKey": group["targetKey"],
                             "targetChainageMeters": marker, "validatedContext": bool(fact)})
     return sorted(planned, key=lambda p: p["intent"] != "SPATIAL_COORDINATES")

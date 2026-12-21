@@ -12,8 +12,9 @@ import httpx
 from app.incident_discovery import (
     MODEL_FIELDS, build_evidence_index, gemini_extract, query_plan, resolve_evidence_references,
     validate_extraction, temporal_access_validation, ExtractionValidationError, distinct_incident_evidence,
+    search_road_tokens,
 )
-from app.incident_discovery_api import authorized_sources, discover, router
+from app.incident_discovery_api import authorized_source_scopes, authorized_sources, authorized_tavily_extract, discover, router
 from fastapi import FastAPI
 
 URL = "https://example.com/independent"
@@ -42,6 +43,75 @@ def extractor_for(values):
 
 
 class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    def test_search_road_tokens_are_references_only(self):
+        scope = "Đồi Mây|Tỉnh Lam Sơn"
+        text = "Đồi Mây, Lam Sơn ghi nhận sạt lở tại Km12+900 trên đường Suối Mây."
+        self.assertEqual(search_road_tokens({"content": text}, scope), [
+            {"scope": scope, "road": "đường Suối Mây", "meters": 12900}
+        ])
+        self.assertEqual(search_road_tokens({"content": text.replace("sạt lở", "nguy cơ sạt lở")}, scope), [])
+        self.assertEqual(search_road_tokens({"content": text.replace("Km12+900", "Km12+9000")}, scope), [])
+
+    def test_source_scopes_require_explicit_rights_and_match_path_boundaries(self):
+        rule = {"origin": "https://example.com", "pathPrefix": "/news",
+                "permissionRef": "synthetic publisher license",
+                "allowExtraction": True, "allowDisplayFacts": True, "allowTavilyExtract": True}
+        denied = {**rule, "pathPrefix": "/news/restricted", "allowExtraction": False}
+        with patch.dict(os.environ, {"ROUTE_DISCOVERY_AUTHORIZED_SOURCE_SCOPES": json.dumps([rule, denied])}):
+            scopes = authorized_source_scopes()
+            self.assertEqual(len(scopes), 2)
+            self.assertTrue(authorized_tavily_extract("https://example.com/news/new-article", {}, scopes))
+            for url in ("https://other.example.com/news/new-article",
+                        "https://example.com.evil.test/news/new-article",
+                        "https://example.com/newsroom/new-article",
+                        "https://example.com/news/restricted/article",
+                        "https://example.com/news/%2e%2e/private",
+                        "https://example.com/news/../private"):
+                self.assertFalse(authorized_tavily_extract(url, {}, scopes))
+            article = "https://example.com/news/new-article"
+            self.assertFalse(authorized_tavily_extract(article, {article: {"allowExtraction": False}}, scopes))
+        for invalid in ([{**rule, "origin": "https://*.example.com"}],
+                        [{**rule, "permissionRef": ""}],
+                        [{**rule, "pathPrefix": "/news/../"}]):
+            with patch.dict(os.environ, {"ROUTE_DISCOVERY_AUTHORIZED_SOURCE_SCOPES": json.dumps(invalid)}):
+                self.assertEqual(authorized_source_scopes(), [])
+        with patch.dict(os.environ, {"ROUTE_DISCOVERY_AUTHORIZED_SOURCE_SCOPES": json.dumps([{**rule, "validUntil": "2000-01-01"}])}):
+            self.assertFalse(authorized_tavily_extract("https://example.com/news/new-article", {}))
+
+    async def test_scoped_grant_extracts_new_article_without_url_manifest_entry(self):
+        source = "https://example.com/news/new-article"
+        denied = "https://example.com/other/new-article"
+        rule = {"origin": "https://example.com", "pathPrefix": "/news",
+                "permissionRef": "synthetic publisher license",
+                "allowExtraction": True, "allowDisplayFacts": True, "allowTavilyExtract": True}
+        calls = []
+        def handler(req):
+            if req.url.path.endswith("/extract"):
+                urls = json.loads(req.content)["urls"]
+                calls.extend(urls)
+                return httpx.Response(200, json={"results": [{"url": source, "raw_content": PHYSICAL}]})
+            return httpx.Response(200, json={"results": [
+                {"url": source, "title": PHYSICAL}, {"url": denied, "title": PHYSICAL},
+            ]})
+        place_name, administration = PLACE.split("|")
+        extractor = extractor_for({"location": place_name, "administrativeArea": administration,
+                                   "incidentType": "sạt lở", "physicalCondition": "bị sạt lở",
+                                   "currentStatus": "PERSISTING", "statusObservedDate": "2026-12-12"})
+        with patch.dict(os.environ, {"ROUTE_DISCOVERY_AUTHORIZED_SOURCE_SCOPES": json.dumps([rule])}), \
+             patch("app.incident_discovery_api.source_manifest", return_value={}):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                result = await discover(client, PLACE, "fixture-key", {}, confirmed=True,
+                                        extractor=extractor, spatial_calls=0, allow_provider_extract=True)
+        self.assertEqual(calls, [source])
+        self.assertTrue(result["validatedExtractions"], [
+            (c["sourceUrl"], c["extractionStatus"]) for c in result["candidates"]
+        ])
+        self.assertEqual(result["validatedExtractions"][0]["sourceUrl"], source)
+        self.assertEqual(len(result["validatedExtractions"][0]["sourcePermissionId"]), 64)
+        self.assertEqual(next(c for c in result["candidates"] if c["sourceUrl"] == denied)["extractionStatus"],
+                         "NO_AUTHORIZED_CONTENT")
+        self.assertNotIn(PHYSICAL, json.dumps(result, ensure_ascii=False))
+
     async def test_parent_sources_do_not_displace_other_categories(self):
         place = "Đỉnh Vân Hạc|Tỉnh Ngọc Sơn|Rừng Ánh Bạc"
         def handler(req):

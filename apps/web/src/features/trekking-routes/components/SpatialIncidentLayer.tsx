@@ -31,7 +31,14 @@ export function spatialIncidentFeatures(
 			features.push({
 				type: "Feature",
 				geometry: i.geometry,
-				properties: { id: i.id, kind: "hazard", approximate: approximate(i) },
+				properties: {
+					id: i.id,
+					kind:
+						i.category === "INFORMATION" && i.geometryRole === "REFERENCE_COVERAGE"
+							? "reference"
+							: "hazard",
+					approximate: approximate(i),
+				},
 			});
 		if (i.uncertaintyGeometry)
 			features.push({
@@ -232,19 +239,27 @@ export function SpatialIncidentLayer({
 				incident.temporalStatus ?? ""
 			) && <p>Thông tin cũ hoặc cần kiểm tra lại hiện trạng.</p>}
 			<p>
-				{incident.precision === "ESTIMATED_POINT"
-					? "Vị trí ước tính theo các mốc lý trình; đoạn nét đứt là phạm vi tham chiếu, không phải khu vực sạt lở."
-					: incident.precision === "APPROXIMATE_SEGMENT"
-						? "Đoạn đường tham chiếu theo các mốc lý trình; chưa xác định chính xác phạm vi sự cố."
-						: incident.precision === "APPROXIMATE_AREA"
-							? incident.category === "INFORMATION"
-								? "Khu vực tra cứu, chưa xác định vị trí sự cố"
-								: "Phạm vi tham khảo"
-							: incident.effect === "UNVERIFIED"
-								? "Vị trí có căn cứ; hiện trạng chưa xác minh"
-								: incident.applicability === "CONFIRMED_INTERSECTION"
-									? "Vị trí giao với tuyến đã xác định"
-									: "Cần xác minh phạm vi áp dụng"}
+				{incident.verificationStatus === "UNVERIFIED" &&
+				incident.geometryRole === "REFERENCE_COVERAGE" &&
+				incident.id.startsWith("search-reference:")
+					? incident.category === "INFORMATION"
+						? "Đường tham chiếu, không phải vùng sạt lở được xác định."
+						: "Mốc đường đã được định vị trên bản đồ; vị trí và hiện trạng sự cố chưa được xác minh."
+					: incident.precision === "ESTIMATED_POINT"
+						? incident.accuracyKind === "ORIGIN_CHAINAGE"
+							? "Vị trí ước tính theo khoảng cách từ Km0 trên đường đã xác định; chưa biết sai số."
+							: "Vị trí ước tính theo các mốc lý trình; đoạn nét đứt là phạm vi tham chiếu, không phải khu vực sạt lở."
+						: incident.precision === "APPROXIMATE_SEGMENT"
+							? "Đoạn đường tham chiếu theo các mốc lý trình; chưa xác định chính xác phạm vi sự cố."
+							: incident.precision === "APPROXIMATE_AREA"
+								? incident.category === "INFORMATION"
+									? "Khu vực tra cứu, chưa xác định vị trí sự cố"
+									: "Phạm vi tham khảo"
+								: incident.effect === "UNVERIFIED"
+									? "Vị trí có căn cứ; hiện trạng chưa xác minh"
+									: incident.applicability === "CONFIRMED_INTERSECTION"
+										? "Vị trí giao với tuyến đã xác định"
+										: "Cần xác minh phạm vi áp dụng"}
 			</p>
 			{incident.sourceUrl.startsWith("https://") && (
 				<a
@@ -267,7 +282,12 @@ export function SpatialIncidentLayer({
 				</a>
 			)}
 			{incident.referenceUrls
-				?.filter((url) => url !== incident.referenceUrl && url.startsWith("https://"))
+				?.filter(
+					(url) =>
+						url !== incident.referenceUrl &&
+						url !== incident.sourceUrl &&
+						url.startsWith("https://")
+				)
 				.map((url, index) => (
 					<a
 						key={url}

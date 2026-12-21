@@ -5,9 +5,11 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
+from datetime import date, datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -19,7 +21,7 @@ from app.incident_discovery import (
     SEARCH, EXTRACT, STATUS_RULES, commercial_restriction_candidate, has_phrase, request, fold,
 )
 from app.survival_answers import require_token
-from app.incident_spatial_evidence import deterministic_spatial_extract, followup_plans, limit, spatial_evidence
+from app.incident_spatial_evidence import documented_chainage_origins, deterministic_spatial_extract, followup_plans, limit, spatial_evidence
 
 router = APIRouter()
 # Bounded concurrently across discovery jobs in this AI process.
@@ -76,7 +78,7 @@ def source_manifest():
 def source_metadata(url, manifest):
     """Display metadata and each optional image require explicit operator permission."""
     entry = manifest.get(url)
-    if not isinstance(entry, dict) or entry.get("allowDisplayMetadata") is not True or not isinstance(entry.get("permissionRef"), str) or not entry["permissionRef"].strip():
+    if not isinstance(entry, dict) or entry.get("allowDisplayMetadata") is not True or not isinstance(entry.get("permissionRef"), str) or not entry["permissionRef"].strip() or not _permission_active(entry):
         return {}
     data = {key: entry[key].strip() for key, max_len in (("sourceTitle", 300), ("sourceDescription", 360), ("sourcePublisher", 100))
             if isinstance(entry.get(key), str) and 0 < len(entry[key].strip()) <= max_len}
@@ -101,19 +103,121 @@ def authorized_sources():
             if isinstance(entry, dict) and public_url(url) == url and url.startswith("https://")
             and entry.get("allowExtraction") is True and entry.get("allowDisplayFacts") is True
             and isinstance(entry.get("permissionRef"), str) and entry["permissionRef"].strip()
+            and _permission_active(entry)
             and isinstance(entry.get("content"), str) and len(entry["content"].encode("utf-8")) <= 18000
         }
     except (OSError, ValueError, TypeError, AttributeError):
         return {}
 
 
-def authorized_tavily_extract(url, manifest):
-    """An explicit source-specific grant; search results alone never grant rights."""
-    entry = manifest.get(url)
-    return (isinstance(entry, dict) and discovery_url(url)[0] == url
+def _scope_path(path):
+    """Reject ambiguous path encodings before matching a licensed path prefix."""
+    if not isinstance(path, str) or not path.startswith("/") or re.search(r"%(?:2f|5c|2e|25)", path, re.I):
+        return None
+    try:
+        decoded = unquote(path, errors="strict")
+    except (ValueError, UnicodeError):
+        return None
+    if ("//" in decoded or any(c in decoded for c in ("\\", "%", "?", "#", ";"))
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in decoded)
+            or any(part in (".", "..") for part in decoded.split("/"))):
+        return None
+    return decoded.rstrip("/") or "/"
+
+
+def authorized_source_scopes():
+    """Operator-configured rights scopes, not a list of incident URLs or coordinates.
+
+    Every rule requires an exact HTTPS origin, an explicit path boundary and a
+    real permission reference. Invalid configuration grants no scoped access.
+    A more specific rule may deny access; overlapping equal rules fail closed.
+    """
+    raw = os.getenv("ROUTE_DISCOVERY_AUTHORIZED_SOURCE_SCOPES", "").strip()
+    if not raw or len(raw.encode("utf-8")) > 32768:
+        return []
+    try:
+        rules = json.loads(raw)
+        if not isinstance(rules, list) or len(rules) > 100:
+            return []
+        checked = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                return []
+            origin = rule.get("origin")
+            path = _scope_path(rule.get("pathPrefix"))
+            ref = rule.get("permissionRef")
+            if (not isinstance(origin, str) or not re.fullmatch(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+", origin)
+                    or discovery_url(origin)[0] != origin or path is None
+                    or not isinstance(ref, str) or not 0 < len(ref.strip()) <= 300
+                    or any(type(rule.get(flag)) is not bool for flag in
+                           ("allowExtraction", "allowDisplayFacts", "allowTavilyExtract"))):
+                return []
+            expires = rule.get("validUntil")
+            if expires is not None and (not isinstance(expires, str)
+                    or date.fromisoformat(expires).isoformat() != expires):
+                return []
+            checked.append({**rule, "pathPrefix": path})
+        return checked
+    except (ValueError, TypeError, UnicodeError):
+        return []
+
+
+def _permission_active(entry):
+    expires = entry.get("validUntil")
+    if expires is None:
+        return True
+    try:
+        return (isinstance(expires, str) and date.fromisoformat(expires).isoformat() == expires
+                and date.fromisoformat(expires) >= datetime.now(timezone.utc).date())
+    except (TypeError, ValueError):
+        return False
+
+
+def _extract_granted(entry):
+    return (isinstance(entry, dict)
             and entry.get("allowExtraction") is True and entry.get("allowDisplayFacts") is True
             and entry.get("allowTavilyExtract") is True
-            and isinstance(entry.get("permissionRef"), str) and bool(entry["permissionRef"].strip()))
+            and isinstance(entry.get("permissionRef"), str) and bool(entry["permissionRef"].strip())
+            and _permission_active(entry))
+
+
+def source_extraction_grant(url, manifest, scopes):
+    """Resolve one explicit grant; URL entries take precedence over scope rules."""
+    if not url or discovery_url(url)[0] != url:
+        return None
+    if url in manifest:
+        entry = manifest[url]
+        return entry if _extract_granted(entry) else None
+    u = urlsplit(url)
+    path = _scope_path(u.path or "/")
+    if path is None:
+        return None
+    origin = "https://" + (u.hostname or "")
+    matching = [r for r in scopes if r["origin"] == origin and
+                (r["pathPrefix"] == "/" or path == r["pathPrefix"] or path.startswith(r["pathPrefix"] + "/"))]
+    if not matching:
+        return None
+    best = max(len(r["pathPrefix"]) for r in matching)
+    most_specific = [r for r in matching if len(r["pathPrefix"]) == best]
+    if len(most_specific) != 1 or not _extract_granted(most_specific[0]):
+        return None
+    return most_specific[0]
+
+
+def authorized_tavily_extract(url, manifest, scopes=None):
+    """Search results alone never grant rights."""
+    return source_extraction_grant(url, manifest, authorized_source_scopes() if scopes is None else scopes) is not None
+
+
+def has_authorized_provider_sources(manifest, scopes):
+    return (any(authorized_tavily_extract(url, manifest, []) for url in manifest)
+            or any(_extract_granted(rule) for rule in scopes))
+
+
+def permission_id(grant):
+    """Auditable stable reference without exposing an internal contract reference."""
+    ref = grant.get("permissionRef") if isinstance(grant, dict) else None
+    return hashlib.sha256(ref.strip().encode()).hexdigest() if isinstance(ref, str) and ref.strip() else None
 
 
 async def read_authorized_tavily_content(client, url, key):
@@ -191,6 +295,7 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
     result = empty("UNAVAILABLE")
     hits = {}
     manifest = source_manifest()
+    source_scopes = authorized_source_scopes()
     completed = 0
     raw_count = 0
     primary = name + "|" + areas[0]
@@ -261,6 +366,13 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                     candidate[signal] |= bool(hit.get(signal))
                 candidate["incidentSearchTerms"] = list(dict.fromkeys(candidate.get("incidentSearchTerms", []) + hit.get("incidentSearchTerms", [])))[:3]
                 candidate["mentionedChainageMeters"] = sorted(set(candidate["mentionedChainageMeters"] + hit.get("mentionedChainageMeters", [])))[:12]
+                # Lookup tokens only. They are not validatedExtractions and cannot
+                # establish the presence, status or footprint of an incident.
+                tokens = candidate.setdefault("searchRoadTokens", []) if hit.get("searchRoadTokens") else None
+                if tokens is not None:
+                    for token in hit["searchRoadTokens"]:
+                        if token not in tokens and len(tokens) < 6:
+                            tokens.append(token)
 
     blocked = {"RATE_LIMITED", "AUTH_REQUIRED", "QUOTA_OR_PLAN_BLOCKED"}
     if continuation_token:
@@ -307,6 +419,8 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
     content_attempted = set()
     content_budget_blocked = quota_blocked
     parsed_sources = set()
+    reference_content = dict(authorized)
+    reference_permissions = {url: permission_id(manifest.get(url)) for url in authorized}
     deadline = asyncio.get_running_loop().time() + 20
 
     def retain_extraction(candidate, content, item, method, content_mode):
@@ -337,6 +451,7 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 **ids, "sourceUrl": url, "verificationStatus": "EVIDENCE_VALIDATED",
                 "extractionMethod": method,
                 "sourceContentMode": content_mode,
+                **({"sourcePermissionId": reference_permissions[url]} if reference_permissions.get(url) else {}),
                 "temporalStatus": item["accessValidation"]["temporalStatus"],
                 **{f: facts.get(f) for f in ("incidentType", "physicalCondition", "accessRestriction",
                                            "commercialRestriction", "restrictionScope", "statusObservedDate",
@@ -347,15 +462,27 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
             })
         return True
 
-    async def extract_candidates(candidates, *, followup=False):
+    async def extract_candidates(candidates, *, followup=False, before_reference=False):
         nonlocal attempted, content_budget_blocked
         tokens = limit("ROUTE_SPATIAL_FOLLOWUP_GEMINI_TOKENS", 1024, 1024) if followup else 4096
         for candidate in sorted(candidates, key=lambda c: not c.get("commercialCandidate")):
             url = candidate["sourceUrl"]
-            content = authorized.get(url)
-            content_mode = "AUTHORIZED_MANIFEST"
+            content = reference_content.get(url)
+            content_mode = "AUTHORIZED_MANIFEST" if url in authorized else "AUTHORIZED_TAVILY_EXTRACT"
+            grant = source_extraction_grant(url, manifest, source_scopes)
+            # Reserve one of the existing two retrievals for an explicitly
+            # identified missing Km0 investigation, without starving commercial leads.
+            reserve_reference_call = ((not followup or before_reference) and len(content_attempted) >= 1
+                and not candidate.get("commercialCandidate")
+                and (spatial_calls is None or spatial_calls > 1)
+                and limit("ROUTE_SPATIAL_FOLLOWUP_CALLS", 4, 4) > 1
+                and limit("ROUTE_SPATIAL_FOLLOWUP_ROUNDS", 2, 2) == 2
+                and limit("ROUTE_SPATIAL_FOLLOWUP_SECONDS", 30, 30) > 0
+                and any(f.get("spatialEvidence", {}).get("fields", {}).get("chainage")
+                        and not f.get("spatialEvidence", {}).get("fields", {}).get("chainageOrigin")
+                        for f in result["validatedExtractions"]))
             if (allow_provider_extract and not content and key and not content_budget_blocked and url not in content_attempted
-                    and len(content_attempted) < 2 and authorized_tavily_extract(url, manifest)
+                    and len(content_attempted) < 2 and grant and not reserve_reference_call
                     and asyncio.get_running_loop().time() < deadline):
                 content_attempted.add(url)
                 content_mode = "AUTHORIZED_TAVILY_EXTRACT"
@@ -368,8 +495,13 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 content_budget_blocked |= status in blocked
                 if not content:
                     candidate["extractionStatus"] = "UNAVAILABLE"
+                else:
+                    reference_permissions[url] = permission_id(grant)
             if not content:
+                if grant and candidate["extractionStatus"] == "NO_AUTHORIZED_CONTENT":
+                    candidate["extractionStatus"] = "NOT_RUN"
                 continue
+            reference_content[url] = content
             if not any(geographic_relevance({"url": url, "title": "", "content": content}, scope) == "LOCATION_CANDIDATE_REVIEW" for scope in (primary, parent)):
                 candidate["extractionStatus"] = "SOURCE_SCOPE_UNVERIFIED"
                 continue
@@ -409,7 +541,33 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 continue
             for item in extraction.get("incidents", [extraction]):
                 retain_extraction(candidate, content, item, "GEMINI", content_mode)
+    def enrich_chainage_origins():
+        for fact in result["validatedExtractions"]:
+            spatial = fact.get("spatialEvidence", {})
+            fields = spatial.get("fields", {})
+            road = fields.get("roadReference", {}).get("value")
+            if not road or not fields.get("chainage") or spatial.get("status") == "CONFLICT":
+                continue
+            claims = []
+            for url, content in reference_content.items():
+                for claim in documented_chainage_origins(url, content, road, location):
+                    if reference_permissions.get(url):
+                        claim["value"]["sourcePermissionId"] = reference_permissions[url]
+                    claims.append(claim)
+            existing = fields.get("chainageOrigin")
+            if existing:
+                claims.append(existing)
+            if len({fold(c["value"]["name"]) for c in claims}) > 1:
+                fields.pop("chainageOrigin", None)
+                spatial["status"] = "CONFLICT"
+            elif claims:
+                fields["chainageOrigin"] = claims[0]
+            # Evidence changes must update the evidence identity as well.
+            if claims:
+                fact.update(incident_identity(fact["sourceUrl"], fact, spatial, fact.get("evidenceReferences")))
+
     await extract_candidates(result["candidates"])
+    enrich_chainage_origins()
     # Independent bounded follow-up budget per scope; retain base discovery/ranking.
     # New sources are evaluated independently, never merged into a prior incident.
     result["spatialVersion"] = 2
@@ -476,8 +634,33 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
             new = select_discovery_candidates((c for url, c in hits.items() if url not in original), limit=4-len(added)) if len(added) < 4 else []
             original.update(hits)
             added.extend(new)
+            # A Km0 article may contain no incident at all. It must still pass
+            # the exact same source policy and the shared quota.
+            # Give confirmed commercial candidates their existing priority.
+            await extract_candidates([c for c in new if c.get("commercialCandidate")],
+                                     followup=True, before_reference=intent == "SPATIAL_COORDINATES")
+            for url in dict.fromkeys(u for r in responses for u in r.get("referenceLinks", [])):
+                grant = source_extraction_grant(url, manifest, source_scopes)
+                if (url in reference_content or url in content_attempted or not allow_provider_extract
+                        or not key or content_budget_blocked or len(content_attempted) >= 2
+                        or not grant
+                        or asyncio.get_running_loop().time() >= deadline):
+                    continue
+                content_attempted.add(url)
+                try:
+                    async with asyncio.timeout_at(deadline):
+                        async with _spatial_slots:
+                            content, status = await read_authorized_tavily_content(client, url, key)
+                    if content:
+                        reference_content[url] = content
+                        reference_permissions[url] = permission_id(grant)
+                    content_budget_blocked |= status in blocked
+                except (TimeoutError, httpx.HTTPError):
+                    interrupted = True
             # Existing two-extraction cap is shared, including follow-up results.
-            await extract_candidates(new, followup=True)
+            await extract_candidates([c for c in new if not c.get("commercialCandidate")],
+                                     followup=True, before_reference=intent == "SPATIAL_COORDINATES")
+            enrich_chainage_origins()
             if content_budget_blocked or any(r.get("status") in blocked for r in responses):
                 interrupted = True
                 break
@@ -516,10 +699,11 @@ async def planning_search(client, query, *, itinerary):
         queries.append(query + " điểm tham quan đỉnh núi đài quan sát thác")
     manifest = source_manifest()
     authorized = authorized_sources()
+    source_scopes = authorized_source_scopes()
     # The route planner consumes evidence-backed reference names, not these
     # search links. Without any authorized extraction content, a search cannot
     # produce a usable itinerary reference. Incident discovery is independent.
-    if itinerary and not authorized:
+    if itinerary and not authorized and not has_authorized_provider_sources(manifest, source_scopes):
         return {"status": "NO_AUTHORIZED_CONTENT", "references": [], "sources": [], "names": []}
     sources = {}
     status = "UNAVAILABLE"
@@ -561,8 +745,20 @@ async def planning_search(client, query, *, itinerary):
         except Exception:
             provider, gemini_key = None, None
         if provider == "gemini" and gemini_key:
-            for url in [url for url in sources if url in authorized][:1]:
-                content = authorized[url]
+            eligible = [url for url in sources if url in authorized or
+                        authorized_tavily_extract(url, manifest, source_scopes)]
+            eligible.sort(key=lambda url: url not in authorized)
+            for url in eligible[:1]:
+                content = authorized.get(url)
+                if not content:
+                    try:
+                        async with asyncio.timeout_at(deadline):
+                            async with _spatial_slots:
+                                content, _ = await read_authorized_tavily_content(client, url, key)
+                    except (TimeoutError, httpx.HTTPError):
+                        continue
+                if not content:
+                    continue
                 if not (scope_phrase(content, query.split(",")[0]) if itinerary else exact_phrase(content, query.split(",")[0])):
                     continue
                 index = build_evidence_index(content, url)
@@ -651,8 +847,8 @@ async def diagnostic_run(scopes, *, authorized_extraction=False, deferred_spatia
     if authorized_extraction:
         authorized = authorized_sources()
         manifest = source_manifest()
-        if not authorized and not any(authorized_tavily_extract(url, manifest) for url in manifest):
-            raise SystemExit("No authorized extraction content configured; run search-only or configure an approved manifest")
+        if not authorized and not has_authorized_provider_sources(manifest, authorized_source_scopes()):
+            raise SystemExit("No authorized extraction content configured; run search-only or configure an approved source policy")
     async with httpx.AsyncClient(timeout=4, follow_redirects=False, trust_env=False) as client:
         for scope in scopes:
             queries = []

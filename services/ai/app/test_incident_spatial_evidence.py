@@ -8,7 +8,7 @@ import httpx
 from app.incident_discovery import build_evidence_index
 from app.incident_discovery_api import diagnostic_run, discover, incident_identity
 from fastapi import HTTPException
-from app.incident_spatial_evidence import chainages, followup_plans, spatial_evidence
+from app.incident_spatial_evidence import chainages, documented_chainage_origins, followup_plans, spatial_evidence
 from app.test_incident_discovery import extractor_for
 
 URL = "https://example.com/independent"
@@ -24,6 +24,17 @@ def facts(text=TEXT, location="Km12+00"):
 
 
 class SpatialEvidenceTests(unittest.TestCase):
+    def test_explicit_km0_origin_not_itinerary_start(self):
+        text = f"Km0 của {ROAD} tại Cổng Rừng Mây Tím, tỉnh Lam Vu."
+        claims = documented_chainage_origins(URL, text, ROAD, SCOPE)
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(claims[0]["value"]["meters"], 0)
+        self.assertEqual(claims[0]["value"]["sourceUrl"], URL)
+        self.assertIn(claims[0]["evidenceReferences"][0], build_evidence_index(text, URL))
+        for invalid in (text.replace("Km0", "Km1"), text.replace("tại", "gần"),
+                        text.replace("Km0 của", "Chuyến đi theo"), text.replace("Lam Vu", "Nơi Khác")):
+            self.assertEqual(documented_chainage_origins(URL, invalid, ROAD, SCOPE), [])
+
     def test_explicit_coordinates_and_chainage_reference_original_unicode(self):
         evidence = spatial_evidence(URL, TEXT, facts())
         self.assertEqual(evidence["fields"]["coordinates"]["value"],

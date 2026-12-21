@@ -7,6 +7,8 @@ import { type MappedDestination, requestPedestrianLeg } from "./trail-network";
 
 type Point = {
 	name: string;
+	rawName?: string;
+	provider?: "MAPTILER" | "NOMINATIM" | "OSM";
 	position: number[];
 	start: boolean;
 	ref: string;
@@ -32,6 +34,19 @@ const fold = (s: string) =>
 		.trim();
 const distance = (a: number[], b: number[]) =>
 	111320 * Math.hypot((a[0] - b[0]) * Math.cos((a[1] * Math.PI) / 180), a[1] - b[1]);
+// A bilingual generic visitor-centre label is not two different names.
+// Keep the provider's exact name and ID for traceability; never rename a
+// specific landmark or infer an official name from a generic category.
+const displayName = (name: string) =>
+	/^trung tam (du khach|don khach) visitor cent(er|re)$/.test(fold(name))
+		? "Trung tâm du khách"
+		: name;
+const namedPoint = (point: Point): Point => ({
+	...point,
+	rawName: point.rawName ?? point.name,
+	name: displayName(point.name),
+	provider: point.provider ?? (point.ref.startsWith("osm.") ? "OSM" : "MAPTILER"),
+});
 const failure = (e: unknown) =>
 	e instanceof Error && e.name === "TimeoutError"
 		? "TIMEOUT"
@@ -157,7 +172,9 @@ export async function discoverLandmarks({
 		scenicKind(fold(selected.name)) !== "OTHER" &&
 		!/^đình /iu.test(selected.name)
 	) {
-		points.push({ name: selected.name, position: center, start: false, ref: selected.id });
+		points.push(
+			namedPoint({ name: selected.name, position: center, start: false, ref: selected.id })
+		);
 		destinationKinds.set(selected.id, scenicKind(fold(selected.name)));
 	}
 	const queries = points.some((point) => !point.start)
@@ -282,13 +299,17 @@ export async function discoverLandmarks({
 					reject("ROLE");
 					continue;
 				}
-				points.push({
-					name,
-					position: p,
-					start,
-					ref: f.id,
-					...(approach ? { approach: true } : {}),
-				});
+				points.push(
+					namedPoint({
+						name,
+						position: p,
+						start,
+						ref: f.id,
+						provider: "MAPTILER",
+						sourceUrl: "https://www.maptiler.com/",
+						...(approach ? { approach: true } : {}),
+					})
+				);
 				if (!start) destinationKinds.set(f.id, kind);
 			}
 		}
@@ -314,6 +335,57 @@ export async function discoverLandmarks({
 	if (!errors.length && points.some((p) => p.start) && !points.some((p) => !p.start)) {
 		await search(["Viewpoint", "Waterfall", "Peak"], true);
 	}
+	// Start routing already resolved pairs while the independent itinerary and
+	// OSM lookups are still running. Reserve most of the six-call budget for
+	// additional destinations from those sources.
+	const attemptedPairs = new Set<string>();
+	const pairKey = ({ from, to }: { from: Point; to: Point }) => JSON.stringify([from.ref, to.ref]);
+	const routePairs = (pairs: { from: Point; to: Point }[]) =>
+		Promise.all(
+			pairs.map(async ({ from, to }) => {
+				attemptedPairs.add(pairKey({ from, to }));
+				try {
+					const coordinates = await requestPedestrianLeg(
+						[from, to].map(({ position: [lon, lat] }) => ({ lon, lat, waypoint: true })),
+						key
+					);
+					if (
+						!coordinates ||
+						coordinates.length < 3 ||
+						coordinates.length > 10000 ||
+						coordinates.some(
+							(p, i) =>
+								p.length !== 2 ||
+								!p.every(Number.isFinite) ||
+								distance(center, p) > 30000 ||
+								(i > 0 && distance(coordinates[i - 1], p) > 500)
+						)
+					) {
+						errors.push("INVALID_LEG");
+						return;
+					}
+					if (
+						distance(from.position, coordinates[0]) > 50 ||
+						distance(to.position, coordinates[coordinates.length - 1]) > 50
+					) {
+						errors.push("ENDPOINT_MISMATCH");
+						return;
+					}
+					routes.push({ from, to, coordinates });
+				} catch (e) {
+					errors.push(`ROUTING_${failure(e)}`);
+				}
+			})
+		);
+	const initialEnds = points.filter((p) => !p.start);
+	const exactEnd = selected && initialEnds.find((p) => p.ref === selected.id);
+	const initialPairs = (exactEnd ? [exactEnd] : initialEnds)
+		.flatMap((to) => {
+			const from = points.find((p) => p.start && distance(p.position, to.position) > 250);
+			return from ? [{ from, to }] : [];
+		})
+		.slice(0, 2);
+	const initialRouting = routePairs(initialPairs);
 	const [resolvedReferences, osmPoints] = await Promise.all([
 		references.catch(() => []),
 		mappedPoints.catch(() => []),
@@ -323,14 +395,15 @@ export async function discoverLandmarks({
 			(p) =>
 				p.start === point.start &&
 				(p.ref === point.ref ||
-					(fold(p.name) === fold(point.name) && distance(p.position, point.position) < 50))
+					(fold(p.name) === fold(displayName(point.name)) &&
+						distance(p.position, point.position) < 50))
 		);
 		if (existing) {
 			evidenced.add(existing.ref);
 			if (kind !== "OTHER") destinationKinds.set(existing.ref, kind);
 			return;
 		}
-		points.push(point);
+		points.push(namedPoint(point));
 		evidenced.add(point.ref);
 		if (!point.start) destinationKinds.set(point.ref, kind);
 	};
@@ -353,6 +426,7 @@ export async function discoverLandmarks({
 				position: f.center,
 				start: role === "ORIGIN",
 				ref: f.id,
+				provider: f.provider,
 				sourceUrl: f.sourceUrl,
 				...(approach ? { approach: true } : {}),
 			},
@@ -383,6 +457,7 @@ export async function discoverLandmarks({
 					start: true,
 					approach: true,
 					ref: feature.id,
+					provider: feature.provider,
 					sourceUrl: feature.sourceUrl,
 				},
 				"OTHER"
@@ -431,49 +506,18 @@ export async function discoverLandmarks({
 		uniqueEnds.add(to.ref);
 		return true;
 	});
-	const pairs = [
+	const rankedPairs = [
 		...firstPairs,
 		...eligiblePairs.filter((pair) => !firstPairs.includes(pair)),
-	].slice(0, 6);
-	await Promise.all(
-		pairs.map(async ({ from, to }) => {
-			try {
-				const coordinates = await requestPedestrianLeg(
-					[from, to].map(({ position: [lon, lat] }) => ({ lon, lat, waypoint: true })),
-					key
-				);
-				if (
-					!coordinates ||
-					coordinates.length < 3 ||
-					coordinates.length > 10000 ||
-					coordinates.some(
-						(p, i) =>
-							p.length !== 2 ||
-							!p.every(Number.isFinite) ||
-							distance(center, p) > 30000 ||
-							(i > 0 && distance(coordinates[i - 1], p) > 500)
-					)
-				) {
-					errors.push("INVALID_LEG");
-					return;
-				}
-				if (
-					distance(from.position, coordinates[0]) > 50 ||
-					distance(to.position, coordinates[coordinates.length - 1]) > 50
-				) {
-					errors.push("ENDPOINT_MISMATCH");
-					return;
-				}
-				routes.push({ from, to, coordinates });
-			} catch (e) {
-				errors.push(`ROUTING_${failure(e)}`);
-			}
-		})
-	);
+	];
+	const remainingPairs = rankedPairs
+		.filter((pair) => !attemptedPairs.has(pairKey(pair)))
+		.slice(0, Math.max(0, 6 - attemptedPairs.size));
+	await Promise.all([initialRouting, routePairs(remainingPairs)]);
 	routes.sort(
 		(a, b) =>
-			pairs.findIndex((p) => p.from === a.from && p.to === a.to) -
-			pairs.findIndex((p) => p.from === b.from && p.to === b.to)
+			rankedPairs.findIndex((p) => p.from === a.from && p.to === a.to) -
+			rankedPairs.findIndex((p) => p.from === b.from && p.to === b.to)
 	);
 	return result(
 		routes.length
@@ -486,32 +530,33 @@ export async function screenLandmarks(
 	db: DataSource,
 	data: Awaited<ReturnType<typeof discoverLandmarks>>
 ) {
-	const items = [];
-	for (const { from, to, coordinates } of data.routes) {
-		const geometry = { type: "LineString", coordinates };
-		const [check] = await db.query(
-			`SELECT ST_Length(g::geography) meters,d.effect,d.reason FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1::text),4326) g) r LEFT JOIN LATERAL (SELECT * FROM ctms_route_access(g::geography,now(),now()+interval '1 microsecond') WHERE effect<>'WARN_ONLY' LIMIT 1) d ON true WHERE ST_IsSimple(g) AND ST_IsValid(g)`,
-			[JSON.stringify(geometry)]
-		);
-		if (!Number.isFinite(check?.meters) || check.meters <= 0) continue;
-		items.push({
-			id: createHash("sha256").update(JSON.stringify(geometry)).digest("hex"),
-			source: "MAPTILER",
-			name: `${from.name} – ${to.name}`.slice(0, 140),
-			geometry,
-			from,
-			to,
-			lengthMeters: check.meters,
-			expectedDurationMinutes: estimateRouteDuration(
-				[{ distanceMeters: check.meters, terrain: "UNKNOWN" }],
-				null,
-				null
-			).estimatedMinutes,
-			access: check.effect || "UNKNOWN",
-			eligible: !check.effect,
-			reason: check.reason,
-			networkVerification: "UNVERIFIED",
-		});
-	}
-	return items;
+	const items = await Promise.all(
+		data.routes.map(async ({ from, to, coordinates }) => {
+			const geometry = { type: "LineString", coordinates };
+			const [check] = await db.query(
+				`SELECT ST_Length(g::geography) meters,d.effect,d.reason FROM (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1::text),4326) g) r LEFT JOIN LATERAL (SELECT * FROM ctms_route_access(g::geography,now(),now()+interval '1 microsecond') WHERE effect<>'WARN_ONLY' LIMIT 1) d ON true WHERE ST_IsSimple(g) AND ST_IsValid(g)`,
+				[JSON.stringify(geometry)]
+			);
+			if (!Number.isFinite(check?.meters) || check.meters <= 0) return undefined;
+			return {
+				id: createHash("sha256").update(JSON.stringify(geometry)).digest("hex"),
+				source: "MAPTILER",
+				name: `${from.name} – ${to.name}`.slice(0, 140),
+				geometry,
+				from,
+				to,
+				lengthMeters: check.meters,
+				expectedDurationMinutes: estimateRouteDuration(
+					[{ distanceMeters: check.meters, terrain: "UNKNOWN" }],
+					null,
+					null
+				).estimatedMinutes,
+				access: check.effect || "UNKNOWN",
+				eligible: !check.effect,
+				reason: check.reason,
+				networkVerification: "UNVERIFIED",
+			};
+		})
+	);
+	return items.filter((item): item is NonNullable<typeof item> => item !== undefined);
 }

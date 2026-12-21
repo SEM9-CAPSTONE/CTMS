@@ -41,6 +41,7 @@ export type SpatialIncident = {
 		| "AUTHORIZED_REFERENCE"
 		| "MAPPED_MILESTONE"
 		| "BRACKETED_CHAINAGE"
+		| "ORIGIN_CHAINAGE"
 		| "NAMED_ROAD_SECTION"
 		| "NAMED_AREA";
 	blockedGeometry?: SafetyGeometry;
@@ -266,6 +267,13 @@ export type SpatialEvidence = {
 		coordinates?: EvidenceClaim<{ longitude: number; latitude: number; crs: string }>;
 		roadReference?: EvidenceClaim<string>;
 		chainage?: EvidenceClaim<{ fromMeters: number; toMeters?: number }>;
+		chainageOrigin?: EvidenceClaim<{
+			name: string;
+			road: string;
+			sourceUrl: string;
+			meters: 0;
+			sourcePermissionId?: string;
+		}>;
 		landmark?: EvidenceClaim<string>;
 		roadSection?: EvidenceClaim<string>;
 		sectionEndpoints?: EvidenceClaim<{ start: string; end: string }>;
@@ -346,6 +354,7 @@ export type DiscoverySpatialFact = {
 	sourceUrl: string;
 	extractionMethod?: "DETERMINISTIC" | "GEMINI";
 	sourceContentMode?: "AUTHORIZED_MANIFEST" | "AUTHORIZED_TAVILY_EXTRACT";
+	sourcePermissionId?: string;
 	incidentId?: string;
 	evidenceId?: string;
 	statusObservedDate?: string | null;
@@ -496,6 +505,7 @@ function osmRoadGraph(elements: Element[], bbox: number[], road: string) {
 	if (!validReferenceBounds(bbox) || elements.length > 75000) return undefined;
 	const nodes = new Map<number, { point: [number, number]; tags: Record<string, string> }>();
 	const adjacent = new Map<number, Set<number>>();
+	const incompleteNodes = new Set<number>();
 	for (const node of elements) {
 		const point = referenceNode(node, bbox);
 		if (point) nodes.set(node.id, { point, tags: node.tags ?? {} });
@@ -516,12 +526,17 @@ function osmRoadGraph(elements: Element[], bbox: number[], road: string) {
 		for (let i = 1; i < ids.length; i++) {
 			const a = ids[i - 1];
 			const b = ids[i];
-			if (a === b || !nodes.has(a) || !nodes.has(b)) continue;
+			if (a === b) continue;
+			if (!nodes.has(a) || !nodes.has(b)) {
+				if (nodes.has(a)) incompleteNodes.add(a);
+				if (nodes.has(b)) incompleteNodes.add(b);
+				continue;
+			}
 			edge(a, b);
 			edge(b, a);
 		}
 	}
-	return { nodes, adjacent };
+	return { nodes, adjacent, incompleteNodes };
 }
 
 type RoadGraph = NonNullable<ReturnType<typeof osmRoadGraph>>;
@@ -563,7 +578,8 @@ async function resolveOsmRoadReference(
 	bbox: number[],
 	road: string,
 	chainage?: { fromMeters: number; toMeters?: number },
-	section?: { start: string; end: string }
+	section?: { start: string; end: string },
+	origin?: { name: string; road: string; sourceUrl: string; meters: 0 }
 ): Promise<SpatialResolution | undefined> {
 	const graph = osmRoadGraph(elements, bbox, road);
 	if (!graph) return undefined;
@@ -603,9 +619,80 @@ async function resolveOsmRoadReference(
 			current.push(id);
 			anchors.set(meters, current);
 		}
+		// A documented Km0 is an independent reference, never the Host's route start.
+		let confirmedOriginUrl: string | undefined;
+		if (
+			origin &&
+			validName(origin.name) &&
+			validName(origin.road) &&
+			origin.meters === 0 &&
+			https(origin.sourceUrl) &&
+			referenceName(origin.road) === referenceName(road)
+		) {
+			const matches = [...graph.nodes.entries()].filter(
+				([id, node]) =>
+					graph.adjacent.has(id) &&
+					tagMatches(node.tags, origin.name, [
+						"name",
+						"official_name",
+						"name:vi",
+						"name:en",
+						"alt_name",
+					])
+			);
+			if (matches.length === 1) {
+				const id = matches[0][0];
+				const zeros = anchors.get(0);
+				if (zeros && (zeros.length !== 1 || zeros[0] !== id)) return undefined;
+				const observed = milestoneMeters(matches[0][1].tags);
+				if (observed !== undefined && observed !== 0) return undefined;
+				anchors.set(0, [id]);
+				confirmedOriginUrl = origin.sourceUrl;
+			}
+		}
 		const sorted = [...anchors.keys()].sort((a, b) => a - b);
 		const low = sorted.filter((m) => m <= from).at(-1);
 		const high = sorted.find((m) => m >= to);
+		// With only Km0, compute distance along a single continuous named road.
+		// No extrapolation past available geometry or past another calibration mark.
+		// Without two anchors there is no defensible numeric uncertainty radius.
+		if (high === undefined && low === 0 && sorted.length === 1) {
+			const zeros = anchors.get(0);
+			if (zeros?.length !== 1 || graph.adjacent.get(zeros[0])?.size !== 1) return undefined;
+			const ends = [...graph.adjacent.entries()].filter(
+				([id, neighbors]) => id !== zeros[0] && neighbors.size === 1
+			);
+			if (ends.length !== 1 || [...graph.adjacent.values()].some((n) => n.size > 2))
+				return undefined;
+			const path = uniqueRoadPath(graph, zeros[0], ends[0][0]);
+			if (!path || path.length !== graph.adjacent.size) return undefined;
+			// A clipped/missing edge at the origin or interior could hide another direction.
+			// A clipped terminal is permitted only when the requested distance is fully covered.
+			if (path.slice(0, -1).some((id) => graph.incompleteNodes.has(id))) return undefined;
+			const coverage = geometryAlong(path);
+			if (!coverage) return undefined;
+			const [row] = await db.query(
+				`WITH x AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1::text),4326) g),
+				length AS (SELECT g, ST_Length(g::geography) AS meters FROM x
+				 WHERE ST_IsValid(g) AND ST_IsSimple(g))
+				SELECT ST_AsGeoJSON(ST_LineSubstring(g::geography,
+				 $2::float8 / NULLIF(meters,0), $3::float8 / NULLIF(meters,0))::geometry,15)::json AS geometry
+				FROM length WHERE meters>0 AND meters >= $3::float8`,
+				[JSON.stringify(coverage), from, to]
+			);
+			const geometry = row?.geometry;
+			if (!isSafetyGeometry(geometry) || geometry.type !== (from === to ? "Point" : "LineString"))
+				return undefined;
+			const urls = [pointReference(zeros[0]), ...(confirmedOriginUrl ? [confirmedOriginUrl] : [])];
+			return {
+				geometry,
+				precision: from === to ? "ESTIMATED_POINT" : "APPROXIMATE_SEGMENT",
+				geometryRole: "REFERENCE_COVERAGE",
+				accuracyKind: "ORIGIN_CHAINAGE",
+				referenceUrl: urls[0],
+				referenceUrls: urls,
+			};
+		}
 		if (low === undefined || high === undefined || low === high) return undefined;
 		const left = anchors.get(low);
 		const right = anchors.get(high);
@@ -623,7 +710,11 @@ async function resolveOsmRoadReference(
 		}
 		const coverage = geometryAlong(path);
 		if (!coverage) return undefined;
-		const urls = [pointReference(left[0]), pointReference(right[0])];
+		const urls = [
+			pointReference(left[0]),
+			pointReference(right[0]),
+			...(confirmedOriginUrl && low === 0 ? [confirmedOriginUrl] : []),
+		];
 		// A reported interval that spans intermediate calibration marks is covered by the outer
 		// verified road interval. Do not interpolate it with one global chainage ratio.
 		if (
@@ -747,6 +838,159 @@ async function resolveOsmNamedArea(
 		: undefined;
 }
 
+/** Independently map search lookup keys, never incident facts or closures. */
+export async function resolveDiscoverySearchReferences(
+	db: Pick<DataSource, "query">,
+	line: GeoLineString,
+	scope: string | undefined,
+	candidates: {
+		sourceUrl: string;
+		physicalSearchSignal?: boolean;
+		searchRoadTokens?: { scope: string; road: string; meters: number }[];
+	}[],
+	bbox?: number[],
+	readOsm?: (roads: string[]) => Promise<Element[]>
+): Promise<SpatialIncident[]> {
+	const [name, admin] = (scope ?? "").split("|");
+	if (!name || !admin) return [];
+	const primary = `${name}|${admin}`;
+	const groups = new Map<string, { road: string; meters: number; urls: Map<string, string> }>();
+	for (const candidate of candidates.slice(0, 60)) {
+		if (!candidate.physicalSearchSignal || !https(candidate.sourceUrl)) continue;
+		const domain = new URL(candidate.sourceUrl).hostname.replace(/^www\./, "");
+		for (const token of candidate.searchRoadTokens ?? []) {
+			if (
+				token?.scope !== primary ||
+				!validName(token.road) ||
+				!Number.isSafeInteger(token.meters) ||
+				token.meters < 0 ||
+				token.meters > 999999
+			)
+				continue;
+			const key = JSON.stringify([referenceName(token.road), token.meters]);
+			const group = groups.get(key) ?? {
+				road: token.road,
+				meters: token.meters,
+				urls: new Map<string, string>(),
+			};
+			group.urls.set(domain, candidate.sourceUrl);
+			groups.set(key, group);
+		}
+	}
+	// A single explicit road/chainage lead is sufficient to look for an independently
+	// mapped milestone or calibrated alignment. Additional domains only prioritize lookup.
+	const ranked = [...groups.values()].sort((a, b) => b.urls.size - a.urls.size).slice(0, 4);
+	let osm: Promise<Element[]> | undefined;
+	const result: SpatialIncident[] = [];
+	for (const group of ranked) {
+		try {
+			const { road, meters } = group;
+			let roadOnly = false;
+			let place = await resolveSpatialReference(
+				db,
+				name,
+				{ kind: "CHAINAGE", name: road, fromMeters: meters },
+				admin
+			);
+			if (!place && readOsm && bbox && validReferenceBounds(bbox)) {
+				osm ??= readOsm([...new Set(ranked.map((g) => g.road))].slice(0, 3)).catch(() => []);
+				const nodes = (await osm).filter(
+					(element) => element.type !== "way" || !!element.tags?.highway
+				);
+				place =
+					resolveOsmIncidentReference(nodes, bbox, {
+						sourceUrl: [...group.urls.values()][0],
+						location: `Km${Math.floor(meters / 1000)}+${meters % 1000}`,
+						affectedRoadOrTrail: road,
+					}) ?? (await resolveOsmRoadReference(db, nodes, bbox, road, { fromMeters: meters }));
+				// When chainage calibration is missing, the actual mapped named road
+				// is still useful as reference coverage, never as a hazard footprint.
+				if (!place && group.urls.size >= 2) {
+					const graph = osmRoadGraph(nodes, bbox, road);
+					if (graph) {
+						const ends = [...graph.adjacent].filter(([, neighbors]) => neighbors.size === 1);
+						const path =
+							ends.length === 2 &&
+							[...graph.adjacent.values()].every((neighbors) => neighbors.size <= 2)
+								? uniqueRoadPath(graph, ends[0][0], ends[1][0])
+								: undefined;
+						if (path && path.length === graph.adjacent.size) {
+							const coordinates = path.map((id) => {
+								const node = graph.nodes.get(id);
+
+								if (!node) {
+									throw new Error(`Missing road graph node: ${id}`);
+								}
+
+								return node.point;
+							});
+							const geometry: SafetyGeometry = { type: "LineString", coordinates };
+							const [check] = await db.query(
+								"WITH x AS (SELECT ST_GeomFromGeoJSON($1::text) g) SELECT ST_IsValid(g) AND ST_IsSimple(g) AND ST_Length(g::geography)>0 AS valid FROM x",
+								[JSON.stringify(geometry)]
+							);
+							if (check?.valid === true) {
+								roadOnly = true;
+								const refs = nodes
+									.filter(
+										(node) =>
+											node.type === "way" && node.tags?.highway && tagMatches(node.tags, road)
+									)
+									.slice(0, 3)
+									.map((way) => `https://www.openstreetmap.org/way/${way.id}`);
+								place = {
+									geometry,
+									precision: "APPROXIMATE_SEGMENT",
+									geometryRole: "REFERENCE_COVERAGE",
+									accuracyKind: "NAMED_ROAD_SECTION",
+									referenceUrl: refs[0],
+									referenceUrls: refs,
+								};
+							}
+						}
+					}
+				}
+			}
+			if (
+				!place ||
+				!isSafetyGeometry(place.geometry) ||
+				!["Point", "LineString"].includes(place.geometry.type)
+			)
+				continue;
+			const [match] = await db.query(
+				"SELECT ST_DWithin(ST_GeomFromGeoJSON($1::text)::geography,ST_GeomFromGeoJSON($2::text)::geography,100) AS nearby",
+				[JSON.stringify(line), JSON.stringify(place.uncertaintyGeometry ?? place.geometry)]
+			);
+			if (match?.nearby !== true) continue;
+			result.push({
+				...place,
+				id: `search-reference:${primary}:${referenceName(road)}:${meters}`,
+				precision: place.geometry.type === "Point" ? "ESTIMATED_POINT" : "APPROXIMATE_SEGMENT",
+				geometryRole: "REFERENCE_COVERAGE",
+				category: roadOnly ? "INFORMATION" : "PHYSICAL",
+				applicability: "POTENTIAL_APPLICABILITY",
+				effect: "UNVERIFIED",
+				verificationStatus: "UNVERIFIED",
+				lifecycleStatus: "UNKNOWN",
+				sourceUrl: [...group.urls.values()][0],
+				referenceUrls: [
+					...new Set([
+						...(place.referenceUrl ? [place.referenceUrl] : []),
+						...(place.referenceUrls ?? []),
+						...group.urls.values(),
+					]),
+				],
+				reason: roadOnly
+					? `Đường được nguồn nhắc đến: ${road}. Chưa xác định được mốc Km${Math.floor(meters / 1000)}+${String(meters % 1000).padStart(3, "0")}. Nét đứt chỉ là đường tham chiếu, không phải phạm vi nguy hiểm.`
+					: `Mốc tham chiếu Km${Math.floor(meters / 1000)}+${String(meters % 1000).padStart(3, "0")} · ${road}. Có tín hiệu sự cố từ kết quả tìm kiếm; chưa xác minh vị trí thực tế và hiện trạng.`,
+			});
+		} catch {
+			// Missing references cannot establish an incident location.
+		}
+	}
+	return result;
+}
+
 /** Source facts remain advisory even if their location can be mapped. */
 export async function resolveDiscoverySpatial(
 	db: Pick<DataSource, "query">,
@@ -831,6 +1075,7 @@ export async function resolveDiscoverySpatial(
 						fact.spatialEvidence?.version === 1 ? fact.spatialEvidence.fields : undefined;
 					const road = evidenceValue(evidence?.roadReference);
 					const chainage = evidenceValue(evidence?.chainage);
+					const origin = evidenceValue(evidence?.chainageOrigin);
 					const landmark = evidenceValue(evidence?.landmark);
 					const section = evidenceValue(evidence?.roadSection);
 					const endpoints = evidenceValue(evidence?.sectionEndpoints);
@@ -893,7 +1138,8 @@ export async function resolveDiscoverySpatial(
 								confirmedBbox,
 								road,
 								chainage,
-								endpoints
+								endpoints,
+								origin
 							).catch(() => undefined);
 						if (!place && !chainage && !section && landmark && !approx)
 							place = resolveOsmIncidentReference(data, confirmedBbox, {
