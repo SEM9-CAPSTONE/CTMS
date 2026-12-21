@@ -3,6 +3,11 @@ import { readFile, stat } from "node:fs/promises";
 import type Redis from "ioredis";
 import type { DataSource } from "typeorm";
 import { providerUrl, readProviderJson } from "../route-safety/nchmf-http";
+import {
+	roadReferenceMatches,
+	roadReferencePattern,
+	roadReferenceTags,
+} from "../route-safety/road-reference-name";
 import { ROUTE_CONTEXT } from "../route-safety/route-context.policy";
 import { estimateRouteDuration } from "../route-safety/route-duration.policy";
 type Tags = Record<string, string>;
@@ -337,7 +342,10 @@ function usableSnapshot(data: Snapshot, now = Date.now()) {
 	);
 }
 // Server-pinned regional Overpass export. Never read paths supplied by the Host.
-async function localSnapshot(center: number[]): Promise<Snapshot | undefined> {
+async function localSnapshot(
+	center: number[],
+	referenceBbox?: number[]
+): Promise<Snapshot | undefined> {
 	const raw = process.env.ROUTE_OSM_EXTRACTS;
 	if (!raw || !process.env.ROUTE_OSM_REUSE_POLICY?.trim()) return;
 	for (const entry of JSON.parse(raw).slice(0, 32)) {
@@ -347,7 +355,12 @@ async function localSnapshot(center: number[]): Promise<Snapshot | undefined> {
 			center[0] < w ||
 			center[0] > e ||
 			center[1] < s ||
-			center[1] > n
+			center[1] > n ||
+			(referenceBbox &&
+				(referenceBbox[0] < w ||
+					referenceBbox[1] < s ||
+					referenceBbox[2] > e ||
+					referenceBbox[3] > n))
 		)
 			continue;
 		if ((await stat(entry.file)).size > 16 * 1024 * 1024) continue;
@@ -437,7 +450,27 @@ export class TrailNetwork {
 		this.store = store;
 	}
 
-	private until = 0;
+	private cooldowns = new Map<string, number>();
+	private async readEndpoint(url: URL, opts: RequestInit) {
+		if ((this.cooldowns.get(url.origin) ?? 0) > Date.now()) throw Error("RATE_LIMITED");
+		try {
+			return await readProviderJson(url, opts);
+		} catch (error) {
+			const failure = error as { status?: number; retryAfter?: string | null };
+			if (failure.status === 429) {
+				const value = failure.retryAfter?.trim();
+				const delay =
+					value && /^\d+$/.test(value)
+						? Number(value) * 1000
+						: Date.parse(value ?? "") - Date.now();
+				this.cooldowns.set(
+					url.origin,
+					Date.now() + Math.max(60000, Number.isFinite(delay) ? delay : 0)
+				);
+			}
+			throw error;
+		}
+	}
 	private cache = new Map<string, { expires: number; data: Element[] & { stamp: number } }>();
 	private pending = new Map<string, Promise<Element[] & { stamp: number }>>();
 	/** Independently mapped POIs in the confirmed area, including nodes not on a trail edge.
@@ -545,7 +578,7 @@ export class TrailNetwork {
 			)
 				return Promise.reject(Error("LOCATION_UNCONFIRMED"));
 		}
-		const key = `ctms:osm:v4:${createHash("sha256")
+		const key = `ctms:osm:v${referenceBbox ? 5 : 4}:${createHash("sha256")
 			.update(
 				JSON.stringify([
 					center,
@@ -586,9 +619,29 @@ export class TrailNetwork {
 			} catch {
 				/* Invalid cache is never evidence. */
 			}
-			const local = await localSnapshot(center).catch(() => undefined);
-			if (local) return remember(local);
-			if (Date.now() < this.until) throw Error("RATE_LIMITED");
+			const local = await localSnapshot(center, referenceBbox).catch(() => undefined);
+			// Regional hiking snapshots may omit named highways. Do not cache such a
+			// snapshot as a complete road-reference lookup when those roads are absent.
+			if (
+				local &&
+				(!roads.length ||
+					roads.every((road) =>
+						local.elements.some(
+							(way) =>
+								way.type === "way" &&
+								!!way.tags &&
+								((!!way.tags.highway && roadReferenceMatches(way.tags, road)) ||
+									((!!way.tags.boundary ||
+										["park", "nature_reserve"].includes(way.tags.leisure) ||
+										way.tags.landuse === "forest" ||
+										way.tags.natural === "wood") &&
+										["name", "ref", "official_name", "name:vi"].some(
+											(key) => way.tags?.[key] === road
+										)))
+						)
+					))
+			)
+				return remember(local);
 			const url = providerUrl(process.env.ROUTE_SAFETY_OVERPASS_URL || ROUTE_CONTEXT.overpassUrl);
 			// Query only parent hiking relations of the selected ways. A relation
 			// bounding-box scan also examines unrelated long routes and boundaries.
@@ -604,10 +657,10 @@ export class TrailNetwork {
 				`(${[referenceBbox[1], referenceBbox[0], referenceBbox[3], referenceBbox[2]].join(",")})`;
 			const namedRoadQueries = referenceArea
 				? roads
-						.flatMap((road) =>
-							["name", "ref", "official_name", "name:vi"].flatMap((tag) =>
+						.flatMap((road) => [
+							`way${referenceArea}[highway][~${JSON.stringify(`^(${roadReferenceTags.join("|")})$`)}~${JSON.stringify(roadReferencePattern(road))},i];`,
+							...["name", "ref", "official_name", "name:vi"].flatMap((tag) =>
 								[
-									"[highway]",
 									"[boundary]",
 									'[leisure~"^(park|nature_reserve)$"]',
 									"[landuse=forest]",
@@ -616,8 +669,8 @@ export class TrailNetwork {
 									(kind) =>
 										`way${referenceArea}${kind}[${JSON.stringify(tag)}=${JSON.stringify(road)}];`
 								)
-							)
-						)
+							),
+						])
 						.join("")
 				: "";
 			// Include parent highway ways of explicitly mapped milestones, not just hiking ways.
@@ -640,7 +693,7 @@ export class TrailNetwork {
 					throw Error("OVERPASS_TIMEOUT");
 				return raw;
 			};
-			const data = (await readProviderJson(url, opts)
+			const data = (await this.readEndpoint(url, opts)
 				.then(checkTimeout)
 				.catch(async (error) => {
 					const backup = process.env.ROUTE_SAFETY_OVERPASS_FALLBACK_URL;
@@ -650,6 +703,7 @@ export class TrailNetwork {
 						(poiOnly && opts.signal.aborted) ||
 						!(
 							[
+								"RATE_LIMITED",
 								"OVERPASS_TIMEOUT",
 								"OVERPASS_HTML",
 								"OVERPASS_INVALID_JSON",
@@ -666,14 +720,13 @@ export class TrailNetwork {
 					if (target.origin === url.origin) throw error;
 					// Retain node identities and access tags, omit only the parent relation lookup.
 					target.searchParams.set("data", referenceQuery || pathsQuery + output);
-					return readProviderJson(target, {
+					return this.readEndpoint(target, {
 						...opts,
 						signal: poiOnly ? opts.signal : AbortSignal.timeout(19000),
 						method: "GET",
 					})
 						.then(checkTimeout)
 						.catch((secondary) => {
-							if (secondary.status === 429) this.until = Date.now() + 60000;
 							throw new TrailReadError(primary, discoveryFailure(secondary));
 						});
 				})) as { osm3s?: { timestamp_osm_base: string }; remark?: string; elements: Element[] };
@@ -701,7 +754,6 @@ export class TrailNetwork {
 		})()
 			.catch((err) => {
 				if (err.status === 429) {
-					this.until = Date.now() + 60000;
 					throw Error("RATE_LIMITED");
 				}
 				if (err.kind === "HTML") throw Error("OVERPASS_HTML");

@@ -193,8 +193,7 @@ export function IncidentReferencePanel({ sources }: { sources: IncidentReference
 				: 2;
 	const all = [...unique.entries()].sort(
 		([, a], [, b]) =>
-			publishedRank(b) - publishedRank(a) ||
-			0 ||
+			(publishedRank(a) === publishedRank(b) ? 0 : publishedRank(a) < publishedRank(b) ? 1 : -1) ||
 			Number(
 				!!(
 					b.physicalSearchSignal ||

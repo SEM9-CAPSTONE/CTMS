@@ -531,9 +531,9 @@ async function refreshScope(
 	const id = randomUUID();
 	const [claim] = await db.query(
 		`WITH claimed AS (UPDATE route_incident_scopes SET next_check=now()+interval '2 minutes',
-report=jsonb_set(jsonb_set(report,'{refreshClaimVersion}','10'::jsonb),'{claimId}',to_jsonb($2::text))
+report=jsonb_set(jsonb_set(report,'{refreshClaimVersion}','11'::jsonb),'{claimId}',to_jsonb($2::text))
  WHERE scope=$1 AND NOT (report ? 'continuationToken' AND COALESCE(report->'investigation'->>'status','') IN ('QUEUED','RUNNING')) AND (next_check<=now() OR (checked_at IS NOT NULL
- AND report->>'refreshClaimVersion' IS DISTINCT FROM '10')) RETURNING scope) SELECT scope FROM claimed`,
+ AND report->>'refreshClaimVersion' IS DISTINCT FROM '11')) RETURNING scope) SELECT scope FROM claimed`,
 		[scope, id]
 	);
 	if (!claim) return publicReport((await readStoredReport(db, scope)) ?? unavailableIncident());
@@ -599,7 +599,7 @@ async function saveReport(
 	// Keep source metadata and validated fields only. Never persist article quotations.
 	const persisted = {
 		...report,
-		refreshClaimVersion: 10,
+		refreshClaimVersion: 11,
 		claimId: id,
 		validatedExtractions: report.validatedExtractions.map((f) => ({
 			incidentId: f.incidentId,

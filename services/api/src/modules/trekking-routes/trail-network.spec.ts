@@ -221,10 +221,13 @@ it("requests milestone parent highways separately from the pedestrian graph", as
 		await expect(network.read(center, bbox)).rejects.toThrow("LOCATION_UNCONFIRMED");
 		expect(mock).not.toHaveBeenCalled();
 		process.env.ROUTE_OSM_REUSE_POLICY = "fixture";
-		await network.read(center, bbox);
+		await network.read(center, bbox, false, false, ["Quốc lộ 12A"]);
 		const reference = new URL(String(mock.mock.calls[0][0])).searchParams.get("data");
 		expect(reference).toContain("[highway=milestone]");
 		expect(reference).toContain("way(bn.markers)[highway]");
+		expect(reference).toContain(
+			'[highway][~"^(name|official_name|name:vi|name:en|alt_name|ref)$"~'
+		);
 		await network.read(center);
 		const hiking = new URL(String(mock.mock.calls[1][0])).searchParams.get("data");
 		expect(hiking).toContain("path|footway|steps|pedestrian|track");

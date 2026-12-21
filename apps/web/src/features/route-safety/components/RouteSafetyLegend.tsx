@@ -18,8 +18,16 @@ export interface SafetyLegendProps {
 	valid: boolean;
 	onRetry: () => void;
 }
-export function RouteSafetyLegend({ data, loading, error, valid, onRetry }: SafetyLegendProps) {
+export function RouteSafetyLegend({
+	data,
+	sources,
+	loading,
+	error,
+	valid,
+	onRetry,
+}: SafetyLegendProps) {
 	const features = data?.features.features.filter(isDisplayableFeature) ?? [];
+	const nchmf = sources?.find((source) => source.source === "NCHMF") ?? data?.liveSource;
 	return (
 		<section
 			data-safety-ui
@@ -71,6 +79,13 @@ export function RouteSafetyLegend({ data, loading, error, valid, onRetry }: Safe
 					)}
 				</button>
 			</div>
+			{valid && (nchmf?.status === "UNAVAILABLE" || nchmf?.status === "PARTIAL") && (
+				<output className="mt-1 block text-amber-800">
+					{nchmf.status === "UNAVAILABLE"
+						? "Chưa tải được vùng cảnh báo NCHMF."
+						: "Dữ liệu cảnh báo NCHMF chưa đầy đủ."}
+				</output>
+			)}
 			<div className="mt-1 flex items-center gap-2">
 				<SafetySymbol kind="hazard" color={HAZARD_MARKER_COLOR} outlined={false} />
 				<span>Điểm nguy hiểm</span>

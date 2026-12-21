@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IncidentReferencePanel } from "./IncidentReferencePanel";
-import { IncidentNotices, RoutePlanner } from "./RoutePlanner";
+import { type IncidentDiscovery, IncidentNotices, RoutePlanner } from "./RoutePlanner";
 const post = vi.hoisted(() => vi.fn());
 vi.mock("../../../core/api", () => ({ httpClient: { post } }));
 beforeEach(() => {
@@ -10,6 +10,45 @@ beforeEach(() => {
 });
 afterEach(() => {
 	vi.useRealTimers();
+});
+const referenceLinks = () => screen.queryAllByRole("link").map((link) => link.getAttribute("href"));
+it("shows a single incomplete search notice while retaining the references", () => {
+	const report: IncidentDiscovery = {
+		status: "PARTIAL",
+		searchCoverage: "INCOMPLETE",
+		investigation: { status: "FAILED" },
+		spatialFollowup: { status: "INCOMPLETE", planned: 4, completed: 2 },
+		parentAreaStatus: "UNRESOLVED",
+		candidates: [
+			{
+				sourceUrl: "https://example.com/article",
+				sourceDomain: "example.com",
+				extractionStatus: "NO_AUTHORIZED_CONTENT",
+				physicalSearchSignal: true,
+			},
+		],
+		validatedExtractions: [],
+	};
+	const { rerender } = render(<IncidentNotices result={report} />);
+	const notice = screen.getByRole("complementary", { name: "Thông tin từ nguồn bên ngoài" });
+	expect(notice.textContent).toBe("Tra cứu sự cố dọc tuyến chưa đầy đủ.");
+	expect(referenceLinks()).toContain("https://example.com/article");
+	rerender(<IncidentNotices result={{ ...report, investigation: { status: "RUNNING" } }} />);
+	expect(notice.textContent).toBe("Đang tra cứu vị trí sự cố…");
+	rerender(
+		<IncidentNotices
+			result={{
+				...report,
+				status: "AVAILABLE",
+				searchCoverage: "COMPLETE",
+				parentAreaStatus: "RESOLVED",
+				investigation: { status: "COMPLETE" },
+				spatialFollowup: { status: "COMPLETE", planned: 4, completed: 4 },
+			}}
+		/>
+	);
+	expect(notice.textContent).toBe("");
+	expect(referenceLinks()).toContain("https://example.com/article");
 });
 it("shows the newest dated references first and puts undated links last", () => {
 	const common = { sourceDomain: "example.com" };
@@ -427,11 +466,11 @@ it("reuses area results while switching destination and ignores late corridor re
 			validatedExtractions: [],
 		})
 	);
-	expect(screen.getByText("area.example")).toBeTruthy();
+	expect(referenceLinks()).toContain("https://example.com/area");
 	expect(screen.queryByText("Chưa xác minh địa bàn của nguồn.")).toBeNull();
-	expect(screen.getByText("Một số khu vực dọc tuyến chưa tra cứu được.")).toBeTruthy();
-	expect(screen.getByText("second.example")).toBeTruthy();
-	expect(screen.queryByText("old.example")).toBeNull();
+	expect(screen.getByText("Tra cứu sự cố dọc tuyến chưa đầy đủ.")).toBeTruthy();
+	expect(referenceLinks()).toContain("https://example.com/second");
+	expect(referenceLinks()).not.toContain("https://example.com/old");
 	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
 	expect(post.mock.calls.filter(([url]) => url.endsWith("/incident-discovery"))).toHaveLength(1);
 	expect(
@@ -483,7 +522,7 @@ it("discards late area discovery when the search input is edited", async () => {
 		})
 	);
 	await act(async () => vi.advanceTimersByTimeAsync(400));
-	expect(screen.queryByText("old.example")).toBeNull();
+	expect(referenceLinks()).not.toContain("https://example.com/old");
 	expect(onIncidentContext).toHaveBeenLastCalledWith();
 	expect(
 		post.mock.calls.filter(([url]) => url === "/trekking-routes/incident-discovery")
@@ -655,7 +694,7 @@ it("shows initial leads and updates the map as background investigation complete
 		.mockResolvedValueOnce(initial);
 	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rừng Sao" })));
 	expect(screen.getByText("Đang tra cứu vị trí sự cố…")).toBeTruthy();
-	expect(screen.getByText("initial.example")).toBeTruthy();
+	expect(referenceLinks()).toContain("https://example.com/initial");
 	expect(screen.getByText("Sử dụng tuyến")).toBeTruthy();
 	post
 		.mockResolvedValueOnce({ ...initial, investigation: { status: "COMPLETE" } })
@@ -687,19 +726,30 @@ it("retains initial evidence if background lookup fails and cancels polling on i
 	post.mockResolvedValueOnce({
 		items: [{ label: "Rừng Sao", source: "MAP", token: "abc", incidentDiscoveryAvailable: true }],
 	});
-	render(<RoutePlanner onUse={vi.fn()} />);
+	const onIncidentContext = vi.fn();
+	render(<RoutePlanner onUse={vi.fn()} onIncidentContext={onIncidentContext} />);
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Rừng Sao" } });
 	await act(async () => vi.advanceTimersByTimeAsync(400));
 	post.mockResolvedValueOnce(initial).mockResolvedValueOnce({ items: [] });
 	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Rừng Sao" })));
 	post.mockRejectedValueOnce(new Error("timeout"));
 	await act(async () => vi.advanceTimersByTimeAsync(4000));
-	expect(screen.getByText("initial.example")).toBeTruthy();
-	expect(screen.getByText(/Tra cứu bổ sung chưa hoàn tất/)).toBeTruthy();
+	// No suggested route exists, so references remain in the parent context
+	// rather than displaying a panel before the Host selects a suggestion.
+	expect(referenceLinks()).toHaveLength(0);
+	expect(onIncidentContext).toHaveBeenLastCalledWith(
+		"abc",
+		expect.objectContaining({
+			status: "PARTIAL",
+			investigation: { status: "FAILED" },
+			candidates: initial.candidates,
+		})
+	);
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Khác" } });
 	post.mockResolvedValueOnce({ items: [] });
 	await act(async () => vi.advanceTimersByTimeAsync(9000));
-	expect(screen.queryByText("initial.example")).toBeNull();
+	expect(referenceLinks()).toHaveLength(0);
+	expect(onIncidentContext).toHaveBeenLastCalledWith();
 	expect(post.mock.calls.filter(([url]) => url.endsWith("/incident-discovery"))).toHaveLength(2);
 });
 

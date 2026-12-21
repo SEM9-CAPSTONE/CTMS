@@ -320,6 +320,23 @@ def search_road_tokens(row, location):
     return hints
 
 
+def publication_date(value):
+    """Normalize explicit publication metadata, never an event or retrieval date."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = value.strip()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            return dt.date.fromisoformat(value).isoformat()
+        if re.match(r"^\d{4}-\d{2}-\d{2}[T ]", value):
+            parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        else:
+            parsed = email.utils.parsedate_to_datetime(value)
+        return parsed.date().isoformat()
+    except (ValueError, TypeError, OverflowError, AttributeError):
+        return None
+
+
 def pilot_candidates(payload, location, *, discovery=False, aliases=(), diagnostics=None):
     rows = payload.get("results")
     if not isinstance(rows, list):
@@ -359,10 +376,7 @@ def pilot_candidates(payload, location, *, discovery=False, aliases=(), diagnost
             markers = sorted({int(m[0]) * 1000 + int(m[1] or 0) for m in re.findall(
                 r"\bkm\s*(\d{1,3})(?:\s*\+\s*(\d{1,3}))?\b", text, re.IGNORECASE)})[:12]
             signals = incident_search_signals(row, location, aliases)
-            published = row.get("published_date")
-            # Provider publication metadata only; not a status-observed date.
-            if not isinstance(published, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T[0-9:.+Z-]+)?", published):
-                published = None
+            published = publication_date(row.get("published_date"))
             hits.append({"url": link if discovery else public_url(row["url"]), "publishedDate": published,
                          "geographicStatus": decision, "routeAccess": "UNVERIFIED",
                          "sourcePriority":source_priority(row),
@@ -463,7 +477,10 @@ async def search(client, provider, key, location, confirmed, known_query=None, p
         row, res = await request(client, "POST", url, retries=0 if strict_links else 1, headers={"Authorization": "Bearer " + key},
                                  **({"timeout": 10} if plan["intent"].startswith("SPATIAL_") else {}),
                                  json={"query": query, "search_depth": "basic", "max_results": 5 if plan["intent"].startswith("SPATIAL_") else 10,
-                                       "topic": "general", "include_answer": False, "include_raw_content": False,
+                                       # The existing recent-news query requests publication metadata;
+                                       # historical, access and spatial queries retain general coverage.
+                                       "topic": "news" if plan["intent"] == "RECENT_ACCESS_STATUS" else "general",
+                                       "include_answer": False, "include_raw_content": False,
                                        "include_published_date": True, "auto_parameters": False, "include_usage": True,
                                        **temporal_params})
     else:

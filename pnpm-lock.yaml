@@ -116,6 +116,9 @@ importers:
 
   services/api:
     dependencies:
+      '@mapbox/vector-tile':
+        specifier: 3.0.0
+        version: 3.0.0
       '@nestjs/common':
         specifier: ^10.4.15
         version: 10.4.22(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -188,6 +191,9 @@ importers:
       passport-jwt:
         specifier: ^4.0.1
         version: 4.0.1
+      pbf:
+        specifier: 5.1.2
+        version: 5.1.2
       pdf-lib:
         specifier: 1.17.1
         version: 1.17.1

@@ -9,10 +9,45 @@ export function providerUrl(value: string): URL {
 	return url;
 }
 
-export async function readProviderJson(url: URL, init: RequestInit): Promise<unknown> {
+// Only capture bounded OGC exception attributes; never log an upstream error body.
+async function readWfsException(response: Response): Promise<string | undefined> {
+	const reader = response.body?.getReader();
+	if (!reader) return;
+	const chunks: Uint8Array[] = [];
+	let remaining = 4096;
+	try {
+		while (remaining > 0) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			const chunk = value.subarray(0, remaining);
+			chunks.push(chunk);
+			remaining -= chunk.byteLength;
+		}
+		const body = Buffer.concat(chunks).toString("utf8");
+		const tag = body.match(/<(?:[\w.-]+:)?(?:Exception|ServiceException)\b[^>]*>/i)?.[0];
+		if (!tag) return;
+		const code = tag.match(
+			/\b(?:exceptionCode|code)\s*=\s*["']([A-Za-z][A-Za-z0-9_.-]{0,63})["']/i
+		)?.[1];
+		const locator = tag.match(/\blocator\s*=\s*["']([A-Za-z][A-Za-z0-9_.:-]{0,63})["']/i)?.[1];
+		// Classify the confirmed upstream outage without exposing the database user or error text.
+		const dbAuth = /password authentication failed for user/i.test(body) ? ":UPSTREAM_DB_AUTH" : "";
+		return code ? `${code}${locator ? `:${locator}` : ""}${dbAuth}` : undefined;
+	} catch {
+		return undefined;
+	} finally {
+		await reader.cancel().catch(() => undefined);
+	}
+}
+
+export async function readProviderJson(url: URL, init: RequestInit, wfs = false): Promise<unknown> {
 	const response = await fetch(url, { ...init, redirect: "error", cache: "no-store" });
 	if (!response.ok || !response.body)
-		throw Object.assign(new Error("Safety provider request failed"), { status: response.status });
+		throw Object.assign(new Error("Safety provider request failed"), {
+			status: response.status,
+			retryAfter: response.headers.get("retry-after"),
+			...(wfs && response.status === 400 ? { wfsException: await readWfsException(response) } : {}),
+		});
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];
 	let size = 0;
