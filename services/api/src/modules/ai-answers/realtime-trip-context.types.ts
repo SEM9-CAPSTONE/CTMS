@@ -200,3 +200,21 @@ export function sanitizeRealtimeContext(
 		},
 	};
 }
+
+/** Stable subset for request hashing so identical retries do not trip AI_REQUEST_ID_CONFLICT on clock ticks. */
+export function realtimeContextFingerprintInput(context: SanitizedRealtimeGenerationContext) {
+	if (context.status !== "ACTIVE") {
+		return { status: context.status };
+	}
+	const { ageMinutes: _wAge, ...weather } = context.weather;
+	const { ageMinutes: _lAge, ...location } = context.location;
+	const { checkedAt: _checkedAt, ...alerts } = context.alerts;
+	return {
+		status: "ACTIVE" as const,
+		trip: context.trip,
+		weather,
+		location,
+		checkpoints: context.checkpoints,
+		alerts,
+	};
+}
