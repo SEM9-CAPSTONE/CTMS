@@ -12,7 +12,7 @@ const locationPattern =
 	/\b(?:vi tri(?: hien tai| cua toi| cua minh)?|toa do|dang o dau|toi o dau|minh o dau|gps|lech tuyen|di dung duong|on route|off route|my location|current location|where am i|coordinates?)\b/u;
 
 const checkpointProgressPattern =
-	/\b(?:diem tiep theo|checkpoint tiep theo|tram tiep theo|tien do(?: chuyen| checkpoint)?|da (?:qua|den|check[- ]?in)|con bao nhieu (?:diem|checkpoint)|next (?:stop|checkpoint)|checkpoint progress|completed checkpoints?|how far|reached)\b/u;
+	/\b(?:diem tiep theo|checkpoint tiep theo|tram tiep theo|tien do(?: chuyen| checkpoint)?|da (?:qua|den|check[- ]?in)|con bao nhieu (?:diem|checkpoint)|(?:danh sach|cac|nhung|liet ke)\s+checkpoint|next (?:stop|checkpoint)|checkpoint progress|completed checkpoints?|list(?: of)? checkpoints?|how far|reached)\b/u;
 
 const alertsPattern =
 	/\b(?:canh bao|thong bao khan|su co|vung nguy hiem|nguy hiem tren tuyen|tinh trang sos|alerts?|warnings?|broadcasts?|incidents?|danger zones?|active sos)\b/u;
@@ -193,9 +193,16 @@ export function realtimeTripAnswer(
 					? ` Note: this GPS reading is stale (${formatAge(location.ageMinutes, true)}) and may not reflect your exact current position.`
 					: ` Lưu ý: dữ liệu GPS này đã cũ (${formatAge(location.ageMinutes, false)}), có thể chưa phản ánh đúng vị trí hiện tại ngay lúc này.`
 				: "";
-		return en
-			? `${intro} Your latest recorded GPS position is ${coords}${accuracy}, observed at ${observed} (Vietnam time). ${routeStatusText}${staleNotice}`
-			: `${intro} Vị trí GPS gần nhất của bạn là ${coords}${accuracy}, ghi nhận lúc ${observed} (giờ Việt Nam). ${routeStatusText}${staleNotice}`;
+		const lines = [
+			intro,
+			en ? `• Latest GPS: ${coords}${accuracy}` : `• Vị trí GPS gần nhất: ${coords}${accuracy}`,
+			en ? `• Observed: ${observed} (Vietnam time)` : `• Ghi nhận lúc: ${observed} (giờ Việt Nam)`,
+			`• ${routeStatusText}`,
+		];
+		if (staleNotice) {
+			lines.push(`• ${staleNotice.trim()}`);
+		}
+		return lines.join("\n");
 	}
 
 	// 3. Weather & route risk
@@ -228,7 +235,6 @@ export function realtimeTripAnswer(
 			);
 		if (weather.thunderstorm === true)
 			metrics.push(en ? "thunderstorm warning" : "có cảnh báo dông sét");
-		const metricsText = metrics.length ? ` (${metrics.join(", ")})` : "";
 		const advice = weather.adviceText
 			? en
 				? ` Advisory: ${weather.adviceText}`
@@ -240,9 +246,25 @@ export function realtimeTripAnswer(
 					? ` Note: this weather data is stale (updated ${formatAge(weather.ageMinutes, true)}) and may not reflect current conditions.`
 					: ` Lưu ý: dữ liệu thời tiết này đã cũ (cập nhật ${formatAge(weather.ageMinutes, false)}), có thể chưa phản ánh đúng tình hình thời tiết lúc này.`
 				: "";
-		return en
-			? `${intro} Weather risk level: ${riskLabel(weather.riskLevel, true)}${metricsText}, updated at ${observed} (Vietnam time).${advice}${staleNotice}`
-			: `${intro} Mức rủi ro thời tiết: ${riskLabel(weather.riskLevel, false)}${metricsText}, cập nhật lúc ${observed} (giờ Việt Nam).${advice}${staleNotice}`;
+		const lines = [
+			intro,
+			en
+				? `• Weather risk level: ${riskLabel(weather.riskLevel, true)}`
+				: `• Mức rủi ro thời tiết: ${riskLabel(weather.riskLevel, false)}`,
+		];
+		if (metrics.length) {
+			lines.push(en ? `• Conditions: ${metrics.join(", ")}` : `• Thông số: ${metrics.join(", ")}`);
+		}
+		lines.push(
+			en ? `• Updated: ${observed} (Vietnam time)` : `• Cập nhật lúc: ${observed} (giờ Việt Nam)`
+		);
+		if (advice) {
+			lines.push(`• ${advice.trim()}`);
+		}
+		if (staleNotice) {
+			lines.push(`• ${staleNotice.trim()}`);
+		}
+		return lines.join("\n");
 	}
 
 	// 4. Live checkpoint progress & next stop
@@ -274,7 +296,9 @@ export function realtimeTripAnswer(
 			: en
 				? " All route checkpoints have been completed."
 				: " Bạn đã hoàn thành tất cả các checkpoint trên tuyến.";
-		return `${intro} ${progressSummary}${lastLine}${nextLine}`;
+		return [intro, `• ${progressSummary}`, `• ${lastLine.trim()}`, `• ${nextLine.trim()}`].join(
+			"\n"
+		);
 	}
 
 	// 5. Fallback to static trip itinerary / schedule facts

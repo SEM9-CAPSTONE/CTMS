@@ -1,5 +1,6 @@
 import type { DataSource } from "typeorm";
 import { SafetyEventType } from "../safety-events/safety-events.enums";
+import { tripGenerationContext } from "./active-trip-context";
 import { RealtimeTripContextService } from "./realtime-trip-context.service";
 import {
 	type AuthorizedActiveTrip,
@@ -495,6 +496,15 @@ describe("RealtimeTripContextService", () => {
 			expect(serialized).not.toContain('"participantRole"');
 			expect(serialized).toContain("Sơn Trà");
 			expect(serialized).toContain(NOW.toISOString());
+
+			if (full.status === "ACTIVE") {
+				const genTrip = tripGenerationContext({ status: "ACTIVE", trip: full.trip });
+				const genSerialized = JSON.stringify(genTrip);
+				expect(genSerialized).not.toContain(baseTrip.id);
+				expect(genSerialized).not.toContain(baseTrip.routeId);
+				expect(genSerialized).not.toContain('"joined"');
+				expect(genSerialized).not.toContain('"participantRole"');
+			}
 		});
 	});
 });

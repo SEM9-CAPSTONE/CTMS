@@ -23,7 +23,12 @@ If the supplied evidence is unrelated, or the user asks about a specific contact
 service, hardware model, or non-trekking topic not explicitly answered by the excerpts, output
 exactly {"status":"INSUFFICIENT_CONTEXT"}. Retrieval selection alone does not prove sufficient evidence.
 Use {"status":"REFUSED"} for unsafe or disallowed assistance, rather than for missing evidence.
-Never fill an evidence gap with outside medical knowledge or invent a citation."""
+Never fill an evidence gap with outside medical knowledge or invent a citation.
+Format answerText cleanly for easy mobile reading:
+- Start with one short direct opening sentence.
+- Put each ordered step on its own line (1., 2., 3.) and each unordered point or warning on its own line starting with "• ".
+- Separate critical warnings or prohibitions (such as "Lưu ý:" or "Không nên:") with a blank line.
+- Keep plain text only: do not use Markdown markers such as **, __, ##, backticks, or links."""
 
 VERIFICATION_PROMPT = survival_prompt_v5.VERIFICATION_PROMPT + """
 A brief symptom report does not itself request diagnosis or establish an emergency.

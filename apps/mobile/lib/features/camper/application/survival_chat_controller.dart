@@ -616,6 +616,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
             pending.question,
             trip: fallbackTrip,
             hasOfflineKnowledge: fallbackOfflineKnowledge,
+            isOffline: error.connectionNotEstablished,
           );
           if (isRetrievalUnavailable && reply is SurvivalChatUnavailable) {
             rethrow;
@@ -1024,6 +1025,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     String question, {
     OfflineTripSelection? trip,
     bool hasOfflineKnowledge = false,
+    bool isOffline = true,
   }) async {
     OfflineTrip? snapshot;
     if (trip != null) {
@@ -1066,7 +1068,9 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     }
 
     final currentAccount = ref.read(survivalChatAccountProvider);
-    if (currentAccount != null && asksAboutOfflineRealtime(question)) {
+    if (isOffline &&
+        currentAccount != null &&
+        asksAboutOfflineRealtime(question)) {
       final offlineRealtime = await ref.read(offlineRealtimeAnswerProvider)(
         accountId: currentAccount,
         question: question,
