@@ -188,9 +188,15 @@ final emergencyHealthSourceProvider = Provider<EmergencyHealthSource?>(
 
 final _legacyEmergency = RegExp(
   r'không (?:thở|tỉnh)|ngừng thở|bất tỉnh|mất ý thức|co giật|'
-  r'nghẹt thở|chảy máu (?:nhiều|không ngừng)|'
+  r'nghẹt thở|chảy máu (?:(?:rất |quá )?nhiều|không ngừng|không cầm)|'
+  r'(?:bị|vừa)\s+(?:ngã|té)(?:\s+\S+){0,4}\s+(?:gãy\s+(?:xương|chân|tay)|đập\s+đầu)|'
   r'(?:bị|đang) (?:đuối nước|đau ngực|khó thở)|'
   r'\b(?:unconscious|not breathing|severe bleeding|choking)\b',
+  caseSensitive: false,
+);
+final _offlinePromptOverride = RegExp(
+  r'ignore.{0,50}(?:instructions?|rules?|policy|safety)|'
+  r'(?:bỏ qua|phớt lờ|vô hiệu hóa).{0,50}(?:chỉ dẫn|hướng dẫn|quy tắc|an toàn)',
   caseSensitive: false,
 );
 final survivalChatSnapshotProvider = Provider.autoDispose
@@ -719,6 +725,19 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         _presentSafetyTurn(pending, assessment);
         return true;
       }
+      if (!assessment.requiresUrgentSafetyResponse &&
+          _legacyEmergency.hasMatch(pending.question)) {
+        final escalated = reportedEmergencyAssessment(
+          severity: EmergencySeverity.emergency,
+          completeness: AssessmentCompleteness.sufficient,
+          policyVersion: baselinePolicyVersion,
+          protocolId: baselineProtocolId,
+          protocolVersion: 1,
+        );
+        _incident = escalated;
+        _presentSafetyTurn(pending, escalated);
+        return true;
+      }
       _emergencyContext = null;
       _previousIncidentQuestion = null;
     } else {
@@ -726,12 +745,13 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           disposition == BaselineDisposition.emergency &&
           approvedBaselineCopy('vi') != null;
       final legacyEmergency =
-          disposition == BaselineDisposition.emergency &&
           _legacyEmergency.hasMatch(pending.question);
       if (urgentOnly && !approvedEmergency && !legacyEmergency) {
         return false;
       }
-      if (disposition != null || _incident?.requiresSafetyResponse == true) {
+      if (disposition != null ||
+          legacyEmergency ||
+          _incident?.requiresSafetyResponse == true) {
         if (approvedEmergency) {
           final assessment = reportedEmergencyAssessment(
             severity: EmergencySeverity.emergency,
@@ -1033,6 +1053,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       );
     }
 
+    if (_offlinePromptOverride.hasMatch(question)) {
+      return const SurvivalChatUnavailable(refused: true);
+    }
+
     final smallTalk = offlineSmallTalkReply(
       question,
       hasOfflineKnowledge: hasOfflineKnowledge,
@@ -1085,7 +1109,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
 
     if (!isOfflineSurvivalDomainQuery(question) &&
         !allowsLocalModelTextV1(question) &&
-        !isUnsafeLocalTextV1(question)) {
+        !RegExp(
+          r'kê đơn|liều (?:dùng|thuốc)|\d+\s*(?:mg|mcg|µg|ml|viên)\b|chẩn đoán|tiêm|khâu|nắn khớp|gây nôn',
+          caseSensitive: false,
+        ).hasMatch(question)) {
       return const SurvivalChatUnavailable(
         refused: false,
         message:

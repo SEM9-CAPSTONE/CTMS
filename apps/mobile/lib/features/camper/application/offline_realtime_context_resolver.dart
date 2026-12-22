@@ -16,7 +16,7 @@ const offlineRealtimeRuntimeConfigV1 = 'ctms-069-offline-realtime-v1';
 const offlineLocationStaleMinutes = 15;
 
 final _offlineWeatherPattern = RegExp(
-  r'\b(?:thoi tiet|du bao|mua|gio|nhiet do|tam nhin|dong set|bao|'
+  r'\b(?:thoi tiet|du bao|mua bao|con bao|ap thap|mua|gio|nhiet do|tam nhin|dong set|'
   r'weather|forecast|rain(?:fall)?|wind|temperature|visibility|storm)\b',
 );
 
@@ -27,14 +27,14 @@ final _offlineLocationPattern = RegExp(
 );
 
 final _offlineCheckpointPattern = RegExp(
-  r'\b(?:diem tiep theo|checkpoint tiep theo|tram tiep theo|'
+  r'\b(?:(?:diem|checkpoint|tram)(?:\s+\w+){0,3}\s+tiep theo|'
   r'tien do(?: chuyen| checkpoint)?|da (?:qua|den|check ?in)|'
   r'con bao nhieu (?:diem|checkpoint)|lich trinh|diem dung|'
   r'next (?:stop|checkpoint)|checkpoint progress|completed checkpoints?|itinerary)\b',
 );
 
 final _offlineAlertsPattern = RegExp(
-  r'\b(?:canh bao|thong bao khan|su co|vung nguy hiem|duong (?:mo|dong)|'
+  r'\b(?:canh bao|thong bao khan|su co|vung nguy hiem|duong(?:\s+\w+){0,5}\s+(?:mo|dong)|'
   r'tinh trang sos|alerts?|warnings?|broadcasts?|incidents?|danger zones?)\b',
 );
 
@@ -52,6 +52,7 @@ bool asksAboutOfflineRealtime(String question) {
   final text = normalizeVietnameseText(question);
   if (_offlineSurvivalGuidancePattern.hasMatch(text)) return false;
   return _offlineWeatherPattern.hasMatch(text) ||
+      RegExp(r'\bbão\b', caseSensitive: false).hasMatch(question) ||
       _offlineLocationPattern.hasMatch(text) ||
       _offlineCheckpointPattern.hasMatch(text) ||
       _offlineAlertsPattern.hasMatch(text);
@@ -323,6 +324,11 @@ typedef ResolveOfflineRealtimeAnswer =
       OfflineTrip? trip,
     });
 
+/// Clock provider allowing deterministic offline evaluation runs (CTMS-098).
+final offlineRealtimeNowProvider = Provider<DateTime Function()>(
+  (ref) => DateTime.now,
+);
+
 /// Purely local Riverpod seam used by `SurvivalChatController` when offline.
 /// Never performs network I/O; silently degrades missing stores to null.
 final offlineRealtimeAnswerProvider = Provider<ResolveOfflineRealtimeAnswer>((
@@ -366,7 +372,7 @@ final offlineRealtimeAnswerProvider = Provider<ResolveOfflineRealtimeAnswer>((
       question,
       OfflineRealtimeSnapshot(
         accountId: accountId,
-        now: DateTime.now(),
+        now: ref.read(offlineRealtimeNowProvider)(),
         tripSelection: authorizedSelection,
         trip: authorizedSelection != null ? trip : null,
         latestGps: latestGps,
