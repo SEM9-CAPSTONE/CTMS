@@ -6,32 +6,76 @@ function normalize(question: string): string {
 }
 
 const weatherPattern =
-	/\b(?:thoi tiet|du bao|mua|gio|nhiet do|tam nhin|dong set|rui ro thoi tiet|weather|forecast|rain(?:fall)?|wind|temperature|visibility|thunderstorm|risk level)\b/u;
+	/\b(?:thoi tiet|du bao|mua|suc gio|toc do gio|gio manh|gio lon|gio giat|co gio|mua gio|nhiet do|tam nhin|dong set|rui ro thoi tiet|weather|forecast|rain(?:fall)?|wind|temperature|visibility|thunderstorm|risk level)\b/u;
+
+const accentedWindPattern = /\bgió\b/iu;
+
+function isWeatherQuery(question: string, normalizedText: string): boolean {
+	return weatherPattern.test(normalizedText) || accentedWindPattern.test(question);
+}
 
 const locationPattern =
 	/\b(?:vi tri(?: hien tai| cua toi| cua minh)?|toa do|dang o dau|toi o dau|minh o dau|gps|lech tuyen|di dung duong|on route|off route|my location|current location|where am i|coordinates?)\b/u;
 
 const checkpointProgressPattern =
-	/\b(?:diem tiep theo|checkpoint tiep theo|tram tiep theo|tien do(?: chuyen| checkpoint)?|da (?:qua|den|check[- ]?in)|con bao nhieu (?:diem|checkpoint)|(?:danh sach|cac|nhung|liet ke)\s+checkpoint|next (?:stop|checkpoint)|checkpoint progress|completed checkpoints?|list(?: of)? checkpoints?|how far|reached)\b/u;
+	/\b(?:diem tiep theo|checkpoint tiep theo|tram tiep theo|tien do(?: chuyen| checkpoint)?|da (?:qua|den|check[- ]?in)(?: (?:nhung|cac|may|bao nhieu))?\s*(?:diem|checkpoint|tram)|con bao nhieu (?:diem|checkpoint)|(?:danh sach|cac|nhung|liet ke)\s+checkpoint|huong dan(?: tai)? (?:diem|checkpoint) tiep theo|cach (?:diem|checkpoint) tiep theo|next (?:stop|checkpoint)|checkpoint progress|completed checkpoints?|list(?: of)? checkpoints?|how far|reached)\b/u;
+
+const checkInPattern =
+	/\b(?:check[- ]?in|diem danh|tap trung(?: luc| may gio| o dau)?|gio tap trung|gio xuat phat|chuan bi (?:check[- ]?in|khoi hanh)|meeting (?:time|point)|departure check[- ]?in)\b/u;
 
 const alertsPattern =
 	/\b(?:canh bao|thong bao khan|su co|vung nguy hiem|nguy hiem tren tuyen|tinh trang sos|alerts?|warnings?|broadcasts?|incidents?|danger zones?|active sos)\b/u;
 
-/** Questions asking for survival/first-aid/medical instructions must go through RAG, not trip facts. */
-const survivalGuidancePattern =
-	/\b(?:so cuu|cap cuu|ran can|chay mau|bong gan|ha than nhiet|say nang|loc nuoc|uong thuoc|lieu thuoc|first aid|cpr|snakebite|bleeding|hypothermia|heatstroke|purify water|medicine|dosage|treat(?:ment)?)\b/u;
+const routeHazardStatusPattern =
+	/\b(?:sat lo|truot lo|lu quet|ngap lut|do cay|dut duong|landslides?|flash floods?|trail hazards?)\b/u;
 
-/** True when the question asks for live trip status (weather, GPS, checkpoints, alerts, or itinerary). */
+const routeScopeReference =
+	/\b(?:chuyen(?: di)?(?: nay| hien tai| cua toi| cua minh)?|tuyen(?: duong)?(?: nay| hien tai)?|cung duong(?: nay)?|duong di(?: nay)?|hien tai|hom nay|luc nay|this (?:trip|route|trail)|current (?:trip|route|trail)|on the trail|today)\b/u;
+
+/** Questions asking for survival/first-aid/medical instructions or general hazard education must go through RAG, not trip facts. */
+const survivalGuidancePattern =
+	/\b(?:so cuu|cap cuu|ran can|chay mau|bong gan|ha than nhiet|say nang|loc nuoc|uong thuoc|lieu thuoc|dau hieu|phong tranh|cach (?:xu ly|ung pho|tranh|lam)|first aid|cpr|snakebite|bleeding|hypothermia|heatstroke|purify water|medicine|dosage|treat(?:ment)?|signs of|how to (?:prepare|survive|handle))\b/u;
+
+/** True when the question asks for live trip status (weather, GPS, checkpoints, check-in, alerts, or itinerary). */
 export function asksAboutRealtimeTrip(question: string): boolean {
 	const text = normalize(question);
 	if (survivalGuidancePattern.test(text)) return false;
 	return (
 		asksAboutActiveTrip(question) ||
-		weatherPattern.test(text) ||
+		isWeatherQuery(question, text) ||
 		locationPattern.test(text) ||
 		checkpointProgressPattern.test(text) ||
-		alertsPattern.test(text)
+		checkInPattern.test(text) ||
+		alertsPattern.test(text) ||
+		(routeHazardStatusPattern.test(text) && routeScopeReference.test(text))
 	);
+}
+
+function straightLineDistanceMeters(
+	lat1: number,
+	lon1: number,
+	lat2: number,
+	lon2: number
+): number {
+	const toRad = (deg: number) => (deg * Math.PI) / 180;
+	const earthRadiusM = 6_371_000;
+	const dLat = toRad(lat2 - lat1);
+	const dLon = toRad(lon2 - lon1);
+	const a =
+		Math.sin(dLat / 2) ** 2 +
+		Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+	return 2 * earthRadiusM * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatApproxDistance(meters: number, en: boolean): string {
+	if (meters < 1000) {
+		return en
+			? `~${Math.round(meters)} m (straight-line estimate)`
+			: `~${Math.round(meters)} m (ước tính đường chim bay)`;
+	}
+	return en
+		? `~${(meters / 1000).toFixed(1)} km (straight-line estimate)`
+		: `~${(meters / 1000).toFixed(1)} km (ước tính đường chim bay)`;
 }
 
 function formatVietnamTime(value: string | null, en: boolean): string {
@@ -92,10 +136,20 @@ export function realtimeTripAnswer(
 	if (survivalGuidancePattern.test(text)) return undefined;
 
 	const { trip, weather, location, checkpoints, alerts } = context;
-	const intro = en ? `Ongoing trip “${trip.title}”:` : `Chuyến đang diễn ra “${trip.title}”:`;
+	const isUpcomingCheckIn = trip.tripPhase === "upcoming_checkin";
+	const intro = isUpcomingCheckIn
+		? en
+			? `Upcoming trip (within 24h check-in window) “${trip.title}”:`
+			: `Chuyến sắp khởi hành (trong khung check-in 24 giờ) “${trip.title}”:`
+		: en
+			? `Ongoing trip “${trip.title}”:`
+			: `Chuyến đang diễn ra “${trip.title}”:`;
 
-	// 1. Alerts / Broadcasts / Incidents / Danger zones / SOS
-	if (alertsPattern.test(text)) {
+	// 1. Alerts / Broadcasts / Incidents / Danger zones / SOS / Route hazard status
+	if (
+		alertsPattern.test(text) ||
+		(routeHazardStatusPattern.test(text) && routeScopeReference.test(text))
+	) {
 		if (alerts.freshness === "UNAVAILABLE") {
 			return en
 				? `${intro} Live safety alerts are temporarily unavailable due to a data-source error. I will not guess current alerts; check the Alerts screen or retry shortly.`
@@ -206,7 +260,7 @@ export function realtimeTripAnswer(
 	}
 
 	// 3. Weather & route risk
-	if (weatherPattern.test(text)) {
+	if (isWeatherQuery(question, text)) {
 		if (weather.freshness === "UNAVAILABLE") {
 			return en
 				? `${intro} Weather data for this trip is temporarily unavailable. I will not guess current weather conditions; please retry shortly.`
@@ -291,14 +345,90 @@ export function realtimeTripAnswer(
 				: " Chưa có ghi nhận check-in tại checkpoint nào.";
 		const nextLine = checkpoints.nextCheckpoint
 			? en
-				? ` Next checkpoint: ${checkpoints.nextCheckpoint.name}${checkpoints.nextCheckpoint.nearbyWaterOrShelter ? " (nearby water/shelter)" : ""}.`
-				: ` Điểm tiếp theo: ${checkpoints.nextCheckpoint.name}${checkpoints.nextCheckpoint.nearbyWaterOrShelter ? " (có nguồn nước/trú ẩn gần đó)" : ""}.`
+				? `Next checkpoint: ${checkpoints.nextCheckpoint.name}${checkpoints.nextCheckpoint.nearbyWaterOrShelter ? " (nearby water/shelter)" : ""}.`
+				: `Điểm tiếp theo: ${checkpoints.nextCheckpoint.name}${checkpoints.nextCheckpoint.nearbyWaterOrShelter ? " (có nguồn nước/trú ẩn gần đó)" : ""}.`
 			: en
-				? " All route checkpoints have been completed."
-				: " Bạn đã hoàn thành tất cả các checkpoint trên tuyến.";
-		return [intro, `• ${progressSummary}`, `• ${lastLine.trim()}`, `• ${nextLine.trim()}`].join(
-			"\n"
+				? "All route checkpoints have been completed."
+				: "Bạn đã hoàn thành tất cả các checkpoint trên tuyến.";
+		const lines = [intro, `• ${progressSummary}`, `• ${lastLine.trim()}`, `• ${nextLine}`];
+		if (
+			checkpoints.nextCheckpoint?.latitude != null &&
+			checkpoints.nextCheckpoint?.longitude != null &&
+			location.latitude != null &&
+			location.longitude != null &&
+			(location.freshness === "FRESH" || location.freshness === "STALE")
+		) {
+			const dist = straightLineDistanceMeters(
+				location.latitude,
+				location.longitude,
+				checkpoints.nextCheckpoint.latitude,
+				checkpoints.nextCheckpoint.longitude
+			);
+			const staleTag =
+				location.freshness === "STALE"
+					? en
+						? ` — based on stale GPS from ${formatAge(location.ageMinutes, true)}`
+						: ` — tính theo GPS cũ từ ${formatAge(location.ageMinutes, false)}`
+					: "";
+			lines.push(
+				en
+					? `• Distance to next checkpoint: ${formatApproxDistance(dist, true)}${staleTag}.`
+					: `• Khoảng cách tới điểm tiếp theo: ${formatApproxDistance(dist, false)}${staleTag}.`
+			);
+		}
+		if (checkpoints.nextCheckpoint?.instructions) {
+			lines.push(
+				en
+					? `• Next checkpoint instructions: ${checkpoints.nextCheckpoint.instructions}`
+					: `• Hướng dẫn tại điểm tiếp theo: ${checkpoints.nextCheckpoint.instructions}`
+			);
+		}
+		return lines.join("\n");
+	}
+
+	// 4b. Pre-departure & trip check-in details (meeting time, start time, organizer, join status)
+	if (checkInPattern.test(text)) {
+		const memberStatus =
+			trip.participantRole === "host"
+				? en
+					? "Trip organizer (Host)"
+					: "Chủ chuyến (Host)"
+				: trip.participantRole === "porter"
+					? en
+						? "Assigned Porter"
+						: "Porter được phân công"
+					: trip.joined
+						? en
+							? "Checked in / joined"
+							: "Đã điểm danh tham gia (joined)"
+						: en
+							? "Registered (not yet checked in by Host/Porter)"
+							: "Đã đăng ký (chưa điểm danh tham gia với Host/Porter)";
+		const meetingLine = trip.meetingAt
+			? en
+				? `Meeting time: ${formatVietnamTime(trip.meetingAt, true)} (Vietnam time)`
+				: `Giờ tập trung: ${formatVietnamTime(trip.meetingAt, false)} (giờ Việt Nam)`
+			: en
+				? "Meeting time: not specified in the trip schedule"
+				: "Giờ tập trung: chưa có thông tin trong lịch chuyến";
+		const startLine = en
+			? `Scheduled start: ${formatVietnamTime(trip.startsAt, true)} (Vietnam time)`
+			: `Giờ khởi hành dự kiến: ${formatVietnamTime(trip.startsAt, false)} (giờ Việt Nam)`;
+		const lines = [
+			intro,
+			en ? `• Your participation status: ${memberStatus}` : `• Trạng thái của bạn: ${memberStatus}`,
+			`• ${meetingLine}`,
+			`• ${startLine}`,
+		];
+		if (trip.hostName) {
+			lines.push(en ? `• Organizer: ${trip.hostName}` : `• Người tổ chức: ${trip.hostName}`);
+		}
+		lines.push(
+			en
+				? "• Note: I can only read trip facts and cannot check you in automatically. Use the Trip screen to view the meeting pin on the map or confirm check-in."
+				: "• Lưu ý: Mình chỉ tra cứu thông tin và không thể tự bấm check-in thay bạn. Vui lòng mở màn hình Chuyến đi để xem vị trí tập trung trên bản đồ hoặc xác nhận điểm danh."
 		);
+		return lines.join("\n");
 	}
 
 	// 5. Fallback to static trip itinerary / schedule facts

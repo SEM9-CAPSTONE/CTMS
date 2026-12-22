@@ -4,7 +4,12 @@ export type RealtimeFreshness = "FRESH" | "STALE" | "MISSING" | "UNAVAILABLE";
 
 export type RealtimeParticipantRole = "host" | "porter" | "camper";
 
+export type RealtimeTripPhase = "ongoing" | "upcoming_checkin";
+
 export type RealtimeRouteStatus = "ON_ROUTE" | "OFF_ROUTE" | "GPS_DEGRADED" | "UNKNOWN";
+
+/** Pre-departure check-in window: recognize published trips starting within the next 24 hours. */
+export const UPCOMING_CHECKIN_WINDOW_HOURS = 24;
 
 /** GPS readings older than 15 minutes are explicitly flagged stale. */
 export const LOCATION_STALE_MS = 15 * 60 * 1000;
@@ -18,6 +23,7 @@ export const REALTIME_SOURCE_TIMEOUT_MS = 400;
 export interface AuthorizedActiveTrip extends ActiveTrip {
 	routeId: string;
 	participantRole: RealtimeParticipantRole;
+	tripPhase?: RealtimeTripPhase;
 }
 
 export interface RealtimeWeatherSlice {
@@ -63,6 +69,8 @@ export interface NextCheckpointSummary {
 	type: string;
 	nearbyWaterOrShelter: boolean;
 	instructions: string | null;
+	latitude?: number | null;
+	longitude?: number | null;
 }
 
 export interface RealtimeCheckpointProgressSlice {
@@ -176,8 +184,17 @@ export function sanitizeRealtimeContext(
 		joined: _joined,
 		routeId: _routeId,
 		participantRole: _participantRole,
+		tripPhase: _tripPhase,
 		...trip
 	} = context.trip;
+	const nextCheckpoint = context.checkpoints.nextCheckpoint
+		? {
+				name: context.checkpoints.nextCheckpoint.name,
+				type: context.checkpoints.nextCheckpoint.type,
+				nearbyWaterOrShelter: context.checkpoints.nextCheckpoint.nearbyWaterOrShelter,
+				instructions: context.checkpoints.nextCheckpoint.instructions,
+			}
+		: null;
 	return {
 		status: "ACTIVE",
 		fetchedAt: context.fetchedAt,
@@ -190,6 +207,7 @@ export function sanitizeRealtimeContext(
 		checkpoints: {
 			...context.checkpoints,
 			completedCheckpoints: context.checkpoints.completedCheckpoints.slice(0, 12),
+			nextCheckpoint,
 		},
 		alerts: {
 			...context.alerts,

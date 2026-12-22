@@ -85,15 +85,21 @@ describe("classifyFreshness", () => {
 
 describe("RealtimeTripContextService", () => {
 	describe("authorization and ambiguity gating", () => {
-		it("returns NONE and issues zero realtime queries when caller has no ongoing trip", async () => {
+		it("returns NONE and issues zero realtime queries when caller has no ongoing or upcoming check-in trip", async () => {
 			const query = jest.fn().mockResolvedValue([]);
 			const service = new RealtimeTripContextService({ query } as unknown as DataSource);
 
 			const result = await service.resolve("outsider-user-id", { now: NOW });
 
 			expect(result).toEqual({ status: "NONE", fetchedAt: NOW.toISOString() });
-			expect(query).toHaveBeenCalledTimes(1);
+			expect(query).toHaveBeenCalledTimes(2);
 			expect(query.mock.calls[0][1]).toEqual(["outsider-user-id"]);
+			expect(query.mock.calls[1][1]?.[0]).toEqual("outsider-user-id");
+			for (const [sql] of query.mock.calls) {
+				expect(String(sql)).not.toContain("gps_logs");
+				expect(String(sql)).not.toContain("trip_weather_forecasts");
+				expect(String(sql)).not.toContain("emergency_broadcasts");
+			}
 		});
 
 		it("returns AMBIGUOUS and issues zero realtime queries when caller has multiple active trips", async () => {
@@ -504,7 +510,54 @@ describe("RealtimeTripContextService", () => {
 				expect(genSerialized).not.toContain(baseTrip.routeId);
 				expect(genSerialized).not.toContain('"joined"');
 				expect(genSerialized).not.toContain('"participantRole"');
+				expect(genSerialized).not.toContain('"tripPhase"');
 			}
+			expect(serialized).not.toContain('"tripPhase"');
+		});
+
+		it("resolves an authorized published trip within the 24h check-in window when no ongoing trip exists", async () => {
+			const query = createQueryRouter({
+				"WITH candidates AS": () => [],
+				"WITH upcoming_checkin_candidates AS": () => [
+					{
+						...baseTrip,
+						joined: false,
+						meetingAt: "2026-12-22T08:00:00.000Z",
+						startsAt: "2026-12-22T09:00:00.000Z",
+					},
+				],
+				"FROM checkpoints": () => [
+					{
+						id: "cp-1",
+						name: "Cổng rừng Sơn Trà",
+						type: "start",
+						instructions: "Kiểm tra nước và giày trước khi xuất phát",
+						nearbyWaterOrShelter: true,
+						latitude: 16.125,
+						longitude: 108.278,
+					},
+				],
+			});
+
+			const service = new RealtimeTripContextService({ query } as unknown as DataSource);
+			const result = await service.resolve("camper-1", { now: NOW });
+
+			expect(result.status).toBe("ACTIVE");
+			if (result.status !== "ACTIVE") return;
+
+			expect(result.trip.tripPhase).toBe("upcoming_checkin");
+			expect(result.checkpoints.nextCheckpoint).toMatchObject({
+				name: "Cổng rừng Sơn Trà",
+				instructions: "Kiểm tra nước và giày trước khi xuất phát",
+				latitude: 16.125,
+				longitude: 108.278,
+			});
+
+			const sanitized = sanitizeRealtimeContext(result);
+			const serialized = JSON.stringify(sanitized);
+			expect(serialized).not.toContain('"tripPhase"');
+			expect(serialized).not.toContain('"latitude":16.125');
+			expect(serialized).not.toContain('"longitude":108.278');
 		});
 	});
 });
