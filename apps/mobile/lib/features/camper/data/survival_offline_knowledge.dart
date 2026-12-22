@@ -555,6 +555,12 @@ bool _shouldStitchNextChunk(
       _continuationHeadingPattern.hasMatch(nextHeading)) {
     return true;
   }
+  if (nextHeading.isNotEmpty &&
+      RegExp(r'^1\.\s+\S').hasMatch(nextHeading) &&
+      currentHeading.isNotEmpty &&
+      !RegExp(r'^\d+\.\s').hasMatch(currentHeading)) {
+    return true;
+  }
   if (nextHeading.isEmpty) {
     final cleanedCurrent = cleanOfflineDisplayText(current.content);
     if (cleanedCurrent.isNotEmpty &&
@@ -1000,7 +1006,7 @@ class SurvivalOfflineKnowledgePack {
             (term) => _containsPhrase(paddedBody, term),
           );
           if (inHeading) {
-            score += 12.0;
+            score += 18.0;
             matchedGroup = true;
             matchedHeadingGroup = true;
           } else if (inBody) {
@@ -1010,14 +1016,20 @@ class SurvivalOfflineKnowledgePack {
         }
       }
 
+      if (_isOutlineOrCoverChunk(doc)) {
+        score -= 15.0;
+      }
+
       final hasLexicalCoverage = effectiveTokens.length <= 1
           ? matchedTokens == 1 && score >= 4.0
           : matchedTokens >= 2 &&
                 (matchedBigram ||
                     matchedTokens / effectiveTokens.length >= 0.5) &&
                 score >= 5.5;
-      final passesRelevance = matchedGroup
-          ? score >= 3.0
+      // When the query names a specific survival/medical topic (synonym group),
+      // never fall back to an unrelated topic purely on generic words like "dấu hiệu"/"xử lý".
+      final passesRelevance = matchedSynonymGroups.isNotEmpty
+          ? (matchedGroup && score >= 3.0)
           : hasLexicalCoverage;
 
       if (passesRelevance) {
@@ -1325,6 +1337,19 @@ class SurvivalOfflineKnowledgeStore {
     );
     return virtualPack.search(question, tripGuides: tripGuides);
   }
+}
+
+final _outlineOrCoverPattern = RegExp(
+  r'(?:^|\s)(?:muc luc|tong quan\b.*dich te|pgs\.?\s*ts|truong bo mon|table of contents)',
+  caseSensitive: false,
+);
+
+bool _isOutlineOrCoverChunk(_IndexedDoc doc) {
+  final source = doc.source;
+  if (source != null && source.chunkIndex == 0 && _outlineOrCoverPattern.hasMatch(doc.normalizedBody)) {
+    return true;
+  }
+  return false;
 }
 
 final _vietnameseDiacriticPattern = RegExp(
