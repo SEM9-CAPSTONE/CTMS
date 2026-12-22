@@ -203,12 +203,12 @@ export function realtimeTripAnswer(
 		if (weather.freshness === "UNAVAILABLE") {
 			return en
 				? `${intro} Weather data for this trip is temporarily unavailable. I will not guess current weather conditions; please retry shortly.`
-				: `${intro} Tạm thời không truy cập được dữ liệu thời tiết của chuyến. Mình không suy đoán thời tiết hiện tại; vui lòng thử lại sau.`;
+				: `${intro} Tạm thời không truy cập được dữ liệu thời tiết của chuyến. Mình không suy đoán tình hình thời tiết lúc này; vui lòng thử lại sau.`;
 		}
 		if (weather.freshness === "MISSING") {
 			return en
 				? `${intro} No weather forecast or risk assessment is currently available for this trip. I cannot guess current weather conditions.`
-				: `${intro} Hiện chưa có dữ liệu dự báo thời tiết hoặc đánh giá rủi ro cho chuyến này. Mình không suy đoán thời tiết hiện tại.`;
+				: `${intro} Hiện chưa có dữ liệu dự báo thời tiết hoặc đánh giá rủi ro cho chuyến này. Mình không suy đoán tình hình thời tiết lúc này.`;
 		}
 		const observed = formatVietnamTime(weather.observedAt, en);
 		const metrics: string[] = [];
@@ -238,7 +238,7 @@ export function realtimeTripAnswer(
 			weather.freshness === "STALE"
 				? en
 					? ` Note: this weather data is stale (updated ${formatAge(weather.ageMinutes, true)}) and may not reflect current conditions.`
-					: ` Lưu ý: dữ liệu thời tiết này đã cũ (cập nhật ${formatAge(weather.ageMinutes, false)}), có thể chưa phản ánh đúng thời tiết hiện tại.`
+					: ` Lưu ý: dữ liệu thời tiết này đã cũ (cập nhật ${formatAge(weather.ageMinutes, false)}), có thể chưa phản ánh đúng tình hình thời tiết lúc này.`
 				: "";
 		return en
 			? `${intro} Weather risk level: ${riskLabel(weather.riskLevel, true)}${metricsText}, updated at ${observed} (Vietnam time).${advice}${staleNotice}`

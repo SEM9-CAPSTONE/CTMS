@@ -16,6 +16,7 @@ import '../data/survival_chat_api.dart';
 import '../data/survival_local_model.dart';
 import '../data/survival_local_policy_v1.dart';
 import '../data/survival_offline_knowledge.dart';
+import 'offline_realtime_context_resolver.dart';
 import 'survival_trip_context.dart';
 
 class SurvivalChatTurn {
@@ -444,12 +445,15 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
                 hasOfflineKnowledge: hasOfflineKnowledge,
               ) !=
               null;
+      final hasOfflineRealtime =
+          !isOnline && asksAboutOfflineRealtime(pending.question);
       final connected =
           isOnline ||
           (!model.enabled &&
               !hasOfflineKnowledge &&
               trip == null &&
-              !hasOfflineSmallTalk);
+              !hasOfflineSmallTalk &&
+              !hasOfflineRealtime);
       if (!current()) return;
       SurvivalChatResult reply;
       var canRateConversation = false;
@@ -482,7 +486,8 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         if ((!model.supported &&
                 !hasOfflineKnowledge &&
                 trip == null &&
-                !hasOfflineSmallTalk) ||
+                !hasOfflineSmallTalk &&
+                !hasOfflineRealtime) ||
             _singleLetter.hasMatch(pending.question.trim())) {
           _replace(
             pending.withResult(
@@ -591,7 +596,8 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               canUseOfflineKnowledgeFallback ||
               ((model.supported ||
                       fallbackTrip != null ||
-                      fallbackOfflineSmallTalk) &&
+                      fallbackOfflineSmallTalk ||
+                      asksAboutOfflineRealtime(pending.question)) &&
                   error.connectionNotEstablished);
           if (!allowLocal ||
               _offlineAccessDenied ||
@@ -1033,6 +1039,19 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     );
     if (smallTalk != null) {
       return SurvivalChatAnswer.conversation(smallTalk);
+    }
+
+    final currentAccount = ref.read(survivalChatAccountProvider);
+    if (currentAccount != null && asksAboutOfflineRealtime(question)) {
+      final offlineRealtime = await ref.read(offlineRealtimeAnswerProvider)(
+        accountId: currentAccount,
+        question: question,
+        tripSelection: trip,
+        trip: snapshot,
+      );
+      if (offlineRealtime != null) {
+        return offlineRealtime;
+      }
     }
 
     final tripGuides =

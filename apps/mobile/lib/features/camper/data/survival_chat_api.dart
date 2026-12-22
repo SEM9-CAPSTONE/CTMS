@@ -161,6 +161,10 @@ class SurvivalLocalTrace {
     this.runtimeConfigVersion,
   ) : path = 'OFFLINE_KNOWLEDGE_PACK';
 
+  const SurvivalLocalTrace.offlineRealtimeContext(this.observedAt)
+    : path = 'OFFLINE_REALTIME_CONTEXT',
+      runtimeConfigVersion = 'ctms-069-offline-realtime-v1';
+
   final DateTime observedAt;
   final String path;
   final String? runtimeConfigVersion;
