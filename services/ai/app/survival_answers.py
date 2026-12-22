@@ -453,11 +453,7 @@ async def request_payload(request: Request) -> GenerationInput | ConversationInp
         raise HTTPException(422, detail={"code": "AI_INVALID_INPUT"}) from None
 
 
-def provider_config(model_override: str | None = None) -> tuple[str, str, str, float]:
-    provider = os.getenv("AI_SURVIVAL_PROVIDER", "openai").strip()
-    if provider not in {"openai", "gemini", "groq"}:
-        raise unavailable()
-    model = model_override or os.getenv("AI_SURVIVAL_MODEL", "").strip()
+def provider_api_key(provider: str) -> str:
     key_env = (
         "GEMINI_API_KEY"
         if provider == "gemini"
@@ -465,7 +461,15 @@ def provider_config(model_override: str | None = None) -> tuple[str, str, str, f
         if provider == "groq"
         else "OPENAI_API_KEY"
     )
-    key = os.getenv(key_env, "").strip()
+    return os.getenv(key_env, "").strip()
+
+
+def provider_config(model_override: str | None = None) -> tuple[str, str, str, float]:
+    provider = os.getenv("AI_SURVIVAL_PROVIDER", "openai").strip()
+    if provider not in {"openai", "gemini", "groq"}:
+        raise unavailable()
+    model = model_override or os.getenv("AI_SURVIVAL_MODEL", "").strip()
+    key = provider_api_key(provider)
     try:
         timeout = int(os.getenv("AI_SURVIVAL_LLM_TIMEOUT_MS", "20000")) / 1000
     except ValueError:
@@ -473,6 +477,19 @@ def provider_config(model_override: str | None = None) -> tuple[str, str, str, f
     if not key or not MODEL_NAME.fullmatch(model) or not 0.1 <= timeout <= 20:
         raise unavailable()
     return provider, model, key, timeout
+
+
+def cross_provider_fallback_config(primary_provider: str) -> tuple[str, str, str] | None:
+    fb_provider = os.getenv("AI_SURVIVAL_FALLBACK_PROVIDER", "").strip()
+    fb_model = os.getenv("AI_SURVIVAL_FALLBACK_MODEL", "").strip()
+    if not fb_provider or fb_provider == primary_provider:
+        return None
+    if fb_provider not in {"openai", "gemini", "groq"} or not MODEL_NAME.fullmatch(fb_model):
+        return None
+    fb_key = provider_api_key(fb_provider)
+    if not fb_key:
+        return None
+    return fb_provider, fb_model, fb_key
 
 
 class ProviderRateLimited(httpx.HTTPStatusError):
@@ -709,7 +726,12 @@ async def request_completion(
         return await _request_completion_single(client, provider, model, key, prompt, evidence, output_tokens, retry, stage)
     if retry.active_model is None:
         retry.active_model = model
-        fallback = os.getenv("AI_SURVIVAL_FALLBACK_MODEL", "").strip()
+        fallback_provider = os.getenv("AI_SURVIVAL_FALLBACK_PROVIDER", "").strip()
+        fallback = (
+            ""
+            if fallback_provider and fallback_provider != provider
+            else os.getenv("AI_SURVIVAL_FALLBACK_MODEL", "").strip()
+        )
         if fallback and not MODEL_NAME.fullmatch(fallback):
             raise unavailable()
         retry.fallback_model = fallback if fallback and fallback != model else None
@@ -908,17 +930,26 @@ def refused(reason: str, include_trace: bool) -> dict:
     return {"status": "REFUSED", "reason": reason} if include_trace else {"status": "REFUSED"}
 
 
-async def generate_conversation(payload: ConversationInput | GeneralChatInput, request_budget_ms: int | None) -> dict:
+async def generate_conversation(
+    payload: ConversationInput | GeneralChatInput,
+    request_budget_ms: int | None,
+    *,
+    _provider_override: tuple[str, str, str] | None = None,
+) -> dict:
     general = isinstance(payload, GeneralChatInput)
     model_override = os.getenv("AI_CHAT_GENERAL_MODEL", "").strip() if general else None
     provider, model, key, timeout = provider_config(model_override)
+    if _provider_override is not None:
+        provider, model, key = _provider_override
     if general and (os.getenv("AI_CHAT_GENERAL_ENABLED") != "true" or provider not in {"gemini", "groq"}):
         raise unavailable()
     if request_budget_ms is not None:
         timeout = min(timeout, request_budget_ms / 1000)
     if timeout < 0.1:
         raise HTTPException(504, detail={"code": "AI_TIMEOUT"})
-    deadline = asyncio.get_running_loop().time() + timeout
+    started_at = asyncio.get_running_loop().time()
+    deadline = started_at + timeout
+    cross_fallback = None if _provider_override is not None else cross_provider_fallback_config(provider)
     retry = GeminiRetryBudget(deadline) if provider == "gemini" else None
     attempt_timeout = (min(timeout, CONVERSATION_GEMINI_ATTEMPT_SECONDS)
                        if retry and not os.getenv("AI_SURVIVAL_FALLBACK_MODEL", "").strip() else timeout)
@@ -941,17 +972,36 @@ async def generate_conversation(payload: ConversationInput | GeneralChatInput, r
             return {"status": "CONVERSATION", "answer": ConversationReply.model_validate_json(raw).answer}
     except (TimeoutError, httpx.TimeoutException):
         logger.warning("survival_conversation_failure provider=%s reason=PROVIDER_DEADLINE_EXCEEDED", provider)
-        raise HTTPException(504, detail={"code": "AI_TIMEOUT"}) from None
+        fallback_err = HTTPException(504, detail={"code": "AI_TIMEOUT"})
     except (ProviderRateLimited, GeminiQuotaLimited):
-        raise HTTPException(429, detail={"code": "AI_PROVIDER_RATE_LIMITED"}) from None
+        fallback_err = HTTPException(429, detail={"code": "AI_PROVIDER_RATE_LIMITED"})
     except (httpx.RequestError, GeminiQuotaUnavailable):
-        raise HTTPException(502, detail={"code": "AI_PROVIDER_TRANSPORT"}) from None
+        fallback_err = HTTPException(502, detail={"code": "AI_PROVIDER_TRANSPORT"})
     except httpx.HTTPStatusError as error:
         logger.warning("survival_conversation_failure provider=%s status=%s", provider, error.response.status_code)
-        raise unavailable() from None
+        fallback_err = unavailable()
     except (HTTPException, httpx.HTTPError, ValidationError, ValueError, IndexError, KeyError, AttributeError, TypeError):
         logger.warning("survival_conversation_failure provider=%s reason=INVALID_COMPLETION", provider)
         raise unavailable() from None
+
+    remaining_ms = round((deadline - asyncio.get_running_loop().time()) * 1000)
+    if (
+        cross_fallback is not None
+        and (not general or cross_fallback[0] in {"gemini", "groq"})
+        and remaining_ms >= 1000
+    ):
+        logger.warning(
+            "survival_cross_provider_fallback stage=%s primary_provider=%s primary_model=%s fallback_provider=%s fallback_model=%s status=%s remaining_ms=%s",
+            "general" if general else "conversation",
+            provider,
+            model,
+            cross_fallback[0],
+            cross_fallback[1],
+            fallback_err.status_code,
+            remaining_ms,
+        )
+        return await generate_conversation(payload, remaining_ms, _provider_override=cross_fallback)
+    raise fallback_err from None
 
 
 async def generate_answer(
@@ -961,6 +1011,72 @@ async def generate_answer(
     provider, model, key, timeout = provider_config()
     if request_budget_ms is not None:
         timeout = min(timeout, request_budget_ms / 1000)
+    if timeout < 0.1:
+        raise HTTPException(504, detail={"code": "AI_TIMEOUT"})
+    cross_fallback = cross_provider_fallback_config(provider)
+    total_deadline = asyncio.get_running_loop().time() + timeout
+    primary_budget_ms = round(timeout * 1000)
+    if cross_fallback is not None and timeout > 2.5:
+        try:
+            primary_cap_ms = int(os.getenv("AI_SURVIVAL_PRIMARY_ATTEMPT_MS", "6000"))
+        except ValueError:
+            primary_cap_ms = 6000
+        if 800 <= primary_cap_ms <= 16000:
+            primary_budget_ms = min(primary_budget_ms, max(primary_cap_ms, round(timeout * 500)))
+    try:
+        return await _generate_answer_once(
+            payload,
+            provider=provider,
+            model=model,
+            key=key,
+            timeout=primary_budget_ms / 1000,
+            include_trace=include_trace,
+            prompt_version=prompt_version,
+            include_reasons=include_reasons,
+            use_verification_override=True,
+        )
+    except HTTPException as error:
+        remaining_ms = round((total_deadline - asyncio.get_running_loop().time()) * 1000)
+        if (
+            cross_fallback is None
+            or error.status_code not in {429, 502, 503, 504}
+            or remaining_ms < 1000
+        ):
+            raise
+        logger.warning(
+            "survival_cross_provider_fallback stage=answer primary_provider=%s primary_model=%s fallback_provider=%s fallback_model=%s status=%s remaining_ms=%s",
+            provider,
+            model,
+            cross_fallback[0],
+            cross_fallback[1],
+            error.status_code,
+            remaining_ms,
+        )
+        return await _generate_answer_once(
+            payload,
+            provider=cross_fallback[0],
+            model=cross_fallback[1],
+            key=cross_fallback[2],
+            timeout=remaining_ms / 1000,
+            include_trace=include_trace,
+            prompt_version=prompt_version,
+            include_reasons=include_reasons,
+            use_verification_override=False,
+        )
+
+
+async def _generate_answer_once(
+    payload: GenerationInput,
+    *,
+    provider: str,
+    model: str,
+    key: str,
+    timeout: float,
+    include_trace: bool = False,
+    prompt_version: str = PROMPT_VERSION,
+    include_reasons: bool = False,
+    use_verification_override: bool = True,
+) -> dict:
     if timeout < 0.1:
         raise HTTPException(504, detail={"code": "AI_TIMEOUT"})
     version = prompt_version
@@ -1019,7 +1135,11 @@ async def generate_answer(
             stage_started_at = asyncio.get_running_loop().time()
             draft_ms = round((stage_started_at - started_at) * 1000)
             stage_budget_ms = max(0, round((deadline - stage_started_at) * 1000))
-            verification_model_override = os.getenv("AI_SURVIVAL_VERIFICATION_MODEL", "").strip()
+            verification_model_override = (
+                os.getenv("AI_SURVIVAL_VERIFICATION_MODEL", "").strip()
+                if use_verification_override
+                else ""
+            )
             verification_target = (
                 verification_model_override
                 if verification_model_override and MODEL_NAME.fullmatch(verification_model_override)

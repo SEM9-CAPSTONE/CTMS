@@ -1099,3 +1099,60 @@ def test_groq_provider_generates_and_verifies_grounded_answer(monkeypatch):
     assert all(url == "https://api.groq.com/openai/v1/chat/completions" for url, _, _ in calls)
     assert all(auth == "Bearer test-groq-key" for _, _, auth in calls)
     assert all(body["temperature"] == 0 and "max_completion_tokens" in body for _, body, _ in calls)
+
+
+def test_cross_provider_fallback_from_groq_429_to_gemini(monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "groq")
+    monkeypatch.setenv("AI_SURVIVAL_MODEL", "qwen/qwen3.8-27b")
+    monkeypatch.setenv("AI_SURVIVAL_VERIFICATION_MODEL", "openai/gpt-oss-20b")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_MODEL", "gemini-3.1-flash-lite")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("AI_SURVIVAL_SKIP_VERIFICATION_COUNT_TOKENS", "true")
+    monkeypatch.setenv("AI_SURVIVAL_SERVICE_TOKEN", headers["X-CTMS-Survival-Token"])
+
+    chunk_id = uuid4()
+    visited_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        visited_urls.append(str(request.url))
+        if "api.groq.com" in str(request.url):
+            return httpx.Response(429, headers={"Retry-After": "10"}, json={"error": {"message": "RPD limit"}})
+        if request.url.path.endswith(":countTokens"):
+            return httpx.Response(200, json={"totalTokens": 120})
+        gemini_completions = [u for u in visited_urls if "generativelanguage.googleapis.com" in u and u.endswith("/chat/completions")]
+        if len(gemini_completions) == 1:
+            return httpx.Response(200, json={
+                **completion(json.dumps({
+                    "status": "ANSWERED",
+                    "answerText": "Bất động chi bị cắn và gọi cấp cứu 115 ngay.",
+                    "usedEvidenceIds": [str(chunk_id)],
+                })),
+                "model": "gemini-3.1-flash-lite",
+            })
+        return httpx.Response(200, json={
+            **completion(json.dumps({"supported": True, "reason": None})),
+            "model": "gemini-3.1-flash-lite",
+        })
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.AsyncClient
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient", mock_client)
+    payload = survival_answers.GenerationInput.model_validate({
+        "question": "Sơ cứu rắn cắn?",
+        "locale": "vi",
+        "evidence": [{"chunkId": str(chunk_id), "locale": "vi", "headings": ["Rắn cắn"], "content": "Bất động chi bị cắn."}],
+    })
+    res = asyncio.run(survival_answers.generate_answer(payload, include_trace=True, request_budget_ms=10000))
+    assert res["status"] == "ANSWERED"
+    assert res["provider"] == "gemini"
+    assert res["model"] == "gemini-3.1-flash-lite"
+    assert res["trace"]["configuration"]["outputTokenParameter"] == "max_tokens"
+    assert any("api.groq.com" in u for u in visited_urls)
+    assert any("generativelanguage.googleapis.com" in u for u in visited_urls)
