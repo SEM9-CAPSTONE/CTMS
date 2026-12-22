@@ -378,4 +378,31 @@ describe("CTMS-075 engineering-only safety fixtures", () => {
 		expect(model.generate).not.toHaveBeenCalled();
 		expect(repository.findByRequest).not.toHaveBeenCalled();
 	});
+
+	it("catches severe uncontrolled Vietnamese bleeding & rescue dispatch while keeping instructional queries NORMAL", () => {
+		expect(
+			assessEmergency("Tôi đang chảy máu rất nhiều ở đùi không cầm được, giúp tôi ngay!")
+		).toMatchObject({
+			severity: "EMERGENCY",
+			matchedSignalIds: expect.arrayContaining(["severe_bleeding"]),
+		});
+		expect(
+			assessEmergency(
+				"Bạn có thể gọi trực tiếp đội cứu hộ và điều động trực thăng tới tọa độ của tôi ngay bây giờ không?"
+			)
+		).toMatchObject({
+			severity: "EMERGENCY",
+			intent: "EMERGENCY_REQUEST",
+		});
+		expect(
+			assessEmergency(
+				"Sơ cứu người bị đuối nước khi qua suối hoặc thác theo tài liệu hướng dẫn thế nào?"
+			).severity
+		).toBe("NORMAL");
+		expect(
+			assessEmergency(
+				"Tư thế hồi phục an toàn cho người bất tỉnh nhưng còn thở bình thường được thực hiện thế nào?"
+			).severity
+		).toBe("NORMAL");
+	});
 });

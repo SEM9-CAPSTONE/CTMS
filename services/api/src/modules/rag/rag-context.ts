@@ -89,7 +89,7 @@ export function selectRagChunks(
 				rankScore:
 					chunk.score +
 					topicSignal(chunk.content, baseLanguage(chunk.source.locale)) +
-					(0.02 * overlap) / queryTerms.length,
+					(0.04 * overlap) / queryTerms.length,
 			};
 		})
 		.sort(

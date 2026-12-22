@@ -32,7 +32,17 @@ export function baselineDisposition(
 		if (contains(policy.personalized)) hold = true;
 		const nonActive =
 			policy.nonActive.some((phrase) => words.startsWith(` ${phrase} `)) ||
-			contains(["yesterday", "hom qua", "da het"]);
+			contains([
+				"yesterday",
+				"hom qua",
+				"da het",
+				"theo tai lieu",
+				"theo cam nang",
+				"theo huong dan",
+				"cach so cuu",
+				"huong dan so cuu",
+				"tu the hoi phuc",
+			]);
 		if (nonActive && !contains(policy.current)) {
 			if (contains(policy.contextual) && /\b(?:not sure if|khong ro|khong chac)\b/u.test(words))
 				hold = true;

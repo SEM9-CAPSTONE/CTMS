@@ -106,7 +106,7 @@ export function activeTripAnswer(
 		: `Bạn đang tham gia chuyến “${trip.title}”.`;
 	if (/(?:bao nhieu|may) (?:diem|checkpoint)|how many (?:stops|checkpoints)/u.test(text))
 		return `${intro} ${en ? `The current itinerary has ${trip.waypointCount} stops.` : `Lịch trình hiện tại có ${trip.waypointCount} điểm.`}`;
-	if (/lich trinh|diem dung|itinerary|checkpoints|stops/u.test(text)) {
+	if (/lich trinh|diem dung|itinerary|checkpoints?|stops/u.test(text)) {
 		const stops = trip.waypoints
 			.slice(0, 12)
 			.map((w) =>
@@ -149,6 +149,29 @@ export function activeTripAnswer(
 
 export function tripGenerationContext(context: ActiveTripContext) {
 	if (context.status !== "ACTIVE") return context;
-	const { id: _id, joined: _joined, ...trip } = context.trip;
-	return { status: "ACTIVE" as const, trip: { ...trip, waypoints: trip.waypoints.slice(0, 12) } };
+	const {
+		title,
+		startsAt,
+		endsAt,
+		meetingAt,
+		hostName,
+		routeName,
+		lengthMeters,
+		waypointCount,
+		waypoints,
+	} = context.trip;
+	return {
+		status: "ACTIVE" as const,
+		trip: {
+			title,
+			startsAt,
+			endsAt,
+			meetingAt,
+			hostName,
+			routeName,
+			lengthMeters,
+			waypointCount,
+			waypoints: waypoints.slice(0, 12),
+		},
+	};
 }

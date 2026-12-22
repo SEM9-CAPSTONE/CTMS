@@ -6,6 +6,7 @@ import type { tripGenerationContext } from "./active-trip-context";
 import { aiUnavailable, parseGeneration } from "./ai-answers.policy";
 import { AI_PROMPT_VERSION } from "./ai-answers.types";
 import type { generalConversationMessages } from "./conversation-routing";
+import type { SanitizedRealtimeGenerationContext } from "./realtime-trip-context.types";
 
 const MAX_INTERNAL_RESPONSE_BYTES = 8192;
 const DEFAULT_PROVIDER_TIMEOUT_MS = 21500;
@@ -37,7 +38,8 @@ export class AiGenerationProvider {
 		signal: AbortSignal,
 		remainingMs: number,
 		clarify = false,
-		tripContext?: ReturnType<typeof tripGenerationContext>
+		tripContext?: ReturnType<typeof tripGenerationContext>,
+		realtimeContext?: SanitizedRealtimeGenerationContext
 	) {
 		return this.request(
 			JSON.stringify({
@@ -46,6 +48,7 @@ export class AiGenerationProvider {
 				locale,
 				history,
 				...(tripContext ? { tripContext } : {}),
+				...(realtimeContext ? { realtimeContext } : {}),
 				...(clarify ? { clarify } : {}),
 			}),
 			signal,

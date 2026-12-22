@@ -1164,6 +1164,50 @@ class _ChatBubble extends StatelessWidget {
   final Widget? feedback;
   final List<String> healthProfileAdvice;
   static final _timeFormat = DateFormat('HH:mm');
+  static final _inlineNumberedStep = RegExp(r'(?<=[:.!?])\s+(?=\d+[.)]\s)');
+  static final _markdownHeading = RegExp(r'^#{1,3}\s+', multiLine: true);
+  static final _markdownBullet = RegExp(r'^[-*]\s+', multiLine: true);
+  static final _boldPattern = RegExp(r'\*\*(.+?)\*\*');
+
+  Widget _buildBubbleText(
+    String rawText, {
+    required bool isUser,
+    required TextStyle style,
+  }) {
+    if (isUser) {
+      return Text(rawText, style: style);
+    }
+    var formatted = rawText
+        .replaceAll('\r\n', '\n')
+        .replaceAll(_markdownHeading, '')
+        .replaceAll(_markdownBullet, '• ')
+        .replaceAll(_inlineNumberedStep, '\n')
+        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .trim();
+
+    if (!_boldPattern.hasMatch(formatted)) {
+      return Text(formatted, style: style);
+    }
+
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final match in _boldPattern.allMatches(formatted)) {
+      if (match.start > cursor) {
+        spans.add(TextSpan(text: formatted.substring(cursor, match.start)));
+      }
+      spans.add(
+        TextSpan(
+          text: match.group(1),
+          style: style.copyWith(fontWeight: FontWeight.w600),
+        ),
+      );
+      cursor = match.end;
+    }
+    if (cursor < formatted.length) {
+      spans.add(TextSpan(text: formatted.substring(cursor)));
+    }
+    return Text.rich(TextSpan(style: style, children: spans));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1213,12 +1257,13 @@ class _ChatBubble extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      _buildBubbleText(
                         message.text,
+                        isUser: isUser,
                         style: TextStyle(
                           color: isUser ? Colors.white : AppColors.textPrimary,
                           fontSize: 14,
-                          height: 1.45,
+                          height: 1.5,
                         ),
                       ),
                       if (healthProfileAdvice.isNotEmpty) ...[

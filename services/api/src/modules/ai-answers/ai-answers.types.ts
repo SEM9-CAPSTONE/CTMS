@@ -31,7 +31,7 @@ export type GenerationResult =
 			status: "ANSWERED";
 			answerText: string;
 			usedEvidenceIds: string[];
-			provider: "openai" | "gemini";
+			provider: "openai" | "gemini" | "groq";
 			model: string;
 			promptVersion:
 				| typeof AI_PROMPT_VERSION

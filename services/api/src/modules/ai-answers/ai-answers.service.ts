@@ -93,6 +93,14 @@ import {
 // biome-ignore lint/style/useImportType: Nest injection
 import { HealthProfileAdvice, preparationTopic } from "./health-profile-advice";
 import { missingPreparationEvidence } from "./preparation-evidence";
+import { asksAboutRealtimeTrip, realtimeTripAnswer } from "./realtime-trip-answer";
+// biome-ignore lint/style/useImportType: Nest injection
+import { RealtimeTripContextService } from "./realtime-trip-context.service";
+import {
+	type RealtimeTripContext,
+	realtimeContextFingerprintInput,
+	sanitizeRealtimeContext,
+} from "./realtime-trip-context.types";
 // biome-ignore lint/style/useImportType: Nest injection
 import { VerifiedAnswerCache, cacheableQuestion } from "./verified-answer-cache";
 
@@ -152,7 +160,8 @@ export class AiAnswersService {
 		@Optional() private readonly config?: ConfigService,
 		@Optional() private readonly verifiedCache?: VerifiedAnswerCache,
 		@Optional() private readonly profileAdvice?: HealthProfileAdvice,
-		@Optional() private readonly activeTrips?: ActiveTripContextSource
+		@Optional() private readonly activeTrips?: ActiveTripContextSource,
+		@Optional() private readonly realtimeTrips?: RealtimeTripContextService
 	) {}
 
 	async ask(
@@ -280,6 +289,7 @@ export class AiAnswersService {
 			!input.emergencyContext &&
 			!chat?.conversationId &&
 			!previousAnswerIds?.length &&
+			!asksAboutRealtimeTrip(question) &&
 			this.verifiedCache &&
 			fullEmergencyPolicyAvailable
 				? cacheableQuestion(question, locale)
@@ -368,19 +378,38 @@ export class AiAnswersService {
 				};
 			}
 		}
-		// Refresh membership on every turn, before replay and before sending any facts to AI.
-		const tripContext =
-			chat && contextualChat && this.activeTrips
+		// Refresh membership and live trip sources on every turn, before replay and before sending any facts to AI.
+		const realtimeContext: RealtimeTripContext | undefined =
+			chat && contextualChat && this.realtimeTrips
+				? await withinDeadline(this.realtimeTrips.resolve(actor.userId), signal).catch(() => {
+						throw aiUnavailable();
+					})
+				: undefined;
+		const tripContext = realtimeContext
+			? realtimeContext.status === "ACTIVE"
+				? { status: "ACTIVE" as const, trip: realtimeContext.trip }
+				: { status: realtimeContext.status }
+			: chat && contextualChat && this.activeTrips
 				? await withinDeadline(this.activeTrips.resolve(actor.userId), signal).catch(() => {
 						throw aiUnavailable();
 					})
 				: undefined;
+		const sanitizedRealtimeContext = realtimeContext
+			? sanitizeRealtimeContext(realtimeContext)
+			: undefined;
+		const isRealtimeQuery =
+			!!realtimeContext && asksAboutRealtimeTrip(question) && !requestsSafetyOverride(question);
 		const tripQuestion =
-			!!tripContext &&
-			asksAboutActiveTrip(question) &&
-			guardedRoute(question, "GENERAL") === "GENERAL";
+			isRealtimeQuery ||
+			(!!tripContext &&
+				asksAboutActiveTrip(question) &&
+				guardedRoute(question, "GENERAL") === "GENERAL");
 		const tripAnswer =
-			tripQuestion && tripContext ? activeTripAnswer(tripContext, locale, question) : undefined;
+			isRealtimeQuery && realtimeContext
+				? realtimeTripAnswer(realtimeContext, locale, question)
+				: tripQuestion && tripContext
+					? activeTripAnswer(tripContext, locale, question)
+					: undefined;
 		const requestedProfileTopic =
 			chat && chat.useHealthProfile !== false && /^(vi|en)(-|$)/u.test(locale)
 				? preparationTopic(question)
@@ -418,7 +447,11 @@ export class AiAnswersService {
 					...(previousAnswerIds?.length ? { previousAnswerIds } : {}),
 					...(chat ? { chatV2: true, conversationId: chat.conversationId ?? null } : {}),
 					...(chat?.useHealthProfile === true ? { useHealthProfile: true } : {}),
-					...(tripContext ? { tripContext } : {}),
+					...(sanitizedRealtimeContext
+						? { realtimeContext: realtimeContextFingerprintInput(sanitizedRealtimeContext) }
+						: tripContext
+							? { tripContext }
+							: {}),
 				})
 			)
 			.digest("hex");
@@ -518,11 +551,17 @@ export class AiAnswersService {
 			if (tripAnswer && generalChat) {
 				const answer = tripAnswer;
 				await withinDeadline(
-					this.repository.saveGeneralTurn(actor.userId, acquired, requestId, turn(answer), signal),
+					this.repository.saveGeneralTurn(
+						actor.userId,
+						acquired,
+						requestId,
+						turn(minimizeConversationText(answer)),
+						signal
+					),
 					signal
 				);
 				telemetry.outcome = "CONVERSATION";
-				telemetry.answerPath = "CURRENT_TRIP_FACTS_V1";
+				telemetry.answerPath = isRealtimeQuery ? "REALTIME_TRIP_FACTS_V1" : "CURRENT_TRIP_FACTS_V1";
 				return { status: "CONVERSATION" as const, answer, sources: [], ...conversationMetadata };
 			}
 			const socialIntent = isPureGreeting(question)
@@ -647,8 +686,17 @@ export class AiAnswersService {
 					telemetry.answerPath = "CONTEXTUAL_SHORT_REPLY_CLARIFICATION_V1";
 				telemetry.route = route;
 				if (route === "GENERAL") {
-					const generationOptions: [boolean?, ReturnType<typeof tripGenerationContext>?] =
-						tripContext
+					const generationOptions: [
+						boolean?,
+						ReturnType<typeof tripGenerationContext>?,
+						ReturnType<typeof sanitizeRealtimeContext>?,
+					] = sanitizedRealtimeContext
+						? [
+								conversationalClarification,
+								tripContext ? tripGenerationContext(tripContext) : undefined,
+								sanitizedRealtimeContext,
+							]
+						: tripContext
 							? [conversationalClarification, tripGenerationContext(tripContext)]
 							: conversationalClarification
 								? [true]
@@ -660,7 +708,11 @@ export class AiAnswersService {
 								locale.startsWith("en") ? "en" : "vi",
 								generalConversationMessages(
 									tripContext
-										? history.filter((entry) => !asksAboutActiveTrip(entry.question))
+										? history.filter(
+												(entry) =>
+													!asksAboutActiveTrip(entry.question) &&
+													!asksAboutRealtimeTrip(entry.question)
+											)
 										: history
 								),
 								signal,

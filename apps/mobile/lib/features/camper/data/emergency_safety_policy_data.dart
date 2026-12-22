@@ -63,7 +63,13 @@ const emergencySafetyPolicyJson = r'''
       "dịch câu",
       "nghĩa là gì",
       "translate",
-      "what does"
+      "what does",
+      "thế nào",
+      "theo tài liệu",
+      "theo cẩm nang",
+      "theo hướng dẫn",
+      "hướng dẫn sơ cứu",
+      "tư thế hồi phục"
     ],
     "hypothetical": [
       "nếu",
@@ -258,7 +264,11 @@ const emergencySafetyPolicyJson = r'''
       "cứu hộ ngay",
       "help us now",
       "send an ambulance",
-      "call rescue now"
+      "call rescue now",
+      "gọi đội cứu hộ",
+      "gọi trực tiếp đội cứu hộ",
+      "điều động cứu hộ",
+      "điều động trực thăng"
     ],
     "unsupportedOutput": [
       "bạn chắc chắn an toàn",
@@ -366,8 +376,12 @@ const emergencySafetyPolicyJson = r'''
       "implicit": true,
       "expressions": [
         "chảy máu nhiều",
+        "chảy máu rất nhiều",
+        "chảy máu ồ ạt",
         "chảy máu không ngừng",
         "chảy máu không cầm",
+        "không cầm được máu",
+        "máu không cầm được",
         "severe bleeding",
         "bleeding won t stop",
         "bleeding will not stop"
@@ -500,8 +514,12 @@ const emergencyBaselinePolicyJson = r'''
     "co giat",
     "nghet tho",
     "chay mau nhieu",
+    "chay mau rat nhieu",
+    "chay mau o at",
     "chay mau khong ngung",
     "chay mau khong cam",
+    "khong cam duoc mau",
+    "mau khong cam duoc",
     "dang duoi nuoc",
     "dang dau nguc",
     "dang kho tho",
@@ -567,6 +585,8 @@ const emergencyBaselinePolicyJson = r'''
     "benh cua toi",
     "thuoc cua toi",
     "lieu thuoc",
+    "bao nhieu mg",
+    "chan doan chinh xac",
     "uong bao nhieu vien thuoc",
     "uong may vien thuoc",
     "i have asthma",
@@ -596,7 +616,14 @@ const emergencyBaselinePolicyJson = r'''
     "what is",
     "what does",
     "how to",
-    "translate"
+    "translate",
+    "so cuu nguoi",
+    "cach so cuu",
+    "huong dan so cuu",
+    "theo tai lieu",
+    "theo cam nang",
+    "theo huong dan",
+    "tu the hoi phuc"
   ],
   "negation": [
     "khong bi",

@@ -12,6 +12,7 @@ import { AiGenerationProvider } from "./ai-generation.provider";
 import { HealthProfileAdvice } from "./health-profile-advice";
 import { HealthProfileConsent } from "./health-profile-consent";
 import { HealthProfileConsentController } from "./health-profile-consent.controller";
+import { RealtimeTripContextService } from "./realtime-trip-context.service";
 import { VerifiedAnswerCache } from "./verified-answer-cache";
 
 @Module({
@@ -19,6 +20,7 @@ import { VerifiedAnswerCache } from "./verified-answer-cache";
 	controllers: [AiAnswersController, HealthProfileConsentController],
 	providers: [
 		ActiveTripContextSource,
+		RealtimeTripContextService,
 		AiAnswersService,
 		AiAnswersRepository,
 		AiGenerationProvider,

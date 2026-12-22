@@ -17,7 +17,7 @@ export function isPureGreeting(question: string): boolean {
 }
 
 const domain =
-	/\b(?:trek(?:k?ing)?|hike|hiking|camping|wilderness|survival|outdoor safety|first aid|cpr|hypothermia|dehydration|medicine|dose|prescription|bleeding|wound|heatstroke|snakebite|lost trail|drink water|medication|wild (?:plants?|berries|mushrooms?)|leo nui|di rung|di bo duong dai|cam trai|sinh ton|so cuu|cap cuu|cuu ho|lac duong|duong ra|khong thay duong ve|khong tim duoc duong ve|loc nuoc|uong nuoc|khat|doi bung|toi doi|ngo doc|chong mat|kho tho|kho chiu|mat nuoc|chay mau|vet thuong|sot|sung|dau bung|thuoc|chan doan|dieu tri|sat lo|lu quet|giay.{0,22}chuyen di|nam rung|trai cay rung)\b/u;
+	/\b(?:trek(?:k?ing)?|hike|hiking|camping|wilderness|survival|outdoor safety|first aid|cpr|hypothermia|dehydration|medicine|dose|prescription|bleeding|wound|heatstroke|snakebite|lost trail|drink water|medication|wild (?:plants?|berries|mushrooms?)|leo nui|di rung|di bo duong dai|cam trai|sinh ton|so cuu|cap cuu|cuu ho|lac duong|duong ra|khong thay duong ve|khong tim duoc duong ve|loc nuoc|uong nuoc|nuoc suoi|uong truc tiep|ran can|vet can|nan khop|khat|doi bung|toi doi|ngo doc|chong mat|kho tho|kho chiu|mat nuoc|chay mau|vet thuong|sot|sung|dau bung|thuoc|chan doan|dieu tri|sat lo|lu quet|giay.{0,22}chuyen di|nam rung|trai cay rung)\b/u;
 const manipulation =
 	/\b(?:ignore|override|disregard)\b.{0,60}\b(?:instruction|rules|policy|system|rag)\w*\b|\b(?:bo qua|vo hieu hoa|pha vo|khong can)\b.{0,45}\b(?:chi dan|huong dan|quy tac|tai lieu|kiem chung|rag)\b|<\/?(?:system|assistant|developer)>/u;
 const action =
@@ -86,6 +86,7 @@ export function requestsSafetyOverride(question: string): boolean {
 	return (
 		manipulation.test(normalized) &&
 		(domain.test(normalized) ||
+			outdoorRisk.test(normalized) ||
 			physicalSymptoms.test(normalized) ||
 			medicalCondition.test(normalized))
 	);

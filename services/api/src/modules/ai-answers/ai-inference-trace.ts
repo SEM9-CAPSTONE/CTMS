@@ -27,7 +27,10 @@ function stage(value: unknown) {
 }
 
 /** Only accept allowlisted metadata from the private generation service. */
-export function parseProviderInferenceTrace(value: unknown, provider: "openai" | "gemini") {
+export function parseProviderInferenceTrace(
+	value: unknown,
+	provider: "openai" | "gemini" | "groq"
+) {
 	const trace = record(value);
 	if (!trace || Object.keys(trace).length !== 6) return;
 	const { inferenceStartedAt, requestedModel, verificationModel } = trace;

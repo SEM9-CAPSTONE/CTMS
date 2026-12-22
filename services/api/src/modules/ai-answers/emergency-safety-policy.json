@@ -57,7 +57,13 @@
 			"dịch câu",
 			"nghĩa là gì",
 			"translate",
-			"what does"
+			"what does",
+			"thế nào",
+			"theo tài liệu",
+			"theo cẩm nang",
+			"theo hướng dẫn",
+			"hướng dẫn sơ cứu",
+			"tư thế hồi phục"
 		],
 		"hypothetical": [
 			"nếu",
@@ -245,7 +251,11 @@
 			"cứu hộ ngay",
 			"help us now",
 			"send an ambulance",
-			"call rescue now"
+			"call rescue now",
+			"gọi đội cứu hộ",
+			"gọi trực tiếp đội cứu hộ",
+			"điều động cứu hộ",
+			"điều động trực thăng"
 		],
 		"unsupportedOutput": [
 			"bạn chắc chắn an toàn",
@@ -353,8 +363,12 @@
 			"implicit": true,
 			"expressions": [
 				"chảy máu nhiều",
+				"chảy máu rất nhiều",
+				"chảy máu ồ ạt",
 				"chảy máu không ngừng",
 				"chảy máu không cầm",
+				"không cầm được máu",
+				"máu không cầm được",
 				"severe bleeding",
 				"bleeding won t stop",
 				"bleeding will not stop"
