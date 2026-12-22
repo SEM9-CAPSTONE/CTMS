@@ -15,6 +15,7 @@ export type LocationFeature = {
 	relevance: number;
 	provider: "MAPTILER" | "NOMINATIM";
 	sourceUrl?: string;
+	regionalMatch?: boolean;
 };
 type Options = {
 	center?: number[];
@@ -23,6 +24,7 @@ type Options = {
 	roadOnly?: boolean;
 	allowWebHints?: boolean;
 	allowNominatim?: boolean;
+	regionalOnly?: boolean;
 };
 type Result = { provider: string; features: LocationFeature[] };
 type ItineraryReference = {
@@ -183,6 +185,21 @@ const geographicTypes = new Set([
 	"street",
 ]);
 function restrict(f: LocationFeature, text: string, options: Options) {
+	if (options.regionalOnly) {
+		const [target, ...qualifiers] = text.split(",").map(fold);
+		const address = ` ${fold(f.place_name)} `;
+		const area = /^(?:rung dac dung|khu bao ton(?: thien nhien)?|vuon quoc gia|ban dao) /;
+		const administration = /^(?:phuong|xa|thi tran|quan|huyen) /;
+		return (
+			((f.place_type.some((type) => ["major_landform", "minor_landform", "park"].includes(type)) &&
+				area.test(fold(f.text)) &&
+				fold(f.text).replace(area, "") === target) ||
+				(f.place_type.some((type) => ["municipality", "district"].includes(type)) &&
+					administration.test(fold(f.text)) &&
+					fold(f.text).replace(administration, "") === target)) &&
+			qualifiers.every((part) => !part || address.includes(` ${part} `))
+		);
+	}
 	if (options.roadOnly) {
 		const roadName = (value: string) =>
 			fold(value)
@@ -213,7 +230,7 @@ async function maptiler(
 	const key = process.env.MAPTILER_API_KEY;
 	if (!key) return { provider: "NOT_CONFIGURED", features: [] };
 	return cached(
-		`planning:geocode:maptiler:v3:${hash([text, lookupText, options.center, options.bbox, options.landmarkOnly, options.roadOnly])}`,
+		`planning:geocode:maptiler:v3:${hash([text, lookupText, options.center, options.bbox, options.landmarkOnly, options.roadOnly, ...(options.regionalOnly ? ["regional"] : [])])}`,
 		300,
 		store,
 		async () => {
@@ -530,6 +547,22 @@ export async function resolveLocationFeatures(
 			? { provider: "NOT_CONFIGURED", features: [] }
 			: await nominatim(text, options, store);
 	if (secondary.features.length) return secondary;
+	if (
+		options.allowWebHints &&
+		!options.landmarkOnly &&
+		!options.roadOnly &&
+		primary.provider === "EMPTY" &&
+		/^bán đảo\s+/iu.test(text)
+	) {
+		const areaQuery = text.replace(/^bán đảo\s+/iu, "");
+		const related = await maptiler(areaQuery, { ...options, regionalOnly: true }, store);
+		if (related.features.length) {
+			return {
+				...related,
+				features: related.features.map((feature) => ({ ...feature, regionalMatch: true })),
+			};
+		}
+	}
 	// Source-backed name hints must be resolved again by a geocoder. They never supply coordinates.
 	if (options.allowWebHints === true) {
 		const hints = await cached(`planning:geocode:hints:v1:${hash(text)}`, 300, store, () =>

@@ -90,6 +90,7 @@ export function CreateTrekkingRouteForm({
 	}, []);
 	const [view, setView] = useState<DestinationView>();
 	const [accessReport, setAccessReport] = useState<AccessDiscoveryReport>();
+	const showPlanner = !route && !isSubmitting && !geometryBlocked && !geometry.coordinates.length;
 	const [revision, bump] = useState(0);
 	const assessment = useRouteTerrain(
 		geometryBlocked ? CREATE_TREKKING_ROUTE_DEFAULT_VALUES.geometry : geometry,
@@ -195,10 +196,11 @@ export function CreateTrekkingRouteForm({
 				});
 			})}
 		>
-			{!route && !isSubmitting && !geometryBlocked && !geometry.coordinates.length && (
+			{showPlanner && (
 				<RoutePlanner
 					onView={setView}
 					onAccessContext={setAccessReport}
+					accessReport={accessReport}
 					isIncidentContextCurrent={isIncidentContextCurrent}
 					onIncidentContext={(token, report) => {
 						if (mounted.current && plannerEpoch === plannerEpochRef.current)
@@ -240,7 +242,7 @@ export function CreateTrekkingRouteForm({
 					}}
 				/>
 			)}
-			{accessReport && <AccessDiscoveryNotice report={accessReport} />}
+			{!showPlanner && accessReport && <AccessDiscoveryNotice report={accessReport} />}
 			{source && !route && geometry.coordinates.length > 0 && (
 				<p className="text-sm text-emerald-900">
 					Bạn đang chỉnh sửa bản sao. Tuyến gốc vẫn được giữ nguyên.

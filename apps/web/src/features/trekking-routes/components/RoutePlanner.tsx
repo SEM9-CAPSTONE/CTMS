@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { httpClient } from "../../../core/api";
 import type { RouteSafetyResult, SpatialIncident } from "../../route-safety/types";
 import type { CreatedTrekkingRoute } from "../types";
-import type { AccessDiscoveryReport } from "./AccessDiscoveryNotice";
+import { AccessDiscoveryNotice, type AccessDiscoveryReport } from "./AccessDiscoveryNotice";
 import { type IncidentReference, IncidentReferencePanel } from "./IncidentReferencePanel";
 
 type XY = [number, number];
@@ -46,6 +46,7 @@ type Choice = {
 	administrativeContext?: { id?: string; text?: string }[];
 	token: string;
 	source: "MAP" | "CTMS";
+	regionalMatch?: boolean;
 	incidentDiscoveryAvailable?: boolean;
 };
 type Option = Omit<CreatedTrekkingRoute, "status"> & {
@@ -475,12 +476,14 @@ export function RoutePlanner({
 	onView,
 	onIncidentContext,
 	onAccessContext,
+	accessReport,
 	isIncidentContextCurrent,
 }: {
 	onView?: (v?: DestinationView) => void;
 	onUse: (item: Option) => void;
 	onIncidentContext?: (token?: string, report?: IncidentDiscovery) => void;
 	onAccessContext?: (report?: AccessDiscoveryReport) => void;
+	accessReport?: AccessDiscoveryReport;
 	isIncidentContextCurrent?: (corridor: boolean) => boolean;
 }) {
 	const [text, setText] = useState("");
@@ -492,6 +495,7 @@ export function RoutePlanner({
 	const [selected, select] = useState<Option>();
 	const selectedRef = useRef<Option>();
 	const [message, notify] = useState("");
+	const [locationNotFound, setLocationNotFound] = useState(false);
 	const [incidents, setIncidents] = useState<IncidentDiscovery>();
 	const view = useRef<DestinationView>();
 	const current = useRef<AbortController>();
@@ -598,6 +602,13 @@ export function RoutePlanner({
 		return !keepIncident.current || (isIncidentContextCurrent?.(corridor) ?? true);
 	}
 	const input = text.trim().normalize("NFC").replace(/\s+/g, " ");
+	const waitingForAccess =
+		locationNotFound && !!onAccessContext && !confirmed && input.length >= 3 && !accessReport;
+	const locationStatus = waitingForAccess
+		? "Đang tra cứu thông tin tiếp cận…"
+		: locationNotFound && accessReport && accessReport.status !== "DISABLED"
+			? "Chưa xác định được vị trí chính xác trên bản đồ."
+			: message;
 	const accessRequest = useRef<AbortController>();
 	const accessKey = useRef<string>();
 	const lookupAccess = useCallback(
@@ -652,6 +663,7 @@ export function RoutePlanner({
 	const resolveLocations = useCallback(
 		async (query: string, signal: AbortSignal, explicit = false) => {
 			if (signal.aborted) return;
+			setLocationNotFound(false);
 			notify("Đang tìm địa điểm…");
 			try {
 				let result = await httpClient.post<Search>(
@@ -660,7 +672,11 @@ export function RoutePlanner({
 					{ signal }
 				);
 				if (signal.aborted) return;
-				if (!explicit && !result.items.length && result.provider !== "RATE_LIMITED") {
+				if (
+					!explicit &&
+					!result.items.some((item) => item.source === "MAP") &&
+					result.provider !== "RATE_LIMITED"
+				) {
 					// Deepen the automatic search only after a second quiet period.
 					// Public Nominatim remains reserved for explicit requests.
 					await new Promise<void>((resolve) => {
@@ -683,6 +699,7 @@ export function RoutePlanner({
 					if (signal.aborted) return;
 				}
 				setLocations(result.items);
+				setLocationNotFound(result.state === "LOCATION_NOT_FOUND" && !result.items.length);
 				notify(
 					result.provider === "RATE_LIMITED"
 						? "Dịch vụ bản đồ đang bận. Vui lòng thử lại sau."
@@ -755,6 +772,7 @@ export function RoutePlanner({
 		select(undefined);
 		selectedRef.current = undefined;
 		setLocations([]);
+		setLocationNotFound(false);
 		notify("");
 	}
 	function preview(
@@ -1081,15 +1099,28 @@ export function RoutePlanner({
 					}}
 				/>
 			</div>
-			<p aria-live="polite">{message}</p>
+			<p aria-live="polite" className={locationNotFound ? "text-sm text-slate-600" : undefined}>
+				{locationStatus}
+			</p>
+			{accessReport && (
+				<div className="mt-2">
+					<AccessDiscoveryNotice report={accessReport} unlocated={!confirmed && locationNotFound} />
+				</div>
+			)}
 			<div className="absolute inset-x-0 top-full max-h-72 overflow-auto rounded-xl bg-white shadow-lg">
-				{(["MAP", "CTMS"] as const).map(
+				{(["MAP", "REGIONAL", "CTMS"] as const).map(
 					(group) =>
-						locations.some((l) => l.source === group) && (
+						locations.some((l) => (l.regionalMatch ? "REGIONAL" : l.source) === group) && (
 							<div className="p-3" key={group}>
-								<strong>{group === "CTMS" ? "Tạo biến thể từ tuyến của bạn" : "Địa điểm"}</strong>
+								<strong>
+									{group === "CTMS"
+										? "Tạo biến thể từ tuyến của bạn"
+										: group === "REGIONAL"
+											? "Khu vực tham khảo"
+											: "Địa điểm"}
+								</strong>
 								{locations
-									.filter((l) => l.source === group)
+									.filter((l) => (l.regionalMatch ? "REGIONAL" : l.source) === group)
 									.map((c) => (
 										<button
 											type="button"

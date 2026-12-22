@@ -87,6 +87,7 @@ type Place = {
 	provider?: string;
 	featureTypes?: string[];
 	provenance?: unknown;
+	regionalMatch?: boolean;
 };
 type Feature = {
 	id?: string;
@@ -265,6 +266,7 @@ export class RoutePlanningController {
 				source: "MAP",
 				provider: f.provider,
 				featureTypes: f.place_type,
+				regionalMatch: f.regionalMatch,
 				provenance: { provider: f.provider, sourceUrl: f.sourceUrl },
 				ids: [],
 			});
@@ -303,6 +305,7 @@ export class RoutePlanningController {
 					administrativeContext: place.administrativeContext,
 					source: place.source,
 					provider: place.provider,
+					regionalMatch: place.regionalMatch,
 					provenance: place.provenance,
 					...(incidentDiscoveryEnabled()
 						? { incidentDiscoveryAvailable: !!place.discoveryScope }

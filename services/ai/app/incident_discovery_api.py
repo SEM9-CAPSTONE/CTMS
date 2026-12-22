@@ -15,6 +15,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.access_report_evidence import reported_access_claims
 from app.incident_discovery import (
     exact_phrase, geographic_relevance, gemini_extract, location_parts,
     discovery_url, public_url, query_plan, search, scope_phrase, build_evidence_index, incident_recording_dates,
@@ -931,14 +932,15 @@ async def route_access_discovery(payload: AccessSearchRequest):
     # An unpunctuated query often includes a trailing administrative qualifier.
     # Prefixes may recover a relevant link, but never validate an access decision.
     words = query.split(",")[0].split()
-    hints = [query.split(",")[0], *labels, *context]
-    if len(words) > 3:
-        hints.extend(" ".join(words[:n]) for n in range(2, min(7, len(words))))
+    subject = query.split(",")[0]
+    hints = [subject, *labels, *context]
+    subject_prefixes = [] if re.search(r"[-–—]", subject) else [" ".join(words[:n]) for n in range(2, min(7, len(words)))]
+    hints.extend(subject_prefixes)
     confirmed_names = labels or [query.split(",")[0]]
     search_context = " ".join(dict.fromkeys([query, *labels[:2], *context[:3]]))[:270]
     queries = [
-        search_context + " cấm tiếp cận trekking du lịch trái phép rừng đặc dụng quy định",
-        search_context + " đóng đường hạn chế tham quan giấy phép quyết định hiệu lực",
+        search_context + ' "không được phép" cấm trekking tổ chức tham quan',
+        search_context + " tạm dừng đóng đường hạn chế tham quan thông báo hiệu lực mở lại",
     ]
     manifest, scopes, authorized = source_manifest(), authorized_source_scopes(), authorized_sources()
     deadline = asyncio.get_running_loop().time() + 10
@@ -947,14 +949,23 @@ async def route_access_discovery(payload: AccessSearchRequest):
     def activities(text):
         return [kind for kind, terms in ACCESS_ACTIVITIES.items() if has_phrase(text, terms)]
 
+    def matches_query_scope(scope, content):
+        subject = fold(query.split(",")[0])
+        scoped = fold(scope)
+        if not scoped or (subject != scoped and not subject.startswith(scoped + " ")):
+            return False
+        qualifiers = " ".join([subject[len(scoped):], *[fold(part) for part in query.split(",")[1:]]])
+        return all(exact_phrase(content, word) for word in qualifiers.split())
+
     def documented_directive(content):
         """A narrow fallback for an explicit, authorized notice."""
         for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
             authority = ISSUING_AUTHORITY.search(sentence)
             directive = sentence[authority.end():] if authority else ""
-            named_scope = next((name for name in [*confirmed_names, *context]
+            named_scope = next((name for name in [*confirmed_names, *context, *reversed(subject_prefixes)]
                                 if re.search(rf"\b(?:tại|trong|vào|qua|trên)\s+{re.escape(name)}\s*(?=[,.;]|$)",
-                                             directive, re.I)), None)
+                                             directive, re.I)
+                                and (name not in subject_prefixes or matches_query_scope(name, content))), None)
             affected = activities(sentence)
             if (not named_scope or not affected or has_phrase(sentence, (
                     "dự kiến", "đề xuất", "không cấm", "bãi bỏ", "đã mở lại", "hết hiệu lực",
@@ -973,6 +984,8 @@ async def route_access_discovery(payload: AccessSearchRequest):
                 return dates[0] if len(dates) == 1 else None
 
             return {"status": "DOCUMENTED", "restriction": restriction, "scope": named_scope,
+                    "matchesQueryScope": matches_query_scope(named_scope, content),
+                    "restrictionKind": "TOURISM" if has_phrase(directive, ("cấm tổ chức", "cấm khai thác du lịch")) and "TOURISM" in affected else None,
                     "activities": affected, "authority": authority[1],
                     "effectiveFrom": supported_date("effectiveDate"),
                     "effectiveUntil": supported_date("effectiveUntil")}
@@ -997,14 +1010,21 @@ async def route_access_discovery(payload: AccessSearchRequest):
                 if not isinstance(row, dict):
                     continue
                 url = discovery_url(row.get("url"))[0]
-                text = " ".join(row[field] for field in ("title", "content") if isinstance(row.get(field), str))
+                text = ". ".join(row[field] for field in ("title", "content") if isinstance(row.get(field), str))
                 matched = next((name for name in hints if name and scope_phrase(text, name)), None)
                 if not url or not matched or not has_phrase(text, ACCESS_TERMS) or not search_lookup_allowed(url, manifest, scopes):
                     continue
+                claims = findings.get(url, {}).get("reportedRestrictions", []).copy()
+                claim_labels = [subject, *labels, *(prefix for prefix in subject_prefixes
+                                if matches_query_scope(prefix, text))]
+                for claim in reported_access_claims(text, claim_labels):
+                    if claim not in claims and len(claims) < 4:
+                        claims.append(claim)
                 findings[url] = {
                     "sourceUrl": url, "sourceDomain": urlsplit(url).hostname,
                     "sourcePublishedDate": publication_date(row.get("published_date")),
                     "status": "SEARCH_LEAD", "scope": None, "activities": activities(text),
+                    "reportedRestrictions": claims,
                 }
 
         # A search result is a lead. Only authorized source content can supply
@@ -1015,7 +1035,9 @@ async def route_access_discovery(payload: AccessSearchRequest):
             if len(findings) >= 12:
                 break
             if (url not in findings and discovery_url(url)[0] == url
-                    and any(scope_phrase(content, name) for name in confirmed_names)
+                    and (any(scope_phrase(content, name) for name in confirmed_names)
+                         or any(scope_phrase(content, name) and matches_query_scope(name, content)
+                                for name in subject_prefixes))
                     and has_phrase(content, ACCESS_TERMS)):
                 findings[url] = {"sourceUrl": url, "sourceDomain": urlsplit(url).hostname,
                                  "status": "SEARCH_LEAD", "scope": None, "activities": activities(content)}
@@ -1045,7 +1067,8 @@ async def route_access_discovery(payload: AccessSearchRequest):
                 scope = fact.get("restrictionScope") or fact.get("location") or fact.get("affectedRoadOrTrail")
                 if restriction not in ("PROHIBITED", "CONDITIONAL", "CLOSED", "RESTRICTED") or not scope:
                     continue
-                if not any(scope_phrase(scope, name) for name in [*confirmed_names, *context]):
+                if (not matches_query_scope(scope, content)
+                        and not any(scope_phrase(scope, name) for name in [*confirmed_names, *context])):
                     continue
                 evidence = fact.get("supportingEvidence") or {}
                 claim = evidence.get("commercialRestriction") or evidence.get("accessRestriction") or ""
@@ -1055,6 +1078,8 @@ async def route_access_discovery(payload: AccessSearchRequest):
                 findings[url] = {
                     **findings[url], "status": "DOCUMENTED", "restriction": restriction,
                     "scope": scope, "activities": activities(claim),
+                    "matchesQueryScope": matches_query_scope(scope, content),
+                    "restrictionKind": "TOURISM" if fact.get("commercialRestriction") else None,
                     "authority": authority[1] if authority else None,
                     "effectiveFrom": fact.get("effectiveDate"), "effectiveUntil": fact.get("effectiveUntil"),
                 }
