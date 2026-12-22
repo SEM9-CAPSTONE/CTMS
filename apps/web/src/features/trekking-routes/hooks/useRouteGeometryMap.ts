@@ -50,9 +50,13 @@ export function useRouteGeometryMap(
 		},
 		(event: MapMouseEvent) => {
 			const target = event.originalEvent.target;
+			// MapLibre dismisses the popup on this click. Do not also draw a waypoint.
 			if (
 				target instanceof Element &&
-				target.closest("[data-safety-ui], .maplibregl-marker, .maplibregl-popup, .maplibregl-ctrl")
+				(target.closest(
+					"[data-safety-ui], .maplibregl-marker, .maplibregl-popup, .maplibregl-ctrl"
+				) ||
+					target.closest(".maplibregl-map")?.querySelector(".ctms-incident-popup"))
 			)
 				return;
 			if (disabledRef.current) return;

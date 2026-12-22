@@ -1,4 +1,4 @@
-"""Source-bound spatial claims. Never pass search snippets to this parser or Gemini.
+"""Source-bound spatial claims. Only search_calibration_tokens handles Search input.
 
 The caller must first validate the incident extraction against authorized content.
 Only narrow explicit forms are supported; unsupported language remains unresolved.
@@ -76,6 +76,127 @@ def documented_chainage_origins(url, content, road, scope):
             claims.append({"value": {"name": origin, "road": road, "sourceUrl": url, "meters": 0},
                            "evidenceReferences": [segment["id"]]})
     return claims
+
+
+def _road_anchor_mentions(url, content, road, scope, *, search_only=False):
+    """Lexical road/landmark relationships; callers assign separate trust levels.
+
+    A documented complete road and length can suggest a zero/end pair, but is not
+    surveyed chainage. Explicit nonzero landmark markers can calibrate a subinterval.
+    Retain separate source IDs so different incidents never share event facts.
+    """
+    name, areas = location_parts(scope)
+    if not road or not areas or not scope_phrase(content, areas[0]):
+        return []
+    literal = re.escape(road)
+    landmark = r"(?P<place>[^,;:.!?()\n]{3,100}?)"
+    explicit = re.compile(rf"{KM}\s+(?:của\s+|trên\s+)?{literal}\s+(?:là|tại|ở|đặt tại|nằm tại)\s+{landmark}(?=\s*[,;.!?]|\s*$)", re.I)
+    endpoints = re.compile(
+        rf"{literal}[^.;]{{0,80}}?\bđiểm đầu\s+(?:là\s+|tại\s+|từ\s+|ở\s+)?(?P<start>[^,;.!?]{{3,100}}?)\s*,\s*"
+        r"điểm cuối\s+(?:là\s+|tại\s+|ở\s+)?(?P<end>[^,;.!?]{3,100}?)\s*,[^.;]{0,180}?"
+        r"(?:chiều dài|dài)\s+(?P<length>\d{1,3}(?:[.,]\d{1,3})?)\s*km\b", re.I)
+    claims = []
+    def add(segment, place, meters, basis):
+        place = place.strip()
+        if not 3 <= len(place) <= 100 or not 0 <= meters <= 999999:
+            return
+        value = {"name": place, "road": road, "meters": meters, "sourceUrl": url, "basis": basis}
+        item = {"value": value, "evidenceReferences": [segment["id"]]}
+        if item not in claims:
+            claims.append(item)
+
+    for segment in build_evidence_index(content, url).values():
+        text = segment["text"]
+        if (evidence_context(content, text).strip() != text
+                or not (scope_phrase(text, name) or (search_only and scope_phrase(text, search_name(name))))
+                or (search_only and not scope_phrase(text, areas[0]))
+                or re.search(r"\b(?:không|chưa|giả định|dự kiến|tương lai|nắn tuyến|not|proposed)\b", text, re.I)):
+            continue
+        for match in explicit.finditer(text):
+            meters = int(match[1]) * 1000 + int(match[2] or 0)
+            if chainages(text) == {meters} and not re.search(r"\b(?:khoảng|gần|ước tính)\b", text, re.I):
+                add(segment, match["place"], meters, "EXPLICIT_MARKER")
+        if chainages(text):
+            continue
+        for match in endpoints.finditer(text):
+            length = round(float(match["length"].replace(",", ".")) * 1000)
+            if length > 0 and match["start"].strip() != match["end"].strip():
+                add(segment, match["start"], 0, "DOCUMENTED_ENDPOINT_LENGTH")
+                add(segment, match["end"], length, "DOCUMENTED_ENDPOINT_LENGTH")
+    return claims if search_only else claims[:12]
+
+
+def documented_road_anchors(url, content, road, scope):
+    """Evidence claims only for authorized original content."""
+    return _road_anchor_mentions(url, content, road, scope)
+
+
+def search_calibration_tokens(url, content, road, scope):
+    """Unverified factual lookup keys, never evidence IDs, excerpts or incident facts."""
+    name, areas = location_parts(scope)
+    if not road or not areas or not scope_phrase(content, areas[0]) or not scope_phrase(content, name):
+        return []
+    word = r"[A-ZÀ-ÝĐĂƠƯẠ-Ỹ][^\W\d_]*"
+    admin = rf"(?i:\btỉnh|\bthành phố) ({word}(?: {word}){{0,3}})"
+    if any(not scope_phrase(m[1], areas[0]) for m in re.finditer(admin, content)):
+        return []
+    tokens = [{**claim["value"], "scope": scope}
+              for claim in _road_anchor_mentions(url, content, road, scope, search_only=True)]
+    # Search-only grammar. Never treat an arbitrary distance along a trip as
+    # official chainage. Require a named road and a directed, bounded relation.
+    sentences = re.split(r"(?<=[.!?])\s+|\n+|\[\.\.\.\]", content)
+    place = rf"(?:(?i:cổng|đỉnh|ngã ba|trung tâm|văn phòng|cầu) )?{word}(?: {word}){{0,6}}"
+    length = r"(?P<length>\d{1,3}(?:[.,]\d{1,3})?)\s*km\b"
+    def add(label, meters, basis):
+        value = dict(scope=scope, sourceUrl=url, road=road, name=label, meters=meters, basis=basis)
+        if 3 <= len(label) <= 100 and 0 <= meters <= 999999 and value not in tokens:
+            tokens.append(value)
+
+    # A connection identifies an approach to look up, never an official Km0.
+    summit = re.fullmatch(r"đường (?:dẫn )?lên đỉnh (.+)", road, re.I)
+    if summit and scope_phrase(summit[1], name):
+        junction = re.compile(
+            rf"\b(?:nối (?:từ )?|bắt đầu từ |từ )((?:quốc lộ|QL|tỉnh lộ|ĐT)\s*\.?\s*\d{{1,4}}[a-z]?)"
+            rf"\s+(?:đến|tới|lên|với)\s+(?:đỉnh (?:núi )?){re.escape(summit[1])}\b", re.I)
+        for sentence in sentences:
+            if re.search(r"\b(?:không|chưa|dự kiến|đề xuất|nắn tuyến|cao tốc)\b", sentence, re.I):
+                continue
+            for match in junction.finditer(sentence):
+                add(match[1], 0, "APPROACH_JUNCTION")
+    for i, sentence in enumerate(sentences):
+        if not scope_phrase(sentence, road):
+            continue
+        text = " ".join(sentences[i:i+3])[:650]
+        context = " ".join(sentences[max(0, i-2):i+3])
+        if not scope_phrase(context, areas[0]) or not scope_phrase(context, name):
+            continue
+        if re.search(r"\b(?:không|chưa|dự kiến|đề xuất|giả định|nắn tuyến|khoảng|gần|ước tính|hơn)\b", text, re.I):
+            continue
+        remainder = re.sub(re.escape(road), "", text, flags=re.I)
+        if re.search(r"\b(?:đường|QL\s*\d|tỉnh lộ|quốc lộ|hành trình|chuyến đi|đoạn từ)\b", remainder, re.I):
+            continue
+        marker = re.search(rf"\b({place})\s+(?i:nằm tại|ở|tại|ứng với)\s+(?i:{KM})", text)
+        if marker and len(chainages(text)) == 1:
+            add(marker[1], int(marker[2])*1000 + int(marker[3] or 0), "EXPLICIT_MARKER")
+        offset = re.search(rf"\b({place}) (?i:cách (?:mốc )?Km0 (?:theo lý trình )?){length}", text)
+        if offset and chainages(text) == {0}:
+            add(offset[1], round(float(offset["length"].replace(",", "."))*1000), "ORIGIN_DISTANCE")
+        pair = re.search(rf"(?i:\b(?:bắt đầu từ|điểm đầu tại|nối từ|từ)) ({place}) (?i:đến|tới) ({place})(?=[,.;]|\s+(?i:dài|có chiều dài)|$)", text)
+        lengths = list(re.finditer(rf"\b(?:chiều dài|dài)(?: là)? {length}", text, re.I))
+        if pair and pair[1] != pair[2] and len(lengths) == 1 and not chainages(text):
+            meters = round(float(lengths[0]["length"].replace(",", "."))*1000)
+            if meters:
+                add(pair[1], 0, "DOCUMENTED_ENDPOINT_LENGTH")
+                add(pair[2], meters, "DOCUMENTED_ENDPOINT_LENGTH")
+        # A distance between landmarks needs a known starting chainage and
+        # direction. Do not infer either from the order of two place names.
+        relative = re.search(
+            rf"\b({place}) (?i:tại) (?i:{KM})[,.] (?i:đi tiếp) {length} "
+            rf"(?i:theo chiều tăng lý trình đến) ({place})(?=[,.;]|$)", text)
+        if relative and len(chainages(text)) == 1:
+            start = int(relative[2])*1000 + int(relative[3] or 0)
+            add(relative[5], start + round(float(relative["length"].replace(",", "."))*1000), "ORIGIN_DISTANCE")
+    return tokens
 
 
 def deterministic_spatial_extract(url, content, scope):
@@ -359,21 +480,29 @@ def followup_plans(candidates, facts, primary, aliases=(), *, as_of=None):
         incident = fact.get("incidentType") or next(iter(candidate.get("incidentSearchTerms") or []), None) or ("sự cố đường" if candidate.get("physicalSearchSignal") else "hạn chế đi lại")
         # A road token improves the search query only. It is not an extracted
         # incident fact and does not transfer event identity or access status.
-        roads = {t["road"] for c, _ in group["members"] for t in c.get("searchRoadTokens", [])
+        roads = {t["road"].casefold(): t["road"] for c, _ in group["members"] for t in c.get("searchRoadTokens", [])
                  if t.get("scope") == scope and t.get("meters") == marker and t.get("road")}
-        road_hint = next(iter(roads)) if len(roads) == 1 else None
+        road_hint = next(iter(roads.values())) if len(roads) == 1 else None
         label = " ".join(dict.fromkeys(v for v in [name, *areas[:1], fact.get("affectedRoadOrTrail") or road_hint,
                                                    km or fact.get("location"), date, incident] if v))
         for intent, suffix in (("SPATIAL_COORDINATES", "tọa độ vị trí GPS"), ("SPATIAL_REFERENCE", "lý trình mốc đường vị trí sự cố")):
             query = label[:350-len(suffix)-1] + " " + suffix
-            origin_search = (intent == "SPATIAL_REFERENCE" and km and interval
-                             and fact.get("affectedRoadOrTrail")
+            origin_search = (intent == "SPATIAL_REFERENCE" and km
+                             and ((interval and fact.get("affectedRoadOrTrail")) or road_hint)
                              and not fact.get("spatialEvidence", {}).get("fields", {}).get("chainageOrigin"))
             if origin_search:
-                query = " ".join(dict.fromkeys([name, *areas[:1], fact["affectedRoadOrTrail"], "Km0 điểm đầu lý trình"]))[:350]
+                reference = fact.get("affectedRoadOrTrail") or road_hint
+                terms = "Km0 lý trình điểm đầu chiều dài" if interval else "từ đến dài"
+                query = " ".join([f'"{reference}"', *map(search_name, areas[:1]), terms])[:350]
+                if not interval and re.match(r"đường lên đỉnh ", reference, re.I):
+                    query = " ".join([f'"{search_name(name)}"', '"quốc lộ"', "lên đỉnh", *map(search_name, areas[:1])])[:350]
+            elif intent == "SPATIAL_REFERENCE" and km and not fact and not road_hint:
+                marker_label = km.removesuffix("+000")
+                query = " ".join([f'"{search_name(name)}"', incident, f'"{marker_label}"', *map(search_name, areas[:1]), "lý trình"])[:350]
             planned.append({"intent": intent, "query": query, "time_range": None,
                             "searchScope": scope, "aliases": list(aliases) if scope == primary else [],
                             "chainageOriginSearch": bool(origin_search),
+                            "referenceRoad": (fact.get("affectedRoadOrTrail") or road_hint) if origin_search else None,
                             "leadId": identity, "targetKey": group["targetKey"],
                             "targetChainageMeters": marker, "validatedContext": bool(fact)})
     return sorted(planned, key=lambda p: p["intent"] != "SPATIAL_COORDINATES")

@@ -1,4 +1,4 @@
-import { Loader2, RefreshCw } from "lucide-react";
+import { Ban, Loader2, RefreshCw } from "lucide-react";
 import {
 	HAZARD_MARKER_COLOR,
 	SAFETY_COLORS,
@@ -17,6 +17,7 @@ export interface SafetyLegendProps {
 	error: boolean;
 	valid: boolean;
 	onRetry: () => void;
+	showAccessRestriction?: boolean;
 }
 export function RouteSafetyLegend({
 	data,
@@ -25,6 +26,7 @@ export function RouteSafetyLegend({
 	error,
 	valid,
 	onRetry,
+	showAccessRestriction,
 }: SafetyLegendProps) {
 	const features = data?.features.features.filter(isDisplayableFeature) ?? [];
 	const nchmf = sources?.find((source) => source.source === "NCHMF") ?? data?.liveSource;
@@ -109,6 +111,11 @@ export function RouteSafetyLegend({
 						</span>
 					))}
 			</div>
+			{showAccessRestriction && (
+				<p className="mt-2 flex items-center gap-2 font-semibold text-violet-800">
+					<Ban size={16} aria-hidden="true" /> Cấm hoặc hạn chế tiếp cận
+				</p>
+			)}
 			{features.some(isMutedFeature) && (
 				<p className="mt-1 text-slate-500">Màu nhạt: cũ/chưa rõ hiệu lực</p>
 			)}

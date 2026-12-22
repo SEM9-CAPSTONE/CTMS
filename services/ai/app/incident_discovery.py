@@ -277,17 +277,28 @@ def search_road_tokens(row, location):
     upper = r"[A-ZĐÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂƯƠẠẢẤẦẨẪẬẮẰẲẴẶẸẺẼẾỀỂỄỆỈỊỌỎỐỒỔỖỘỚỜỞỠỢỤỦỨỪỬỮỰỲỴÝỶỸ]"
     road_pattern = re.compile(
         r"\b(?:(?i:quốc lộ|tỉnh lộ|đường tỉnh|QL|ĐT)\s*\d{1,4}[A-Za-z]?\b|"
-        r"(?i:đường(?:\s+(?:mòn|tuần tra|lên đỉnh|lên))?|đèo)\s+"
+        r"(?i:đường(?:\s+(?:mòn|tuần tra|(?:dẫn )?lên(?: đỉnh)?))?|đèo)\s+"
         + upper + r"[^\W\d_]*(?:[ \t]+" + upper + r"[^\W\d_]*){0,5})"
     )
     marker_pattern = re.compile(r"\bkm\s*(\d{1,3})(?:\s*\+\s*(\d{1,3}))?(?![\w+]|\s*\+)", re.I)
     name, _ = location_parts(location)
     hints = []
+    title = row.get("title") if isinstance(row.get("title"), str) else ""
+    content = row.get("content") if isinstance(row.get("content"), str) else ""
+    def road_name(match):
+        return re.sub(r"^đường dẫn lên ", "đường lên ", match.group().strip(), flags=re.I)
+
+    title_roads = list(road_pattern.finditer(title[:300]))
+    all_markers = {(int(m[1]), int(m[2] or 0)) for m in marker_pattern.finditer(title + " " + content[:12000])}
+    # A title may explicitly identify the road while a caption reports the one
+    # incident marker. Never borrow a title road for a multi-marker article.
+    title_road = (road_name(title_roads[0]) if len(title_roads) == 1 and len(all_markers) == 1
+                  and (scope_phrase(title, name) or scope_phrase(title, search_name(name))) else None)
     for part in (row.get("title"), row.get("content")):
         if not isinstance(part, str):
             continue
         for sentence in re.split(r"(?<=[.!?])\s+|\n+|\[\.\.\.\]", part[:12000]):
-            if not scope_phrase(sentence, name) and not scope_phrase(sentence, search_name(name)):
+            if not scope_phrase(sentence, name) and not scope_phrase(sentence, search_name(name)) and not title_road:
                 continue
             if not re.search(r"\b(?:sạt lở|sập cầu|đứt đường|sập đường|lũ quét|landslide)\b", sentence, re.I):
                 continue
@@ -295,7 +306,9 @@ def search_road_tokens(row, location):
                 continue
             roads = list(road_pattern.finditer(sentence))
             markers = list(marker_pattern.finditer(sentence))
-            if len(roads) != 1 or len(markers) != 1:
+            if (len(roads) != 1 and not (not roads and title_road)) or len(markers) != 1:
+                continue
+            if roads and title_road and fold(road_name(roads[0])) != fold(title_road):
                 continue
             marker = markers[0]
             # A chainage in a headline may describe the approach, not the incident.
@@ -303,7 +316,7 @@ def search_road_tokens(row, location):
             hazard = re.search(r"\b(?:sạt lở|sập cầu|đứt đường|sập đường|lũ quét|landslide)\b", sentence, re.I)
             if hazard.end() <= marker.start():
                 relation = sentence[hazard.end():marker.start()]
-                if not re.fullmatch(r"[^;,]{0,80}\b(?:tại|ở|đoạn|at)\s*", relation, re.I):
+                if not re.fullmatch(r"[^;,]{0,80}\b(?:tại|ở|đoạn|trên|at)(?:\s+(?:vị trí|mốc|lý trình))?\s*", relation, re.I):
                     continue
             elif marker.end() <= hazard.start():
                 relation = sentence[marker.end():hazard.start()]
@@ -311,8 +324,9 @@ def search_road_tokens(row, location):
                     continue
             else:
                 continue
-            token = {"scope": location, "road": roads[0].group().strip(),
-                     "meters": int(marker[1]) * 1000 + int(marker[2] or 0)}
+            token = {"scope": location, "road": road_name(roads[0]) if roads else title_road,
+                     "meters": int(marker[1]) * 1000 + int(marker[2] or 0),
+                     "incidentType": {"landslide": "sạt lở"}.get(hazard[0].lower(), hazard[0].lower())}
             if token not in hints:
                 hints.append(token)
             if len(hints) >= 3:
@@ -382,7 +396,7 @@ def pilot_candidates(payload, location, *, discovery=False, aliases=(), diagnost
                          "sourcePriority":source_priority(row),
                          **signals, "mentionedChainageMeters": markers,
                          **({"searchRoadTokens": search_road_tokens(row, location)}
-                            if discovery and decision == "LOCATION_CANDIDATE_REVIEW" and signals["physicalSearchSignal"] else {}),
+                            if discovery and decision in ("LOCATION_CANDIDATE_REVIEW", "ADMIN_CONTEXT_SEPARATE") and signals["physicalSearchSignal"] else {}),
                          "commercialRestrictionCandidate":scoped_commercial_candidate(row, location)})
     hits.sort(key=lambda r: r["sourcePriority"] != "GOVERNMENT_DOMAIN_REVIEW")
     if diagnostics is not None:
@@ -505,6 +519,40 @@ async def search(client, provider, key, location, confirmed, known_query=None, p
                         url for item in payload.get("results", []) if isinstance(item, dict)
                         for url in [discovery_url(item.get("url"))[0]] if url
                     ))[:5]
+                if strict_links:
+                    # Factual lookup keys from Search, not original-content evidence.
+                    # Reference-only pages are useful even when no incident is present.
+                    from app.incident_spatial_evidence import search_calibration_tokens
+                    roads = list(dict.fromkeys([plan.get("referenceRoad")] + [
+                        token["road"] for hit in hits for token in hit.get("searchRoadTokens", [])
+                    ]))
+                    # A reference page can identify its own road before any
+                    # incident result names it. Require the actual place name.
+                    destination = search_name(location_parts(plan["searchScope"])[0])
+                    for item in payload.get("results", [])[:10]:
+                        if not isinstance(item, dict) or not discovery_url(item.get("url"))[0]:
+                            continue
+                        text = " ".join(item[k] for k in ("title", "content") if isinstance(item.get(k), str))
+                        match = re.search(rf"\bđường (?:dẫn )?lên đỉnh {re.escape(destination)}\b", text[:12000], re.I)
+                        if match and len(destination) >= 3:
+                            roads.append(f"đường lên đỉnh {destination}")
+                    roads = list({r.casefold(): r for r in roads if isinstance(r, str) and 3 <= len(r) <= 120}.values())[:3]
+                    calibration = []
+                    for item in payload.get("results", [])[:10]:
+                        if not isinstance(item, dict):
+                            continue
+                        url = discovery_url(item.get("url"))[0]
+                        if not url or geographic_relevance(item, plan["searchScope"]) == "AGGREGATE_OR_VIDEO":
+                            continue
+                        for road in roads:
+                            content = ". ".join(item[k] for k in ("title", "content") if isinstance(item.get(k), str))
+                            for token in search_calibration_tokens(url, content[:12000], road, plan["searchScope"]):
+                                if token not in calibration:
+                                    calibration.append(token)
+                    if len(calibration) > 24:
+                        row["searchCalibrationOverflow"] = True
+                    elif calibration:
+                        row["searchCalibrationTokens"] = calibration
                 row["geographicDecisions"] = counts
                 if plan["intent"] != "AREA_COMMERCIAL_RESTRICTION":
                     hits.sort(key=lambda hit: (not bool(hit.get("mentionedChainageMeters")), not hit.get("physicalSearchSignal"), hit["sourcePriority"] != "GOVERNMENT_DOMAIN_REVIEW"))
@@ -542,6 +590,29 @@ def evidence_dates(quote):
             except ValueError:
                 continue
     return dates
+
+
+def incident_recording_dates(content, fact):
+    """Derive display dates from authorized text tied to this incident."""
+    occurrence = fact.get("eventDate")
+    location, incident = fact.get("location"), fact.get("incidentType")
+    if occurrence or not location or not incident:
+        return {"recordedOccurrenceDate": occurrence}
+    dates = {"recordedOccurrenceDate": set(), "initialReportDate": set()}
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
+        if (not exact_phrase(sentence, location) or not exact_phrase(sentence, incident)
+                or has_phrase(sentence, (*PLAN, *RESOLVED, "cập nhật", "không xảy ra"))):
+            continue
+        report = re.search(rf"(?i:\blần đầu (?:được )?(?:báo cáo|ghi nhận)\s+(?:vào\s+)?(?:ngày\s+)?)({DATE_PATTERN.pattern})", sentence)
+        if report:
+            dates["initialReportDate"].update(evidence_dates("ngày " + report[1]))
+        for match in re.finditer(
+                r"(?i)\b(xảy ra|phát sinh|lần đầu (?:được )?(?:báo cáo|ghi nhận))\s+"
+                r"(?:vào\s+)?(?:tháng\s+(0?[1-9]|1[0-2])\s+)?năm\s+([1-9]\d{3})\b", sentence):
+            marker, month, year = match.groups()
+            field = "initialReportDate" if marker.lower().startswith("lần đầu") else "recordedOccurrenceDate"
+            dates[field].add(f"{year}-{int(month):02}" if month else year)
+    return {field: next(iter(values)) for field, values in dates.items() if len(values) == 1}
 
 
 def evidence_context(content, quote):

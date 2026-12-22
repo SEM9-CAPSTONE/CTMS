@@ -15,6 +15,23 @@ const report = (f: IncidentReport["validatedExtractions"]): IncidentReport => ({
 	validatedExtractions: f,
 });
 
+it("retains the earliest initial report without borrowing dates from another incident", () => {
+	const undated = { ...fact, eventDate: null };
+	const merged = mergeIncidentReports(
+		report([{ ...undated, initialReportDate: "2026-06" }]),
+		report([
+			{ ...undated, initialReportDate: "2026-09-02" },
+			{ ...fact, eventDate: "2025-03-03" },
+		])
+	);
+	expect(merged.validatedExtractions.find((item) => !item.eventDate)?.initialReportDate).toBe(
+		"2026-06"
+	);
+	expect(
+		merged.validatedExtractions.find((item) => item.eventDate)?.initialReportDate
+	).toBeUndefined();
+});
+
 it("preserves separate incidents and observations from one URL", () => {
 	const merged = mergeIncidentReports(
 		report([fact]),

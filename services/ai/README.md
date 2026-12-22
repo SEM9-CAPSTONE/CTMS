@@ -194,7 +194,48 @@ modify route safety, geometry, trip access, or commercial decisions.
 
 Set `ROUTE_INCIDENT_DISCOVERY_ENABLED=true` on both API and AI runtimes and `ROUTE_MONITOR_ENABLED=true` on the API. Apply the route incident discovery migration before enabling. The AI runtime uses the existing `TAVILY_API_KEY`.
 Search snippets are screened in memory and never displayed or sent to Gemini.
-Only eligible HTTPS links and domains are returned as unverified source metadata.
+Eligible HTTPS links and domains are returned as unverified source metadata.
+Search may also supply bounded factual lookup keys (road and landmark names,
+chainage, directed landmark distances and documented endpoint length).
+`searchRoadLookups` retains incident lookup keys independently of display ranking.
+`searchCalibrationTokens` includes reference-only results. These are not validated extractions or a source-rights
+grant. Explicit source restrictions still apply. The API requires agreement
+from two distinct source hosts per anchor, matching mapped itinerary endpoints,
+consistent distance and route proximity before rendering an unverified estimate.
+For an access road to a named summit, two hosts can instead identify the same
+numbered highway as the approach. The API needs a unique named OSM way touching
+that highway, a shared junction with a single continuation, and consecutive
+vertices matching the selected MapTiler/OSM itinerary through the marker.
+It measures from the highway along actual edges, including the approach before
+the itinerary. This is an estimated origin, not a surveyed Km0. Missing or
+ambiguous geometry leaves the point unresolved. The same reference request
+uses existing OSM snapshots or configured provider endpoints. Road connectivity
+does not establish permission to walk or drive on any part of the road.
+Distinct hosts alone do not prove independent reporting. No raw excerpts,
+verified incident footprint, current access decision or closure is derived by
+this lookup path.
+
+#### Optional offline road references for the API
+
+When Overpass is unavailable, the API can read an index built from a
+timestamped OSM regional PBF. Install pyosmium (Python package `osmium`) in
+the build environment and run from the repository root:
+
+```sh
+python scripts/build-osm-road-index.py /path/to/region.osm.pbf
+```
+
+Local development detects `artifacts/osm-offline/road-index`. For production,
+mount the directory read-only and set `ROUTE_OSM_ROAD_INDEX` to its absolute
+path. This requires the existing `ROUTE_OSM_REUSE_POLICY` configuration.
+The server checks tile hashes and the original OSM replication time. Rebuild
+with a **newer extract** before that time is 24 hours old. Rebuilding the same
+input does not renew its age. The builder publishes a manifest after writing
+all tiles and leaves previous directories for operator cleanup.
+Missing, stale, corrupt or oversized data falls through to the configured
+Overpass providers. Only chainage searches read this index. The pedestrian
+network and access assessments do not use it. Data © OpenStreetMap contributors.
+
 Tracking parameters are removed; only numeric article identity parameters may be
 retained. Missing administration in a search excerpt is shown as uncertainty,
 not geographic verification. The stricter authorized extraction and official

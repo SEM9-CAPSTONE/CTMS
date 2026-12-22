@@ -10,6 +10,7 @@ import {
 } from "../route-safety/road-reference-name";
 import { ROUTE_CONTEXT } from "../route-safety/route-context.policy";
 import { estimateRouteDuration } from "../route-safety/route-duration.policy";
+import { indexedRoads, roadIndexDirectory } from "./osm-road-index";
 type Tags = Record<string, string>;
 export type Element = {
 	type: string;
@@ -284,6 +285,7 @@ export function paths(g: Graph, excluded = new Set<number>()) {
 	return results;
 }
 export function discoveryFailure(error: unknown): string {
+	if (error instanceof TrailReadError) return error.fallback ?? error.primary;
 	const e = error as {
 		name?: string;
 		message?: string;
@@ -542,7 +544,9 @@ export class TrailNetwork {
 		referenceBbox?: number[],
 		includeMixedRoads = false,
 		poiOnly = false,
-		referenceRoads: string[] = []
+		referenceRoads: string[] = [],
+		chainageOnly = false,
+		approaches: string[] = []
 	) {
 		const [lon, lat] = center;
 		const roads =
@@ -578,6 +582,10 @@ export class TrailNetwork {
 			)
 				return Promise.reject(Error("LOCATION_UNCONFIRMED"));
 		}
+		const approachNames = chainageOnly
+			? approaches.filter((name) => name.length >= 3 && name.length <= 120).slice(0, 2)
+			: [];
+		const roadIndex = chainageOnly && roads.length && !poiOnly ? roadIndexDirectory() : undefined;
 		const key = `ctms:osm:v${referenceBbox ? 5 : 4}:${createHash("sha256")
 			.update(
 				JSON.stringify([
@@ -586,8 +594,11 @@ export class TrailNetwork {
 					process.env.ROUTE_SAFETY_OVERPASS_FALLBACK_URL,
 					process.env.ROUTE_OSM_REUSE_POLICY,
 					process.env.ROUTE_OSM_EXTRACTS,
+					...(roadIndex ? [roadIndex] : []),
 					includeMixedRoads,
 					...(poiOnly ? ["poi-only"] : []),
+					...(chainageOnly ? ["chainage-only"] : []),
+					...approachNames,
 					...(roads.length ? ["named-reference-roads", roads] : []),
 					...(referenceBbox ? ["incident-references", referenceBbox] : []),
 				])
@@ -630,7 +641,13 @@ export class TrailNetwork {
 							(way) =>
 								way.type === "way" &&
 								!!way.tags &&
-								((!!way.tags.highway && roadReferenceMatches(way.tags, road)) ||
+								((!!way.tags.highway &&
+									(roadReferenceMatches(way.tags, road) ||
+										approachNames.some(
+											(name) =>
+												roadReferenceMatches(way.tags ?? {}, name) &&
+												road.toLowerCase() === `đường lên đỉnh ${name}`.toLowerCase()
+										))) ||
 									((!!way.tags.boundary ||
 										["park", "nature_reserve"].includes(way.tags.leisure) ||
 										way.tags.landuse === "forest" ||
@@ -642,6 +659,12 @@ export class TrailNetwork {
 					))
 			)
 				return remember(local);
+			if (roadIndex && referenceBbox) {
+				const indexed = await indexedRoads(roadIndex, referenceBbox, roads, approachNames).catch(
+					() => undefined
+				);
+				if (indexed && usableSnapshot(indexed)) return remember(indexed);
+			}
 			const url = providerUrl(process.env.ROUTE_SAFETY_OVERPASS_URL || ROUTE_CONTEXT.overpassUrl);
 			// Query only parent hiking relations of the selected ways. A relation
 			// bounding-box scan also examines unrelated long routes and boundaries.
@@ -659,7 +682,7 @@ export class TrailNetwork {
 				? roads
 						.flatMap((road) => [
 							`way${referenceArea}[highway][~${JSON.stringify(`^(${roadReferenceTags.join("|")})$`)}~${JSON.stringify(roadReferencePattern(road))},i];`,
-							...["name", "ref", "official_name", "name:vi"].flatMap((tag) =>
+							...(chainageOnly ? [] : ["name", "ref", "official_name", "name:vi"]).flatMap((tag) =>
 								[
 									"[boundary]",
 									'[leisure~"^(park|nature_reserve)$"]',
@@ -673,13 +696,26 @@ export class TrailNetwork {
 						])
 						.join("")
 				: "";
+			// Reference geometry only. Never insert an access road into the walking graph.
+			const connections = approachNames.length
+				? `(${approachNames
+						.map(
+							(name) =>
+								`way${referenceArea}[highway][~${JSON.stringify(`^(${roadReferenceTags.join("|")})$`)}~${JSON.stringify(roadReferencePattern(name))},i];`
+						)
+						.join(
+							""
+						)})->.approaches;node(w.approaches)->.joins;way(bn.joins)[highway]->.connections;`
+				: "";
 			// Include parent highway ways of explicitly mapped milestones, not just hiking ways.
 			// This does not add road edges to the pedestrian routing graph.
 			const referenceQuery =
 				referenceArea &&
 				(poiOnly
 					? `[out:json][timeout:6];(node${referenceArea}[name][tourism~"^(viewpoint|attraction)$"];node${referenceArea}[name][natural~"^(peak|cave_entrance)$"];node${referenceArea}[name][waterway=waterfall];node${referenceArea}[name][highway=trailhead];node${referenceArea}[name][information~"^(trailhead|visitor_centre)$"];node${referenceArea}[name][entrance=main];node${referenceArea}[name][man_made=tower]["tower:type"=observation];node${referenceArea}[name][historic~"^(monument|ruins|archaeological_site)$"];);out body qt 18001;`
-					: `[out:json][timeout:15];node${referenceArea}[highway=milestone]->.markers;(way(bn.markers)[highway];${namedRoadQueries})->.roads;(.markers;.roads;node(w.roads);node${referenceArea}[name][tourism];node${referenceArea}[name][natural];node${referenceArea}[name][waterway];node${referenceArea}[name][highway=trailhead];node${referenceArea}[name][information];node${referenceArea}[name][entrance=main];node${referenceArea}[name][man_made=tower]["tower:type"=observation];node${referenceArea}[name][historic];);out body qt 18001;`);
+					: chainageOnly
+						? `[out:json][timeout:15];${connections}node${referenceArea}[highway=milestone]->.markers;(way(bn.markers)[highway];${connections ? ".connections;" : ""}${namedRoadQueries})->.roads;(.markers;.roads;node(w.roads););out body qt 18001;`
+						: `[out:json][timeout:15];node${referenceArea}[highway=milestone]->.markers;(way(bn.markers)[highway];${namedRoadQueries})->.roads;(.markers;.roads;node(w.roads);node${referenceArea}[name][tourism];node${referenceArea}[name][natural];node${referenceArea}[name][waterway];node${referenceArea}[name][highway=trailhead];node${referenceArea}[name][information];node${referenceArea}[name][entrance=main];node${referenceArea}[name][man_made=tower]["tower:type"=observation];node${referenceArea}[name][historic];);out body qt 18001;`);
 			url.searchParams.set(
 				"data",
 				referenceQuery || `${pathsQuery}rel(bw.paths)[route~"^(hiking|foot)$"];${output}`
@@ -688,13 +724,22 @@ export class TrailNetwork {
 				signal: AbortSignal.timeout(poiOnly ? 8000 : 19000),
 				headers: { "User-Agent": "CTMS/1 route discovery", Accept: "application/json" },
 			};
-			const checkTimeout = (raw: unknown) => {
-				if (/timed out|timeout/i.test((raw as { remark?: string })?.remark ?? ""))
-					throw Error("OVERPASS_TIMEOUT");
-				return raw;
+			const validateResponse = (raw: unknown): Snapshot => {
+				const data = raw as {
+					osm3s?: { timestamp_osm_base: string };
+					remark?: string;
+					elements: Element[];
+				};
+				if (/timed out|timeout/i.test(data?.remark ?? "")) throw Error("OVERPASS_TIMEOUT");
+				const snapshot = {
+					elements: data?.elements,
+					stamp: Date.parse(data?.osm3s?.timestamp_osm_base ?? ""),
+				};
+				if (data?.remark || !usableSnapshot(snapshot)) throw Error("INCOMPLETE");
+				return snapshot;
 			};
-			const data = (await this.readEndpoint(url, opts)
-				.then(checkTimeout)
+			const snapshot = await this.readEndpoint(url, opts)
+				.then(validateResponse)
 				.catch(async (error) => {
 					const backup = process.env.ROUTE_SAFETY_OVERPASS_FALLBACK_URL;
 					const primary = discoveryFailure(error);
@@ -707,6 +752,8 @@ export class TrailNetwork {
 								"OVERPASS_TIMEOUT",
 								"OVERPASS_HTML",
 								"OVERPASS_INVALID_JSON",
+								"INCOMPLETE",
+								"RESPONSE_TOO_LARGE",
 								"ENOTFOUND",
 								"EAI_AGAIN",
 								"ECONNRESET",
@@ -725,18 +772,11 @@ export class TrailNetwork {
 						signal: poiOnly ? opts.signal : AbortSignal.timeout(19000),
 						method: "GET",
 					})
-						.then(checkTimeout)
+						.then(validateResponse)
 						.catch((secondary) => {
 							throw new TrailReadError(primary, discoveryFailure(secondary));
 						});
-				})) as { osm3s?: { timestamp_osm_base: string }; remark?: string; elements: Element[] };
-			const stamp = Date.parse(data?.osm3s?.timestamp_osm_base ?? "");
-			if (!Number.isFinite(stamp) || stamp > Date.now() + 60000 || Date.now() - stamp > 86400000)
-				throw Error("INCOMPLETE");
-			if (data.remark || !Array.isArray(data.elements) || data.elements.length > 18000)
-				throw Error("INCOMPLETE");
-			const snapshot = { elements: data.elements, stamp };
-			if (!usableSnapshot(snapshot)) throw Error("INCOMPLETE");
+				});
 			if (
 				this.store &&
 				(process.env.ROUTE_OSM_REUSE_POLICY?.trim() ||
