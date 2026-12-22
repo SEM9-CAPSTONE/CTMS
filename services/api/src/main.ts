@@ -15,9 +15,12 @@ function isRouteGeometryJson(request: IncomingMessage): boolean {
 	if (contentType !== "application/json" || !path) return false;
 	return (
 		(request.method === "POST" &&
-			["/api/trekking-routes", "/api/route-safety/analyze", "/api/route-safety/terrain"].includes(
-				path.toLowerCase()
-			)) ||
+			[
+				"/api/trekking-routes",
+				"/api/route-safety/analyze",
+				"/api/route-safety/terrain",
+				"/api/evaluations/ai/reports",
+			].includes(path.toLowerCase())) ||
 		(request.method === "PATCH" && /^\/api\/trekking-routes\/[a-f0-9-]+$/i.test(path))
 	);
 }

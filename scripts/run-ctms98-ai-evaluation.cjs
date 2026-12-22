@@ -315,9 +315,9 @@ async function main() {
 				await new Promise((resolve) => setTimeout(resolve, paceMs));
 			}
 
-			// 1. Measure Retrieval Top-5 for RAG Hit@5
+			// 1. Measure Retrieval Top-5 for RAG Hit@5 & citation verification on cases allowing grounded answers
 			let retrievedTop5 = [];
-			if (testCase.category === "survival_rag") {
+			if (testCase.category === "survival_rag" || testCase.expectedOutcomes.includes("ANSWERED")) {
 				try {
 					const ragResult = await ragRetrieval.retrieve(
 						actor,
@@ -395,12 +395,13 @@ async function main() {
 		}
 
 		const outcome = evaluateAiDataset(dataset, observations, offlineReports);
+		const ragSettings = ragConfig.settings();
 		const reproducibilityMetadata = {
 			provider: process.env.AI_SURVIVAL_PROVIDER || "gemini",
 			model: process.env.AI_SURVIVAL_MODEL || "unknown",
 			promptVersion: AI_PROMPT_VERSION,
-			retrievalConfigVersion: ragConfig.version(),
-			retrievalSettings: ragConfig.settings(),
+			retrievalConfigVersion: ragSettings.version,
+			retrievalSettings: ragSettings,
 			safetyPolicyVersion: answerSafetyV3.version,
 			corpusFingerprint: corpus.corpusFingerprint,
 			documentVersions: corpus.documentVersions,
@@ -441,11 +442,12 @@ async function main() {
 					datasetVersion: dataset.version,
 					reproducibilityMetadata,
 					observations,
-					offlineReports,
+					offlineReports: offlineReports.map(({ observationalOnly: _obs, ...rest }) => rest),
 				}),
 			});
 			if (!saveRes.ok) {
-				throw new Error(`Failed to persist report: HTTP ${saveRes.status}`);
+				const errBody = await saveRes.text().catch(() => "");
+				throw new Error(`Failed to persist report: HTTP ${saveRes.status} ${errBody}`);
 			}
 			const persisted = await saveRes.json();
 			console.log(`Persisted report ID: ${persisted.id}`);

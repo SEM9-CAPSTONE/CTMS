@@ -1004,3 +1004,98 @@ def test_general_chat_appends_realtime_prompt_when_realtime_context_is_present(m
     assert len(captured_prompts) == 1
     assert survival_answers.REALTIME_CHAT_PROMPT in captured_prompts[0]
     assert survival_answers.TRIP_CHAT_PROMPT not in captured_prompts[0]
+
+
+def test_gemini_reasoning_effort_none_and_skip_verification_count_tokens(monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_SURVIVAL_MODEL", "gemini-3.1-flash-lite")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("AI_SURVIVAL_GEMINI_REASONING_EFFORT", "none")
+    monkeypatch.setenv("AI_SURVIVAL_SKIP_VERIFICATION_COUNT_TOKENS", "true")
+    monkeypatch.setenv("AI_SURVIVAL_SERVICE_TOKEN", headers["X-CTMS-Survival-Token"])
+
+    calls: list[tuple[str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append((request.url.path, body))
+        if request.url.path.endswith(":countTokens"):
+            return httpx.Response(200, json={"totalTokens": 120})
+        if len([p for p, _ in calls if p.endswith("/chat/completions")]) == 1:
+            return httpx.Response(200, json=completion(json.dumps({
+                "status": "ANSWERED",
+                "answerText": "Bất động chi bị cắn và gọi cấp cứu ngay.",
+                "usedEvidenceIds": [str(chunk_id)],
+            })))
+        return httpx.Response(200, json=completion(json.dumps({"supported": True, "reason": None})))
+
+    chunk_id = uuid4()
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.AsyncClient
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient", mock_client)
+    payload = survival_answers.GenerationInput.model_validate({
+        "question": "Sơ cứu rắn cắn?",
+        "locale": "vi",
+        "evidence": [{"chunkId": str(chunk_id), "locale": "vi", "headings": ["Rắn cắn"], "content": "Bất động chi bị cắn."}],
+    })
+    res = asyncio.run(survival_answers.generate_answer(payload, include_trace=True, request_budget_ms=8000))
+    assert res["status"] == "ANSWERED"
+    count_calls = [p for p, _ in calls if p.endswith(":countTokens")]
+    comp_bodies = [b for p, b in calls if p.endswith("/chat/completions")]
+    assert len(count_calls) == 1  # draft only; verification skipped countTokens
+    assert len(comp_bodies) == 2
+    assert all(b["reasoning_effort"] == "none" for b in comp_bodies)
+
+
+def test_groq_provider_generates_and_verifies_grounded_answer(monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "groq")
+    monkeypatch.setenv("AI_SURVIVAL_MODEL", "llama-3.3-70b-versatile")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("AI_SURVIVAL_SERVICE_TOKEN", headers["X-CTMS-Survival-Token"])
+
+    calls: list[tuple[str, dict, str]] = []
+    chunk_id = uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append((str(request.url), body, request.headers.get("authorization", "")))
+        if len(calls) == 1:
+            return httpx.Response(200, json={
+                **completion(json.dumps({
+                    "status": "ANSWERED",
+                    "answerText": "Bất động chi bị cắn và gọi cấp cứu 115 ngay.",
+                    "usedEvidenceIds": [str(chunk_id)],
+                })),
+                "model": "llama-3.3-70b-versatile",
+            })
+        return httpx.Response(
+            200,
+            json={**completion(json.dumps({"supported": True, "reason": None})), "model": "llama-3.3-70b-versatile"},
+        )
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.AsyncClient
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient", mock_client)
+    payload = survival_answers.GenerationInput.model_validate({
+        "question": "Sơ cứu rắn cắn?",
+        "locale": "vi",
+        "evidence": [{"chunkId": str(chunk_id), "locale": "vi", "headings": ["Rắn cắn"], "content": "Bất động chi bị cắn."}],
+    })
+    res = asyncio.run(survival_answers.generate_answer(payload, include_trace=True, request_budget_ms=8000))
+    assert res["status"] == "ANSWERED"
+    assert res["provider"] == "groq"
+    assert res["model"] == "llama-3.3-70b-versatile"
+    assert len(calls) == 2
+    assert all(url == "https://api.groq.com/openai/v1/chat/completions" for url, _, _ in calls)
+    assert all(auth == "Bearer test-groq-key" for _, _, auth in calls)
+    assert all(body["temperature"] == 0 and "max_completion_tokens" in body for _, body, _ in calls)

@@ -35,7 +35,7 @@ TRANSIENT_GEMINI_STATUSES = frozenset({502, 503, 504})
 MINIMUM_RETRY_WINDOW_SECONDS = 0.75
 TRANSIENT_RETRY_DELAY_SECONDS = 1.0
 DRAFT_VERIFICATION_RESERVE_SECONDS = 4.0
-MODEL_NAME = re.compile(r"[\w.:-]{1,128}", re.ASCII)
+MODEL_NAME = re.compile(r"[\w.:/-]{1,128}", re.ASCII)
 MAX_INPUT_TOKENS = 4096
 CHAT_FORMAT_RESERVE = 64
 RESPONSE_FORMAT = "json_object"
@@ -455,10 +455,17 @@ async def request_payload(request: Request) -> GenerationInput | ConversationInp
 
 def provider_config(model_override: str | None = None) -> tuple[str, str, str, float]:
     provider = os.getenv("AI_SURVIVAL_PROVIDER", "openai").strip()
-    if provider not in {"openai", "gemini"}:
+    if provider not in {"openai", "gemini", "groq"}:
         raise unavailable()
     model = model_override or os.getenv("AI_SURVIVAL_MODEL", "").strip()
-    key = os.getenv("GEMINI_API_KEY" if provider == "gemini" else "OPENAI_API_KEY", "").strip()
+    key_env = (
+        "GEMINI_API_KEY"
+        if provider == "gemini"
+        else "GROQ_API_KEY"
+        if provider == "groq"
+        else "OPENAI_API_KEY"
+    )
+    key = os.getenv(key_env, "").strip()
     try:
         timeout = int(os.getenv("AI_SURVIVAL_LLM_TIMEOUT_MS", "20000")) / 1000
     except ValueError:
@@ -519,14 +526,21 @@ async def request_json(client: httpx.AsyncClient, url: str, headers: dict, reque
         try:
             response.raise_for_status()
         except httpx.HTTPStatusError as error:
-            if response.status_code != 429 or "generativelanguage.googleapis.com/" not in url:
+            if response.status_code != 429 or (
+                "generativelanguage.googleapis.com/" not in url and "api.groq.com/" not in url
+            ):
                 raise
             body = bytearray()
             async for block in response.aiter_bytes():
                 if len(body) + len(block) > MAX_PROVIDER_RESPONSE_BYTES:
                     break
                 body.extend(block)
-            raise ProviderRateLimited(error, quota_guidance(body, response.headers.get("Retry-After"))) from None
+            guidance = (
+                quota_guidance(body, response.headers.get("Retry-After"))
+                if "generativelanguage.googleapis.com/" in url
+                else retry_after_header(response.headers.get("Retry-After"))
+            )
+            raise ProviderRateLimited(error, guidance) from None
         body = bytearray()
         async for block in response.aiter_bytes():
             if len(body) + len(block) > MAX_PROVIDER_RESPONSE_BYTES:
@@ -578,14 +592,39 @@ async def request_gemini(
                            stage, requested_model, operation, outcome,
                            round((asyncio.get_running_loop().time() - started) * 1000))
 
+    stage_attempt_ms_raw = os.getenv("AI_SURVIVAL_GEMINI_STAGE_ATTEMPT_MS", "").strip()
+    stage_attempt_s: float | None = None
+    if stage_attempt_ms_raw and stage in ("draft", "verification") and (url.endswith(":generateContent") or url.endswith("/chat/completions")):
+        try:
+            parsed_ms = int(stage_attempt_ms_raw)
+            if 800 <= parsed_ms <= 10000:
+                stage_attempt_s = parsed_ms / 1000
+        except ValueError:
+            pass
+
     try:
+        if (
+            stage_attempt_s is not None
+            and retry is not None
+            and not retry.used
+            and retry.fallback_model is None
+        ):
+            cutoff = retry.draft_deadline if stage == "draft" and retry.draft_deadline is not None else retry.deadline
+            now = asyncio.get_running_loop().time()
+            if now + stage_attempt_s + MINIMUM_RETRY_WINDOW_SECONDS < cutoff:
+                async with asyncio.timeout(stage_attempt_s):
+                    return await attempt()
         return await attempt()
-    except httpx.TimeoutException:
+    except (TimeoutError, httpx.TimeoutException):
         if retry is not None and retry.fallback_model is not None:
             raise
+        cutoff = retry.draft_deadline if retry is not None and stage == "draft" and retry.draft_deadline is not None else (retry.deadline if retry is not None else 0.0)
+        can_retry_stage = stage in ("conversation", "general") or (
+            stage_attempt_s is not None and stage in ("draft", "verification")
+        )
         if (
-            stage not in ("conversation", "general") or retry is None or retry.used
-            or asyncio.get_running_loop().time() + MINIMUM_RETRY_WINDOW_SECONDS >= retry.deadline
+            not can_retry_stage or retry is None or retry.used
+            or asyncio.get_running_loop().time() + MINIMUM_RETRY_WINDOW_SECONDS >= cutoff
         ):
             raise
         retry.used = True
@@ -739,20 +778,46 @@ async def _request_completion_single(
     ):
         # Bound reasoning latency for grounded drafting and verification too.
         # Evidence validation and the independent verification call remain mandatory.
-        request["reasoning_effort"] = "minimal"
+        effort = os.getenv("AI_SURVIVAL_GEMINI_REASONING_EFFORT", "minimal").strip()
+        request["reasoning_effort"] = effort if effort in ("none", "minimal") else "minimal"
     input_bytes = len(prompt.encode("utf-8")) + len(evidence.encode("utf-8"))
     if stage == "conversation":
         # This path sends a static prompt and two validated enum values, capped before inference.
         if input_bytes > 1024:
             return None
+        if provider == "groq":
+            request["temperature"] = 0
+            return await request_json(client, "https://api.groq.com/openai/v1/chat/completions", bearer, request)
         if provider != "gemini":
             return await request_json(client, "https://api.openai.com/v1/chat/completions", bearer, request)
-    if provider == "gemini":
+    if provider == "groq":
+        root = "https://api.groq.com/openai/v1"
+        url = f"{root}/chat/completions"
+        request["temperature"] = 0
+        if model.startswith("qwen/qwen3"):
+            request["reasoning_effort"] = "none"
+        elif model.startswith("openai/gpt-oss"):
+            request["reasoning_effort"] = "low"
+            if stage == "draft" and request[output_token_parameter(provider)] < 768:
+                request[output_token_parameter(provider)] = 768
+            elif stage == "verification" and request[output_token_parameter(provider)] < 256:
+                request[output_token_parameter(provider)] = 256
+        # Conservative upper-bound token estimate for Vietnamese/English without an extra HTTP call.
+        tokens = max(1, (len(prompt) + len(evidence)) // 2)
+    elif provider == "gemini":
         root = "https://generativelanguage.googleapis.com/v1beta"
         url = f"{root}/openai/chat/completions"
         # Bounded short turns have ample headroom under MAX_INPUT_TOKENS.
         # Avoid a separate upstream call while preserving completion quota and retry.
-        if stage == "conversation" or (stage == "general" and input_bytes <= GENERAL_PREFLIGHT_FREE_BYTES):
+        if (
+            stage == "conversation"
+            or (stage == "general" and input_bytes <= GENERAL_PREFLIGHT_FREE_BYTES)
+            or (
+                stage == "verification"
+                and os.getenv("AI_SURVIVAL_SKIP_VERIFICATION_COUNT_TOKENS", "false") == "true"
+                and input_bytes <= 8192
+            )
+        ):
             return await request_gemini(client, url, bearer, request, retry, stage)
         count_request = {"generateContentRequest": {
                 "model": f"models/{model}",
@@ -790,6 +855,24 @@ async def _request_completion_single(
         return None
     if provider == "gemini":
         return await request_gemini(client, url, bearer, request, retry, stage)
+    if provider == "groq":
+        started = asyncio.get_running_loop().time()
+        outcome = "FAILED"
+        try:
+            result = await request_json(client, url, bearer, request)
+            outcome = "SUCCESS"
+            return result
+        except httpx.HTTPStatusError as error:
+            outcome = f"HTTP_{error.response.status_code}"
+            raise
+        finally:
+            logger.warning(
+                "survival_provider_call stage=%s model=%s operation=completion outcome=%s elapsed_ms=%s",
+                stage,
+                model,
+                outcome,
+                round((asyncio.get_running_loop().time() - started) * 1000),
+            )
     return await request_json(client, url, bearer, request)
 
 
@@ -829,7 +912,7 @@ async def generate_conversation(payload: ConversationInput | GeneralChatInput, r
     general = isinstance(payload, GeneralChatInput)
     model_override = os.getenv("AI_CHAT_GENERAL_MODEL", "").strip() if general else None
     provider, model, key, timeout = provider_config(model_override)
-    if general and (os.getenv("AI_CHAT_GENERAL_ENABLED") != "true" or provider != "gemini"):
+    if general and (os.getenv("AI_CHAT_GENERAL_ENABLED") != "true" or provider not in {"gemini", "groq"}):
         raise unavailable()
     if request_budget_ms is not None:
         timeout = min(timeout, request_budget_ms / 1000)
@@ -936,8 +1019,14 @@ async def generate_answer(
             stage_started_at = asyncio.get_running_loop().time()
             draft_ms = round((stage_started_at - started_at) * 1000)
             stage_budget_ms = max(0, round((deadline - stage_started_at) * 1000))
+            verification_model_override = os.getenv("AI_SURVIVAL_VERIFICATION_MODEL", "").strip()
+            verification_target = (
+                verification_model_override
+                if verification_model_override and MODEL_NAME.fullmatch(verification_model_override)
+                else model
+            )
             verification = await request_completion(
-                client, provider, model, key, prompts["verification"], verification_input, VERIFICATION_OUTPUT_TOKENS, retry, stage
+                client, provider, verification_target, key, prompts["verification"], verification_input, VERIFICATION_OUTPUT_TOKENS, retry, stage
             )
             if verification is None:
                 return over_budget
