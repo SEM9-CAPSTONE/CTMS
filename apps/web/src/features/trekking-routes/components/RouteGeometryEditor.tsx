@@ -17,12 +17,13 @@ import { RouteDrawingControls } from "./RouteDrawingControls";
 import { RouteGeometryFallback } from "./RouteGeometryFallback";
 import { RouteGeometryToolbar } from "./RouteGeometryToolbar";
 import type { DestinationView } from "./RoutePlanner";
-import { SpatialIncidentLayer } from "./SpatialIncidentLayer";
+import { SpatialIncidentLayer, hasMappedAccessRestriction } from "./SpatialIncidentLayer";
 
 interface Props {
 	revision?: number;
 	destination?: DestinationView;
 	discoveryIncidents?: SpatialIncident[];
+	mappedRestrictions?: SpatialIncident[];
 	value: GeoJsonLineString;
 	disabled?: boolean;
 	routeId?: string;
@@ -37,6 +38,7 @@ export function RouteGeometryEditor({
 	revision,
 	destination,
 	discoveryIncidents,
+	mappedRestrictions,
 	value,
 	disabled = false,
 	onChange,
@@ -162,13 +164,26 @@ export function RouteGeometryEditor({
 		const official = safety.data?.spatialIncidents ?? [];
 		return [
 			...new Map(
-				[...(destination?.spatialIncidents ?? discoveryIncidents ?? []), ...official].map((i) => [
-					i.id,
-					i,
-				])
+				[
+					...(mappedRestrictions ?? []),
+					...(destination?.spatialIncidents ?? discoveryIncidents ?? []),
+					...official,
+				].map((i) => [i.id, i])
 			).values(),
 		];
-	}, [destination?.spatialIncidents, discoveryIncidents, safety.data?.spatialIncidents]);
+	}, [
+		destination?.spatialIncidents,
+		discoveryIncidents,
+		mappedRestrictions,
+		safety.data?.spatialIncidents,
+	]);
+	const hasUnresolvedIncident = spatialIncidents.some(
+		(i) =>
+			i.precision === "UNRESOLVED" &&
+			i.geometryRole !== "GEOGRAPHIC_ADVISORY" &&
+			i.category !== "COMMERCIAL" &&
+			i.applicability !== "NO_INTERSECTION"
+	);
 	const analyzedFeatures = useMemo(
 		() => excludeSafetyFeatures(safety.data?.features, verifiedIds),
 		[safety.data?.features, verifiedIds]
@@ -182,6 +197,7 @@ export function RouteGeometryEditor({
 	return (
 		<section className="rounded-2xl border border-[#e0ebe0] bg-white p-5 shadow-sm">
 			<SpatialIncidentLayer
+				markerPopup
 				map={map.map}
 				ready={map.mapReady && !map.fallback}
 				incidents={spatialIncidents}
@@ -232,17 +248,11 @@ export function RouteGeometryEditor({
 				className="relative mt-4 h-96 overflow-hidden rounded-xl border border-[#cbd9ce] bg-[linear-gradient(135deg,#dcebdd,#f7faf5_48%,#cfe3da)]"
 			>
 				<div ref={map.containerRef} style={{ position: "absolute", inset: 0 }} />
-				{!map.fallback &&
-					spatialIncidents.some(
-						(i) =>
-							i.precision === "UNRESOLVED" &&
-							i.category !== "COMMERCIAL" &&
-							i.applicability !== "NO_INTERSECTION"
-					) && (
-						<output className="pointer-events-none absolute left-3 top-3 max-w-[65%] rounded-md border border-amber-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-amber-900 shadow-sm">
-							Có báo cáo sự cố chưa định vị được trên bản đồ.
-						</output>
-					)}
+				{!map.fallback && hasUnresolvedIncident && (
+					<output className="pointer-events-none absolute left-3 top-3 max-w-[65%] rounded-md border border-amber-200 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-amber-900 shadow-sm">
+						Có báo cáo sự cố chưa định vị được trên bản đồ.
+					</output>
+				)}
 				{map.fallback && (
 					<RouteGeometryFallback
 						value={value}
@@ -304,6 +314,7 @@ export function RouteGeometryEditor({
 					</span>
 				)}
 				<RouteSafetyPanel
+					showAccessRestriction={spatialIncidents.some(hasMappedAccessRestriction)}
 					data={safety.data}
 					sources={safety.sources}
 					valid={safety.valid}

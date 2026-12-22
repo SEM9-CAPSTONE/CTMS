@@ -45,7 +45,11 @@ import { terrainDistance } from "../route-safety/terrain.policy";
 import { TerrainService } from "../route-safety/terrain.service";
 import { UserRole } from "../users/entities/user.entity";
 import { rerouteBlockedRoute } from "./local-rerouting";
-import { discoverItineraryReferences, resolveLocationFeatures } from "./location-resolution";
+import {
+	discoverItineraryReferences,
+	internal,
+	resolveLocationFeatures,
+} from "./location-resolution";
 import { discoverLandmarks, screenLandmarks } from "./maptiler-trails";
 import { surveySuggestions } from "./survey-catalog";
 import { TrailReadError, discoveryFailure, sharedTrailNetwork } from "./trail-network";
@@ -63,6 +67,10 @@ class SuggestionSelection extends Selection {
 }
 class RouteSelection extends Selection {
 	@IsString() @MaxLength(128) routeId!: string;
+}
+class AccessSearch extends Search {
+	@IsOptional() @IsUUID() token?: string;
+	@IsOptional() @IsString() @MaxLength(128) routeId?: string;
 }
 type Actor = { user: { userId: string } };
 type Place = {
@@ -315,6 +323,119 @@ export class RoutePlanningController {
 			items,
 		};
 	}
+	private accessSearches = new Map<
+		string,
+		{ until: number; report: Promise<{ status: string; findings: unknown[] }> }
+	>();
+
+	@Post("access-discovery")
+	@HttpCode(200)
+	async discoverAccess(@Req() req: Actor, @Body() body: AccessSearch) {
+		const empty = { status: "UNAVAILABLE", findings: [] };
+		if (!incidentDiscoveryEnabled())
+			return { ...empty, status: "DISABLED", mappedRestrictions: [] };
+		const host = req.user.userId;
+		await this.check(host);
+		const query = body.query.normalize("NFC").trim().replace(/\s+/g, " ");
+		if (foldPlace(query).length < 3) return { ...empty, status: "EMPTY", mappedRestrictions: [] };
+		const local = body.token ? this.selections.get(body.token) : undefined;
+		const selection =
+			local && local.until > Date.now()
+				? local
+				: body.token
+					? await this.redis
+							?.get(`planning:place:${body.token}`)
+							.then((value) =>
+								value ? (JSON.parse(value) as { host: string; place: Place }) : undefined
+							)
+							.catch(() => undefined)
+					: undefined;
+		const place = selection?.host === host ? selection.place : undefined;
+		const localRoutes = body.token ? this.routeContexts.get(body.token) : undefined;
+		const cached =
+			place && body.token && body.routeId
+				? (localRoutes ??
+					(await this.redis
+						?.get(`planning:incident-routes:${body.token}`)
+						.then((value) => (value ? (JSON.parse(value) as typeof localRoutes) : undefined))
+						.catch(() => undefined)))
+				: undefined;
+		const itinerary =
+			cached?.host === host && cached.until > Date.now()
+				? cached.routes.find((route) => route.id === body.routeId)
+				: undefined;
+		const [canonical, ...parent] = place?.discoveryScope?.split("|") ?? [];
+		const labels = [canonical ?? place?.canonicalName, ...(place?.aliases ?? [])];
+		const context = [
+			...parent,
+			...(place?.administrativeContext ?? [])
+				.filter((item) => item.id !== "country.vn")
+				.map((item) => item.text),
+			itinerary?.from?.name,
+			itinerary?.to?.name,
+		];
+		const values = (items: (string | undefined)[]) =>
+			[
+				...new Set(
+					items.filter((item): item is string => !!item && item.length >= 3 && item.length <= 120)
+				),
+			].slice(0, 10);
+		const request = { query, labels: values(labels), context: values(context) };
+		const cacheKey = JSON.stringify([
+			query.toLocaleLowerCase("vi"),
+			request.labels,
+			request.context,
+		]);
+		let lookup = this.accessSearches.get(cacheKey);
+		if (!lookup || lookup.until <= Date.now()) {
+			if (this.accessSearches.size >= 256) {
+				const oldest = this.accessSearches.keys().next().value;
+				if (oldest !== undefined) this.accessSearches.delete(oldest);
+			}
+			const report = internal<{ status: string; findings: unknown[] }>(
+				"/route-access-discovery",
+				request,
+				empty
+			);
+			lookup = { until: Date.now() + 180000, report };
+			this.accessSearches.set(cacheKey, lookup);
+			void report.then((result) => {
+				if (result.status === "UNAVAILABLE" && this.accessSearches.get(cacheKey)?.report === report)
+					this.accessSearches.delete(cacheKey);
+			});
+		}
+		// Read current, mapped decisions intersecting the confirmed point or route.
+		// Search results never supply locations or enter the enforcement tables.
+		const geometry =
+			itinerary?.geometry ??
+			(place?.center ? { type: "Point", coordinates: place.center } : undefined);
+		const mapped = isSafetyGeometry(geometry)
+			? this.db
+					.query(
+						`SELECT 'access:' || d.revision::text AS id,
+				CASE ST_Dimension(d.scope::geometry) WHEN 0 THEN 'VERIFIED_POINT' WHEN 1 THEN 'VERIFIED_SEGMENT' ELSE 'VERIFIED_AREA' END AS precision,
+				'POTENTIAL_APPLICABILITY' AS applicability,
+				CASE WHEN d.payload::jsonb->>'claim'='COMMERCIAL_PROHIBITION' THEN 'COMMERCIAL' ELSE 'PEDESTRIAN' END AS category,
+				d.action AS effect, d.reason_vi AS reason, d.authority, d.mode,
+				d.scope_name AS "locationLabel", d.evidence_url AS "sourceUrl",
+				d.valid_from AS "effectiveFrom", d.valid_until AS "effectiveUntil",
+				ST_AsGeoJSON(d.scope::geometry,15)::json AS geometry
+			FROM route_access_decisions d
+			WHERE d.action IN ('BLOCKED','RESTRICTED') AND d.valid_from<=now()
+				AND (d.valid_until IS NULL OR d.valid_until>now())
+				AND COALESCE(d.spatial_precision,'') IN ('VERIFIED_POINT','VERIFIED_SEGMENT','VERIFIED_AREA')
+				AND d.payload::jsonb->>'claim' IN ('CLOSURE','PERMIT','GUIDE','COMMERCIAL_PROHIBITION')
+				AND ST_Intersects(d.scope,ST_SetSRID(ST_GeomFromGeoJSON($1::text),4326)::geography)
+				AND NOT EXISTS(SELECT 1 FROM route_access_decisions r WHERE r.supersedes=d.revision AND r.valid_from<=now())
+			ORDER BY d.revision DESC LIMIT 12`,
+						[JSON.stringify(geometry)]
+					)
+					.catch(() => [])
+			: Promise.resolve([]);
+		const [report, mappedRestrictions] = await Promise.all([lookup.report, mapped]);
+		return { ...report, mappedRestrictions };
+	}
+
 	@Post("incident-discovery")
 	@HttpCode(200)
 	async incidentDiscovery(@Req() req: Actor, @Body() body: Selection) {
@@ -418,7 +539,8 @@ export class RoutePlanningController {
 			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center && cached.bbox
 				? (roads) => this.network.read(cached.center, cached.bbox, false, false, roads)
 				: undefined,
-			verifyIncidentCoordinateContext
+			verifyIncidentCoordinateContext,
+			cached.routes
 		);
 		const searchArea = await resolveDiscoverySearchArea(
 			this.db,
@@ -434,14 +556,25 @@ export class RoutePlanningController {
 			this.db,
 			route.geometry,
 			cached.scope,
-			mergedReport.candidates.filter(
+			[...(mergedReport.searchRoadLookups ?? []), ...mergedReport.candidates].filter(
 				(c) => !advisory.some((a) => a.sourceUrl === c.sourceUrl && a.geometry)
 			),
 			searchReferenceBounds,
 			process.env.ROUTE_OSM_REUSE_POLICY?.trim() && cached.center && searchReferenceBounds
-				? (roads) => this.network.read(cached.center, searchReferenceBounds, false, false, roads)
+				? (roads, approaches) =>
+						this.network.read(
+							cached.center,
+							searchReferenceBounds,
+							false,
+							false,
+							roads,
+							true,
+							approaches
+						)
 				: undefined,
-			spatialReferenceDiagnostics
+			spatialReferenceDiagnostics,
+			cached.routes,
+			mergedReport.searchCalibrationOverflow ? [] : (mergedReport.searchCalibrationTokens ?? [])
 		);
 		const spatialIncidents = [
 			...official,

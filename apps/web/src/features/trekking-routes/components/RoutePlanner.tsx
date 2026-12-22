@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { httpClient } from "../../../core/api";
 import type { RouteSafetyResult, SpatialIncident } from "../../route-safety/types";
 import type { CreatedTrekkingRoute } from "../types";
+import type { AccessDiscoveryReport } from "./AccessDiscoveryNotice";
 import { type IncidentReference, IncidentReferencePanel } from "./IncidentReferencePanel";
 
 type XY = [number, number];
@@ -17,6 +18,11 @@ const pointProvenance = (point?: NamedPoint) =>
 	point?.provider
 		? [point.provider, point.rawName ?? point.name, point.ref].filter(Boolean).join(" · ")
 		: undefined;
+const namedEndpoint = (name?: string) => name?.trim().replace(/^[-–—]+$/, "") || undefined;
+const suggestionName = (name: string) =>
+	name
+		.replace(/^[-–—]\s+[–—-]\s+/, "Điểm xuất phát chưa có tên – ")
+		.replace(/\s+[–—-]\s+[-–—]$/, " – Điểm đến chưa có tên");
 export type DestinationView = {
 	bbox?: [number, number, number, number];
 	center: XY;
@@ -298,7 +304,10 @@ function incidentSearchNotice(result: IncidentDiscovery, hasUnplottedPhysical: b
 		return "Chưa xác định thêm khu vực quản lý cấp trên.";
 }
 
-export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
+export function IncidentNotices({
+	result,
+	compact = false,
+}: { result: IncidentDiscovery; compact?: boolean }) {
 	const plotted =
 		result.spatialIncidents?.filter(
 			(i) => i.geometry && i.category !== "INFORMATION" && i.applicability !== "NO_INTERSECTION"
@@ -362,6 +371,10 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 	const physical = unplotted.filter((c) => c.physicalSearchSignal || c.accessSearchSignal);
 	const commercial = unplotted.filter((c) => c.commercialCandidate);
 	const searchNotice = incidentSearchNotice(result, physical.length > 0);
+	const showSearchNotice =
+		!compact ||
+		(searchNotice !== "Tra cứu sự cố dọc tuyến chưa đầy đủ." &&
+			(!investigating(result) || distinct.length === 0));
 	const visibleEntries = distinct.filter(
 		({ source, fact }) =>
 			unplotted.includes(source) &&
@@ -409,6 +422,7 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 				aria-label="Thông tin từ nguồn bên ngoài"
 			>
 				{searchNotice &&
+					showSearchNotice &&
 					(investigating(result) ? (
 						<output className="block">{searchNotice}</output>
 					) : (
@@ -426,7 +440,7 @@ export function IncidentNotices({ result }: { result: IncidentDiscovery }) {
 						incident.lifecycleStatus !== "RESOLVED" &&
 						incident.verificationStatus === "FIELD_OBSERVATION"
 				) && <p>Có ghi nhận thực địa có thể liên quan; chưa xác minh vị trí sự cố.</p>}
-				{commercial.length > 0 && (
+				{!compact && commercial.length > 0 && (
 					<p>Có thông tin về hạn chế tổ chức tour; chưa xác minh áp dụng cho chuyến đi.</p>
 				)}
 				{reportedConditions.length > 0 && <p>{reportedConditions.join(" ")}</p>}
@@ -460,11 +474,13 @@ export function RoutePlanner({
 	onUse,
 	onView,
 	onIncidentContext,
+	onAccessContext,
 	isIncidentContextCurrent,
 }: {
 	onView?: (v?: DestinationView) => void;
 	onUse: (item: Option) => void;
 	onIncidentContext?: (token?: string, report?: IncidentDiscovery) => void;
+	onAccessContext?: (report?: AccessDiscoveryReport) => void;
 	isIncidentContextCurrent?: (corridor: boolean) => boolean;
 }) {
 	const [text, setText] = useState("");
@@ -582,6 +598,57 @@ export function RoutePlanner({
 		return !keepIncident.current || (isIncidentContextCurrent?.(corridor) ?? true);
 	}
 	const input = text.trim().normalize("NFC").replace(/\s+/g, " ");
+	const accessRequest = useRef<AbortController>();
+	const accessKey = useRef<string>();
+	const lookupAccess = useCallback(
+		(query: string, token?: string, routeId?: string) => {
+			if (!onAccessContext || query.length < 3) return;
+			const key = JSON.stringify([query, token, routeId]);
+			if (accessKey.current === key) return;
+			accessKey.current = key;
+			accessRequest.current?.abort();
+			const controller = new AbortController();
+			accessRequest.current = controller;
+			void httpClient
+				.post<AccessDiscoveryReport>(
+					"/trekking-routes/access-discovery",
+					{
+						query,
+						...(token ? { token } : {}),
+						...(routeId ? { routeId } : {}),
+					},
+					{ signal: controller.signal }
+				)
+				.then((report) => {
+					if (
+						!controller.signal.aborted &&
+						(!keepIncident.current || (isIncidentContextCurrent?.(true) ?? true))
+					)
+						onAccessContext(report);
+				})
+				.catch(() => {
+					if (
+						controller.signal.aborted ||
+						(keepIncident.current && !(isIncidentContextCurrent?.(true) ?? true))
+					)
+						return;
+					accessKey.current = undefined;
+					onAccessContext({ status: "UNAVAILABLE", findings: [], mappedRestrictions: [] });
+				});
+		},
+		[isIncidentContextCurrent, onAccessContext]
+	);
+	useEffect(() => {
+		if (!onAccessContext || confirmed || composing || input.length < 3) return;
+		const timer = setTimeout(() => lookupAccess(input), 1200);
+		return () => clearTimeout(timer);
+	}, [confirmed, composing, input, lookupAccess, onAccessContext]);
+	useEffect(
+		() => () => {
+			if (!keepIncident.current) accessRequest.current?.abort();
+		},
+		[]
+	);
 	const resolveLocations = useCallback(
 		async (query: string, signal: AbortSignal, explicit = false) => {
 			if (signal.aborted) return;
@@ -637,6 +704,7 @@ export function RoutePlanner({
 		const controller = new AbortController();
 		current.current = controller;
 		void resolveLocations(input, controller.signal, true);
+		lookupAccess(input);
 	}
 	useEffect(() => {
 		if (confirmed || input.length < 3) return;
@@ -662,7 +730,12 @@ export function RoutePlanner({
 		},
 		[]
 	);
-	function clear() {
+	function clear(keepAccess = false) {
+		if (!keepAccess) {
+			accessRequest.current?.abort();
+			accessKey.current = undefined;
+			onAccessContext?.();
+		}
 		current.current?.abort();
 		clearTimeout(suggestionTimer.current);
 		incidentRequest.current?.abort();
@@ -696,6 +769,7 @@ export function RoutePlanner({
 			);
 		select(item);
 		selectedRef.current = item;
+		if (choice && canDiscover) lookupAccess(input || choice.label, choice.token, item.id);
 		const coordinates = item.geometry.coordinates;
 		if (coordinates.length < 2) return;
 		const origin = { name: item.from?.name, position: coordinates[0] };
@@ -766,8 +840,9 @@ export function RoutePlanner({
 		);
 	}
 	async function discover(choice: Choice) {
-		clear();
+		clear(true);
 		setConfirmed(choice);
+		lookupAccess(input || choice.label, choice.token);
 		areaToken.current = choice.incidentDiscoveryAvailable ? choice.token : undefined;
 		const controller = new AbortController();
 		current.current = controller;
@@ -1032,33 +1107,36 @@ export function RoutePlanner({
 			</div>
 			{view.current && (
 				<div className="flex flex-wrap gap-2">
-					{view.current.points?.slice(0, 8).map((pt) => (
-						<button
-							key={JSON.stringify([pt.name, pt.position, pt.start])}
-							type="button"
-							title={pointProvenance(pt)}
-							className="underline"
-							onClick={() => {
-								// A landmark may identify an existing suggestion, not a new route.
-								const samePoint = (a?: XY, b?: XY) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
-								const matching = routes.filter((r) => {
-									const endpoint = pt.start ? r.from : r.to;
-									const fixed = pt.start ? r.to : r.from;
-									const currentFixed = pt.start ? selected?.to : selected?.from;
-									return (
-										!!endpoint &&
-										samePoint(endpoint.position, pt.position) &&
-										(!currentFixed || samePoint(fixed?.position, currentFixed.position))
-									);
-								});
-								if (matching.length === 1) preview(matching[0]);
-								else onView?.({ ...view.current, center: pt.position });
-							}}
-						>
-							{pt.start ? (pt.approach ? "Điểm tiếp cận đề xuất" : "Lối vào") : "Điểm đến"} ·{" "}
-							{pt.name}
-						</button>
-					))}
+					{view.current.points
+						?.filter((pt) => namedEndpoint(pt.name))
+						.slice(0, 8)
+						.map((pt) => (
+							<button
+								key={JSON.stringify([pt.name, pt.position, pt.start])}
+								type="button"
+								title={pointProvenance(pt)}
+								className="underline"
+								onClick={() => {
+									// A landmark may identify an existing suggestion, not a new route.
+									const samePoint = (a?: XY, b?: XY) =>
+										!!a && !!b && a[0] === b[0] && a[1] === b[1];
+									const matching = routes.filter((r) => {
+										const endpoint = pt.start ? r.from : r.to;
+										const fixed = pt.start ? r.to : r.from;
+										const currentFixed = pt.start ? selected?.to : selected?.from;
+										return (
+											!!endpoint &&
+											samePoint(endpoint.position, pt.position) &&
+											(!currentFixed || samePoint(fixed?.position, currentFixed.position))
+										);
+									});
+									if (matching.length === 1) preview(matching[0]);
+									else onView?.({ ...view.current, center: pt.position });
+								}}
+							>
+								{pt.start ? (pt.approach ? "Điểm xuất phát" : "Lối vào") : "Điểm đến"} · {pt.name}
+							</button>
+						))}
 				</div>
 			)}
 			{incidents && selected && !onIncidentContext && <IncidentNotices result={incidents} />}
@@ -1081,7 +1159,7 @@ export function RoutePlanner({
 					className="mt-2 block w-full rounded-lg border p-3 text-left aria-pressed:bg-emerald-50 data-[restricted=true]:text-amber-900"
 					onClick={() => preview(r)}
 				>
-					<strong>{r.name}</strong> ·{" "}
+					<strong>{suggestionName(r.name)}</strong> ·{" "}
 					{(r.lengthMeters / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 2 })} km ·{" "}
 					{r.expectedDurationMinutes} phút
 				</button>
@@ -1119,7 +1197,11 @@ export function RoutePlanner({
 								className="justify-self-start rounded-xl border px-4 py-2"
 								onClick={() => {
 									keepIncident.current = true;
-									onUse(selected);
+									onUse({
+										...selected,
+										name: suggestionName(selected.name),
+										spatialIncidents: view.current?.spatialIncidents ?? selected.spatialIncidents,
+									});
 								}}
 							>
 								Chỉnh sửa bản nháp
@@ -1131,7 +1213,11 @@ export function RoutePlanner({
 							className="justify-self-start rounded-xl bg-emerald-900 px-4 py-3 font-bold text-white"
 							onClick={() => {
 								keepIncident.current = true;
-								onUse(selected);
+								onUse({
+									...selected,
+									name: suggestionName(selected.name),
+									spatialIncidents: view.current?.spatialIncidents ?? selected.spatialIncidents,
+								});
 							}}
 						>
 							Sử dụng tuyến

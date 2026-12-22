@@ -4,6 +4,7 @@ import {
 	type FieldReconciliation,
 	readRouteFieldReconciliation,
 } from "../incidents/field-incident-reconciliation";
+import type { SearchCalibrationToken } from "./route-chainage";
 import { type DiscoverySpatialFact, containingDiscoveryArea } from "./spatial-incident";
 
 type PlaceContext = { id?: string; text?: string; country_code?: string; short_code?: string };
@@ -152,6 +153,13 @@ export async function verifyIncidentCoordinateContext(
 
 export type IncidentReport = {
 	status: string;
+	searchRoadLookups?: {
+		sourceUrl: string;
+		physicalSearchSignal: true;
+		searchRoadTokens: { scope: string; road: string; meters: number; incidentType?: string }[];
+	}[];
+	searchCalibrationTokens?: SearchCalibrationToken[];
+	searchCalibrationOverflow?: boolean;
 	searchCoverage?: "COMPLETE" | "INCOMPLETE";
 	parentAreaStatus?: "RESOLVED" | "UNRESOLVED";
 	searchCounts?: {
@@ -182,7 +190,8 @@ export type IncidentReport = {
 		reopeningSearchSignal?: boolean;
 		searchScopes?: string[];
 		mentionedChainageMeters?: number[];
-		searchRoadTokens?: { scope: string; road: string; meters: number }[];
+		searchRoadTokens?: { scope: string; road: string; meters: number; incidentType?: string }[];
+		incidentSearchTerms?: string[];
 		spatialFollowupLeadIds?: string[];
 	}[];
 	validatedExtractions: (DiscoverySpatialFact & {
@@ -295,6 +304,13 @@ export function identifyIncident(f: Fact): Fact {
 	return { ...f, incidentId, evidenceId };
 }
 
+function earliestDocumentedDate(...dates: (string | null | undefined)[]) {
+	const known = dates.filter(
+		(date): date is string => typeof date === "string" && /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(date)
+	);
+	return known.filter((date) => !known.some((other) => other.startsWith(`${date}-`))).sort()[0];
+}
+
 /** Never erase distinct observations merely because they came from one URL. */
 function mergeFacts(previous: Fact[], next: Fact[], markRetained = false): Fact[] {
 	const facts = new Map(next.map((f) => identifyIncident(f)).map((f) => [f.evidenceId, f]));
@@ -303,19 +319,48 @@ function mergeFacts(previous: Fact[], next: Fact[], markRetained = false): Fact[
 		facts.set(
 			old.evidenceId,
 			current
-				? { ...current, spatialEvidence: retainedSpatialEvidence(old, current) }
+				? {
+						...current,
+						recordedOccurrenceDate: earliestDocumentedDate(
+							old.recordedOccurrenceDate,
+							current.recordedOccurrenceDate
+						),
+						initialReportDate: earliestDocumentedDate(
+							old.initialReportDate,
+							current.initialReportDate
+						),
+						spatialEvidence: retainedSpatialEvidence(old, current),
+					}
 				: markRetained
 					? { ...old, temporalStatus: "RETAINED_REPORT_REVIEW" }
 					: old
 		);
 	}
 	const values = [...facts.values()];
+	const dates = new Map<string, Pick<Fact, "recordedOccurrenceDate" | "initialReportDate">>();
+	for (const fact of values) {
+		if (!fact.incidentId) continue;
+		const prior = dates.get(fact.incidentId);
+		dates.set(fact.incidentId, {
+			recordedOccurrenceDate: earliestDocumentedDate(
+				prior?.recordedOccurrenceDate,
+				fact.eventDate,
+				fact.recordedOccurrenceDate
+			),
+			initialReportDate: earliestDocumentedDate(prior?.initialReportDate, fact.initialReportDate),
+		});
+	}
 	// A bounded history must never evict material claims just because less relevant newer sources arrived.
 	const material = (f: Fact) => !!f.commercialRestriction || f.accessRestriction === "CLOSED";
 	const selected = new Set(
 		[...values.filter(material), ...values.filter((f) => !material(f))].slice(0, 60)
 	);
-	return values.filter((fact) => selected.has(fact));
+	return values
+		.filter((fact) => selected.has(fact))
+		.map((fact) => ({
+			...fact,
+			...(fact.incidentId ? dates.get(fact.incidentId) : undefined),
+		}));
 }
 export const unavailableIncident = (status = "UNAVAILABLE"): IncidentReport => ({
 	status,
@@ -358,7 +403,7 @@ function mergeCandidate(
 					searchRoadTokens: Array.from(
 						new Map(
 							[...(old.searchRoadTokens ?? []), ...(next.searchRoadTokens ?? [])].map((token) => [
-								JSON.stringify([token.scope, token.road, token.meters]),
+								JSON.stringify([token.scope, token.road, token.meters, token.incidentType]),
 								token,
 							])
 						).values()
@@ -397,12 +442,31 @@ function retainedSpatialEvidence(
 	)
 		return { ...next, status: "CONFLICT" as const };
 	if (
-		prior?.fields.chainageOrigin &&
-		!originB &&
-		prior.fields.roadReference?.value === next.fields.roadReference?.value &&
-		next.fields.chainage
-	)
-		return { ...next, fields: { ...next.fields, chainageOrigin: prior.fields.chainageOrigin } };
+		prior?.fields.roadReference?.value === next.fields.roadReference?.value &&
+		next.fields.chainage &&
+		prior
+	) {
+		const anchors = [
+			...(prior.fields.roadCalibrationAnchors ?? []),
+			...(next.fields.roadCalibrationAnchors ?? []),
+		];
+		return {
+			...next,
+			fields: {
+				...next.fields,
+				...(prior.fields.chainageOrigin && !originB
+					? { chainageOrigin: prior.fields.chainageOrigin }
+					: {}),
+				...(anchors.length
+					? {
+							roadCalibrationAnchors: [
+								...new Map(anchors.map((a) => [JSON.stringify(a), a])).values(),
+							].slice(0, 24),
+						}
+					: {}),
+			},
+		};
+	}
 	return next;
 }
 
@@ -414,6 +478,99 @@ export function materialCommercial(report: IncidentReport): boolean {
 		) || report.candidates.some((c) => c.commercialCandidate === true)
 	);
 }
+function sanitizeRoadLookups(raw: unknown): NonNullable<IncidentReport["searchRoadLookups"]> {
+	if (!Array.isArray(raw)) return [];
+	return raw.slice(0, 60).flatMap((row) => {
+		if (
+			row?.physicalSearchSignal !== true ||
+			typeof row.sourceUrl !== "string" ||
+			row.sourceUrl.length > 2048 ||
+			!Array.isArray(row.searchRoadTokens)
+		)
+			return [];
+		try {
+			const url = new URL(row.sourceUrl);
+			if (url.protocol !== "https:" || url.username || url.password) return [];
+		} catch {
+			return [];
+		}
+		const searchRoadTokens = row.searchRoadTokens
+			.slice(0, 6)
+			.flatMap((token: Record<string, unknown>) => {
+				if (
+					!token ||
+					typeof token.road !== "string" ||
+					token.road.length > 120 ||
+					typeof token.scope !== "string" ||
+					token.scope.length > 500 ||
+					typeof token.meters !== "number" ||
+					!Number.isSafeInteger(token.meters) ||
+					token.meters < 0 ||
+					token.meters > 999999
+				)
+					return [];
+				return [
+					{
+						road: token.road,
+						scope: token.scope,
+						meters: token.meters,
+						incidentType:
+							typeof token.incidentType === "string" ? token.incidentType.slice(0, 30) : undefined,
+					},
+				];
+			});
+		return [{ sourceUrl: row.sourceUrl, physicalSearchSignal: true as const, searchRoadTokens }];
+	});
+}
+
+function sanitizeSearchCalibration(report: Record<string, unknown>) {
+	const raw = report.searchCalibrationTokens;
+	if (
+		report.searchCalibrationOverflow === true ||
+		(raw !== undefined && (!Array.isArray(raw) || raw.length > 60))
+	)
+		return { searchCalibrationOverflow: true, searchCalibrationTokens: [] };
+	if (!Array.isArray(raw)) return {};
+	const tokens: SearchCalibrationToken[] = [];
+	for (const value of raw) {
+		if (!value || typeof value !== "object")
+			return { searchCalibrationOverflow: true, searchCalibrationTokens: [] };
+		const { name, road, scope, meters, sourceUrl, basis } = value;
+		if (
+			typeof name !== "string" ||
+			name.length < 3 ||
+			name.length > 100 ||
+			typeof road !== "string" ||
+			road.length < 3 ||
+			road.length > 120 ||
+			typeof scope !== "string" ||
+			scope.length > 500 ||
+			!scope.includes("|") ||
+			!Number.isSafeInteger(meters) ||
+			meters < 0 ||
+			meters > 999999 ||
+			typeof sourceUrl !== "string" ||
+			sourceUrl.length > 2048 ||
+			![
+				"EXPLICIT_MARKER",
+				"DOCUMENTED_ENDPOINT_LENGTH",
+				"ORIGIN_DISTANCE",
+				"APPROACH_JUNCTION",
+			].includes(basis)
+		)
+			return { searchCalibrationOverflow: true, searchCalibrationTokens: [] };
+		try {
+			const url = new URL(sourceUrl);
+			if (url.protocol !== "https:" || url.username || url.password)
+				throw new Error("invalid source");
+		} catch {
+			return { searchCalibrationOverflow: true, searchCalibrationTokens: [] };
+		}
+		tokens.push({ name, road, scope, meters, sourceUrl, basis });
+	}
+	return { searchCalibrationTokens: tokens, searchCalibrationOverflow: false };
+}
+
 export async function fetchIncidentReport(
 	scope: string,
 	aliases: string[] = [],
@@ -439,7 +596,14 @@ export async function fetchIncidentReport(
 		if (!response.ok) return unavailableIncident();
 		const result = await response.json();
 		return Array.isArray(result.candidates) && Array.isArray(result.validatedExtractions)
-			? { ...result, candidates: result.candidates.map(authorizedCandidateMetadata) }
+			? {
+					...result,
+					...sanitizeSearchCalibration(result),
+					...(result.searchRoadLookups !== undefined
+						? { searchRoadLookups: sanitizeRoadLookups(result.searchRoadLookups) }
+						: {}),
+					candidates: result.candidates.map(authorizedCandidateMetadata),
+				}
 			: unavailableIncident();
 	} catch {
 		return unavailableIncident();
@@ -531,9 +695,9 @@ async function refreshScope(
 	const id = randomUUID();
 	const [claim] = await db.query(
 		`WITH claimed AS (UPDATE route_incident_scopes SET next_check=now()+interval '2 minutes',
-report=jsonb_set(jsonb_set(report,'{refreshClaimVersion}','11'::jsonb),'{claimId}',to_jsonb($2::text))
+report=jsonb_set(jsonb_set(report,'{refreshClaimVersion}','13'::jsonb),'{claimId}',to_jsonb($2::text))
  WHERE scope=$1 AND NOT (report ? 'continuationToken' AND COALESCE(report->'investigation'->>'status','') IN ('QUEUED','RUNNING')) AND (next_check<=now() OR (checked_at IS NOT NULL
- AND report->>'refreshClaimVersion' IS DISTINCT FROM '11')) RETURNING scope) SELECT scope FROM claimed`,
+ AND report->>'refreshClaimVersion' IS DISTINCT FROM '13')) RETURNING scope) SELECT scope FROM claimed`,
 		[scope, id]
 	);
 	if (!claim) return publicReport((await readStoredReport(db, scope)) ?? unavailableIncident());
@@ -570,7 +734,10 @@ function mergeRefresh(
 	const byUrl = new Map(report.candidates.map((c) => [c.sourceUrl, c]));
 	for (const c of old?.candidates ?? []) {
 		const current = byUrl.get(c.sourceUrl);
-		byUrl.set(c.sourceUrl, current ? mergeCandidate(c, current) : c);
+		// A fresh source policy may have removed lookup permission. Keep the
+		// historical link, but never restore its old road keys on refresh.
+		const { searchRoadTokens: _priorKeys, ...historical } = c;
+		byUrl.set(c.sourceUrl, current ? mergeCandidate(historical, current) : historical);
 	}
 	const leads = [...byUrl.values()];
 	const retainedMaterial = leads.filter((c) => c.commercialCandidate === true);
@@ -599,7 +766,7 @@ async function saveReport(
 	// Keep source metadata and validated fields only. Never persist article quotations.
 	const persisted = {
 		...report,
-		refreshClaimVersion: 11,
+		refreshClaimVersion: 13,
 		claimId: id,
 		validatedExtractions: report.validatedExtractions.map((f) => ({
 			incidentId: f.incidentId,
@@ -776,6 +943,15 @@ export function mergeIncidentReports(
 	corridor: IncidentReport
 ): IncidentReport {
 	if (!area) return corridor;
+	const calibration = [
+		...new Map(
+			[...(area.searchCalibrationTokens ?? []), ...(corridor.searchCalibrationTokens ?? [])].map(
+				(token) => [JSON.stringify(token), token]
+			)
+		).values(),
+	];
+	const calibrationOverflow =
+		area.searchCalibrationOverflow || corridor.searchCalibrationOverflow || calibration.length > 60;
 	const leads = new Map(area.candidates.map((c) => [c.sourceUrl, c]));
 	for (const c of corridor.candidates) {
 		const old = leads.get(c.sourceUrl);
@@ -825,6 +1001,19 @@ export function mergeIncidentReports(
 			...(corridor.fieldReconciliations ?? []),
 		],
 		spatialFollowup,
+		searchRoadLookups: [
+			...new Map(
+				[...(area.searchRoadLookups ?? []), ...(corridor.searchRoadLookups ?? [])].map((row) => [
+					JSON.stringify(row),
+					row,
+				])
+			).values(),
+		].slice(0, 60),
+		...(calibrationOverflow
+			? { searchCalibrationOverflow: true, searchCalibrationTokens: [] }
+			: calibration.length
+				? { searchCalibrationTokens: calibration }
+				: {}),
 		candidates,
 		validatedExtractions: mergeFacts(area.validatedExtractions, corridor.validatedExtractions),
 	};
@@ -910,6 +1099,9 @@ export async function discoverIncidentCorridor(
 		searchCoverage: complete ? "COMPLETE" : "INCOMPLETE",
 		spatialFollowup: combined?.spatialFollowup,
 		investigation: combined?.investigation,
+		searchCalibrationTokens: combined?.searchCalibrationTokens,
+		searchRoadLookups: combined?.searchRoadLookups,
+		searchCalibrationOverflow: combined?.searchCalibrationOverflow,
 		candidates: combined?.candidates ?? [],
 		validatedExtractions: combined?.validatedExtractions ?? [],
 	};

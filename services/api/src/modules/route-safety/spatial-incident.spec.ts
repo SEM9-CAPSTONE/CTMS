@@ -1,5 +1,5 @@
 import type { DataSource } from "typeorm";
-import type { Element } from "../trekking-routes/trail-network";
+import { type Element, TrailReadError } from "../trekking-routes/trail-network";
 import {
 	geometryPrecision,
 	parseChainage,
@@ -179,8 +179,207 @@ const spatialFact = {
 };
 const spatialScope = `${scope}|${alignment.administrativeArea}`;
 const spatialBbox = [104.99, 20.99, 105.02, 21.02];
+it("uses source-backed nonzero anchors and cached mapped geometry only as advisory coverage", async () => {
+	const from = { name: "Gate Alpha", position: [105, 21] };
+	const to = { name: "Station Beta", position: [105.01, 21] };
+	const anchor = (name: string, meters: number) =>
+		claim({
+			name,
+			meters,
+			road: alignment.name,
+			basis: "EXPLICIT_MARKER" as const,
+			sourceUrl: "https://example.invalid/road-markers",
+		});
+	const fact = {
+		...spatialFact,
+		spatialEvidence: {
+			...spatialFact.spatialEvidence,
+			fields: {
+				roadReference: claim(alignment.name),
+				chainage: claim({ fromMeters: 3500 }),
+				roadCalibrationAnchors: [anchor(from.name, 3000), anchor(to.name, 4000)],
+			},
+		},
+	};
+	query
+		.mockResolvedValueOnce([{ valid: true, length: 1040 }])
+		.mockResolvedValueOnce([{ intersects: true, nearby: true }]);
+	const [result] = await resolveDiscoverySpatial(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[fact],
+		spatialBbox,
+		undefined,
+		undefined,
+		[{ source: "MAPTILER", from, to, geometry: alignment.geometry }]
+	);
+	expect(result).toMatchObject({
+		precision: "ESTIMATED_POINT",
+		geometryRole: "REFERENCE_COVERAGE",
+		accuracyKind: "ROUTE_CALIBRATED_CHAINAGE",
+		effect: "UNVERIFIED",
+		applicability: "POTENTIAL_APPLICABILITY",
+		geometry: { type: "Point", coordinates: [105.005, 21] },
+	});
+	expect(result.blockedGeometry).toBeUndefined();
+	const [unmatched] = await resolveDiscoverySpatial(
+		db,
+		alignment.geometry,
+		spatialScope,
+		[fact],
+		spatialBbox,
+		undefined,
+		undefined,
+		[
+			{
+				source: "MAPTILER",
+				from: { ...from, name: "Other Gate" },
+				to,
+				geometry: alignment.geometry,
+			},
+		]
+	);
+	expect(unmatched.precision).toBe("UNRESOLVED");
+});
+it("maps search-only calibration with corroborated anchors and cached geometry, without extraction or OSM", async () => {
+	const lead = {
+		sourceUrl: "https://incident.example/report",
+		physicalSearchSignal: true,
+		searchRoadTokens: [{ scope: spatialScope, road: alignment.name, meters: 3500 }],
+	};
+	const from = { name: "Gate Alpha", position: [105, 21] };
+	const to = { name: "Station Beta", position: [105.01, 21] };
+	const routes = [{ source: "MAPTILER", from, to, geometry: alignment.geometry }];
+	const anchors = ["https://first.example/road", "https://second.example/road"].flatMap(
+		(sourceUrl) => [
+			{
+				name: from.name,
+				meters: 3000,
+				road: alignment.name,
+				scope: spatialScope,
+				sourceUrl,
+				basis: "EXPLICIT_MARKER" as const,
+			},
+			{
+				name: to.name,
+				meters: 4000,
+				road: alignment.name,
+				scope: spatialScope,
+				sourceUrl,
+				basis: "EXPLICIT_MARKER" as const,
+			},
+		]
+	);
+	query.mockResolvedValue([{ valid: true, length: 1040, nearby: true }]);
+	const resolve = (tokens: typeof anchors) =>
+		resolveDiscoverySearchReferences(
+			db,
+			alignment.geometry,
+			spatialScope,
+			[lead],
+			spatialBbox,
+			undefined,
+			undefined,
+			routes,
+			tokens
+		);
+	const [result] = await resolve(anchors);
+	expect(result).toMatchObject({
+		geometry: point,
+		accuracyKind: "SEARCH_CALIBRATED_CHAINAGE",
+		precision: "ESTIMATED_POINT",
+		geometryRole: "REFERENCE_COVERAGE",
+		effect: "UNVERIFIED",
+		verificationStatus: "UNVERIFIED",
+		lifecycleStatus: "UNKNOWN",
+	});
+	expect(result.blockedGeometry).toBeUndefined();
+	expect(result.referenceUrls).toEqual(
+		expect.arrayContaining([lead.sourceUrl, anchors[0].sourceUrl, anchors[2].sourceUrl])
+	);
+	expect(await resolve(anchors.slice(0, 2))).toEqual([]);
+	expect(await resolve(anchors.map((a) => ({ ...a, scope: "Other place|Other region" })))).toEqual(
+		[]
+	);
+	expect(await resolve([...anchors, { ...anchors[0], meters: 3100 }])).toEqual([]);
+	query.mockResolvedValue([{ valid: true, length: 1040, nearby: false }]);
+	expect(await resolve(anchors)).toEqual([]);
+});
+
+it("measures a connected approach only through shared provider vertices in either direction", async () => {
+	const road = "đường lên đỉnh Mây Xanh";
+	const scope = "Mây Xanh|Sơn Nam";
+	const tokens = ["one", "two"].map((host) => ({
+		road,
+		scope,
+		sourceUrl: `https://${host}.example/road`,
+		name: "Quốc lộ 8",
+		meters: 0,
+		basis: "APPROACH_JUNCTION" as const,
+	}));
+	const points: [number, number][] = [
+		[105, 21],
+		[105.002, 21],
+		[105.004, 21],
+		[105.006, 21],
+	];
+	const elements: Element[] = [
+		...points.map(([lon, lat], i) => ({ type: "node", id: i + 1, lon, lat })),
+		{ type: "way", id: 10, nodes: [5, 1], tags: { highway: "trunk", ref: "QL.8" } },
+		{ type: "way", id: 11, nodes: [2, 1], tags: { highway: "tertiary", name: "Mây Xanh" } },
+		{ type: "way", id: 12, nodes: [4, 3, 2], tags: { highway: "service" } },
+	];
+	const resolve = (coordinates = points.slice(1), claims = tokens, source = "MAPTILER") => {
+		const geometry = { type: "LineString" as const, coordinates };
+		return resolveDiscoverySearchReferences(
+			db,
+			geometry,
+			scope,
+			[
+				{
+					sourceUrl: "https://news.example/a",
+					physicalSearchSignal: true,
+					searchRoadTokens: [{ scope, road, meters: 500 }],
+				},
+			],
+			spatialBbox,
+			async () => elements,
+			[],
+			[{ geometry, source }],
+			claims
+		);
+	};
+	query.mockImplementation(async (sql: string) =>
+		sql.includes("ST_DumpSegments") ? [{ geometry: point }] : [{ nearby: true }]
+	);
+	for (const coords of [points.slice(1), points.slice(1).reverse()]) {
+		expect(await resolve(coords)).toMatchObject([
+			{
+				geometry: point,
+				effect: "UNVERIFIED",
+				lifecycleStatus: "UNKNOWN",
+				precision: "ESTIMATED_POINT",
+			},
+		]);
+	}
+	const args = query.mock.calls.find(([sql]) => sql.includes("ST_DumpSegments"))?.[1];
+	expect(JSON.parse(args[0]).coordinates).toEqual(points);
+	expect(JSON.parse(args[1]).coordinates).toEqual(points.slice(0, 2));
+	expect(await resolve(points.slice(1, 3))).toEqual([]);
+	expect(await resolve(undefined, tokens.slice(0, 1))).toEqual([]);
+	expect(await resolve(undefined, tokens, "CTMS")).toEqual([]);
+	expect(
+		await resolve(undefined, [...tokens, ...tokens.map((t) => ({ ...t, name: "QL9" }))])
+	).toEqual([]);
+	elements.push({ type: "way", id: 13, nodes: [2, 6], tags: { highway: "service" } });
+	expect(await resolve()).toEqual([]);
+});
+
 it("maps even a single explicit search road token only with independent chainage evidence", async () => {
-	const tokens = [{ scope: spatialScope, road: alignment.name, meters: 9000 }];
+	const tokens = [
+		{ scope: spatialScope, road: alignment.name, meters: 9000, incidentType: "sạt lở" },
+	];
 	const first = {
 		sourceUrl: "https://example.invalid/a",
 		physicalSearchSignal: true,
@@ -203,6 +402,7 @@ it("maps even a single explicit search road token only with independent chainage
 	);
 	expect(read).toHaveBeenCalledWith([alignment.name]);
 	expect(single).toMatchObject({
+		title: "Báo cáo sạt lở",
 		geometry: point,
 		precision: "ESTIMATED_POINT",
 		geometryRole: "REFERENCE_COVERAGE",
@@ -313,12 +513,19 @@ it("maps even a single explicit search road token only with independent chainage
 			[first],
 			spatialBbox,
 			async () => {
-				throw Error("rate limited");
+				throw new TrailReadError("INCOMPLETE", "HTTP_502");
 			},
 			diagnostics
 		)
 	).toEqual([]);
-	expect(diagnostics).toMatchObject([{ status: "OSM_UNAVAILABLE" }]);
+	expect(diagnostics).toMatchObject([
+		{
+			status: "OSM_UNAVAILABLE",
+			providerFailure: "HTTP_502",
+			providerPrimaryFailure: "INCOMPLETE",
+			providerFallbackFailure: "HTTP_502",
+		},
+	]);
 	const [roadReference] = await resolveDiscoverySearchReferences(
 		db,
 		alignment.geometry,

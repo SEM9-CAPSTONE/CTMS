@@ -17,11 +17,12 @@ from pydantic import BaseModel, Field
 
 from app.incident_discovery import (
     exact_phrase, geographic_relevance, gemini_extract, location_parts,
-    discovery_url, public_url, query_plan, search, scope_phrase, build_evidence_index,
+    discovery_url, public_url, query_plan, search, scope_phrase, build_evidence_index, incident_recording_dates,
     SEARCH, EXTRACT, STATUS_RULES, commercial_restriction_candidate, has_phrase, request, fold, publication_date,
+    date_role_supported, evidence_dates,
 )
 from app.survival_answers import require_token
-from app.incident_spatial_evidence import documented_chainage_origins, deterministic_spatial_extract, followup_plans, limit, spatial_evidence
+from app.incident_spatial_evidence import documented_chainage_origins, documented_road_anchors, deterministic_spatial_extract, followup_plans, limit, spatial_evidence
 
 router = APIRouter()
 # Bounded concurrently across discovery jobs in this AI process.
@@ -209,6 +210,28 @@ def authorized_tavily_extract(url, manifest, scopes=None):
     return source_extraction_grant(url, manifest, authorized_source_scopes() if scopes is None else scopes) is not None
 
 
+def search_lookup_allowed(url, manifest, scopes):
+    """Missing extraction grants are not grants; explicit restrictions still apply."""
+    if not url or discovery_url(url)[0] != url:
+        return False
+    if url in manifest:
+        entry = manifest[url]
+        return (isinstance(entry, dict) and entry.get("allowDisplayFacts") is not False
+                and entry.get("allowExtraction") is not False and _permission_active(entry))
+    u = urlsplit(url)
+    path = _scope_path(u.path or "/")
+    if path is None:
+        return False
+    matching = [r for r in scopes if r["origin"] == "https://" + (u.hostname or "") and
+                (r["pathPrefix"] == "/" or path == r["pathPrefix"] or path.startswith(r["pathPrefix"] + "/"))]
+    if not matching:
+        return True
+    best = max(len(r["pathPrefix"]) for r in matching)
+    specific = [r for r in matching if len(r["pathPrefix"]) == best]
+    return (len(specific) == 1 and specific[0]["allowDisplayFacts"] and
+            specific[0]["allowExtraction"] and _permission_active(specific[0]))
+
+
 def has_authorized_provider_sources(manifest, scopes):
     return (any(authorized_tavily_extract(url, manifest, []) for url in manifest)
             or any(_extract_granted(rule) for rule in scopes))
@@ -333,6 +356,18 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                          "acceptedCount": None, "rejectedCount": None, "decisions": [], **report.get("filterDiagnostics", {})})
         return report
 
+    def retain_road_lookups():
+        # Keep only the keys needed for resolution, independently of UI ranking.
+        rows = []
+        for candidate in hits.values():
+            url = candidate["sourceUrl"]
+            if not search_lookup_allowed(url, manifest, source_scopes):
+                candidate.pop("searchRoadTokens", None)
+            if candidate.get("physicalSearchSignal") and candidate.get("searchRoadTokens"):
+                rows.append({"sourceUrl": url, "physicalSearchSignal": True,
+                             "searchRoadTokens": candidate["searchRoadTokens"]})
+        result["searchRoadLookups"] = rows[:60]
+
     def collect(reports):
         nonlocal completed, raw_count
         for report in reports:
@@ -340,6 +375,20 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 continue
             completed += 1
             raw_count += report.get("returnedRecords", 0)
+            # Calibration lookups are independent of the capped incident list.
+            # They are signed/cached as factual keys only, never validatedExtractions.
+            if report.get("searchCalibrationOverflow"):
+                result["searchCalibrationTokens"] = []
+                result["searchCalibrationOverflow"] = True
+            if report.get("searchCalibrationTokens") and not result.get("searchCalibrationOverflow"):
+                tokens = result.setdefault("searchCalibrationTokens", [])
+                for token in report["searchCalibrationTokens"]:
+                    if search_lookup_allowed(token["sourceUrl"], manifest, source_scopes) and token not in tokens:
+                        tokens.append(token)
+                if len(tokens) > 60:
+                    # Do not truncate potentially conflicting calibration observations.
+                    result["searchCalibrationTokens"] = []
+                    result["searchCalibrationOverflow"] = True
             for hit in report.get("sample", []):
                 url = hit["url"]
                 if discovery_url(url)[0] != url:
@@ -373,7 +422,8 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 candidate["mentionedChainageMeters"] = sorted(set(candidate["mentionedChainageMeters"] + hit.get("mentionedChainageMeters", [])))[:12]
                 # Lookup tokens only. They are not validatedExtractions and cannot
                 # establish the presence, status or footprint of an incident.
-                tokens = candidate.setdefault("searchRoadTokens", []) if hit.get("searchRoadTokens") else None
+                tokens = (candidate.setdefault("searchRoadTokens", [])
+                          if hit.get("searchRoadTokens") and search_lookup_allowed(url, manifest, source_scopes) else None)
                 if tokens is not None:
                     for token in hit["searchRoadTokens"]:
                         if token not in tokens and len(tokens) < 6:
@@ -383,7 +433,11 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
     if continuation_token:
         saved = continuation_decode(continuation_token, location, aliases, continuation_secret)
         result = saved["result"]
+        if "searchCalibrationTokens" in result:
+            result["searchCalibrationTokens"] = [token for token in result["searchCalibrationTokens"]
+                                                  if search_lookup_allowed(token["sourceUrl"], manifest, source_scopes)]
         hits = {c["sourceUrl"]: c for c in saved["hits"]}
+        retain_road_lookups()
         # Reuse the same candidate objects so statuses stay synchronized.
         result["candidates"] = [hits[c["sourceUrl"]] for c in result["candidates"]]
         completed, raw_count = result["searchCounts"]["completed"], result["searchCounts"]["rawResults"]
@@ -413,6 +467,7 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
             "FILTERED_RESULTS" if raw_count else "NO_RAW_RESULTS")
         if defer_spatial and hits:
             token = continuation_encode(location, aliases, hits, result, quota_blocked, continuation_secret)
+            retain_road_lookups()
             # No continuation means the request cannot promise future work.
             result["spatialVersion"] = 2
             result["spatialFollowup"] = {"status": "QUEUED" if token else "INCOMPLETE", "planned": 0, "completed": 0}
@@ -460,6 +515,7 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 "sourceContentMode": content_mode,
                 **({"sourcePermissionId": reference_permissions[url]} if reference_permissions.get(url) else {}),
                 "temporalStatus": item["accessValidation"]["temporalStatus"],
+                **incident_recording_dates(content, facts),
                 **{f: facts.get(f) for f in ("incidentType", "physicalCondition", "accessRestriction",
                                            "commercialRestriction", "restrictionScope", "statusObservedDate",
                                            "location", "administrativeArea", "affectedRoadOrTrail", "spatialPrecision",
@@ -556,11 +612,17 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
             if not road or not fields.get("chainage") or spatial.get("status") == "CONFLICT":
                 continue
             claims = []
+            anchors = list(fields.get("roadCalibrationAnchors") or [])
             for url, content in reference_content.items():
                 for claim in documented_chainage_origins(url, content, road, location):
                     if reference_permissions.get(url):
                         claim["value"]["sourcePermissionId"] = reference_permissions[url]
                     claims.append(claim)
+                for claim in documented_road_anchors(url, content, road, fact.get("discoveryScope") or location):
+                    if reference_permissions.get(url):
+                        claim["value"]["sourcePermissionId"] = reference_permissions[url]
+                    if claim not in anchors:
+                        anchors.append(claim)
             existing = fields.get("chainageOrigin")
             if existing:
                 claims.append(existing)
@@ -569,8 +631,12 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
                 spatial["status"] = "CONFLICT"
             elif claims:
                 fields["chainageOrigin"] = claims[0]
+            if anchors:
+                # Conflicting anchor observations are retained for the resolver to reject;
+                # no event date, current status, or incident footprint is transferred.
+                fields["roadCalibrationAnchors"] = anchors[:24]
             # Evidence changes must update the evidence identity as well.
-            if claims:
+            if claims or anchors:
                 fact.update(incident_identity(fact["sourceUrl"], fact, spatial, fact.get("evidenceReferences")))
 
     await extract_candidates(result["candidates"])
@@ -624,7 +690,9 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
             for p in options:
                 if len(batch) >= size:
                     break
-                if p["targetKey"] not in chosen:
+                if p["targetKey"] not in chosen and not any(
+                        prior["query"] == p["query"] and prior["searchScope"] == p["searchScope"]
+                        for prior in batch):
                     batch.append(p)
                     chosen.add(p["targetKey"])
             if not batch:
@@ -677,6 +745,7 @@ async def discover(client, location, key, authorized, *, confirmed=False, extrac
         stats["rawResults"] = raw_count - base_raw
         stats["searchedTargets"] = len(searched)
         stats["deferredTargets"] = len(initial_targets - searched)
+    retain_road_lookups()
     return result
 
 
@@ -827,6 +896,173 @@ async def route_itinerary_discovery(payload: PlanningSearchRequest):
 async def route_location_hints(payload: PlanningSearchRequest):
     async with _itinerary_slots, httpx.AsyncClient(timeout=4, follow_redirects=False, trust_env=False) as client:
         return await planning_search(client, payload.query, itinerary=False)
+
+
+class AccessSearchRequest(BaseModel):
+    query: str = Field(min_length=3, max_length=120)
+    labels: list[str] = Field(default_factory=list, max_length=10)
+    context: list[str] = Field(default_factory=list, max_length=10)
+
+
+ACCESS_TERMS = (
+    "cấm", "không được phép", "không được tổ chức", "trái phép", "hạn chế tiếp cận",
+    "đóng đường", "đóng cửa", "ngừng đón khách", "tạm dừng", "giấy phép",
+    "phải xin phép", "phải đăng ký", "chỉ được phép", "khuyến cáo không tham gia",
+    "không nằm trong các tuyến", "không thuộc tuyến được phép",
+)
+ACCESS_ACTIVITIES = {
+    "PEDESTRIAN": ("đi bộ", "trekking", "leo núi", "vào rừng", "tiếp cận"),
+    "TOURISM": ("du lịch", "tham quan", "đón khách", "tổ chức tour", "khai thác du lịch"),
+    "TRAFFIC": ("đóng đường", "giao thông", "phương tiện", "xe máy", "ô tô"),
+}
+ISSUING_AUTHORITY = re.compile(
+    r"(?:^|[.;]\s+)((?:Ủy ban nhân dân|UBND|Ban Quản lý|Ban quản lý|Hạt Kiểm lâm|Sở)\s+[^;,.]{2,90}?)\s+(?:quyết định|ban hành|thông báo|yêu cầu|quy định)\b"
+)
+
+
+@router.post("/route-access-discovery", dependencies=[Depends(require_token)])
+async def route_access_discovery(payload: AccessSearchRequest):
+    key = os.getenv("TAVILY_API_KEY")
+    if not enabled() or not key:
+        return {"status": "UNAVAILABLE", "findings": []}
+    query = " ".join(payload.query.split())
+    labels = list(dict.fromkeys(v.strip() for v in payload.labels if 3 <= len(v.strip()) <= 120))
+    context = list(dict.fromkeys(v.strip() for v in payload.context if 3 <= len(v.strip()) <= 120))
+    # An unpunctuated query often includes a trailing administrative qualifier.
+    # Prefixes may recover a relevant link, but never validate an access decision.
+    words = query.split(",")[0].split()
+    hints = [query.split(",")[0], *labels, *context]
+    if len(words) > 3:
+        hints.extend(" ".join(words[:n]) for n in range(2, min(7, len(words))))
+    confirmed_names = labels or [query.split(",")[0]]
+    search_context = " ".join(dict.fromkeys([query, *labels[:2], *context[:3]]))[:270]
+    queries = [
+        search_context + " cấm tiếp cận trekking du lịch trái phép rừng đặc dụng quy định",
+        search_context + " đóng đường hạn chế tham quan giấy phép quyết định hiệu lực",
+    ]
+    manifest, scopes, authorized = source_manifest(), authorized_source_scopes(), authorized_sources()
+    deadline = asyncio.get_running_loop().time() + 10
+    findings = {}
+
+    def activities(text):
+        return [kind for kind, terms in ACCESS_ACTIVITIES.items() if has_phrase(text, terms)]
+
+    def documented_directive(content):
+        """A narrow fallback for an explicit, authorized notice."""
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
+            authority = ISSUING_AUTHORITY.search(sentence)
+            directive = sentence[authority.end():] if authority else ""
+            named_scope = next((name for name in [*confirmed_names, *context]
+                                if re.search(rf"\b(?:tại|trong|vào|qua|trên)\s+{re.escape(name)}\s*(?=[,.;]|$)",
+                                             directive, re.I)), None)
+            affected = activities(sentence)
+            if (not named_scope or not affected or has_phrase(sentence, (
+                    "dự kiến", "đề xuất", "không cấm", "bãi bỏ", "đã mở lại", "hết hiệu lực",
+                    "trừ", "ngoại lệ", "có thể", "kiến nghị"))):
+                continue
+            if has_phrase(directive, ("phải có giấy phép", "phải xin phép", "chỉ được phép", "phải đăng ký")):
+                restriction = "CONDITIONAL"
+            elif has_phrase(directive, ("cấm tổ chức", "nghiêm cấm", "cấm đi bộ", "cấm vào", "đóng đường", "ngừng đón khách")):
+                restriction = "PROHIBITED"
+            else:
+                continue
+
+            def supported_date(field):
+                dates = sorted(value for value in evidence_dates(sentence)
+                               if date_role_supported(field, value, sentence))
+                return dates[0] if len(dates) == 1 else None
+
+            return {"status": "DOCUMENTED", "restriction": restriction, "scope": named_scope,
+                    "activities": affected, "authority": authority[1],
+                    "effectiveFrom": supported_date("effectiveDate"),
+                    "effectiveUntil": supported_date("effectiveUntil")}
+        return None
+
+    async with _itinerary_slots, httpx.AsyncClient(timeout=4, follow_redirects=False, trust_env=False) as client:
+        async def search_access(search_query):
+            try:
+                async with asyncio.timeout_at(deadline):
+                    _, response = await request(client, "POST", SEARCH, retries=0,
+                        headers={"Authorization": "Bearer " + key},
+                        json={"query": search_query[:390], "search_depth": "basic", "max_results": 6,
+                              "topic": "general", "include_answer": False, "include_raw_content": False})
+                rows = response.json().get("results") if response is not None and response.is_success else None
+                return rows[:6] if isinstance(rows, list) else None
+            except (ValueError, TypeError, AttributeError, TimeoutError, httpx.HTTPError):
+                return None
+
+        batches = await asyncio.gather(*(search_access(q) for q in queries))
+        for batch in batches:
+            for row in batch or []:
+                if not isinstance(row, dict):
+                    continue
+                url = discovery_url(row.get("url"))[0]
+                text = " ".join(row[field] for field in ("title", "content") if isinstance(row.get(field), str))
+                matched = next((name for name in hints if name and scope_phrase(text, name)), None)
+                if not url or not matched or not has_phrase(text, ACCESS_TERMS) or not search_lookup_allowed(url, manifest, scopes):
+                    continue
+                findings[url] = {
+                    "sourceUrl": url, "sourceDomain": urlsplit(url).hostname,
+                    "sourcePublishedDate": publication_date(row.get("published_date")),
+                    "status": "SEARCH_LEAD", "scope": None, "activities": activities(text),
+                }
+
+        # A search result is a lead. Only authorized source content can supply
+        # document claims, and this endpoint never promotes them into policies.
+        # The local manifest is independently licensed and may contain a notice
+        # absent from Search. Include only close matches to this query.
+        for url, content in authorized.items():
+            if len(findings) >= 12:
+                break
+            if (url not in findings and discovery_url(url)[0] == url
+                    and any(scope_phrase(content, name) for name in confirmed_names)
+                    and has_phrase(content, ACCESS_TERMS)):
+                findings[url] = {"sourceUrl": url, "sourceDomain": urlsplit(url).hostname,
+                                 "status": "SEARCH_LEAD", "scope": None, "activities": activities(content)}
+        eligible = [url for url in findings if url in authorized or source_extraction_grant(url, manifest, scopes)]
+        eligible.sort(key=lambda url: (url not in authorized, not urlsplit(url).hostname.endswith(".gov.vn")))
+        for url in eligible[:2]:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    content = authorized.get(url)
+                    if not content:
+                        content, _ = await read_authorized_tavily_content(client, url, key)
+                    if not content:
+                        continue
+                    directive = documented_directive(content)
+                    if directive:
+                        findings[url] = {**findings[url], **directive}
+                    if os.getenv("ROUTE_DISCOVERY_GEMINI_CONFIRMED", "").lower() != "true":
+                        continue
+                    extraction = await gemini_extract(client, url, content, True, authorized=True, multiple=True)
+            except (TimeoutError, httpx.HTTPError):
+                continue
+            if extraction.get("validationDecision") != "ACCEPTED":
+                continue
+            for item in extraction.get("incidents", [extraction]):
+                fact = item.get("extracted") or {}
+                restriction = fact.get("commercialRestriction") or fact.get("accessRestriction")
+                scope = fact.get("restrictionScope") or fact.get("location") or fact.get("affectedRoadOrTrail")
+                if restriction not in ("PROHIBITED", "CONDITIONAL", "CLOSED", "RESTRICTED") or not scope:
+                    continue
+                if not any(scope_phrase(scope, name) for name in [*confirmed_names, *context]):
+                    continue
+                evidence = fact.get("supportingEvidence") or {}
+                claim = evidence.get("commercialRestriction") or evidence.get("accessRestriction") or ""
+                if not fact.get("restrictionScope") and not scope_phrase(claim, scope):
+                    continue
+                authority = ISSUING_AUTHORITY.search(claim)
+                findings[url] = {
+                    **findings[url], "status": "DOCUMENTED", "restriction": restriction,
+                    "scope": scope, "activities": activities(claim),
+                    "authority": authority[1] if authority else None,
+                    "effectiveFrom": fact.get("effectiveDate"), "effectiveUntil": fact.get("effectiveUntil"),
+                }
+                break
+
+    return {"status": "COMPLETE" if all(batch is not None for batch in batches)
+            else "PARTIAL" if any(batch is not None for batch in batches) else "UNAVAILABLE",
+            "findings": list(findings.values())}
 
 
 @router.post("/route-incident-discovery", dependencies=[Depends(require_token)])

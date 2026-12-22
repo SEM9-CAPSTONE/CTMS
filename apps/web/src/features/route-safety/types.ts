@@ -103,6 +103,10 @@ export type SpatialIncident = {
 	referenceUrl?: string;
 	referenceUrls?: string[];
 	eventDate?: string | null;
+	firstRecordedDate?: string | null;
+	title?: string | null;
+	locationLabel?: string | null;
+	severity?: "MEDIUM" | "HIGH" | "VERY_HIGH";
 	temporalStatus?: string;
 	verificationStatus?: string;
 	reportedStatus?: string | null;

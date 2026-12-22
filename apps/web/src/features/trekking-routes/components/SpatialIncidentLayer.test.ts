@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { SpatialIncident } from "../../route-safety/types";
-import { spatialIncidentFeatures } from "./SpatialIncidentLayer";
+import { incidentPopupDetails, spatialIncidentFeatures } from "./SpatialIncidentLayer";
 const point: SpatialIncident = {
 	id: "1",
 	precision: "VERIFIED_POINT",
@@ -18,6 +18,21 @@ const point: SpatialIncident = {
 	reason: "Đường hư hỏng",
 	sourceUrl: "https://example.invalid",
 };
+it("shows the reported type and marks estimated locations", () => {
+	const incident: SpatialIncident = {
+		...point,
+		precision: "ESTIMATED_POINT",
+		locationLabel: "Km12",
+		title: "Báo cáo sạt lở",
+	};
+	expect(incidentPopupDetails(incident)).toMatchObject({
+		location: "Km12 (ước tính)",
+		title: "Báo cáo sạt lở",
+	});
+	expect(incidentPopupDetails({ ...incident, title: undefined }).title).toBe(
+		"Chưa xác định loại sự cố"
+	);
+});
 it("renders verified location, red blocked edge and alternative without inventing markers", () => {
 	const features = spatialIncidentFeatures(
 		[
@@ -63,23 +78,26 @@ it("does not render an advisory search boundary as a map feature", () => {
 	expect(features).toEqual([]);
 });
 
-it("renders an origin-chainage estimate as an approximate point, never a fabricated area", () => {
-	const features = spatialIncidentFeatures([
-		{
-			...point,
-			precision: "ESTIMATED_POINT",
-			accuracyKind: "ORIGIN_CHAINAGE",
-			geometryRole: "REFERENCE_COVERAGE",
-			applicability: "POTENTIAL_APPLICABILITY",
-			effect: "UNVERIFIED",
-		},
-	]).features;
-	expect(features).toHaveLength(1);
-	expect(features[0]).toMatchObject({
-		geometry: point.geometry,
-		properties: { kind: "hazard", approximate: true },
-	});
-});
+it.each(["ORIGIN_CHAINAGE", "ROUTE_CALIBRATED_CHAINAGE", "SEARCH_CALIBRATED_CHAINAGE"])(
+	"renders a %s estimate as an approximate point, never a fabricated area",
+	(accuracyKind) => {
+		const features = spatialIncidentFeatures([
+			{
+				...point,
+				precision: "ESTIMATED_POINT",
+				accuracyKind,
+				geometryRole: "REFERENCE_COVERAGE",
+				applicability: "POTENTIAL_APPLICABILITY",
+				effect: "UNVERIFIED",
+			},
+		]).features;
+		expect(features).toHaveLength(1);
+		expect(features[0]).toMatchObject({
+			geometry: point.geometry,
+			properties: { kind: "hazard", approximate: true },
+		});
+	}
+);
 
 it("marks only an evidenced approximate area without rendering a blocked edge", () => {
 	const features = spatialIncidentFeatures([

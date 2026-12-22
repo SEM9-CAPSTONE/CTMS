@@ -14,7 +14,7 @@ from app.incident_discovery import (
     validate_extraction, temporal_access_validation, ExtractionValidationError, distinct_incident_evidence,
     search_road_tokens,
 )
-from app.incident_discovery_api import authorized_source_scopes, authorized_sources, authorized_tavily_extract, discover, router
+from app.incident_discovery_api import authorized_source_scopes, authorized_sources, authorized_tavily_extract, discover, router, search_lookup_allowed
 from fastapi import FastAPI
 
 URL = "https://example.com/independent"
@@ -43,14 +43,81 @@ def extractor_for(values):
 
 
 class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    def test_incident_recording_dates_preserve_precision_and_require_incident_context(self):
+        from app.incident_discovery import incident_recording_dates
+        fact = {"incidentType": "sạt lở", "location": "Km12"}
+        self.assertEqual(incident_recording_dates("Sạt lở Km12 xảy ra vào tháng 10 năm 2025.", fact),
+                         {"recordedOccurrenceDate": "2025-10"})
+        self.assertEqual(incident_recording_dates("Sạt lở Km12 lần đầu được ghi nhận ngày 01/10/2025.", fact),
+                         {"initialReportDate": "2025-10-01"})
+        self.assertEqual(incident_recording_dates("Sạt lở Km13 xảy ra vào năm 2025. Sạt lở Km12 cập nhật ngày 01/10/2026.", fact), {})
+
+    async def test_uncapped_lookup_and_separate_reference_page(self):
+        scope = "Vườn quốc gia Mây Xanh|Tỉnh Sơn Nam"
+        road = "đường lên đỉnh Mây Xanh"
+        old = [{"url": f"https://archive.gov.vn/{i}", "title": "Mây Xanh Sơn Nam sạt lở Km13"} for i in range(8)]
+        reference = {"url": "https://park.example/route", "title": road,
+                     "content": "Tỉnh Sơn Nam. Tuyến nối từ Quốc lộ 8 lên đỉnh Mây Xanh."}
+        lead = {"url": "https://news.example/local", "title": "Đường dẫn lên đỉnh Mây Xanh",
+                "content": "Sạt lở tại vị trí Km7+200. Tỉnh Sơn Nam."}
+        async def handler(req):
+            items = [reference] if json.loads(req.content).get("time_range") else old + [lead]
+            return httpx.Response(200, json={"results": items})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            result = await discover(client, scope, "fixture-key", {}, spatial_calls=0)
+        self.assertNotIn(lead["url"], [c["sourceUrl"] for c in result["candidates"]])
+        self.assertEqual(result["searchRoadLookups"][0]["searchRoadTokens"],
+                         [dict(scope=scope, road=road, meters=7200, incidentType="sạt lở")])
+        self.assertEqual(result["searchCalibrationTokens"], [
+            dict(scope=scope, road=road, name="Quốc lộ 8", meters=0, sourceUrl=reference["url"], basis="APPROACH_JUNCTION")])
+        self.assertEqual(result["validatedExtractions"], [])
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            queued = await discover(client, scope, "fixture-key", {}, defer_spatial=True, continuation_secret="fixture")
+            self.assertEqual(queued["searchRoadLookups"], result["searchRoadLookups"])
+            denied = {item["url"]: {"allowDisplayFacts": False} for item in (lead, reference)}
+            with patch("app.incident_discovery_api.source_manifest", return_value=denied):
+                resumed = await discover(client, scope, "fixture-key", {}, spatial_calls=0,
+                                         continuation_token=queued["continuationToken"], continuation_secret="fixture")
+            self.assertEqual(resumed["searchRoadLookups"], [])
+            self.assertEqual(resumed["searchCalibrationTokens"], [])
+
     def test_search_road_tokens_are_references_only(self):
         scope = "Đồi Mây|Tỉnh Lam Sơn"
         text = "Đồi Mây, Lam Sơn ghi nhận sạt lở tại Km12+900 trên đường Suối Mây."
         self.assertEqual(search_road_tokens({"content": text}, scope), [
-            {"scope": scope, "road": "đường Suối Mây", "meters": 12900}
+            {"scope": scope, "road": "đường Suối Mây", "meters": 12900, "incidentType": "sạt lở"}
         ])
         self.assertEqual(search_road_tokens({"content": text.replace("sạt lở", "nguy cơ sạt lở")}, scope), [])
         self.assertEqual(search_road_tokens({"content": text.replace("Km12+900", "Km12+9000")}, scope), [])
+
+    def test_title_road_and_single_marker_caption_are_lookup_keys(self):
+        scope = "Rừng Mây Tím|Lam Vu"
+        row = {"title": "Đường lên đỉnh Rừng Mây Tím, tỉnh Lam Vu", "content": "Điểm sạt lở trên Km12+00 làm hư hỏng mặt đường."}
+        self.assertEqual(search_road_tokens(row, scope), [{"scope": scope, "road": "Đường lên đỉnh Rừng Mây Tím", "meters": 12000, "incidentType": "sạt lở"}])
+        self.assertEqual(search_road_tokens({**row, "content": row["content"] + " Mốc Km13."}, scope), [])
+
+    async def test_search_only_keeps_calibration_from_nonincident_results(self):
+        scope = "Rừng Mây Tím|Lam Vu"
+        road = "đường Rừng Mây Tím"
+        report = f"Tỉnh Lam Vu, {road} sạt lở tại Km3+500."
+        description = f"{road}, tỉnh Lam Vu, có điểm đầu từ Cổng Rừng, điểm cuối là Đài Quan Sát, chiều dài 4 km."
+        async def handler(req):
+            self.assertEqual(req.url.path, "/search")
+            return httpx.Response(200, json={"results": [
+                {"url": "https://example.com/incident", "title": report, "content": report},
+                {"url": "https://example.org/reference", "title": "Thông tin đường", "content": description},
+                {"url": "https://example.net/reference", "title": "Thông tin đường", "content": description},
+                {"url": "https://example.edu/wrong", "title": "Thông tin đường", "content": description.replace("Lam Vu", "Nơi Khác")},
+            ]})
+        with patch.dict(os.environ, {"ROUTE_DISCOVERY_AUTHORIZED_SOURCE_SCOPES": "[]", "ROUTE_DISCOVERY_AUTHORIZED_CONTENT_FILE": ""}):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                result = await discover(client, scope, "fixture-key", {}, spatial_calls=0)
+        self.assertEqual(result["validatedExtractions"], [])
+        self.assertEqual(len(result["searchCalibrationTokens"]), 4)
+        self.assertEqual({t["meters"] for t in result["searchCalibrationTokens"]}, {0, 4000})
+        self.assertEqual({t["sourceUrl"] for t in result["searchCalibrationTokens"]}, {"https://example.org/reference", "https://example.net/reference"})
+        self.assertNotIn(description, json.dumps(result, ensure_ascii=False))
+        self.assertTrue(all("evidenceReferences" not in t for t in result["searchCalibrationTokens"]))
 
     def test_source_scopes_require_explicit_rights_and_match_path_boundaries(self):
         rule = {"origin": "https://example.com", "pathPrefix": "/news",
@@ -70,6 +137,9 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(authorized_tavily_extract(url, {}, scopes))
             article = "https://example.com/news/new-article"
             self.assertFalse(authorized_tavily_extract(article, {article: {"allowExtraction": False}}, scopes))
+            self.assertTrue(search_lookup_allowed("https://example.org/other/article", {}, scopes))
+            self.assertFalse(search_lookup_allowed("https://example.com/news/restricted/article", {}, scopes))
+            self.assertFalse(search_lookup_allowed(article, {article: {"allowDisplayFacts": False}}, scopes))
         for invalid in ([{**rule, "origin": "https://*.example.com"}],
                         [{**rule, "permissionRef": ""}],
                         [{**rule, "pathPrefix": "/news/../"}]):

@@ -93,22 +93,6 @@ function SourceRow({ source }: { source: IncidentReference }) {
 	const title = granted ? source.sourceTitle?.trim() : undefined;
 	const description = granted ? source.sourceDescription?.trim() : undefined;
 	const slug = !title ? linkLabel(source.sourceUrl) : undefined;
-	const signal = [
-		source.physicalSearchSignal && "Gián đoạn đường đi",
-		source.accessSearchSignal && "Hạn chế tiếp cận",
-		source.commercialCandidate && "Hạn chế tổ chức tour",
-		source.reopeningSearchSignal && "Thông tin mở lại",
-	]
-		.filter(Boolean)
-		.join(" · ");
-	const milestones = source.mentionedChainageMeters
-		?.filter((m) => Number.isSafeInteger(m) && m >= 0)
-		.slice(0, 3)
-		.map(
-			(m) => `Km${Math.floor(m / 1000)}${m % 1000 ? `+${String(m % 1000).padStart(3, "0")}` : ""}`
-		)
-		.join(", ");
-	const context = [signal, milestones].filter(Boolean).join(" · ");
 	const publisher = (granted ? source.sourcePublisher?.trim() : undefined) || source.sourceDomain;
 	const favicon =
 		granted && source.sourceFaviconAuthorized
@@ -142,14 +126,7 @@ function SourceRow({ source }: { source: IncidentReference }) {
 					<span className="line-clamp-2">{title || slug || `Xem bài viết tại ${publisher}`}</span>
 					<ExternalLink aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
 				</a>
-				<p className="mt-0.5 line-clamp-1 text-xs text-slate-600">
-					{description ||
-						(context
-							? `Tìm kiếm: ${context}`
-							: slug
-								? "Tên liên kết · xem nội dung tại nguồn"
-								: "Xem nội dung tại nguồn")}
-				</p>
+				{description && <p className="mt-0.5 line-clamp-1 text-xs text-slate-600">{description}</p>}
 			</div>
 			{thumbnail && !thumbnailFailed && (
 				<img

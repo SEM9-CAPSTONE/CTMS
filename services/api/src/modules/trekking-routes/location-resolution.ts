@@ -472,7 +472,7 @@ async function nominatim(text: string, options: Options, store?: Store): Promise
 	});
 }
 
-async function internal<T>(path: string, body: unknown, fallback: T): Promise<T> {
+export async function internal<T>(path: string, body: unknown, fallback: T): Promise<T> {
 	const token = process.env.AI_SURVIVAL_SERVICE_TOKEN?.trim();
 	if (!token) return fallback;
 	try {

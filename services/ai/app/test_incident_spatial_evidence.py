@@ -8,7 +8,7 @@ import httpx
 from app.incident_discovery import build_evidence_index
 from app.incident_discovery_api import diagnostic_run, discover, incident_identity
 from fastapi import HTTPException
-from app.incident_spatial_evidence import chainages, documented_chainage_origins, followup_plans, spatial_evidence
+from app.incident_spatial_evidence import chainages, documented_chainage_origins, documented_road_anchors, followup_plans, spatial_evidence, search_calibration_tokens
 from app.test_incident_discovery import extractor_for
 
 URL = "https://example.com/independent"
@@ -24,6 +24,35 @@ def facts(text=TEXT, location="Km12+00"):
 
 
 class SpatialEvidenceTests(unittest.TestCase):
+    def test_search_references_require_direction_and_locality(self):
+        def keys(text):
+            return [(t["name"], t["meters"]) for t in search_calibration_tokens(URL, text, ROAD, SCOPE)]
+        context = f"Tỉnh Lam Vũ. {ROAD} "
+        self.assertEqual(keys(context + "từ Cổng Rừng đến Đài Mây. Chiều dài 4,5 km."),
+                         [("Cổng Rừng", 0), ("Đài Mây", 4500)])
+        self.assertEqual(keys(context + "qua rừng. Trạm Xanh cách Km0 2 km."), [("Trạm Xanh", 2000)])
+        self.assertEqual(keys(context + "qua rừng. Trạm Xanh tại Km2, đi tiếp 3 km theo chiều tăng lý trình đến Cầu Sen."),
+                         [("Trạm Xanh", 2000), ("Cầu Sen", 5000)])
+        for text in ("dự kiến từ Cổng Rừng đến Đài Mây dài 4 km.", "qua Trạm Xanh cách Cầu Sen 2 km.",
+                     "thuộc tỉnh Đông Bắc. Cầu Sen tại Km3.", "qua Trạm Xanh gần Km2."):
+            self.assertEqual(keys(context + text), [])
+
+    def test_road_calibration_uses_documented_endpoints_without_explicit_km0(self):
+        text = f"{ROAD}, tỉnh Lam Vu, có điểm đầu từ Cổng Rừng, điểm cuối là Đài Quan Sát, chiều dài 12 km."
+        anchors = documented_road_anchors(URL, text, ROAD, SCOPE)
+        self.assertEqual([(a["value"]["name"], a["value"]["meters"], a["value"]["basis"]) for a in anchors],
+                         [("Cổng Rừng", 0, "DOCUMENTED_ENDPOINT_LENGTH"), ("Đài Quan Sát", 12000, "DOCUMENTED_ENDPOINT_LENGTH")])
+        self.assertTrue(all(a["evidenceReferences"][0] in build_evidence_index(text, URL) for a in anchors))
+        self.assertEqual(documented_road_anchors(URL, text.replace("có điểm đầu", "dự kiến điểm đầu"), ROAD, SCOPE), [])
+        self.assertEqual(documented_road_anchors(URL, text, "đường khác", SCOPE), [])
+
+    def test_nonzero_named_road_anchor(self):
+        text = f"Km3+200 của {ROAD} tại Trạm Kiểm Lâm, tỉnh Lam Vu."
+        anchors = documented_road_anchors(URL, text, ROAD, SCOPE)
+        self.assertEqual([(a["value"]["name"], a["value"]["meters"], a["value"]["basis"]) for a in anchors],
+                         [("Trạm Kiểm Lâm", 3200, "EXPLICIT_MARKER")])
+        self.assertEqual(documented_road_anchors(URL, text.replace("tại", "gần"), ROAD, SCOPE), [])
+
     def test_explicit_km0_origin_not_itinerary_start(self):
         text = f"Km0 của {ROAD} tại Cổng Rừng Mây Tím, tỉnh Lam Vu."
         claims = documented_chainage_origins(URL, text, ROAD, SCOPE)

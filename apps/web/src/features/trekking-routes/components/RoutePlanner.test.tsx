@@ -36,6 +36,11 @@ it("shows a single incomplete search notice while retaining the references", () 
 	rerender(<IncidentNotices result={{ ...report, investigation: { status: "RUNNING" } }} />);
 	expect(notice.textContent).toBe("Đang tra cứu vị trí sự cố…");
 	rerender(
+		<IncidentNotices compact result={{ ...report, investigation: { status: "RUNNING" } }} />
+	);
+	expect(notice.textContent).toBe("");
+	expect(referenceLinks()).toContain("https://example.com/article");
+	rerender(
 		<IncidentNotices
 			result={{
 				...report,
@@ -647,15 +652,29 @@ it("previews a local alternative on the same map without silently adopting it", 
 		})
 	);
 	expect(use).not.toHaveBeenCalled();
+	const estimated = {
+		id: "estimated",
+		precision: "ESTIMATED_POINT",
+		applicability: "POTENTIAL_APPLICABILITY",
+		category: "PHYSICAL",
+		effect: "UNVERIFIED",
+		geometry: { type: "Point", coordinates: replacement.coordinates[0] },
+	};
 	post.mockResolvedValueOnce({
 		status: "NO_RELEVANT_DATA",
 		candidates: [],
 		validatedExtractions: [],
-		routeAssessment: { blocked: false },
+		spatialIncidents: [estimated],
 	});
 	await act(async () => fireEvent.click(screen.getByText("Đường tránh")));
 	fireEvent.click(screen.getByText("Sử dụng tuyến"));
-	expect(use).toHaveBeenCalledWith(expect.objectContaining({ id: "alt", geometry: replacement }));
+	expect(use).toHaveBeenCalledWith(
+		expect.objectContaining({
+			id: "alt",
+			geometry: replacement,
+			spatialIncidents: [estimated],
+		})
+	);
 });
 
 it("shows initial leads and updates the map as background investigation completes", async () => {

@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useRouteTerrain } from "../../route-safety/hooks/useRouteTerrain";
 import type { CreateRouteError } from "../hooks/useCreateTrekkingRoute";
@@ -17,6 +17,7 @@ import {
 	type RouteDrawing,
 	type RouteSaveIntent,
 } from "../types";
+import { AccessDiscoveryNotice, type AccessDiscoveryReport } from "./AccessDiscoveryNotice";
 import { RouteFormActions } from "./RouteFormActions";
 import { RouteGeometryEditor } from "./RouteGeometryEditor";
 import {
@@ -88,6 +89,7 @@ export function CreateTrekkingRouteForm({
 		};
 	}, []);
 	const [view, setView] = useState<DestinationView>();
+	const [accessReport, setAccessReport] = useState<AccessDiscoveryReport>();
 	const [revision, bump] = useState(0);
 	const assessment = useRouteTerrain(
 		geometryBlocked ? CREATE_TREKKING_ROUTE_DEFAULT_VALUES.geometry : geometry,
@@ -97,9 +99,28 @@ export function CreateTrekkingRouteForm({
 	const suggestion = useRef<{
 		key: string;
 		minutes: number;
+		incidents?: DestinationView["spatialIncidents"];
 	}>();
 	const geometryKey = JSON.stringify(geometry.coordinates);
+	const isIncidentContextCurrent = useCallback(
+		(corridor: boolean) =>
+			mounted.current &&
+			plannerEpoch === plannerEpochRef.current &&
+			(!corridor || suggestion.current?.key === JSON.stringify(getValues("geometry").coordinates)),
+		[getValues, plannerEpoch]
+	);
 	const activeSuggestion = suggestion.current?.key === geometryKey ? suggestion.current : undefined;
+	const discoveryIncidents = useMemo(() => {
+		if (!activeSuggestion) return undefined;
+		return [
+			...new Map(
+				[
+					...(activeSuggestion.incidents ?? []),
+					...(incidentContext.report?.spatialIncidents ?? []),
+				].map((incident) => [incident.id, incident])
+			).values(),
+		];
+	}, [activeSuggestion, incidentContext.report?.spatialIncidents]);
 	const submittedGeometry = useRef<string>();
 	const original = activeSuggestion?.minutes;
 	const showReferences = original !== undefined || view?.referencesSelected === true;
@@ -177,12 +198,8 @@ export function CreateTrekkingRouteForm({
 			{!route && !isSubmitting && !geometryBlocked && !geometry.coordinates.length && (
 				<RoutePlanner
 					onView={setView}
-					isIncidentContextCurrent={(corridor) =>
-						mounted.current &&
-						plannerEpoch === plannerEpochRef.current &&
-						(!corridor ||
-							suggestion.current?.key === JSON.stringify(getValues("geometry").coordinates))
-					}
+					onAccessContext={setAccessReport}
+					isIncidentContextCurrent={isIncidentContextCurrent}
 					onIncidentContext={(token, report) => {
 						if (mounted.current && plannerEpoch === plannerEpochRef.current)
 							setIncidentContext({ token, report });
@@ -202,6 +219,7 @@ export function CreateTrekkingRouteForm({
 						suggestion.current = {
 							key: JSON.stringify(item.geometry.coordinates),
 							minutes: calculated,
+							incidents: item.spatialIncidents,
 						};
 						setManualDuration(savedOverride);
 						setValue(
@@ -222,6 +240,7 @@ export function CreateTrekkingRouteForm({
 					}}
 				/>
 			)}
+			{accessReport && <AccessDiscoveryNotice report={accessReport} />}
 			{source && !route && geometry.coordinates.length > 0 && (
 				<p className="text-sm text-emerald-900">
 					Bạn đang chỉnh sửa bản sao. Tuyến gốc vẫn được giữ nguyên.
@@ -241,13 +260,8 @@ export function CreateTrekkingRouteForm({
 						render={({ field }) => (
 							<RouteGeometryEditor
 								destination={geometry.coordinates.length ? undefined : view}
-								discoveryIncidents={
-									original !== undefined
-										? incidentContext.report?.spatialIncidents?.filter(
-												(i) => i.effect === "UNVERIFIED"
-											)
-										: undefined
-								}
+								discoveryIncidents={discoveryIncidents}
+								mappedRestrictions={accessReport?.mappedRestrictions}
 								revision={revision}
 								routeId={route?.id}
 								value={field.value}
@@ -262,12 +276,21 @@ export function CreateTrekkingRouteForm({
 										if (getValues("geometry").coordinates.length) {
 											plannerEpochRef.current++;
 											setIncidentContext({});
+											setAccessReport(undefined);
 											setManualDuration(false);
 											setValue("expectedDurationMinutes", "");
 										}
 									}
 									setView(undefined);
-									if (changed) suggestion.current = undefined;
+									if (changed) {
+										suggestion.current = undefined;
+										if (next.coordinates.length)
+											setAccessReport((report) =>
+												report?.mappedRestrictions.length
+													? { ...report, mappedRestrictions: [] }
+													: report
+											);
+									}
 									drawingRef.current = drawing;
 									field.onChange(next);
 								}}
@@ -280,7 +303,7 @@ export function CreateTrekkingRouteForm({
 					/>
 				</div>
 				{incidentContext.report && showReferences && (
-					<IncidentNotices result={incidentContext.report} />
+					<IncidentNotices result={incidentContext.report} compact />
 				)}
 			</div>
 			{errors.geometry && (
