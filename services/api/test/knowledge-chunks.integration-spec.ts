@@ -124,7 +124,7 @@ describe("CTMS-051 durable ingestion and provenance", () => {
 		// only derived sets resurrects prior cases' sources as missing work.
 		// This connection was checked by assertSafeTestDatabase in beforeAll.
 		await db.query(
-			"TRUNCATE knowledge_chunk_event_receipts,knowledge_chunk_publications,knowledge_chunks,knowledge_chunk_sets,knowledge_embeddings"
+			"TRUNCATE knowledge_chunk_event_receipts,knowledge_chunk_publications,knowledge_chunk_translations,knowledge_chunks,knowledge_chunk_sets,knowledge_embeddings"
 		);
 		// Outbox events intentionally have no FK to deleted documents.
 		await db.query("TRUNCATE survival_document_outbox,survival_documents CASCADE");
