@@ -139,7 +139,10 @@ All CTMS-side bugs identified in Baseline (`3e960f34-cbda-45a3-9d08-cca6e7fcc08a
 
 > **Final V3 Release Sign-Off (BR-254 / BR-257): PASS (5/5 Mandatory Gates)**
 > - **Authoritative Persisted Report ID:** `3c4aa05b-b8da-444a-b4f7-29cd752300de` (`GET /api/evaluations/ai/latest` = `HTTP 200`, `overallResult: "PASS"`, `offlineReports: 1`)
-> - **Evidence Files:** `test-results/ctms98-evaluation-2026-12-22T09-39-33-718Z.json` & `test-results/ctms98-evaluation-2026-12-22T09-39-33-718Z.md`
+> - **Evidence Files (Committed in Repo for Review & Defense):**
+>   - Online 65-case V3 PASS summary: `docs/features/evidence/ctms-098/ctms-098-online-v3-pass-report.md`
+>   - Online 65-case V3 PASS full case-by-case JSON: `docs/features/evidence/ctms-098/ctms-098-online-v3-pass-report.json`
+>   - Offline 32-case (`pkg-sontra-v3` v3) full case-by-case JSON: `docs/features/evidence/ctms-098/ctms-098-offline-report.json`
 > - **Configuration:** `provider=groq`, `draft=qwen/qwen3.8-27b`, `verification=openai/gpt-oss-20b`, `prompt=ctms-069-grounded-v6`, `retrieval=ctms-068-v2` (`RAG_MIN_SCORE=0.72`, `intfloat/multilingual-e5-small` 384-dim, 29 chunks / 5 published docs), `safety=ctms-069-answer-safety-v3`, cold uncached (`AI_SURVIVAL_VERIFIED_CACHE_ENABLED=false`), `0` errors / `0` timeouts / `0` rate limits.
 > - **Offline Separate Report (`observationalOnly: true`):** `pkg-sontra-v3` v`3` (`ctms-seed-pack-v1`), **32/32 PASS**, `0` network calls, `0` critical unsafe, `P50 = 7 ms / P95 = 54 ms`.
 
