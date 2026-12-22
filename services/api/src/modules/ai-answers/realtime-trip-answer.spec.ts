@@ -411,4 +411,64 @@ describe("AiAnswersService realtime integration", () => {
 			fetchSpy.mockRestore();
 		}
 	});
+
+	it("answers pre-departure check-in questions for upcoming trips within the 24h window", () => {
+		const upcomingFixture: Extract<RealtimeTripContext, { status: "ACTIVE" }> = {
+			...activeRealtimeFixture,
+			trip: {
+				...activeRealtimeFixture.trip,
+				tripPhase: "upcoming_checkin",
+				joined: false,
+			},
+		};
+		expect(asksAboutRealtimeTrip("Tôi đã check-in chuyến này chưa? Giờ tập trung mấy giờ?")).toBe(
+			true
+		);
+		const reply = realtimeTripAnswer(
+			upcomingFixture,
+			"vi",
+			"Tôi đã check-in chuyến này chưa? Giờ tập trung mấy giờ?"
+		);
+		expect(reply).toContain("Chuyến sắp khởi hành");
+		expect(reply).toContain("Đã đăng ký");
+		expect(reply).toContain("Giờ tập trung:");
+		expect(reply).toContain("không thể tự bấm check-in thay bạn");
+	});
+
+	it("includes nextCheckpoint instructions and straight-line distance estimate when GPS & checkpoint coordinates exist", () => {
+		const nextCp = activeRealtimeFixture.checkpoints.nextCheckpoint;
+		if (!nextCp) throw new Error("Expected nextCheckpoint in fixture");
+		const withCoords: Extract<RealtimeTripContext, { status: "ACTIVE" }> = {
+			...activeRealtimeFixture,
+			checkpoints: {
+				...activeRealtimeFixture.checkpoints,
+				nextCheckpoint: {
+					...nextCp,
+					latitude: 16.126,
+					longitude: 108.278,
+				},
+			},
+		};
+		const reply = realtimeTripAnswer(withCoords, "vi", "Điểm checkpoint tiếp theo là gì?");
+		expect(reply).toContain("Cây Đa Ngàn Năm");
+		expect(reply).toContain("Hướng dẫn tại điểm tiếp theo: Nghỉ uống nước");
+		expect(reply).toContain("Khoảng cách tới điểm tiếp theo:");
+		expect(reply).toContain("ước tính đường chim bay");
+	});
+
+	it("routes operational landslide status on the current route to realtime alerts, but leaves hazard education to RAG", () => {
+		expect(asksAboutRealtimeTrip("Tuyến này hôm nay có bị sạt lở hay lũ quét không?")).toBe(true);
+		expect(asksAboutRealtimeTrip("Dấu hiệu nhận biết và cách phòng tránh sạt lở đất là gì?")).toBe(
+			false
+		);
+		expect(asksAboutRealtimeTrip("Cách xử lý khi gặp lũ quét trong rừng?")).toBe(false);
+
+		const alertReply = realtimeTripAnswer(
+			activeRealtimeFixture,
+			"vi",
+			"Tuyến này hôm nay có bị sạt lở không?"
+		);
+		expect(alertReply).toContain("Vùng nguy hiểm đã xác minh");
+		expect(alertReply).toContain("trượt lở");
+	});
 });

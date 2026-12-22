@@ -19,6 +19,7 @@ import {
 	type RealtimeSosSummary,
 	type RealtimeTripContext,
 	type RealtimeWeatherSlice,
+	UPCOMING_CHECKIN_WINDOW_HOURS,
 	WEATHER_STALE_MS,
 	classifyFreshness,
 } from "./realtime-trip-context.types";
@@ -74,6 +75,8 @@ interface RouteCheckpointRow {
 	type: string;
 	instructions: string | null;
 	nearbyWaterOrShelter: boolean;
+	latitude?: number | string | null;
+	longitude?: number | string | null;
 }
 
 interface CheckpointArrivalRow {
@@ -183,7 +186,7 @@ export class RealtimeTripContextService {
 		const fetchedAt = now.toISOString();
 		const timeoutMs = options?.sourceTimeoutMs ?? REALTIME_SOURCE_TIMEOUT_MS;
 
-		const authorized = await this.resolveAuthorizedTrip(userId);
+		const authorized = await this.resolveAuthorizedTrip(userId, fetchedAt);
 		if (authorized.status !== "ACTIVE") {
 			return { status: authorized.status, fetchedAt };
 		}
@@ -224,7 +227,8 @@ export class RealtimeTripContextService {
 	}
 
 	private async resolveAuthorizedTrip(
-		userId: string
+		userId: string,
+		fetchedAt: string
 	): Promise<
 		{ status: "NONE" } | { status: "AMBIGUOUS" } | { status: "ACTIVE"; trip: AuthorizedActiveTrip }
 	> {
@@ -267,11 +271,79 @@ export class RealtimeTripContextService {
 			[userId]
 		);
 		const confirmed = trips.filter((trip) => trip.joined);
-		const trip = confirmed.length === 1 ? confirmed[0] : trips.length === 1 ? trips[0] : undefined;
-		if (!trip) return { status: trips.length ? "AMBIGUOUS" : "NONE" };
+		const ongoingTrip =
+			confirmed.length === 1 ? confirmed[0] : trips.length === 1 ? trips[0] : undefined;
+		if (ongoingTrip) {
+			return {
+				status: "ACTIVE",
+				trip: {
+					...(JSON.parse(JSON.stringify(ongoingTrip)) as AuthorizedActiveTrip),
+					tripPhase: "ongoing",
+				},
+			};
+		}
+		if (trips.length > 1) {
+			return { status: "AMBIGUOUS" };
+		}
+
+		// No ongoing trip: check for an authorized upcoming published trip within the 24h check-in window.
+		const upcomingTrips: AuthorizedActiveTrip[] = await this.db
+			.query(
+				`WITH upcoming_checkin_candidates AS (
+				 SELECT t.*,
+				   EXISTS (SELECT 1 FROM booking_members m JOIN bookings b ON b.id=m.booking_id
+				     WHERE b.trip_id=t.id AND m.user_id=$1
+				       AND b.status IN ('confirmed','completed') AND m.member_status='joined'
+				       AND m.left_at IS NULL) AS joined,
+				   CASE
+				     WHEN t.host_id=$1 THEN 'host'
+				     WHEN EXISTS (SELECT 1 FROM trip_porters p
+				       WHERE p.trip_id=t.id AND p.porter_id=$1 AND p.status='assigned') THEN 'porter'
+				     ELSE 'camper'
+				   END AS participant_role
+				 FROM trips t
+				 WHERE t.status='published'
+				   AND COALESCE(t.meeting_at, t.starts_at) >= ($2::timestamptz - interval '2 hours')
+				   AND COALESCE(t.meeting_at, t.starts_at) <= ($2::timestamptz + make_interval(hours => $3))
+				   AND (
+				     t.host_id=$1 OR EXISTS (SELECT 1 FROM trip_porters p
+				       WHERE p.trip_id=t.id AND p.porter_id=$1 AND p.status='assigned')
+				     OR EXISTS (SELECT 1 FROM booking_members m JOIN bookings b ON b.id=m.booking_id
+				       WHERE b.trip_id=t.id AND m.user_id=$1
+				         AND b.status IN ('confirmed','completed')
+				         AND m.member_status IN ('registered','joined') AND m.left_at IS NULL)
+				   )
+				 ORDER BY COALESCE(t.meeting_at, t.starts_at) ASC, t.id LIMIT 2
+				)
+				SELECT t.id, t.route_id AS "routeId", t.participant_role AS "participantRole",
+				 t.title, t.starts_at AS "startsAt", t.ends_at AS "endsAt",
+				 t.meeting_at AS "meetingAt", u.full_name AS "hostName", r.name AS "routeName",
+				 r.length_meters AS "lengthMeters", t.joined,
+				 (SELECT count(*)::int FROM trip_waypoints WHERE trip_id=t.id) AS "waypointCount",
+				 COALESCE((SELECT jsonb_agg(jsonb_build_object(
+				   'name', w.name, 'day', w.day_number, 'plannedAt', w.planned_at)
+				   ORDER BY w.day_number,w.sequence_order,w.id)
+				   FROM (SELECT * FROM trip_waypoints WHERE trip_id=t.id
+				     ORDER BY day_number,sequence_order,id LIMIT 30) w), '[]'::jsonb) AS waypoints
+				FROM upcoming_checkin_candidates t JOIN trekking_routes r ON r.id=t.route_id
+				JOIN users u ON u.id=t.host_id ORDER BY COALESCE(t.meeting_at, t.starts_at) ASC, t.id`,
+				[userId, fetchedAt, UPCOMING_CHECKIN_WINDOW_HOURS]
+			)
+			.catch(() => []);
+		const upcomingConfirmed = upcomingTrips.filter((trip) => trip.joined);
+		const upcomingTrip =
+			upcomingConfirmed.length === 1
+				? upcomingConfirmed[0]
+				: upcomingTrips.length === 1
+					? upcomingTrips[0]
+					: undefined;
+		if (!upcomingTrip) return { status: upcomingTrips.length ? "AMBIGUOUS" : "NONE" };
 		return {
 			status: "ACTIVE",
-			trip: JSON.parse(JSON.stringify(trip)) as AuthorizedActiveTrip,
+			trip: {
+				...(JSON.parse(JSON.stringify(upcomingTrip)) as AuthorizedActiveTrip),
+				tripPhase: "upcoming_checkin",
+			},
 		};
 	}
 
@@ -421,7 +493,8 @@ export class RealtimeTripContextService {
 		] = await Promise.all([
 			this.db.query(
 				`SELECT id, name, type::text AS type, instructions,
-				 nearby_water_or_shelter AS "nearbyWaterOrShelter"
+				 nearby_water_or_shelter AS "nearbyWaterOrShelter",
+				 ST_Y(location::geometry) AS latitude, ST_X(location::geometry) AS longitude
 				 FROM checkpoints
 				 WHERE route_id = $1
 				 ORDER BY route_position ASC, expected_arrival_offset ASC, id ASC`,
@@ -497,6 +570,8 @@ export class RealtimeTripContextService {
 					type: cp.type,
 					nearbyWaterOrShelter: Boolean(cp.nearbyWaterOrShelter),
 					instructions: cp.instructions ? truncateText(cp.instructions, 200) : null,
+					latitude: toNullableNumber(cp.latitude),
+					longitude: toNullableNumber(cp.longitude),
 				};
 			}
 		}
