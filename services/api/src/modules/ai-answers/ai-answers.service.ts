@@ -1165,9 +1165,71 @@ export class AiAnswersService {
 			.catch(() => this.logger.warn({ requestId, outcome: "AI_LEASE_RELEASE_FAILED" }));
 	}
 
-	async offlineKnowledgePack(actor: AuthenticatedUser) {
+	async offlineKnowledgePack(actor: AuthenticatedUser, targetLocale?: string) {
 		ensureCamper(actor);
-		return this.evidence.exportOfflineKnowledgePack();
+		return this.evidence.exportOfflineKnowledgePack(targetLocale ?? "vi");
+	}
+
+	async translateOfflineKnowledgeChunks(
+		targetLocale: "vi" | "en" = "vi",
+		limit = 30,
+		signal: AbortSignal = new AbortController().signal
+	): Promise<{
+		targetLocale: "vi" | "en";
+		translatedCount: number;
+		failedCount: number;
+		remainingCount: number;
+		model: string | null;
+	}> {
+		const boundedLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+		const { candidates, totalRemaining } = await this.evidence.listUntranslatedOfflineChunks(
+			targetLocale,
+			boundedLimit
+		);
+		if (!candidates.length) {
+			return {
+				targetLocale,
+				translatedCount: 0,
+				failedCount: 0,
+				remainingCount: 0,
+				model: null,
+			};
+		}
+		const batchSize = 5;
+		let translatedCount = 0;
+		let failedCount = 0;
+		let lastModel: string | null = null;
+		for (let offset = 0; offset < candidates.length; offset += batchSize) {
+			if (signal.aborted) break;
+			const batch = candidates.slice(offset, offset + batchSize);
+			try {
+				const result = await this.provider.translateChunks(batch, targetLocale, signal);
+				lastModel = result.model;
+				const saved = await this.evidence.saveChunkTranslations(
+					result.translations.map((entry) => ({
+						chunkId: entry.chunkId,
+						targetLocale,
+						translatedHeadings: entry.headings,
+						translatedContent: entry.content,
+						translatorModel: result.model,
+					}))
+				);
+				translatedCount += saved;
+				failedCount += Math.max(0, batch.length - saved);
+			} catch (error) {
+				this.logger.warn(
+					`Offline chunk translation batch failed offset=${offset} count=${batch.length} error=${error instanceof Error ? error.message : "unknown"}`
+				);
+				failedCount += batch.length;
+			}
+		}
+		return {
+			targetLocale,
+			translatedCount,
+			failedCount,
+			remainingCount: Math.max(0, totalRemaining - translatedCount),
+			model: lastModel,
+		};
 	}
 
 	private remaining(deadline: number): number {

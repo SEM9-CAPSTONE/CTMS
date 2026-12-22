@@ -208,9 +208,13 @@ const List<List<String>> _survivalSynonymGroups = [
   [
     'lac duong',
     'bi lac',
+    'bi lac duong',
+    'lac duong roi',
     'tach doan',
     'quy tac stop',
     'mat phuong huong',
+    'quay lai duong cu',
+    'goi cuu ho',
     'lost',
     'get lost',
     'retrace your steps',
@@ -551,6 +555,12 @@ bool _shouldStitchNextChunk(
       _continuationHeadingPattern.hasMatch(nextHeading)) {
     return true;
   }
+  if (nextHeading.isNotEmpty &&
+      RegExp(r'^1\.\s+\S').hasMatch(nextHeading) &&
+      currentHeading.isNotEmpty &&
+      !RegExp(r'^\d+\.\s').hasMatch(currentHeading)) {
+    return true;
+  }
   if (nextHeading.isEmpty) {
     final cleanedCurrent = cleanOfflineDisplayText(current.content);
     if (cleanedCurrent.isNotEmpty &&
@@ -619,6 +629,8 @@ class OfflineKnowledgeChunk {
     required this.headings,
     required this.content,
     required this.locations,
+    this.originalLocale,
+    this.translated = false,
     this.attribution,
     this.licenseUrl,
   });
@@ -632,6 +644,8 @@ class OfflineKnowledgeChunk {
   final String title;
   final String classification;
   final String locale;
+  final String? originalLocale;
+  final bool translated;
   final List<String> headings;
   final String content;
   final String? attribution;
@@ -648,6 +662,8 @@ class OfflineKnowledgeChunk {
     'title': title,
     'classification': classification,
     'locale': locale,
+    if (originalLocale != null) 'originalLocale': originalLocale,
+    if (translated) 'translated': true,
     'headings': headings,
     'content': content,
     if (attribution != null) 'attribution': attribution,
@@ -702,6 +718,8 @@ class OfflineKnowledgeChunk {
     }
     final attribution = json['attribution'];
     final licenseUrl = json['licenseUrl'];
+    final originalLocale = json['originalLocale'];
+    final translated = json['translated'] == true;
     return OfflineKnowledgeChunk(
       chunkId: chunkId,
       chunkSetId: chunkSetId,
@@ -712,6 +730,10 @@ class OfflineKnowledgeChunk {
       title: title.trim(),
       classification: classification,
       locale: locale,
+      originalLocale: originalLocale is String && originalLocale.trim().isNotEmpty
+          ? originalLocale.trim()
+          : null,
+      translated: translated,
       headings: List.unmodifiable(headings),
       content: content.trim(),
       attribution: attribution is String && attribution.trim().isNotEmpty
@@ -984,7 +1006,7 @@ class SurvivalOfflineKnowledgePack {
             (term) => _containsPhrase(paddedBody, term),
           );
           if (inHeading) {
-            score += 12.0;
+            score += 18.0;
             matchedGroup = true;
             matchedHeadingGroup = true;
           } else if (inBody) {
@@ -994,20 +1016,28 @@ class SurvivalOfflineKnowledgePack {
         }
       }
 
+      if (_isOutlineOrCoverChunk(doc)) {
+        score -= 15.0;
+      }
+
       final hasLexicalCoverage = effectiveTokens.length <= 1
           ? matchedTokens == 1 && score >= 4.0
           : matchedTokens >= 2 &&
                 (matchedBigram ||
                     matchedTokens / effectiveTokens.length >= 0.5) &&
                 score >= 5.5;
-      final passesRelevance = matchedGroup
-          ? score >= 3.0
+      // When the query names a specific survival/medical topic (synonym group),
+      // never fall back to an unrelated topic purely on generic words like "dấu hiệu"/"xử lý".
+      final passesRelevance = matchedSynonymGroups.isNotEmpty
+          ? (matchedGroup && score >= 3.0)
           : hasLexicalCoverage;
 
       if (passesRelevance) {
+        final prefersVietnamese = _looksVietnameseQuery(question, rawTokens);
+        final localeBonus = prefersVietnamese && doc.locale == 'vi' ? 2.0 : 0.0;
         scored.add((
           doc: doc,
-          score: score,
+          score: score + localeBonus,
           matchedGroup: matchedGroup,
           matchedHeadingGroup: matchedHeadingGroup,
         ));
@@ -1016,6 +1046,8 @@ class SurvivalOfflineKnowledgePack {
 
     if (scored.isEmpty) return null;
     scored.sort((a, b) => b.score.compareTo(a.score));
+
+    final queryIsVietnamese = _looksVietnameseQuery(question, rawTokens);
 
     final best = scored.first;
     final selected = <_IndexedDoc>[best.doc];
@@ -1047,8 +1079,14 @@ class SurvivalOfflineKnowledgePack {
       final body = cleanOfflineDisplayText(item.content);
       if (body.isEmpty) continue;
 
+      final untranslatedEnglishNote =
+          queryIsVietnamese && item.locale != 'vi'
+          ? '[Trích tài liệu gốc tiếng Anh — chế độ ngoại tuyến chưa có bản dịch]\n'
+          : '';
       final blockBuffer = StringBuffer(
-        heading.isNotEmpty ? '$heading\n$body' : body,
+        heading.isNotEmpty
+            ? '$untranslatedEnglishNote$heading\n$body'
+            : '$untranslatedEnglishNote$body',
       );
       final itemSources = <SurvivalChatSource>[
         if (source != null) source,
@@ -1108,6 +1146,7 @@ class SurvivalOfflineKnowledgePack {
 
 class _IndexedDoc {
   _IndexedDoc({
+    required this.locale,
     required this.headingLabel,
     required this.content,
     required this.normalizedTitle,
@@ -1126,6 +1165,7 @@ class _IndexedDoc {
         ? chunk.headings.join(' · ')
         : chunk.title;
     return _IndexedDoc._build(
+      locale: chunk.locale,
       headingLabel: headingLabel,
       content: chunk.content,
       title: chunk.title,
@@ -1136,6 +1176,7 @@ class _IndexedDoc {
 
   factory _IndexedDoc.fromTripGuide(OfflineGuide guide, int index) {
     return _IndexedDoc._build(
+      locale: 'vi',
       headingLabel: guide.topic,
       content: guide.content,
       title: guide.sourceTitle,
@@ -1145,6 +1186,7 @@ class _IndexedDoc {
   }
 
   factory _IndexedDoc._build({
+    required String locale,
     required String headingLabel,
     required String content,
     required String title,
@@ -1186,6 +1228,7 @@ class _IndexedDoc {
     };
 
     return _IndexedDoc(
+      locale: locale,
       headingLabel: headingLabel,
       content: content,
       normalizedTitle: normTitle,
@@ -1199,6 +1242,8 @@ class _IndexedDoc {
       source: source,
     );
   }
+
+  final String locale;
 
   final String headingLabel;
   final String content;
@@ -1292,6 +1337,59 @@ class SurvivalOfflineKnowledgeStore {
     );
     return virtualPack.search(question, tripGuides: tripGuides);
   }
+}
+
+final _outlineOrCoverPattern = RegExp(
+  r'(?:^|\s)(?:muc luc|tong quan\b.*dich te|pgs\.?\s*ts|truong bo mon|table of contents)',
+  caseSensitive: false,
+);
+
+bool _isOutlineOrCoverChunk(_IndexedDoc doc) {
+  final source = doc.source;
+  if (source != null && source.chunkIndex == 0 && _outlineOrCoverPattern.hasMatch(doc.normalizedBody)) {
+    return true;
+  }
+  return false;
+}
+
+final _vietnameseDiacriticPattern = RegExp(
+  r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]',
+  caseSensitive: false,
+);
+
+const _vietnameseAsciiHintTokens = <String>{
+  'bi',
+  'lac',
+  'duong',
+  'ran',
+  'can',
+  'nuoc',
+  'chay',
+  'mau',
+  'gay',
+  'xuong',
+  'say',
+  'nang',
+  'soc',
+  'nhiet',
+  'sat',
+  'giong',
+  'cach',
+  'cuu',
+  'lam',
+  'sao',
+  'phai',
+  'khong',
+  'toi',
+  'minh',
+  'khi',
+  'ngoai',
+  'rung',
+};
+
+bool _looksVietnameseQuery(String rawQuestion, List<String> normalizedTokens) {
+  if (_vietnameseDiacriticPattern.hasMatch(rawQuestion)) return true;
+  return normalizedTokens.any(_vietnameseAsciiHintTokens.contains);
 }
 
 final survivalOfflineKnowledgeStoreProvider =

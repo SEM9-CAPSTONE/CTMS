@@ -841,4 +841,84 @@ void main() {
       }
     });
   });
+
+  group('offline pre-translated chunks and locale fallback', () {
+    test('parses pre-translated Vietnamese chunks and returns clean Vietnamese for lost query', () {
+      final pack = SurvivalOfflineKnowledgePack.tryParseMap({
+        'schemaVersion': 1,
+        'packVersion': 'translated-v1',
+        'generatedAt': '2026-12-22T16:30:00Z',
+        'documentCount': 1,
+        'chunkCount': 1,
+        'entries': [
+          {
+            'chunkId': '99999999-1111-4111-8111-111111111111',
+            'chunkSetId': '99999999-2222-4222-8222-222222222222',
+            'chunkIndex': 90,
+            'documentId': '99999999-3333-4333-8333-333333333333',
+            'documentVersionId': '99999999-4444-4444-8444-444444444444',
+            'sourceVersion': 1,
+            'title': 'Trip Planning Guide',
+            'classification': 'TREKKING_SAFETY',
+            'locale': 'vi',
+            'originalLocale': 'en',
+            'translated': true,
+            'headings': ['Xử lý khi bị lạc đường'],
+            'content':
+                'Dừng lại, giữ bình tĩnh và xác định vị trí bằng bản đồ hoặc la bàn. Nếu an toàn, hãy quay lại theo dấu chân cũ.',
+            'locations': [
+              {'page': 12, 'itemRef': '#/texts/90'},
+            ],
+          },
+        ],
+      });
+
+      expect(pack, isNotNull);
+      expect(pack!.entries.single.translated, isTrue);
+      expect(pack.entries.single.originalLocale, 'en');
+
+      final result = pack.search('bị lạc đường rồi');
+      expect(result, isNotNull);
+      expect(result!.answerText, contains('Dừng lại, giữ bình tĩnh'));
+      expect(
+        result.answerText,
+        isNot(contains('[Trích tài liệu gốc tiếng Anh')),
+      );
+    });
+
+    test('labels untranslated English excerpts clearly when queried in Vietnamese', () {
+      final pack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'en-only-v1',
+        generatedAt: '2026-12-22T16:30:00Z',
+        documentCount: 1,
+        chunkCount: 1,
+        syncedAt: DateTime.utc(2026, 12, 22, 16, 30),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: '88888888-1111-4111-8111-111111111111',
+            chunkSetId: '88888888-2222-4222-8222-222222222222',
+            chunkIndex: 90,
+            documentId: '88888888-3333-4333-8333-333333333333',
+            documentVersionId: '88888888-4444-4444-8444-444444444444',
+            sourceVersion: 1,
+            title: 'Trip Planning Guide',
+            classification: 'TREKKING_SAFETY',
+            locale: 'en',
+            headings: ['WHAT TO DO IF YOU GET LOST'],
+            content:
+                'Stop and breathe. Use your map and compass to retrace your steps if it is safe to do so.',
+            locations: [(page: 12, itemRef: '#/texts/90')],
+          ),
+        ],
+      );
+
+      final result = pack.search('bị lạc đường rồi');
+      expect(result, isNotNull);
+      expect(
+        result!.answerText,
+        startsWith('[Trích tài liệu gốc tiếng Anh — chế độ ngoại tuyến chưa có bản dịch]'),
+      );
+    });
+  });
 }

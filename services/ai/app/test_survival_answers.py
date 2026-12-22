@@ -1156,3 +1156,77 @@ def test_cross_provider_fallback_from_groq_429_to_gemini(monkeypatch):
     assert res["trace"]["configuration"]["outputTokenParameter"] == "max_tokens"
     assert any("api.groq.com" in u for u in visited_urls)
     assert any("generativelanguage.googleapis.com" in u for u in visited_urls)
+
+
+def test_translate_chunks_falls_back_from_groq_to_gemini_and_filters_ids(monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_SERVICE_TOKEN", headers["X-CTMS-Survival-Token"])
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "groq")
+    monkeypatch.setenv("AI_SURVIVAL_MODEL", "qwen/qwen3.8-27b")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_MODEL", "gemini-3.1-flash-lite")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+
+    chunk_id = str(uuid4())
+    unknown_id = str(uuid4())
+    visited: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        visited.append(str(request.url))
+        if "api.groq.com" in str(request.url):
+            return httpx.Response(429, headers={"Retry-After": "10"}, json={"error": {"message": "rate limit"}})
+        return httpx.Response(200, json={
+            "model": "gemini-3.1-flash-lite",
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {
+                    "content": json.dumps({
+                        "translations": [
+                            {
+                                "chunkId": chunk_id,
+                                "headings": ["1. QUAY LẠI ĐƯỜNG CŨ"],
+                                "content": "Dừng lại, hít thở sâu và bình tĩnh đánh giá tình huống.",
+                            },
+                            {
+                                "chunkId": unknown_id,
+                                "headings": ["Ignored"],
+                                "content": "Should be dropped because chunkId is not in input.",
+                            },
+                        ],
+                    }),
+                },
+            }],
+        })
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.AsyncClient
+
+    def mock_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(survival_answers.httpx, "AsyncClient", mock_client)
+    response = client.post(
+        "/internal/translate-chunks",
+        headers={"X-CTMS-Survival-Token": headers["X-CTMS-Survival-Token"]},
+        json={
+            "targetLocale": "vi",
+            "chunks": [{
+                "chunkId": chunk_id,
+                "sourceLocale": "en",
+                "headings": ["1. RETRACE YOUR STEPS"],
+                "content": "Stop and breathe - Take a moment to calmly assess your situation.",
+            }],
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["provider"] == "gemini"
+    assert body["model"] == "gemini-3.1-flash-lite"
+    assert body["translations"] == [{
+        "chunkId": chunk_id,
+        "headings": ["1. QUAY LẠI ĐƯỜNG CŨ"],
+        "content": "Dừng lại, hít thở sâu và bình tĩnh đánh giá tình huống.",
+    }]
+    assert any("api.groq.com" in u for u in visited)
+    assert any("generativelanguage.googleapis.com" in u for u in visited)

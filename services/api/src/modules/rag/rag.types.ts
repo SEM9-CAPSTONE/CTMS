@@ -86,11 +86,28 @@ export interface OfflineKnowledgePackEntry {
 	title: string;
 	classification: Classification;
 	locale: string;
+	originalLocale?: string;
+	translated?: boolean;
 	headings: string[];
 	content: string;
 	attribution?: string;
 	licenseUrl?: string;
 	locations: Array<{ page: number; itemRef: string }>;
+}
+
+export interface OfflineChunkTranslationCandidate {
+	chunkId: string;
+	sourceLocale: string;
+	headings: string[];
+	content: string;
+}
+
+export interface OfflineChunkTranslationRecord {
+	chunkId: string;
+	targetLocale: string;
+	translatedHeadings: string[];
+	translatedContent: string;
+	translatorModel: string;
 }
 
 export interface OfflineKnowledgePack {

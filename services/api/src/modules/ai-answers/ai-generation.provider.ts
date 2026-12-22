@@ -2,6 +2,7 @@ import { HttpException, Injectable, Logger } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection
 import { ConfigService } from "@nestjs/config";
 import type { ConversationIntent } from "../rag/rag-embedding.provider";
+import type { OfflineChunkTranslationCandidate } from "../rag/rag.types";
 import type { tripGenerationContext } from "./active-trip-context";
 import { aiUnavailable, parseGeneration } from "./ai-answers.policy";
 import { AI_PROMPT_VERSION } from "./ai-answers.types";
@@ -55,6 +56,88 @@ export class AiGenerationProvider {
 			remainingMs,
 			(value) => this.parseConversation(value, 800)
 		);
+	}
+
+	async translateChunks(
+		chunks: OfflineChunkTranslationCandidate[],
+		targetLocale: "vi" | "en",
+		signal: AbortSignal,
+		timeoutMs = 45000
+	): Promise<{
+		model: string;
+		translations: Array<{ chunkId: string; headings: string[]; content: string }>;
+	}> {
+		const token = this.config.get<string>("AI_SURVIVAL_SERVICE_TOKEN")?.trim();
+		if (!token) {
+			this.logger.warn("AI chunk translation unavailable reason=configuration");
+			throw aiUnavailable();
+		}
+		if (signal.aborted) throw aiUnavailable("AI_TIMEOUT");
+		const base = this.config.get<string>("AI_SERVICE_URL") ?? "http://localhost:8000";
+		let response: Response;
+		try {
+			response = await fetch(`${base.replace(/\/$/, "")}/internal/translate-chunks`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-CTMS-Survival-Token": token,
+				},
+				body: JSON.stringify({ targetLocale, chunks }),
+				signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+				redirect: "error",
+			});
+		} catch (error) {
+			if (error instanceof DOMException && error.name === "TimeoutError") {
+				throw aiUnavailable("AI_TIMEOUT");
+			}
+			throw aiUnavailable("AI_PROVIDER_TRANSPORT");
+		}
+		if (!response.ok) {
+			await response.body?.cancel();
+			if (response.status === 504) throw aiUnavailable("AI_TIMEOUT");
+			if (response.status === 429) {
+				throw new HttpException({ code: "AI_PROVIDER_RATE_LIMITED" }, 429);
+			}
+			if (response.status === 502) throw aiUnavailable("AI_PROVIDER_TRANSPORT");
+			throw aiUnavailable();
+		}
+		const payload = (await response.json()) as {
+			model?: unknown;
+			translations?: unknown;
+		};
+		if (
+			typeof payload?.model !== "string" ||
+			!payload.model.trim() ||
+			!Array.isArray(payload.translations)
+		) {
+			throw aiUnavailable();
+		}
+		const allowedIds = new Set(chunks.map((chunk) => chunk.chunkId));
+		const translations: Array<{ chunkId: string; headings: string[]; content: string }> = [];
+		for (const item of payload.translations) {
+			if (!item || typeof item !== "object") continue;
+			const record = item as { chunkId?: unknown; headings?: unknown; content?: unknown };
+			if (
+				typeof record.chunkId !== "string" ||
+				!allowedIds.has(record.chunkId) ||
+				typeof record.content !== "string" ||
+				!record.content.trim()
+			) {
+				continue;
+			}
+			const headings = Array.isArray(record.headings)
+				? record.headings
+						.filter((h): h is string => typeof h === "string")
+						.map((h) => h.trim())
+						.filter((h) => h.length > 0)
+				: [];
+			translations.push({
+				chunkId: record.chunkId,
+				headings,
+				content: record.content.trim(),
+			});
+		}
+		return { model: payload.model.trim(), translations };
 	}
 
 	private parseConversation(value: unknown, maxLength: number) {

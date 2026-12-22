@@ -351,6 +351,7 @@ class SurvivalChatApi {
   }) async {
     final response = await _client.get<Map<String, dynamic>>(
       '/ai/offline-knowledge-pack',
+      queryParameters: const {'locale': 'vi'},
       expectedUserId: account,
       cancelToken: cancelToken,
     );

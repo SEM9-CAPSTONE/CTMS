@@ -1852,4 +1852,67 @@ describe("CTMS-069 survival answers", () => {
 	])("rejects an invalid provider envelope", (value) => {
 		expect(() => parseGeneration(value)).toThrow();
 	});
+
+	it("forwards target locale when exporting offline knowledge pack and persists batch translations", async () => {
+		const { service, evidence, provider } = setup();
+		const exportPack = jest.fn().mockResolvedValue({
+			schemaVersion: 1,
+			packVersion: "hash-vi",
+			generatedAt: "2026-12-22T16:00:00.000Z",
+			documentCount: 1,
+			chunkCount: 1,
+			entries: [],
+		});
+		const listUntranslated = jest.fn().mockResolvedValue({
+			candidates: [
+				{
+					chunkId: chunk.chunkId,
+					sourceLocale: "en",
+					headings: ["1. RETRACE YOUR STEPS"],
+					content: "Stop and breathe - calmly assess your situation.",
+				},
+			],
+			totalRemaining: 1,
+		});
+		const saveTranslations = jest.fn().mockResolvedValue(1);
+		Object.assign(evidence, {
+			exportOfflineKnowledgePack: exportPack,
+			listUntranslatedOfflineChunks: listUntranslated,
+			saveChunkTranslations: saveTranslations,
+		});
+		Object.assign(provider, {
+			translateChunks: jest.fn().mockResolvedValue({
+				model: "qwen/qwen3.8-27b",
+				translations: [
+					{
+						chunkId: chunk.chunkId,
+						headings: ["1. QUAY LẠI ĐƯỜNG CŨ"],
+						content: "Dừng lại và hít thở sâu để bình tĩnh đánh giá tình huống.",
+					},
+				],
+			}),
+		});
+
+		await expect(service.offlineKnowledgePack(actor, "vi")).resolves.toMatchObject({
+			packVersion: "hash-vi",
+		});
+		expect(exportPack).toHaveBeenCalledWith("vi");
+
+		await expect(service.translateOfflineKnowledgeChunks("vi", 10)).resolves.toEqual({
+			targetLocale: "vi",
+			translatedCount: 1,
+			failedCount: 0,
+			remainingCount: 0,
+			model: "qwen/qwen3.8-27b",
+		});
+		expect(saveTranslations).toHaveBeenCalledWith([
+			{
+				chunkId: chunk.chunkId,
+				targetLocale: "vi",
+				translatedHeadings: ["1. QUAY LẠI ĐƯỜNG CŨ"],
+				translatedContent: "Dừng lại và hít thở sâu để bình tĩnh đánh giá tình huống.",
+				translatorModel: "qwen/qwen3.8-27b",
+			},
+		]);
+	});
 });
