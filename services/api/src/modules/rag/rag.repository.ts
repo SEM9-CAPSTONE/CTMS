@@ -18,8 +18,11 @@ import {
 import { RagConfig, type RagSettings } from "./rag.config";
 import {
 	MAX_BLOCK_BYTES,
+	type OfflineChunkTranslationCandidate,
+	type OfflineChunkTranslationRecord,
 	type OfflineKnowledgePack,
 	type OfflineKnowledgePackEntry,
+	RAG_LOCALE_PATTERN,
 	type RagChunk,
 	type RagEvidenceRef,
 	type RagSource,
@@ -388,7 +391,8 @@ export class RagRepository {
 	}
 
 	/** Export published, verified survival chunks for on-device offline retrieval (Option 1). */
-	async exportOfflineKnowledgePack(): Promise<OfflineKnowledgePack> {
+	async exportOfflineKnowledgePack(targetLocale = "vi"): Promise<OfflineKnowledgePack> {
+		const resolvedLocale = RAG_LOCALE_PATTERN.test(targetLocale) ? targetLocale : "vi";
 		const sourceLocales = this.config.sourceLocales();
 		return this.read(5000, async (manager) => {
 			const publications = await this.publications(manager, sourceLocales, 5001);
@@ -410,17 +414,26 @@ export class RagRepository {
 
 			const bySet = new Map(offlineEligible.map((set) => [set.chunkSetId, set]));
 			const sources = new Map(offlineEligible.map((set) => [set.chunkSetId, toSource(set)]));
-			const rows: Omit<CandidateRow, "score">[] = await manager.query(
+			const rows: Array<
+				Omit<CandidateRow, "score"> & {
+					translated_content: string | null;
+					translated_headings: string[] | null;
+				}
+			> = await manager.query(
 				`${completeSets}
-				SELECT c.id,c.chunk_set_id,c.chunk_index,c.content,c.metadata
+				SELECT c.id,c.chunk_set_id,c.chunk_index,c.content,c.metadata,
+					t.translated_content,t.translated_headings
 				FROM complete_sets s
 				JOIN knowledge_chunks c ON c.chunk_set_id=s.id
+				LEFT JOIN knowledge_chunk_translations t
+					ON t.chunk_id=c.id AND t.target_locale=$4
 				WHERE octet_length(c.content)<=$3 AND octet_length(c.metadata::text)<=$3
 				ORDER BY c.chunk_set_id, c.chunk_index, c.id`,
 				[
 					offlineEligible.map((set) => set.chunkSetId),
 					offlineEligible.map((set) => set.chunkCount),
 					MAX_BLOCK_BYTES,
+					resolvedLocale,
 				]
 			);
 
@@ -432,6 +445,19 @@ export class RagRepository {
 				if (!set || !source) continue;
 				const chunk = asChunk({ ...row, score: 1 }, set, source);
 				if (!chunk) continue;
+				const translatedContent =
+					source.locale !== resolvedLocale &&
+					typeof row.translated_content === "string" &&
+					row.translated_content.trim().length > 0
+						? row.translated_content.trim()
+						: null;
+				const translatedHeadings =
+					translatedContent && Array.isArray(row.translated_headings)
+						? row.translated_headings
+								.filter((heading): heading is string => typeof heading === "string")
+								.map((heading) => heading.trim())
+								.filter((heading) => heading.length > 0)
+						: [];
 				documentIds.add(source.documentId);
 				entries.push({
 					chunkId: chunk.chunkId,
@@ -442,9 +468,10 @@ export class RagRepository {
 					sourceVersion: source.sourceVersion,
 					title: source.sourceTitle,
 					classification: source.classification,
-					locale: source.locale,
-					headings: chunk.headings,
-					content: chunk.content,
+					locale: translatedContent ? resolvedLocale : source.locale,
+					...(translatedContent ? { originalLocale: source.locale, translated: true } : {}),
+					headings: translatedHeadings.length > 0 ? translatedHeadings : chunk.headings,
+					content: translatedContent ?? chunk.content,
 					...(source.attribution ? { attribution: source.attribution } : {}),
 					...(source.licenseUrl ? { licenseUrl: source.licenseUrl } : {}),
 					locations: chunk.locations,
@@ -467,6 +494,97 @@ export class RagRepository {
 				chunkCount: entries.length,
 				entries,
 			};
+		});
+	}
+
+	/** List published offline-eligible chunks that do not yet have a translation for targetLocale. */
+	async listUntranslatedOfflineChunks(
+		targetLocale = "vi",
+		limit = 100
+	): Promise<{ candidates: OfflineChunkTranslationCandidate[]; totalRemaining: number }> {
+		const resolvedLocale = RAG_LOCALE_PATTERN.test(targetLocale) ? targetLocale : "vi";
+		const boundedLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+		const sourceLocales = this.config.sourceLocales();
+		return this.read(5000, async (manager) => {
+			const publications = await this.publications(manager, sourceLocales, 5001);
+			const offlineEligible = publications.filter(
+				(version) =>
+					version.metadata.locale !== resolvedLocale &&
+					!publishedSourceIssue(version, version.currentVersionId, "OFFLINE_TEXT")
+			);
+			if (!offlineEligible.length) {
+				return { candidates: [], totalRemaining: 0 };
+			}
+			const bySet = new Map(offlineEligible.map((set) => [set.chunkSetId, set]));
+			const sources = new Map(offlineEligible.map((set) => [set.chunkSetId, toSource(set)]));
+			const rows: Array<Omit<CandidateRow, "score"> & { total_remaining: string }> =
+				await manager.query(
+					`${completeSets}, missing AS (
+						SELECT c.id,c.chunk_set_id,c.chunk_index,c.content,c.metadata
+						FROM complete_sets s
+						JOIN knowledge_chunks c ON c.chunk_set_id=s.id
+						LEFT JOIN knowledge_chunk_translations t
+							ON t.chunk_id=c.id AND t.target_locale=$4
+						WHERE t.chunk_id IS NULL
+							AND octet_length(c.content)<=$3
+							AND octet_length(c.metadata::text)<=$3
+					)
+					SELECT m.*, (SELECT count(*)::text FROM missing) AS total_remaining
+					FROM missing m
+					ORDER BY m.chunk_set_id, m.chunk_index, m.id
+					LIMIT $5`,
+					[
+						offlineEligible.map((set) => set.chunkSetId),
+						offlineEligible.map((set) => set.chunkCount),
+						MAX_BLOCK_BYTES,
+						resolvedLocale,
+						boundedLimit,
+					]
+				);
+			const totalRemaining = rows.length ? Number(rows[0].total_remaining) || rows.length : 0;
+			const candidates: OfflineChunkTranslationCandidate[] = [];
+			for (const row of rows) {
+				const set = bySet.get(row.chunk_set_id);
+				const source = sources.get(row.chunk_set_id);
+				if (!set || !source) continue;
+				const chunk = asChunk({ ...row, score: 1 }, set, source);
+				if (!chunk) continue;
+				candidates.push({
+					chunkId: chunk.chunkId,
+					sourceLocale: source.locale,
+					headings: chunk.headings,
+					content: chunk.content,
+				});
+			}
+			return { candidates, totalRemaining };
+		});
+	}
+
+	/** Persist pre-translated chunk copies without modifying immutable source chunks. */
+	async saveChunkTranslations(records: OfflineChunkTranslationRecord[]): Promise<number> {
+		if (!records.length) return 0;
+		return this.db.transaction(async (manager) => {
+			let saved = 0;
+			for (const record of records) {
+				const content = record.translatedContent.trim();
+				if (!content || !RAG_LOCALE_PATTERN.test(record.targetLocale)) continue;
+				const headings = record.translatedHeadings
+					.map((heading) => heading.trim())
+					.filter((heading) => heading.length > 0);
+				await manager.query(
+					`INSERT INTO knowledge_chunk_translations
+						(chunk_id, target_locale, translated_content, translated_headings, translator_model, translated_at)
+					 VALUES ($1::uuid, $2, $3, $4::text[], $5, now())
+					 ON CONFLICT (chunk_id, target_locale) DO UPDATE SET
+						translated_content = EXCLUDED.translated_content,
+						translated_headings = EXCLUDED.translated_headings,
+						translator_model = EXCLUDED.translator_model,
+						translated_at = now()`,
+					[record.chunkId, record.targetLocale, content, headings, record.translatorModel]
+				);
+				saved++;
+			}
+			return saved;
 		});
 	}
 

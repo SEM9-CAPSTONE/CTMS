@@ -10,6 +10,7 @@ import {
 	ParseUUIDPipe,
 	Patch,
 	Post,
+	Query,
 	Res,
 	UseGuards,
 } from "@nestjs/common";
@@ -20,11 +21,14 @@ import {
 	IsArray,
 	IsBoolean,
 	IsIn,
+	IsInt,
 	IsOptional,
 	IsString,
 	IsUUID,
 	Matches,
+	Max,
 	MaxLength,
+	Min,
 } from "class-validator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -88,6 +92,18 @@ class AskEmergencyGuidanceDto extends AskQuestionDto {
 class RateChatTurnDto {
 	@IsIn(["USEFUL", "NOT_USEFUL"] satisfies FeedbackRating[])
 	rating!: FeedbackRating;
+}
+
+class TranslateOfflineKnowledgeDto {
+	@IsOptional()
+	@IsIn(["vi", "en"])
+	targetLocale?: "vi" | "en";
+
+	@IsOptional()
+	@IsInt()
+	@Min(1)
+	@Max(100)
+	limit?: number;
 }
 
 @ApiTags("AI Answers")
@@ -191,11 +207,39 @@ export class AiAnswersController {
 	})
 	async offlineKnowledgePack(
 		@CurrentUser() actor: AuthenticatedUser,
+		@Query("locale") locale: string | undefined,
 		@Res({ passthrough: true }) response: ServerResponse
 	) {
-		const pack = await this.service.offlineKnowledgePack(actor);
+		const pack = await this.service.offlineKnowledgePack(actor, locale);
 		response.setHeader("ETag", `"${pack.packVersion}"`);
 		return pack;
+	}
+
+	@Post("offline-knowledge-pack/translate")
+	@Roles(UserRole.ADMIN)
+	@HttpCode(HttpStatus.OK)
+	@Header("Cache-Control", "no-store")
+	@ApiOperation({
+		summary: "Pre-translate untranslated published survival chunks for offline knowledge packs",
+	})
+	async translateOfflineKnowledgePack(
+		@Body() body: TranslateOfflineKnowledgeDto,
+		@Res({ passthrough: true }) response: ServerResponse
+	) {
+		const disconnect = new AbortController();
+		const abort = () => {
+			if (!response.writableEnded) disconnect.abort();
+		};
+		response.once("close", abort);
+		try {
+			return await this.service.translateOfflineKnowledgeChunks(
+				body.targetLocale ?? "vi",
+				body.limit ?? 30,
+				disconnect.signal
+			);
+		} finally {
+			response.off("close", abort);
+		}
 	}
 
 	@Get("answers/:answerId/sources")
