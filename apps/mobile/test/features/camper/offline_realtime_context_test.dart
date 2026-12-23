@@ -182,11 +182,7 @@ void main() {
   const tripId = '00000000-0000-4000-8000-000000000010';
   final now = DateTime.utc(2026, 12, 22, 5, 0); // 12:00 UTC+7
 
-  final sampleSelection = (
-    accountId: accountId,
-    tripId: tripId,
-    version: 3,
-  );
+  final sampleSelection = (accountId: accountId, tripId: tripId, version: 3);
 
   final sampleTrip = OfflineTrip(
     packageId: 'pkg-sontra-v3',
@@ -231,7 +227,13 @@ void main() {
       OfflineHazardSource(
         id: 'NCHMF',
         checkedAt: DateTime.utc(2026, 12, 22, 1, 0), // 08:00 UTC+7
-        validUntil: DateTime.utc(2026, 12, 22, 4, 0), // 11:00 UTC+7 -> expired at 12:00
+        validUntil: DateTime.utc(
+          2026,
+          12,
+          22,
+          4,
+          0,
+        ), // 11:00 UTC+7 -> expired at 12:00
         outcome: OfflineHazardOutcome.activeAlerts,
       ),
     ],
@@ -303,241 +305,317 @@ void main() {
   );
 
   group('asksAboutOfflineRealtime', () {
+    test('distinguishes guidance, time expressions and live conditions', () {
+      for (final question in [
+        'Nước dâng nhanh, làm gì bây giờ?',
+        'Bị bỏng giờ làm sao?',
+        'Trú mưa dưới cây có an toàn không?',
+        'Đi rừng mùa mưa nên mang gì?',
+        'Trời mưa nên chuẩn bị gì khi trekking?',
+        'Chọn áo mưa đi rừng thế nào?',
+        'Dấu hiệu cảnh báo sạt lở là gì?',
+        'Cách gửi vị trí cho cứu hộ khi lạc đường?',
+      ]) {
+        expect(asksAboutOfflineRealtime(question), isFalse, reason: question);
+      }
+      for (final question in [
+        'Gió mạnh không?',
+        'Mùa mưa hôm nay có mưa không?',
+        'Dự báo trời mưa nên mang gì khi đi rừng?',
+        'Cần áo mưa không, có gió lớn không?',
+        'Bây giờ có mưa không?',
+        'Giờ tôi đang ở đâu?',
+        'Có cảnh báo sạt lở mới không?',
+      ]) {
+        expect(asksAboutOfflineRealtime(question), isTrue, reason: question);
+      }
+    });
+
     test('recognizes weather, GPS, checkpoint progress, and alert queries', () {
       expect(asksAboutOfflineRealtime('Thời tiết hôm nay thế nào?'), isTrue);
-      expect(asksAboutOfflineRealtime('Vị trí hiện tại của tôi ở đâu?'), isTrue);
-      expect(asksAboutOfflineRealtime('Điểm checkpoint tiếp theo là gì?'), isTrue);
-      expect(asksAboutOfflineRealtime('Chuyến này có cảnh báo gì không?'), isTrue);
+      expect(
+        asksAboutOfflineRealtime('Vị trí hiện tại của tôi ở đâu?'),
+        isTrue,
+      );
+      expect(
+        asksAboutOfflineRealtime('Điểm checkpoint tiếp theo là gì?'),
+        isTrue,
+      );
+      expect(
+        asksAboutOfflineRealtime('Chuyến này có cảnh báo gì không?'),
+        isTrue,
+      );
       expect(asksAboutOfflineRealtime('Tôi có đang lệch tuyến không?'), isTrue);
     });
 
-    test('does not hijack savedCheckpointQuestionV1 or survival/first-aid queries', () {
-      expect(
-        asksAboutOfflineRealtime('Gói đã lưu có bao nhiêu điểm dừng?'),
-        isFalse,
-      );
-      expect(
-        asksAboutOfflineRealtime('Bị rắn cắn trên đường đi sơ cứu thế nào?'),
-        isFalse,
-      );
-      expect(
-        asksAboutOfflineRealtime('Cách lọc nước suối khi đi rừng?'),
-        isFalse,
-      );
-    });
+    test(
+      'does not hijack savedCheckpointQuestionV1 or survival/first-aid queries',
+      () {
+        expect(
+          asksAboutOfflineRealtime('Gói đã lưu có bao nhiêu điểm dừng?'),
+          isFalse,
+        );
+        expect(
+          asksAboutOfflineRealtime('Bị rắn cắn trên đường đi sơ cứu thế nào?'),
+          isFalse,
+        );
+        expect(
+          asksAboutOfflineRealtime('Cách lọc nước suối khi đi rừng?'),
+          isFalse,
+        );
+      },
+    );
   });
 
   group('resolveOfflineRealtimeAnswer', () {
-    test('reports local checkpoint progress and next stop with package version and UTC+7 timestamp', () {
-      final answer = resolveOfflineRealtimeAnswer(
-        'Điểm checkpoint tiếp theo là gì?',
-        OfflineRealtimeSnapshot(
-          accountId: accountId,
-          now: now,
-          tripSelection: sampleSelection,
-          trip: sampleTrip,
-          arrivals: sampleArrivals,
-        ),
-      );
-
-      expect(answer, isNotNull);
-      expect(answer!.snapshotVersion, 3);
-      expect(answer.packageId, 'pkg-sontra-v3');
-      expect(answer.localTrace?.path, 'OFFLINE_REALTIME_CONTEXT');
-      expect(answer.text, contains('[Ngoại tuyến]'));
-      expect(answer.text, contains('gói ngoại tuyến v3'));
-      expect(answer.text, contains('1/3 điểm dừng'));
-      expect(answer.text, contains('08:05'));
-      expect(answer.text, contains('chưa đồng bộ mạng'));
-      expect(answer.text, contains('Cây Đa Ngàn Năm'));
-    });
-
-    test('reports fresh local GPS and flags stale GPS (>15 min) + OFF_ROUTE status', () {
-      final freshAnswer = resolveOfflineRealtimeAnswer(
-        'Vị trí hiện tại của tôi ở đâu?',
-        OfflineRealtimeSnapshot(
-          accountId: accountId,
-          now: now,
-          tripSelection: sampleSelection,
-          trip: sampleTrip,
-          latestGps: sampleGpsFresh,
-          deviation: const RouteDeviationRecord(
-            navigation: RouteNavigationState.onRoute,
+    test(
+      'reports local checkpoint progress and next stop with package version and UTC+7 timestamp',
+      () {
+        final answer = resolveOfflineRealtimeAnswer(
+          'Điểm checkpoint tiếp theo là gì?',
+          OfflineRealtimeSnapshot(
+            accountId: accountId,
+            now: now,
+            tripSelection: sampleSelection,
+            trip: sampleTrip,
+            arrivals: sampleArrivals,
           ),
-        ),
-      );
-      expect(freshAnswer!.text, contains('16.12151, 108.27314'));
-      expect(freshAnswer.text, contains('11:55'));
-      expect(freshAnswer.text, contains('chưa đồng bộ mạng'));
-      expect(freshAnswer.text, isNot(contains('đã cũ')));
+        );
 
-      final staleOffRoute = resolveOfflineRealtimeAnswer(
-        'Tôi có đang lệch tuyến không?',
-        OfflineRealtimeSnapshot(
-          accountId: accountId,
-          now: now,
-          tripSelection: sampleSelection,
-          trip: sampleTrip,
-          latestGps: sampleGpsStale,
-          deviation: const RouteDeviationRecord(
-            navigation: RouteNavigationState.offRoute,
-          ),
-        ),
-      );
-      expect(staleOffRoute!.text, contains('CẢNH BÁO LỆCH TUYẾN'));
-      expect(staleOffRoute.text, contains('đã cũ'));
-      expect(staleOffRoute.text, contains('40 phút trước'));
-    });
+        expect(answer, isNotNull);
+        expect(answer!.snapshotVersion, 3);
+        expect(answer.packageId, 'pkg-sontra-v3');
+        expect(answer.localTrace?.path, 'OFFLINE_REALTIME_CONTEXT');
+        expect(answer.text, contains('[Ngoại tuyến]'));
+        expect(answer.text, contains('gói ngoại tuyến v3'));
+        expect(answer.text, contains('1/3 điểm dừng'));
+        expect(answer.text, contains('08:05'));
+        expect(answer.text, contains('chưa đồng bộ mạng'));
+        expect(answer.text, contains('Cây Đa Ngàn Năm'));
+      },
+    );
 
-    test('discloses offline limitation without guessing weather and flags expired snapshot hazards', () {
-      final answer = resolveOfflineRealtimeAnswer(
-        'Thời tiết hiện tại thế nào?',
-        OfflineRealtimeSnapshot(
-          accountId: accountId,
-          now: now,
-          tripSelection: sampleSelection,
-          trip: sampleTrip,
-        ),
-      );
-
-      expect(answer, isNotNull);
-      expect(answer!.text, contains('[Ngoại tuyến]'));
-      expect(answer.text, contains('không thể cập nhật dữ liệu thời tiết trực tiếp'));
-      expect(answer.text, contains('không suy đoán'));
-      expect(answer.text, contains('NCHMF'));
-      expect(answer.text, contains('08:00'));
-      expect(answer.text, contains('ĐÃ HẾT HẠN'));
-    });
-
-    test('discloses offline limitation for live alerts while listing bundled warnings', () {
-      final answer = resolveOfflineRealtimeAnswer(
-        'Chuyến này có cảnh báo mới nào không?',
-        OfflineRealtimeSnapshot(
-          accountId: accountId,
-          now: now,
-          tripSelection: sampleSelection,
-          trip: sampleTrip,
-        ),
-      );
-
-      expect(answer, isNotNull);
-      expect(answer!.text, contains('[Ngoại tuyến]'));
-      expect(answer.text, contains('không thể nhận thông báo khẩn cấp mới'));
-      expect(answer.text, contains('không suy đoán'));
-      expect(answer.text, contains('sạt lở nhẹ'));
-      expect(answer.text, contains('ĐÃ HẾT HẠN'));
-    });
-
-    test('isolates accounts (fail-closed) when tripSelection belongs to another user', () {
-      final answer = resolveOfflineRealtimeAnswer(
-        'Vị trí hiện tại của tôi ở đâu?',
-        OfflineRealtimeSnapshot(
-          accountId: otherAccountId,
-          now: now,
-          tripSelection: sampleSelection, // belongs to accountId!
-          trip: sampleTrip,
-          latestGps: sampleGpsFresh,
-        ),
-      );
-
-      expect(answer, isNotNull);
-      expect(answer!.snapshotVersion, isNull);
-      expect(answer.text, isNot(contains('16.12151')));
-      expect(answer.text, contains('Chưa tìm thấy gói chuyến đi đã lưu'));
-    });
-  });
-
-  group('SurvivalChatController offline realtime integration (0 network calls)', () {
-    test('answers weather, GPS, checkpoint, and alert questions offline with zero HTTP calls', () async {
-      final api = _CountingChatApi();
-      final container = ProviderContainer(
-        overrides: [
-          authControllerProvider.overrideWith(
-            () => _StaticAuthController(
-              const AuthUser(
-                id: accountId,
-                email: 'camper@ctms.local',
-                role: UserRole.camper,
-                roles: [UserRole.camper],
-                fullName: 'Camper',
-              ),
+    test(
+      'reports fresh local GPS and flags stale GPS (>15 min) + OFF_ROUTE status',
+      () {
+        final freshAnswer = resolveOfflineRealtimeAnswer(
+          'Vị trí hiện tại của tôi ở đâu?',
+          OfflineRealtimeSnapshot(
+            accountId: accountId,
+            now: now,
+            tripSelection: sampleSelection,
+            trip: sampleTrip,
+            latestGps: sampleGpsFresh,
+            deviation: const RouteDeviationRecord(
+              navigation: RouteNavigationState.onRoute,
             ),
           ),
-          connectivitySourceProvider.overrideWithValue(
-            _OfflineOnlyConnectivity(),
+        );
+        expect(freshAnswer!.text, contains('16.12151, 108.27314'));
+        expect(freshAnswer.text, contains('11:55'));
+        expect(freshAnswer.text, contains('chưa đồng bộ mạng'));
+        expect(freshAnswer.text, isNot(contains('đã cũ')));
+
+        final staleOffRoute = resolveOfflineRealtimeAnswer(
+          'Tôi có đang lệch tuyến không?',
+          OfflineRealtimeSnapshot(
+            accountId: accountId,
+            now: now,
+            tripSelection: sampleSelection,
+            trip: sampleTrip,
+            latestGps: sampleGpsStale,
+            deviation: const RouteDeviationRecord(
+              navigation: RouteNavigationState.offRoute,
+            ),
           ),
-          survivalChatApiProvider.overrideWithValue(api),
-          survivalLocalModelProvider.overrideWithValue(
-            SurvivalLocalModel(enabled: false),
+        );
+        expect(staleOffRoute!.text, contains('CẢNH BÁO LỆCH TUYẾN'));
+        expect(staleOffRoute.text, contains('đã cũ'));
+        expect(staleOffRoute.text, contains('40 phút trước'));
+      },
+    );
+
+    test(
+      'discloses offline limitation without guessing weather and flags expired snapshot hazards',
+      () {
+        final answer = resolveOfflineRealtimeAnswer(
+          'Thời tiết hiện tại thế nào?',
+          OfflineRealtimeSnapshot(
+            accountId: accountId,
+            now: now,
+            tripSelection: sampleSelection,
+            trip: sampleTrip,
           ),
-          survivalOfflineKnowledgeStoreProvider.overrideWithValue(
-            _EmptyOfflineKnowledgeStore(),
+        );
+
+        expect(answer, isNotNull);
+        expect(answer!.text, contains('[Ngoại tuyến]'));
+        expect(
+          answer.text,
+          contains('không thể cập nhật dữ liệu thời tiết trực tiếp'),
+        );
+        expect(answer.text, contains('không suy đoán'));
+        expect(answer.text, contains('NCHMF'));
+        expect(answer.text, contains('08:00'));
+        expect(answer.text, contains('ĐÃ HẾT HẠN'));
+      },
+    );
+
+    test(
+      'discloses offline limitation for live alerts while listing bundled warnings',
+      () {
+        final answer = resolveOfflineRealtimeAnswer(
+          'Chuyến này có cảnh báo mới nào không?',
+          OfflineRealtimeSnapshot(
+            accountId: accountId,
+            now: now,
+            tripSelection: sampleSelection,
+            trip: sampleTrip,
           ),
-          resolveSurvivalTripProvider.overrideWithValue(
-            (String acc, {required bool online}) async =>
-                acc == accountId ? sampleSelection : null,
+        );
+
+        expect(answer, isNotNull);
+        expect(answer!.text, contains('[Ngoại tuyến]'));
+        expect(answer.text, contains('không thể nhận thông báo khẩn cấp mới'));
+        expect(answer.text, contains('không suy đoán'));
+        expect(answer.text, contains('sạt lở nhẹ'));
+        expect(answer.text, contains('ĐÃ HẾT HẠN'));
+      },
+    );
+
+    test(
+      'isolates accounts (fail-closed) when tripSelection belongs to another user',
+      () {
+        final answer = resolveOfflineRealtimeAnswer(
+          'Vị trí hiện tại của tôi ở đâu?',
+          OfflineRealtimeSnapshot(
+            accountId: otherAccountId,
+            now: now,
+            tripSelection: sampleSelection, // belongs to accountId!
+            trip: sampleTrip,
+            latestGps: sampleGpsFresh,
           ),
-          offlineTripProvider(sampleSelection).overrideWith(
-            (ref) async => sampleTrip,
-          ),
-          gpsLogStoreProvider.overrideWithValue(
-            _InMemoryGpsStore({tripId: [sampleGpsFresh]}),
-          ),
-          checkpointArrivalStoreProvider.overrideWithValue(
-            _InMemoryCheckpointStore({tripId: sampleArrivals}),
-          ),
-          routeDeviationStoreProvider.overrideWithValue(
-            _InMemoryDeviationStore({
-              tripId: const RouteDeviationRecord(
-                navigation: RouteNavigationState.offRoute,
-              ),
-            }),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
+        );
 
-      // Ensure auth async notifier finishes loading
-      await container.read(authControllerProvider.future);
-
-      final controller = container.read(survivalChatControllerProvider.notifier);
-
-      Future<SurvivalChatTurn> askAndWait(String q) async {
-        expect(controller.send(q), isTrue);
-        for (var i = 0; i < 40; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          final turns = container.read(survivalChatControllerProvider);
-          if (turns.isNotEmpty && !turns.last.pending) return turns.last;
-        }
-        fail('Timed out waiting for offline reply to: $q');
-      }
-
-      final weatherTurn = await askAndWait('Thời tiết hôm nay sao?');
-      expect(weatherTurn.failure, isNull, reason: 'failure=${weatherTurn.failure?.message}');
-      expect(weatherTurn.answer?.text, contains('[Ngoại tuyến]'));
-      expect(weatherTurn.answer?.text, contains('không suy đoán'));
-      expect(weatherTurn.answer?.localTrace?.path, 'OFFLINE_REALTIME_CONTEXT');
-
-      final gpsTurn = await askAndWait('Tôi đang ở đâu?');
-      expect(gpsTurn.answer?.text, contains('16.12151, 108.27314'));
-      expect(gpsTurn.answer?.text, contains('CẢNH BÁO LỆCH TUYẾN'));
-
-      final cpTurn = await askAndWait('Điểm tiếp theo là gì?');
-      expect(cpTurn.answer?.text, contains('1/3 điểm dừng'));
-      expect(cpTurn.answer?.text, contains('Cây Đa Ngàn Năm'));
-
-      final alertTurn = await askAndWait('Có cảnh báo gì không?');
-      expect(alertTurn.answer?.text, contains('không thể nhận thông báo khẩn cấp mới'));
-      expect(alertTurn.answer?.text, contains('sạt lở nhẹ'));
-
-      // Emergency triage still runs BEFORE offline realtime lookup
-      final emergencyTurn = await askAndWait(
-        'Bạn tôi bất tỉnh không thở được, vị trí ở đâu?',
-      );
-      expect(emergencyTurn.failure?.emergency, isTrue);
-
-      // Zero network requests across all offline turns
-      expect(api.networkCalls, 0);
-    });
+        expect(answer, isNotNull);
+        expect(answer!.snapshotVersion, isNull);
+        expect(answer.text, isNot(contains('16.12151')));
+        expect(answer.text, contains('Chưa tìm thấy gói chuyến đi đã lưu'));
+      },
+    );
   });
+
+  group(
+    'SurvivalChatController offline realtime integration (0 network calls)',
+    () {
+      test(
+        'answers weather, GPS, checkpoint, and alert questions offline with zero HTTP calls',
+        () async {
+          final api = _CountingChatApi();
+          final container = ProviderContainer(
+            overrides: [
+              authControllerProvider.overrideWith(
+                () => _StaticAuthController(
+                  const AuthUser(
+                    id: accountId,
+                    email: 'camper@ctms.local',
+                    role: UserRole.camper,
+                    roles: [UserRole.camper],
+                    fullName: 'Camper',
+                  ),
+                ),
+              ),
+              connectivitySourceProvider.overrideWithValue(
+                _OfflineOnlyConnectivity(),
+              ),
+              survivalChatApiProvider.overrideWithValue(api),
+              survivalLocalModelProvider.overrideWithValue(
+                SurvivalLocalModel(enabled: false),
+              ),
+              survivalOfflineKnowledgeStoreProvider.overrideWithValue(
+                _EmptyOfflineKnowledgeStore(),
+              ),
+              resolveSurvivalTripProvider.overrideWithValue(
+                (String acc, {required bool online}) async =>
+                    acc == accountId ? sampleSelection : null,
+              ),
+              offlineTripProvider(
+                sampleSelection,
+              ).overrideWith((ref) async => sampleTrip),
+              gpsLogStoreProvider.overrideWithValue(
+                _InMemoryGpsStore({
+                  tripId: [sampleGpsFresh],
+                }),
+              ),
+              checkpointArrivalStoreProvider.overrideWithValue(
+                _InMemoryCheckpointStore({tripId: sampleArrivals}),
+              ),
+              routeDeviationStoreProvider.overrideWithValue(
+                _InMemoryDeviationStore({
+                  tripId: const RouteDeviationRecord(
+                    navigation: RouteNavigationState.offRoute,
+                  ),
+                }),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          // Ensure auth async notifier finishes loading
+          await container.read(authControllerProvider.future);
+
+          final controller = container.read(
+            survivalChatControllerProvider.notifier,
+          );
+
+          Future<SurvivalChatTurn> askAndWait(String q) async {
+            expect(controller.send(q), isTrue);
+            for (var i = 0; i < 40; i++) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+              final turns = container.read(survivalChatControllerProvider);
+              if (turns.isNotEmpty && !turns.last.pending) return turns.last;
+            }
+            fail('Timed out waiting for offline reply to: $q');
+          }
+
+          final weatherTurn = await askAndWait('Thời tiết hôm nay sao?');
+          expect(
+            weatherTurn.failure,
+            isNull,
+            reason: 'failure=${weatherTurn.failure?.message}',
+          );
+          expect(weatherTurn.answer?.text, contains('[Ngoại tuyến]'));
+          expect(weatherTurn.answer?.text, contains('không suy đoán'));
+          expect(
+            weatherTurn.answer?.localTrace?.path,
+            'OFFLINE_REALTIME_CONTEXT',
+          );
+
+          final gpsTurn = await askAndWait('Tôi đang ở đâu?');
+          expect(gpsTurn.answer?.text, contains('16.12151, 108.27314'));
+          expect(gpsTurn.answer?.text, contains('CẢNH BÁO LỆCH TUYẾN'));
+
+          final cpTurn = await askAndWait('Điểm tiếp theo là gì?');
+          expect(cpTurn.answer?.text, contains('1/3 điểm dừng'));
+          expect(cpTurn.answer?.text, contains('Cây Đa Ngàn Năm'));
+
+          final alertTurn = await askAndWait('Có cảnh báo gì không?');
+          expect(
+            alertTurn.answer?.text,
+            contains('không thể nhận thông báo khẩn cấp mới'),
+          );
+          expect(alertTurn.answer?.text, contains('sạt lở nhẹ'));
+
+          // Emergency triage still runs BEFORE offline realtime lookup
+          final emergencyTurn = await askAndWait(
+            'Bạn tôi bất tỉnh không thở được, vị trí ở đâu?',
+          );
+          expect(emergencyTurn.failure?.emergency, isTrue);
+
+          // Zero network requests across all offline turns
+          expect(api.networkCalls, 0);
+        },
+      );
+    },
+  );
 }

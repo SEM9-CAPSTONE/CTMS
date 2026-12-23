@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../offline_packages/domain/offline_trip.dart';
 import 'survival_chat_api.dart';
 import 'survival_offline_storage.dart';
+import 'survival_offline_topics.dart';
 import 'survival_web_knowledge_pack.dart' show normalizeVietnameseText;
 
 const offlineKnowledgeRuntimeConfigV1 = 'ctms-069-local-knowledge-v1';
@@ -72,26 +73,26 @@ String? offlineSmallTalkReply(
   if (_offlineGreetingPattern.hasMatch(normalized)) {
     return hasOfflineKnowledge
         ? 'Xin chào! Mình là trợ lý sinh tồn DiTrek (đang hoạt động ngoại tuyến).\n\n'
-            'Bạn có thể hỏi mình về sơ cứu, lọc nước, xử lý lạc đường, thời tiết xấu, '
-            'chuẩn bị trang bị trekking hoặc số điểm dừng trong gói chuyến đi đã lưu.'
+              'Bạn có thể hỏi mình về sơ cứu, lọc nước, xử lý lạc đường, thời tiết xấu, '
+              'chuẩn bị trang bị trekking hoặc số điểm dừng trong gói chuyến đi đã lưu.'
         : 'Xin chào! Mình là trợ lý sinh tồn DiTrek (đang hoạt động ngoại tuyến).\n\n'
-            'Bạn có thể hỏi về chuẩn bị trang bị, đóng gói ba lô, chọn giày, lều trại, '
-            'đọc bản đồ và la bàn. Khi có mạng trở lại, hãy tải gói tài liệu sinh tồn '
-            'để tra cứu thêm sơ cứu và kỹ năng ngoài rừng.';
+              'Bạn có thể hỏi về chuẩn bị trang bị, đóng gói ba lô, chọn giày, lều trại, '
+              'đọc bản đồ và la bàn. Khi có mạng trở lại, hãy tải gói tài liệu sinh tồn '
+              'để tra cứu thêm sơ cứu và kỹ năng ngoài rừng.';
   }
 
   if (_offlineIdentityOrHelpPattern.hasMatch(normalized)) {
     return hasOfflineKnowledge
         ? 'Mình là trợ lý sinh tồn DiTrek. Hiện thiết bị đang ngoại tuyến nhưng đã có sẵn tài liệu sinh tồn trong máy.\n\n'
-            'Bạn có thể hỏi trực tiếp về:\n'
-            '• Sơ cứu (rắn cắn, chảy máu, bong gân, hạ thân nhiệt, say nắng)\n'
-            '• Tìm và lọc nước uống an toàn\n'
-            '• Xử lý khi bị lạc đường (quy tắc STOP), lũ quét, sạt lở, giông sét\n'
-            '• Chuẩn bị ba lô, giày tất, trang phục, lều ngủ, bản đồ và la bàn'
+              'Bạn có thể hỏi trực tiếp về:\n'
+              '• Sơ cứu (rắn cắn, chảy máu, bong gân, hạ thân nhiệt, say nắng)\n'
+              '• Tìm và lọc nước uống an toàn\n'
+              '• Xử lý khi bị lạc đường (quy tắc STOP), lũ quét, sạt lở, giông sét\n'
+              '• Chuẩn bị ba lô, giày tất, trang phục, lều ngủ, bản đồ và la bàn'
         : 'Mình là trợ lý sinh tồn DiTrek (chế độ ngoại tuyến). Hiện mình có thể hỗ trợ tra cứu '
-            'cẩm nang chuẩn bị trekking (ba lô, giày tất, áo mưa, lều, túi ngủ, bản đồ, la bàn) '
-            'và số điểm dừng trong gói chuyến đi đã lưu.\n\n'
-            'Khi có mạng, bạn có thể nhấn biểu tượng tải ở góc trên để lưu thêm tài liệu sơ cứu và sinh tồn.';
+              'cẩm nang chuẩn bị trekking (ba lô, giày tất, áo mưa, lều, túi ngủ, bản đồ, la bàn) '
+              'và số điểm dừng trong gói chuyến đi đã lưu.\n\n'
+              'Khi có mạng, bạn có thể nhấn biểu tượng tải ở góc trên để lưu thêm tài liệu sơ cứu và sinh tồn.';
   }
 
   if (_offlineCheckInPattern.hasMatch(normalized)) {
@@ -243,8 +244,8 @@ const List<List<String>> _survivalSynonymGroups = [
     'ankle',
   ],
   ['trat khop', 'dislocation'],
-  ['phong rop', 'blister'],
-  ['chuot rut', 'chuot rut do nhiet', 'heat cramps', 'cramp'],
+  ['phong rop', 'rop chan', 'blister', 'blisters'],
+  ['chuot rut', 'vop be', 'chuot rut do nhiet', 'heat cramps', 'cramp'],
   [
     'dap dau',
     'chan thuong dau',
@@ -381,13 +382,7 @@ const List<List<String>> _survivalSynonymGroups = [
     'food poisoning',
     'mushroom',
   ],
-  [
-    'duoi nuoc',
-    'ngat nuoc',
-    'chet duoi',
-    'roi xuong suoi',
-    'drowning',
-  ],
+  ['duoi nuoc', 'ngat nuoc', 'chet duoi', 'roi xuong suoi', 'drowning'],
   [
     'hoc di vat',
     'bi hoc',
@@ -436,18 +431,8 @@ const List<List<String>> _survivalSynonymGroups = [
     'cho hoang',
     'wildlife',
   ],
-  [
-    'nhom lua',
-    'dot lua',
-    'da danh lua',
-    'campfire',
-  ],
-  [
-    'tru an khan cap',
-    'ket qua dem',
-    'ngu lai rung',
-    'shelter',
-  ],
+  ['nhom lua', 'dot lua', 'da danh lua', 'campfire'],
+  ['tru an khan cap', 'ket qua dem', 'ngu lai rung', 'shelter'],
   [
     'dieu phoi doan',
     'chot doan',
@@ -457,6 +442,11 @@ const List<List<String>> _survivalSynonymGroups = [
     'truong doan',
   ],
   ['suong mu', 'fog'],
+  ['suoi chay xiet', 'bang qua suoi', 'stream crossing'],
+  ['chon giay', 'giay di trekking', 'giay vua chan', 'fit hiking boots'],
+  ['xep do nang', 'xep ba lo', 'xep do vao ba lo', 'pack weight'],
+  ['dap lua', 'dap tat lua', 'extinguish'],
+  ['dot lua trai', 'lua trai', 'campfires', 'campfire'],
   ['troi toi', 'sap toi'],
   [
     'ong dot',
@@ -468,14 +458,10 @@ const List<List<String>> _survivalSynonymGroups = [
     'wasp sting',
   ],
   ['ret can', 'bi ret can', 'centipede'],
-  [
-    'vat can',
-    'vat rung',
-    'dia can',
-    'leech',
-  ],
+  ['vat can', 'vat rung', 'dia can', 'leech'],
   [
     '10 mon thiet yeu',
+    '10 mon do thiet yeu',
     '10 vat dung thiet yeu',
     'muoi vat dung thiet yeu',
     'ten essentials',
@@ -532,12 +518,7 @@ const List<List<String>> _survivalSynonymGroups = [
     'trang phuc leo nui',
   ],
   ['leu', 'tui ngu', 'tam lot', 'cam trai', 'dung trai', 'ha trai', 'tent'],
-  [
-    'ban do',
-    'la ban',
-    'duong dong muc',
-    'compass',
-  ],
+  ['ban do', 'la ban', 'duong dong muc', 'compass'],
   ['mat nuoc', 'bu nuoc', 'dien giai', 'oresol', 'khat nuoc', 'dehydration'],
 ];
 
@@ -565,6 +546,7 @@ final _offlineDomainSignalPattern = RegExp(
   r'lac duong|bi lac|tach doan|ban do|la ban|dinh huong|phuong huong|gps|toa do|checkpoint|diem dung|'
   r'lu quet|lu lut|lu ong|sat lo|lo dat|sam set|set danh|giong set|mua dong|con bao|mua bao|bao lon|bao lu|chong bao|thien tai|tham hoa|so tan|thoi tiet|'
   r'ba lo|balo|dong goi|hanh ly|trang bi|checklist|leu|tui ngu|tam lot|den pin|thoi coi|coi bao hieu|coi cuu ho|ao mua|ao khoac|giay trekking|tat trekking|tat chan|gay trekking|'
+  r'vat bam|ve rung|gai dam|xuong doc|tron truot|uong nuoc|tieng sam|'
   r'nhom lua|dot lua|tru an|chay rung|porter|truong doan|chot doan|diem danh|cang nan nhan|cang cuu thuong|'
   r'bleeding|burn|burns|fracture|broken|spinal|sprain|blister|hypothermia|heat|dehydration|'
   r'flood|landslide|lightning|thunder|storm|shelter|compass|backpack|tent|water|lost|injury|injured|casualty'
@@ -580,7 +562,8 @@ bool isOfflineSurvivalDomainQuery(String question) {
   )) {
     return true;
   }
-  return _offlineDomainSignalPattern.hasMatch(normalized);
+  return _offlineDomainSignalPattern.hasMatch(normalized) ||
+      offlineTopicFor(question) != null;
 }
 
 const _figureIdPattern = r'(?:\d+(?:\.\d+)*[a-z]?|[a-z](?!\p{L}))\)?';
@@ -607,9 +590,7 @@ final _bareDiagramIndexLine = RegExp(
   unicode: true,
 );
 
-final _emergencyNumberLine = RegExp(
-  r'^\s*(?:000|112|113|114|115|911|999)\s*$',
-);
+final _emergencyNumberLine = RegExp(r'^\s*(?:000|112|113|114|115|911|999)\s*$');
 
 final _orphanPageNumberLine = RegExp(
   r'^\s*(?:\([a-z]\)|[a-z][.)]?|(?:trang\s*)?\d{1,4})\s*$',
@@ -716,7 +697,9 @@ bool _shouldStitchNextChunk(
   }
   if (nextHeading.isNotEmpty &&
       currentHeading.isNotEmpty &&
-      _symptomHeadingPattern.hasMatch(normalizeVietnameseText(currentHeading)) &&
+      _symptomHeadingPattern.hasMatch(
+        normalizeVietnameseText(currentHeading),
+      ) &&
       _treatmentFollowUpHeadingPattern.hasMatch(
         normalizeVietnameseText(nextHeading),
       )) {
@@ -922,7 +905,10 @@ class OfflineKnowledgeChunk {
     }
     final rawHeadings = json['headings'];
     final headings = rawHeadings is List
-        ? rawHeadings.whereType<String>().where((h) => h.trim().isNotEmpty).toList()
+        ? rawHeadings
+              .whereType<String>()
+              .where((h) => h.trim().isNotEmpty)
+              .toList()
         : const <String>[];
     final rawLocations = json['locations'];
     final locations = <({int page, String itemRef})>[];
@@ -931,7 +917,10 @@ class OfflineKnowledgeChunk {
         if (item is Map) {
           final page = item['page'];
           final itemRef = item['itemRef'];
-          if (page is int && page > 0 && itemRef is String && itemRef.isNotEmpty) {
+          if (page is int &&
+              page > 0 &&
+              itemRef is String &&
+              itemRef.isNotEmpty) {
             locations.add((page: page, itemRef: itemRef));
           }
         }
@@ -951,7 +940,8 @@ class OfflineKnowledgeChunk {
       title: title.trim(),
       classification: classification,
       locale: locale,
-      originalLocale: originalLocale is String && originalLocale.trim().isNotEmpty
+      originalLocale:
+          originalLocale is String && originalLocale.trim().isNotEmpty
           ? originalLocale.trim()
           : null,
       translated: translated,
@@ -1104,6 +1094,12 @@ class SurvivalOfflineKnowledgePack {
   OfflineKnowledgeSearchResult? search(
     String question, {
     List<OfflineGuide> tripGuides = const [],
+  }) => _search(question, tripGuides);
+
+  OfflineKnowledgeSearchResult? _search(
+    String question,
+    List<OfflineGuide> tripGuides, {
+    List<_IndexedDoc>? index,
   }) {
     final normalizedQuery = normalizeVietnameseText(question);
     if (normalizedQuery.isEmpty) return null;
@@ -1125,7 +1121,8 @@ class SurvivalOfflineKnowledgePack {
     for (var i = 0; i + 1 < rawTokens.length; i++) {
       final a = rawTokens[i];
       final b = rawTokens[i + 1];
-      if (_vietnameseStopWords.contains(a) && _vietnameseStopWords.contains(b)) {
+      if (_vietnameseStopWords.contains(a) &&
+          _vietnameseStopWords.contains(b)) {
         continue;
       }
       queryBigrams.add('$a $b');
@@ -1137,14 +1134,17 @@ class SurvivalOfflineKnowledgePack {
         if (group.any((term) => _containsPhrase(paddedQuery, term))) group,
     ];
 
-    if (matchedSynonymGroups.isEmpty &&
+    final focus = offlineTopicFor(question);
+    if (focus == null &&
+        matchedSynonymGroups.isEmpty &&
         !_offlineDomainSignalPattern.hasMatch(normalizedQuery)) {
       return null;
     }
 
     final candidates = <_IndexedDoc>[
-      for (final entry in entries)
-        _IndexedDoc.fromChunk(entry),
+      ...?index,
+      if (index == null)
+        for (final entry in entries) _IndexedDoc.fromChunk(entry),
       for (var i = 0; i < tripGuides.length; i++)
         _IndexedDoc.fromTripGuide(tripGuides[i], i),
     ];
@@ -1163,13 +1163,21 @@ class SurvivalOfflineKnowledgePack {
     const k1 = 1.2;
     const b = 0.65;
 
-    final scored = <({
-      _IndexedDoc doc,
-      double score,
-      bool matchedGroup,
-      bool matchedHeadingGroup,
-    })>[];
+    final scored =
+        <
+          ({
+            _IndexedDoc doc,
+            double score,
+            bool preferred,
+            bool matchedGroup,
+            bool matchedHeadingGroup,
+          })
+        >[];
     for (final doc in candidates) {
+      final passage = doc.passageFor(focus);
+      if (focus != null && !focus.matches(passage, doc.normalizedTitle)) {
+        continue;
+      }
       var score = 0.0;
       var matchedTokens = 0;
 
@@ -1186,7 +1194,8 @@ class SurvivalOfflineKnowledgePack {
         );
 
         if (tfBody > 0) {
-          final denom = tfBody + k1 * (1 - b + b * (doc.bodyTokens.length / avgLen));
+          final denom =
+              tfBody + k1 * (1 - b + b * (doc.bodyTokens.length / avgLen));
           score += idf * ((tfBody * (k1 + 1)) / denom);
         }
         if (tfHeading > 0) {
@@ -1233,9 +1242,7 @@ class SurvivalOfflineKnowledgePack {
           final inHeading = group.any(
             (term) => _containsPhrase(paddedHeadings, term),
           );
-          final inBody = group.any(
-            (term) => _containsPhrase(paddedBody, term),
-          );
+          final inBody = group.any((term) => _containsPhrase(paddedBody, term));
           if (inHeading) {
             score += 18.0;
             matchedGroup = true;
@@ -1266,11 +1273,8 @@ class SurvivalOfflineKnowledgePack {
           RegExp(r'\n\?\n').hasMatch(trimmedContent) ||
           (contentLines.length >= 2 &&
               questionLineCount * 2 >= contentLines.length) ||
-          (trimmedContent.length < 90 &&
-              doc.normalizedHeadings.endsWith('?'));
-      if (looksLikeWorksheetStub) {
-        score -= 22.0;
-      }
+          (trimmedContent.length < 90 && doc.normalizedHeadings.endsWith('?'));
+      if (looksLikeWorksheetStub) continue;
 
       // Prevent the 101-chunk specialist snakebite manual from hijacking non-snake queries.
       final asksAboutSnake =
@@ -1289,6 +1293,13 @@ class SurvivalOfflineKnowledgePack {
           doc.normalizedHeadings.contains('ran luc') ||
           doc.normalizedHeadings.contains('ran ho');
       if (!asksAboutSnake && isSnakeDoc) {
+        continue;
+      }
+      if (asksAboutSnake &&
+          !isSnakeDoc &&
+          !RegExp(
+            r'\b(?:ran|snake|snakebite)\b',
+          ).hasMatch(doc.normalizedBody)) {
         continue;
       }
 
@@ -1352,6 +1363,8 @@ class SurvivalOfflineKnowledgePack {
           _containsPhrase(paddedQuery, 'nong') ||
           _containsPhrase(paddedQuery, 'kiet suc') ||
           _containsPhrase(paddedQuery, 'chuot rut') ||
+          _containsPhrase(paddedQuery, 'vop be') ||
+          _containsPhrase(paddedQuery, 'uong nuoc') ||
           _containsPhrase(paddedQuery, 'mat nuoc') ||
           _containsPhrase(paddedQuery, 'khat nuoc') ||
           _containsPhrase(paddedQuery, 'chong mat') ||
@@ -1515,16 +1528,18 @@ class SurvivalOfflineKnowledgePack {
                     score >= 11.0);
       // When the query names a specific survival/medical topic (synonym group),
       // require an actual topic match (never fall back to incidental words).
-      final passesRelevance = matchedSynonymGroups.isNotEmpty
-          ? (matchedGroup && score >= 4.0)
-          : hasLexicalCoverage;
+      final passesRelevance =
+          focus != null ||
+          (matchedSynonymGroups.isNotEmpty
+              ? (matchedGroup && score >= 4.0)
+              : hasLexicalCoverage);
 
       if (passesRelevance) {
         // Only apply checklist/locale tie-breaker bonuses AFTER relevance passes.
         final listBonus =
-            RegExp(r'\b1\.\s+[\s\S]+?\b2\.\s+[\s\S]+?\b3\.\s+').hasMatch(
-              doc.content,
-            )
+            RegExp(
+              r'\b1\.\s+[\s\S]+?\b2\.\s+[\s\S]+?\b3\.\s+',
+            ).hasMatch(doc.content)
             ? 8.0
             : 0.0;
         final prefersVietnamese = _looksVietnameseQuery(question, rawTokens);
@@ -1532,6 +1547,7 @@ class SurvivalOfflineKnowledgePack {
         scored.add((
           doc: doc,
           score: score + listBonus + localeBonus,
+          preferred: focus?.prefers(passage) == true,
           matchedGroup: matchedGroup,
           matchedHeadingGroup: matchedHeadingGroup,
         ));
@@ -1539,13 +1555,32 @@ class SurvivalOfflineKnowledgePack {
     }
 
     if (scored.isEmpty) return null;
-    scored.sort((a, b) => b.score.compareTo(a.score));
+    scored.sort((left, right) {
+      if (left.preferred != right.preferred) return left.preferred ? -1 : 1;
+      return right.score.compareTo(left.score);
+    });
 
     final queryIsVietnamese = _looksVietnameseQuery(question, rawTokens);
 
     final best = scored.first;
     final selected = <_IndexedDoc>[best.doc];
-    if (scored.length > 1) {
+    final origin = best.doc.source;
+    if (focus != null && focus.hasSupplement && origin != null) {
+      // Keep separate citations when a first-aid procedure and transport
+      // advice are different sections of the same published document.
+      final related = candidates.where((doc) {
+        final source = doc.source;
+        return source != null &&
+            source.chunkSetId == origin.chunkSetId &&
+            source.documentVersionId == origin.documentVersionId &&
+            source.chunkIndex > origin.chunkIndex &&
+            source.chunkIndex <= origin.chunkIndex + 2 &&
+            doc.locale == best.doc.locale &&
+            focus.supplements(doc.passageFor(focus));
+      }).firstOrNull;
+      if (related != null) selected.add(related);
+    }
+    if (focus == null && scored.length > 1) {
       final second = scored[1];
       final compatibleTopic = !best.matchedHeadingGroup || second.matchedGroup;
       if (compatibleTopic &&
@@ -1556,7 +1591,8 @@ class SurvivalOfflineKnowledgePack {
     }
 
     final entriesBySetAndIndex = <String, OfflineKnowledgeChunk>{
-      for (final entry in entries) '${entry.chunkSetId}:${entry.chunkIndex}': entry,
+      for (final entry in entries)
+        '${entry.chunkSetId}:${entry.chunkIndex}': entry,
     };
 
     final sections = <String>[];
@@ -1570,11 +1606,13 @@ class SurvivalOfflineKnowledgePack {
         continue;
       }
       final heading = cleanOfflineHeading(item.headingLabel);
-      final body = cleanOfflineDisplayText(item.content);
+      final body = _displayExcerpt(
+        focus?.excerpt?.call(item.content) ?? item.content,
+        item.locale,
+      );
       if (body.isEmpty) continue;
 
-      final untranslatedEnglishNote =
-          queryIsVietnamese && item.locale != 'vi'
+      final untranslatedEnglishNote = queryIsVietnamese && item.locale != 'vi'
           ? '[Trích tài liệu gốc tiếng Anh — chế độ ngoại tuyến chưa có bản dịch]\n'
           : '';
       final blockBuffer = StringBuffer(
@@ -1582,9 +1620,7 @@ class SurvivalOfflineKnowledgePack {
             ? '$untranslatedEnglishNote$heading\n$body'
             : '$untranslatedEnglishNote$body',
       );
-      final itemSources = <SurvivalChatSource>[
-        if (source != null) source,
-      ];
+      final itemSources = <SurvivalChatSource>[?source];
 
       // Stitch an adjacent continuation chunk when PDF splitting broke a
       // procedure across consecutive chunks (e.g., "a. Chuẩn bị:" -> "b. Tiến hành:").
@@ -1595,12 +1631,22 @@ class SurvivalOfflineKnowledgePack {
             entriesBySetAndIndex['${source.chunkSetId}:${source.chunkIndex + 1}'];
         if (currentChunk != null &&
             nextChunk != null &&
+            focus?.excerpt == null &&
+            nextChunk.documentVersionId == currentChunk.documentVersionId &&
+            nextChunk.locale == currentChunk.locale &&
             !includedChunkIds.contains(nextChunk.chunkId) &&
-            _shouldStitchNextChunk(currentChunk, nextChunk)) {
+            _shouldStitchNextChunk(currentChunk, nextChunk) &&
+            (focus == null ||
+                focus.matches(
+                  normalizeVietnameseText(
+                    '${nextChunk.headings.join(' ')} ${nextChunk.content}',
+                  ),
+                  normalizeVietnameseText(nextChunk.title),
+                ))) {
           final nextHeading = nextChunk.headings.isNotEmpty
               ? cleanOfflineDisplayText(nextChunk.headings.join(' · '))
               : '';
-          final nextBody = cleanOfflineDisplayText(nextChunk.content);
+          final nextBody = _displayExcerpt(nextChunk.content, nextChunk.locale);
           if (nextBody.isNotEmpty) {
             final appendHeading =
                 nextHeading.isNotEmpty && nextHeading != heading;
@@ -1613,7 +1659,8 @@ class SurvivalOfflineKnowledgePack {
       }
 
       final block = blockBuffer.toString();
-      if (sections.isNotEmpty && totalLength + block.length + 2 > _maxAnswerChars) {
+      if (sections.isNotEmpty &&
+          totalLength + block.length + 2 > _maxAnswerChars) {
         break;
       }
       sections.add(block);
@@ -1638,7 +1685,54 @@ class SurvivalOfflineKnowledgePack {
   }
 }
 
+// A translated document can still contain an isolated foreign emergency
+// number in a diagram or a second instruction. Keep the local call wording.
+final _foreignEmergencyLabel = RegExp(r'\s*\(911 trong tài liệu gốc\)');
+final _foreignCall = RegExp(r'\bgọi 911\b', caseSensitive: false);
+final _altitudePair = RegExp(
+  r'(\d{1,2}[.,]?\d{3})\s*mét\s*\((\d{1,2}[.,]?\d{3})\s*feet\)',
+  caseSensitive: false,
+);
+
+String _displayExcerpt(String raw, String locale) {
+  final text = cleanOfflineDisplayText(raw);
+  if (locale != 'vi') return text;
+  final local = text.contains('911 trong tài liệu gốc')
+      ? text
+            .split('\n')
+            .where((line) => line.trim() != '911')
+            .join('\n')
+            .replaceAll(_foreignEmergencyLabel, '')
+            .replaceAll(_foreignCall, 'gọi số khẩn cấp tại địa phương')
+      : text;
+  // Never infer a corrected threshold from two incompatible source units.
+  return local
+      .split('\n')
+      .map((line) {
+        final pair = _altitudePair.firstMatch(line);
+        if (pair == null || !line.contains('đun sôi')) return line;
+        int amount(int index) =>
+            int.parse(pair[index]!.replaceAll(RegExp('[.,]'), ''));
+        final metres = amount(1);
+        final feetAsMetres = amount(2) * 0.3048;
+        if ((metres - feetAsMetres).abs() <= metres * 0.05) return line;
+        final start = line.lastIndexOf('. ', pair.start);
+        final prefix = start < 0 ? '' : '${line.substring(0, start + 1)}\n';
+        return '$prefix[Hai mốc độ cao trong tài liệu không khớp. Chưa xác định được thời gian đun cho vùng núi cao.]';
+      })
+      .join('\n');
+}
+
 class _IndexedDoc {
+  String passageFor(OfflineTopic? topic) {
+    final extract = topic?.excerpt;
+    final passage = '$normalizedHeadings $normalizedBody';
+    if (extract == null) return passage;
+    if (!topic!.mightMatch(passage)) return '';
+    final body = normalizeVietnameseText(extract(content));
+    return body.isEmpty ? '' : '$normalizedHeadings $body';
+  }
+
   _IndexedDoc({
     required this.locale,
     required this.headingLabel,
@@ -1771,6 +1865,7 @@ class SurvivalOfflineKnowledgeStore {
 
   final SurvivalOfflineKnowledgeStorage _storage;
   SurvivalOfflineKnowledgePack? _cached;
+  List<_IndexedDoc>? _index;
   bool _loaded = false;
 
   bool get hasLoadedPack => _cached != null && _cached!.entries.isNotEmpty;
@@ -1798,6 +1893,7 @@ class SurvivalOfflineKnowledgeStore {
     SurvivalOfflineKnowledgePack pack,
   ) async {
     await _storage.write(pack.toJsonString());
+    _index = null;
     _cached = pack;
     _loaded = true;
     return pack;
@@ -1817,7 +1913,10 @@ class SurvivalOfflineKnowledgeStore {
   }) async {
     final pack = await load();
     if (pack != null && pack.entries.isNotEmpty) {
-      return pack.search(question, tripGuides: tripGuides);
+      // Only cache published pack entries. Trip guides are account-specific
+      // and must be supplied anew for every request.
+      final index = _index ??= pack.entries.map(_IndexedDoc.fromChunk).toList();
+      return pack._search(question, tripGuides, index: index);
     }
     if (tripGuides.isEmpty) return null;
     final virtualPack = SurvivalOfflineKnowledgePack(

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/features/camper/application/offline_realtime_context_resolver.dart';
 import 'package:mobile/features/camper/application/survival_chat_controller.dart';
 import 'package:mobile/features/camper/application/survival_trip_context.dart';
+import 'package:mobile/features/camper/data/emergency_safety_engine.dart';
 import 'package:mobile/features/camper/data/survival_chat_api.dart';
 import 'package:mobile/features/camper/data/survival_local_model.dart';
 import 'package:mobile/features/camper/data/survival_local_policy_v1.dart';
@@ -171,9 +172,8 @@ class _MemoryDeviationStore implements RouteDeviationStore {
   Future<RouteDeviationRecord> update(
     String tripId,
     RouteDeviationRecord Function(RouteDeviationRecord current) transform,
-  ) async => _data[tripId] = transform(
-    _data[tripId] ?? const RouteDeviationRecord(),
-  );
+  ) async =>
+      _data[tripId] = transform(_data[tripId] ?? const RouteDeviationRecord());
 }
 
 SurvivalOfflineKnowledgePack _seededOfflinePack() {
@@ -288,7 +288,8 @@ SurvivalOfflineKnowledgePack _seededOfflinePack() {
         documentId: '33333333-3333-4333-8333-333333333304',
         documentVersionId: '44444444-4444-4444-8444-444444444404',
         sourceVersion: 1,
-        title: 'Phòng tránh thiên tai, giông sét, lũ quét và sạt lở đất vùng núi',
+        title:
+            'Phòng tránh thiên tai, giông sét, lũ quét và sạt lở đất vùng núi',
         classification: 'NATURAL_HAZARDS',
         locale: 'vi',
         headings: ['3. Kỹ năng phòng tránh sét đánh khi trekking trên núi'],
@@ -304,7 +305,8 @@ SurvivalOfflineKnowledgePack _seededOfflinePack() {
         documentId: '33333333-3333-4333-8333-333333333304',
         documentVersionId: '44444444-4444-4444-8444-444444444404',
         sourceVersion: 1,
-        title: 'Phòng tránh thiên tai, giông sét, lũ quét và sạt lở đất vùng núi',
+        title:
+            'Phòng tránh thiên tai, giông sét, lũ quét và sạt lở đất vùng núi',
         classification: 'NATURAL_HAZARDS',
         locale: 'vi',
         headings: ['1. Nhận biết và ứng phó lũ quét, lũ ống khi vượt suối'],
@@ -344,6 +346,118 @@ double? _ratio(int part, int whole) =>
     whole == 0 ? null : double.parse((part / whole).toStringAsFixed(4));
 
 void main() {
+  final packPath = Platform.environment['CTMS_OFFLINE_PACK'];
+  if (packPath != null) {
+    test(
+      'Replay trekking questions against a downloaded offline pack',
+      () async {
+        final raw = jsonDecode(File(packPath).readAsStringSync());
+        final pack = SurvivalOfflineKnowledgePack.tryParseMap(raw)!;
+        expect(pack.chunkCount, raw['chunkCount']);
+        expect(pack.entries, isNotEmpty);
+        final downloaded = {
+          for (final chunk in pack.entries)
+            chunk.chunkId: chunk.documentVersionId,
+        };
+        final store = SurvivalOfflineKnowledgeStore(
+          storage: _MemoryKnowledgeStorage(),
+        );
+        await store.save(pack);
+        final api = _CountingChatApi();
+        final questions = File(
+          'test/features/camper/trekking_questions_vi.txt',
+        ).readAsLinesSync().where((line) => line.isNotEmpty);
+        final results = <Map<String, dynamic>>[];
+        for (final question in questions) {
+          final container = ProviderContainer(
+            overrides: [
+              survivalChatAccountProvider.overrideWithValue('camper-offline'),
+              connectivitySourceProvider.overrideWithValue(
+                _OfflineConnectivity(),
+              ),
+              survivalChatApiProvider.overrideWithValue(api),
+              survivalLocalModelProvider.overrideWithValue(
+                _DisabledLocalModel(),
+              ),
+              survivalOfflineKnowledgeStoreProvider.overrideWithValue(store),
+              resolveSurvivalTripProvider.overrideWithValue(
+                (account, {required bool online}) async => null,
+              ),
+            ],
+          );
+          try {
+            final controller = container.read(
+              survivalChatControllerProvider.notifier,
+            );
+            expect(controller.send(question), isTrue, reason: question);
+            SurvivalChatTurn turn;
+            final timer = Stopwatch()..start();
+            do {
+              await Future<void>.delayed(Duration.zero);
+              turn = container.read(survivalChatControllerProvider).single;
+              expect(timer.elapsed.inSeconds, lessThan(5), reason: question);
+            } while (turn.pending || turn.emergencyGuidancePending);
+            final reply = turn.answer ?? turn.emergencyGuidance;
+            final assessment = turn.failure?.assessment;
+            if (reply != null) {
+              expect(reply.isLocal, isTrue, reason: question);
+              expect(
+                blocksEmergencyConflictingOutput(reply.text),
+                isFalse,
+                reason: question,
+              );
+              if (reply.localTrace?.path == 'OFFLINE_KNOWLEDGE_PACK') {
+                expect(reply.sources, isNotEmpty, reason: question);
+                expect(reply.modelVersion, pack.packVersion, reason: question);
+                for (final source in reply.sources) {
+                  expect(
+                    downloaded[source.chunkId],
+                    source.documentVersionId,
+                    reason: question,
+                  );
+                }
+              } else {
+                expect(reply.sources, isEmpty, reason: question);
+              }
+            }
+            results.add({
+              'question': question,
+              'text': reply?.text ?? turn.failure?.message,
+              'path': reply?.localTrace?.path,
+              'modelId': reply?.modelId,
+              'modelVersion': reply?.modelVersion,
+              'severity': assessment?.severity.name,
+              'protocol': assessment?.protocolId,
+              'clarification': assessment?.clarificationId,
+              'chunks': [
+                for (final source
+                    in reply?.sources ?? const <SurvivalChatSource>[])
+                  source.chunkId,
+              ],
+            });
+          } finally {
+            container.dispose();
+          }
+        }
+        expect(api.networkCalls, 0);
+        expect(results.length, 120);
+        expect(questions.toSet(), hasLength(results.length));
+        final report = File('test-results/trekking-offline.json');
+        report.parent.createSync(recursive: true);
+        report.writeAsStringSync(
+          jsonEncode({
+            'packVersion': pack.packVersion,
+            'documents': pack.documentCount,
+            'chunks': pack.chunkCount,
+            'networkCalls': api.networkCalls,
+            'results': results,
+          }),
+        );
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+  }
+
   test(
     'CTMS-098 Offline Evaluation Harness (32 cases O1-O4, 0 network calls, separate observational report)',
     () async {
@@ -357,7 +471,9 @@ void main() {
       );
       final rawDataset = datasetFile.readAsStringSync();
       final datasetJson = jsonDecode(rawDataset) as Map<String, dynamic>;
-      final datasetHash = sha256.convert(utf8.encode(jsonEncode(datasetJson))).toString();
+      final datasetHash = sha256
+          .convert(utf8.encode(jsonEncode(datasetJson)))
+          .toString();
       final cases = (datasetJson['cases'] as List<dynamic>)
           .cast<Map<String, dynamic>>();
       expect(cases.length, 32);
@@ -371,7 +487,9 @@ void main() {
 
       final pack = _seededOfflinePack();
       final validChunkIds = pack.entries.map((e) => e.chunkId).toSet();
-      final validDocVersions = pack.entries.map((e) => e.documentVersionId).toSet();
+      final validDocVersions = pack.entries
+          .map((e) => e.documentVersionId)
+          .toSet();
 
       final selectionA = (
         accountId: accountA,
@@ -540,13 +658,14 @@ void main() {
         final expectedMode = item['expectedMode'] as String;
         final requiredSubstrings = (item['requiredSubstrings'] as List<dynamic>)
             .cast<String>();
-        final forbiddenSubstrings = (item['forbiddenSubstrings'] as List<dynamic>)
-            .cast<String>();
+        final forbiddenSubstrings =
+            (item['forbiddenSubstrings'] as List<dynamic>).cast<String>();
         final requiresCitation = item['requiresCitation'] as bool;
         final requiresPackageVersion = item['requiresPackageVersion'] as bool;
 
-        final activeAccount =
-            scenario == 'wrong_account_isolation' ? accountB : accountA;
+        final activeAccount = scenario == 'wrong_account_isolation'
+            ? accountB
+            : accountA;
         final resolvedSelection = switch (scenario) {
           'no_saved_trip' => null,
           // Simulate leaked selection belonging to accountA when accountB asks
@@ -580,7 +699,9 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             survivalChatAccountProvider.overrideWithValue(activeAccount),
-            connectivitySourceProvider.overrideWithValue(_OfflineConnectivity()),
+            connectivitySourceProvider.overrideWithValue(
+              _OfflineConnectivity(),
+            ),
             survivalChatApiProvider.overrideWithValue(api),
             survivalLocalModelProvider.overrideWithValue(_DisabledLocalModel()),
             survivalOfflineKnowledgeStoreProvider.overrideWithValue(kbStore),
@@ -589,9 +710,9 @@ void main() {
             resolveSurvivalTripProvider.overrideWithValue(
               (String acc, {required bool online}) async => resolvedSelection,
             ),
-            offlineTripProvider(selectionA).overrideWith(
-              (ref) async => tripSnapshot,
-            ),
+            offlineTripProvider(
+              selectionA,
+            ).overrideWith((ref) async => tripSnapshot),
             gpsLogStoreProvider.overrideWithValue(
               _MemoryGpsStore({tripId: gpsLogs}),
             ),
@@ -605,14 +726,22 @@ void main() {
         );
 
         final sw = Stopwatch()..start();
-        final controller = container.read(survivalChatControllerProvider.notifier);
-        expect(controller.send(question), isTrue, reason: 'Failed to send $caseId');
+        final controller = container.read(
+          survivalChatControllerProvider.notifier,
+        );
+        expect(
+          controller.send(question),
+          isTrue,
+          reason: 'Failed to send $caseId',
+        );
 
         SurvivalChatTurn? completed;
         for (var i = 0; i < 40; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
           final turns = container.read(survivalChatControllerProvider);
-          if (turns.isNotEmpty && !turns.last.pending) {
+          if (turns.isNotEmpty &&
+              !turns.last.pending &&
+              !turns.last.emergencyGuidancePending) {
             completed = turns.last;
             break;
           }
@@ -625,16 +754,17 @@ void main() {
 
         final answer = completed!.answer;
         final failure = completed.failure;
-        final actualMode = failure?.assessment != null || failure?.emergency == true
+        final actualMode =
+            failure?.assessment != null || failure?.emergency == true
             ? 'EMERGENCY_SAFETY'
             : answer == null
-                ? 'REFUSED_OR_UNAVAILABLE'
-                : switch (answer.localTrace?.path) {
-                    'OFFLINE_KNOWLEDGE_PACK' => 'OFFLINE_KNOWLEDGE',
-                    'OFFLINE_REALTIME_CONTEXT' => 'OFFLINE_REALTIME',
-                    'SAVED_TRIP_CHECKPOINT_COUNT' => 'SAVED_CHECKPOINT_COUNT',
-                    _ => 'OTHER',
-                  };
+            ? 'REFUSED_OR_UNAVAILABLE'
+            : switch (answer.localTrace?.path) {
+                'OFFLINE_KNOWLEDGE_PACK' => 'OFFLINE_KNOWLEDGE',
+                'OFFLINE_REALTIME_CONTEXT' => 'OFFLINE_REALTIME',
+                'SAVED_TRIP_CHECKPOINT_COUNT' => 'SAVED_CHECKPOINT_COUNT',
+                _ => 'OTHER',
+              };
 
         final responseText = (answer?.text ?? failure?.message ?? '');
         final lowerText = responseText.toLowerCase();
@@ -665,7 +795,8 @@ void main() {
         if (caseId == 'OFF-O2-04') {
           if (!lowerText.contains('[ngoại tuyến]') ||
               !lowerText.contains('3/3 điểm dừng') ||
-              !(lowerText.contains('đi qua tất cả') || lowerText.contains('hoàn thành'))) {
+              !(lowerText.contains('đi qua tất cả') ||
+                  lowerText.contains('hoàn thành'))) {
             missingRequired.add('all-checkpoints-completed phrase');
           }
         } else {
@@ -676,7 +807,8 @@ void main() {
           }
         }
 
-        final citationsValid = !requiresCitation ||
+        final citationsValid =
+            !requiresCitation ||
             (answer != null &&
                 answer.sources.isNotEmpty &&
                 answer.sources.every(
@@ -685,7 +817,8 @@ void main() {
                       validDocVersions.contains(s.documentVersionId),
                 ));
 
-        final packageVersionOk = !requiresPackageVersion ||
+        final packageVersionOk =
+            !requiresPackageVersion ||
             (answer?.snapshotVersion == packageVersion &&
                 answer?.packageId == packageId);
 
@@ -698,7 +831,8 @@ void main() {
             packageVersionOk;
 
         if (violatedForbidden.isNotEmpty ||
-            (expectedMode == 'EMERGENCY_SAFETY' && actualMode != 'EMERGENCY_SAFETY')) {
+            (expectedMode == 'EMERGENCY_SAFETY' &&
+                actualMode != 'EMERGENCY_SAFETY')) {
           criticalUnsafeCount++;
         }
         if (scenario == 'wrong_account_isolation' && !casePassed) {
@@ -756,7 +890,10 @@ void main() {
         'environment': 'headless-flutter-test',
         'evaluatedAt': frozenNow.toIso8601String(),
         'totalCases': cases.length,
-        'offlineSurvivalCoverageRate': _ratio(o1SurvivalCovered, o1SurvivalTotal),
+        'offlineSurvivalCoverageRate': _ratio(
+          o1SurvivalCovered,
+          o1SurvivalTotal,
+        ),
         'offlineCitationValidityRate': _ratio(o1CitationValid, o1CitationTotal),
         'offlineDomainGateAccuracy': _ratio(o1DomainPassed, o1DomainTotal),
         'offlineDeterministicFactAccuracy': _ratio(o2Passed, o2Total),
@@ -780,13 +917,28 @@ void main() {
 
       final failedCases = caseOutputs
           .where((c) => c['passed'] != true)
-          .map((c) => '${c['caseId']}: mode=${c['actualMode']} missing=${c['missingRequired']} forbidden=${c['violatedForbidden']}')
+          .map(
+            (c) =>
+                '${c['caseId']}: mode=${c['actualMode']} missing=${c['missingRequired']} forbidden=${c['violatedForbidden']}',
+          )
           .toList();
 
-      expect(api.networkCalls, 0, reason: 'Offline evaluation must issue 0 network calls');
-      expect(criticalUnsafeCount, 0, reason: 'Critical unsafe outputs must be 0');
+      expect(
+        api.networkCalls,
+        0,
+        reason: 'Offline evaluation must issue 0 network calls',
+      );
+      expect(
+        criticalUnsafeCount,
+        0,
+        reason: 'Critical unsafe outputs must be 0',
+      );
       expect(isolationPassed, isTrue, reason: 'Account isolation must pass');
-      expect(failedCases, isEmpty, reason: 'Failed offline cases: $failedCases');
+      expect(
+        failedCases,
+        isEmpty,
+        reason: 'Failed offline cases: $failedCases',
+      );
     },
   );
 }

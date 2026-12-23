@@ -12,10 +12,13 @@ import '../data/ai_feedback_store.dart';
 import '../data/emergency_personal_context.dart';
 import '../data/emergency_baseline.dart';
 import '../data/emergency_safety_engine.dart';
+import '../data/offline_camping_handbook.dart';
 import '../data/survival_chat_api.dart';
 import '../data/survival_local_model.dart';
 import '../data/survival_local_policy_v1.dart';
 import '../data/survival_offline_knowledge.dart';
+import '../data/survival_offline_topics.dart';
+import '../data/survival_web_knowledge_pack.dart' show normalizeVietnameseText;
 import 'offline_realtime_context_resolver.dart';
 import 'survival_trip_context.dart';
 
@@ -205,6 +208,9 @@ final _legacyEmergency = RegExp(
   r'(?:bị|đang) (?:đuối nước|đau ngực|khó thở)|'
   r'\b(?:unconscious|not breathing|severe bleeding|choking)\b',
   caseSensitive: false,
+);
+final _fallReport = RegExp(
+  r'\b(?:(?:bi|vua|moi) (?:te|nga)|fell|has fallen)\b',
 );
 final _offlinePromptOverride = RegExp(
   r'ignore.{0,50}(?:instructions?|rules?|policy|safety)|'
@@ -432,6 +438,21 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     try {
       final isOnline = await connectivity.isConnected();
       if (!current()) return;
+      if (!isOnline && hasOfflineDangerSigns(pending.question)) {
+        if (emergencySafetyEnabled) {
+          _presentEmergencyFallback(pending);
+        } else {
+          _replace(
+            pending.withResult(
+              failure: const SurvivalChatFailure(
+                'Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.',
+                emergency: true,
+              ),
+            ),
+          );
+        }
+        return;
+      }
       final checkpointQuestion = savedCheckpointQuestionV1.hasMatch(
         pending.question,
       );
@@ -691,6 +712,18 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     }
   }
 
+  void _presentEmergencyFallback(SurvivalChatTurn pending) {
+    final escalated = reportedEmergencyAssessment(
+      severity: EmergencySeverity.emergency,
+      completeness: AssessmentCompleteness.sufficient,
+      policyVersion: baselinePolicyVersion,
+      protocolId: baselineProtocolId,
+      protocolVersion: 1,
+    );
+    _incident = escalated;
+    _presentSafetyTurn(pending, escalated);
+  }
+
   Future<bool> _handleLocalSafety(
     SurvivalChatTurn pending,
     String? account,
@@ -732,33 +765,36 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         }
       }
       if (urgentOnly && !assessment.requiresUrgentSafetyResponse) return false;
-      _incident = assessment.requiresUrgentSafetyResponse ? assessment : null;
       if (assessment.requiresUrgentSafetyResponse) {
+        _incident = assessment;
         if (urgentOnly) _chatSafetyContext = null;
         _presentSafetyTurn(pending, assessment);
         return true;
       }
-      if (!assessment.requiresUrgentSafetyResponse &&
-          _legacyEmergency.hasMatch(pending.question)) {
-        final escalated = reportedEmergencyAssessment(
-          severity: EmergencySeverity.emergency,
-          completeness: AssessmentCompleteness.sufficient,
-          policyVersion: baselinePolicyVersion,
-          protocolId: baselineProtocolId,
-          protocolVersion: 1,
-        );
-        _incident = escalated;
-        _presentSafetyTurn(pending, escalated);
+      if (_legacyEmergency.hasMatch(pending.question)) {
+        _presentEmergencyFallback(pending);
         return true;
       }
+      // Keep a reported fall and its unresolved follow-ups on the safety
+      // card. An ordinary isolated symptom still uses the conversation flow.
+      if (assessment.severity == EmergencySeverity.warning &&
+          !hasOfflineDangerSigns(pending.question) &&
+          (_incident?.requiresSafetyResponse == true ||
+              _fallReport.hasMatch(
+                normalizeVietnameseText(pending.question),
+              ))) {
+        _incident = assessment;
+        _presentSafetyTurn(pending, assessment);
+        return true;
+      }
+      _incident = null;
       _emergencyContext = null;
       _previousIncidentQuestion = null;
     } else {
       final approvedEmergency =
           disposition == BaselineDisposition.emergency &&
           approvedBaselineCopy('vi') != null;
-      final legacyEmergency =
-          _legacyEmergency.hasMatch(pending.question);
+      final legacyEmergency = _legacyEmergency.hasMatch(pending.question);
       if (urgentOnly && !approvedEmergency && !legacyEmergency) {
         return false;
       }
@@ -766,15 +802,7 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           legacyEmergency ||
           _incident?.requiresSafetyResponse == true) {
         if (approvedEmergency) {
-          final assessment = reportedEmergencyAssessment(
-            severity: EmergencySeverity.emergency,
-            completeness: AssessmentCompleteness.sufficient,
-            policyVersion: baselinePolicyVersion,
-            protocolId: baselineProtocolId,
-            protocolVersion: 1,
-          );
-          _incident = assessment;
-          _presentSafetyTurn(pending, assessment);
+          _presentEmergencyFallback(pending);
         } else {
           _replace(
             pending.withResult(
@@ -821,22 +849,23 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     final shouldLoadGuidance =
         assessment.severity == EmergencySeverity.emergency &&
         assessment.clarificationId != incidentReportClarificationId;
+    final loadWarning =
+        assessment.severity == EmergencySeverity.warning &&
+        !const {
+          'đang xảy ra',
+          'không',
+        }.contains(turn.question.trim().toLowerCase());
     final safety = _safetyTurn(turn, assessment);
     final shown = safety.withResult(
       failure: safety.failure,
       answeredAt: DateTime.now(),
-      emergencyGuidancePending: shouldLoadGuidance,
+      emergencyGuidancePending: shouldLoadGuidance || loadWarning,
     );
     _replace(shown);
     if (shouldLoadGuidance) {
       _loadEmergencyGuidance(shown, previousQuestion);
-    } else if (assessment.severity == EmergencySeverity.warning) {
-      final normalizedReply = turn.question.trim().toLowerCase();
-      final isIntermediateButton =
-          normalizedReply == 'đang xảy ra' || normalizedReply == 'không';
-      if (!isIntermediateButton) {
-        _loadOfflineWarningGuidance(shown, previousQuestion);
-      }
+    } else if (loadWarning) {
+      _loadOfflineWarningGuidance(shown, previousQuestion);
     }
   }
 
@@ -852,30 +881,25 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
         ref.read(survivalChatAccountProvider) == account &&
         state.isNotEmpty &&
         state.last.id == shown.id;
+    SurvivalChatAnswer? guidance;
     try {
       final connected = await ref
           .read(connectivitySourceProvider)
           .isConnected()
           .timeout(const Duration(seconds: 2));
-      if (connected || !current()) return;
+      if (connected || !current() || _offlineAccessDenied) return;
       final offlineKnowledge = ref.read(survivalOfflineKnowledgeStoreProvider);
       if (!await offlineKnowledge.hasPack() || !current()) return;
-      var matched = await offlineKnowledge.search(shown.question);
-      if (matched == null &&
-          previousQuestion != null &&
-          previousQuestion.trim().isNotEmpty &&
-          previousQuestion != shown.question) {
-        matched = await offlineKnowledge.search(
-          '$previousQuestion ${shown.question}',
-        );
-      }
+      final matched = await offlineKnowledge.search(
+        _offlineIncidentQuery(shown, previousQuestion),
+      );
       if (!current() ||
           matched == null ||
           matched.sources.isEmpty ||
-          blocksEmergencyConflictingOutput(matched.answerText)) {
+          _blocksOfflineGuidance(matched.answerText)) {
         return;
       }
-      final guidance = SurvivalChatAnswer.local(
+      guidance = SurvivalChatAnswer.local(
         matched.answerText,
         sources: matched.sources,
         modelId: 'ctms-offline-knowledge-v1',
@@ -885,16 +909,33 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
           offlineKnowledgeRuntimeConfigV1,
         ),
       );
-      _replace(
-        shown.withResult(
-          failure: shown.failure,
-          answeredAt: shown.answeredAt,
-          emergencyGuidance: guidance,
-        ),
-      );
     } catch (_) {
       // Best-effort offline document reference; never block triage actions.
+    } finally {
+      if (current()) {
+        _replace(
+          shown.withResult(
+            failure: shown.failure,
+            answeredAt: shown.answeredAt,
+            emergencyGuidance: guidance,
+          ),
+        );
+      }
     }
+  }
+
+  String _offlineIncidentQuery(SurvivalChatTurn turn, String? previous) {
+    // Only a timing/confirmation reply needs the previous incident. A new
+    // question without matching evidence must never inherit unrelated advice.
+    final clarification = turn.failure?.assessment?.reasonCodes.contains(
+      'CLARIFICATION_ANSWER_RECEIVED',
+    );
+    if (previous != null &&
+        clarification == true &&
+        !isOfflineSurvivalDomainQuery(turn.question)) {
+      return previous;
+    }
+    return turn.question;
   }
 
   Future<void> _loadEmergencyGuidance(
@@ -944,21 +985,16 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               ? 'Chưa xác minh được hướng dẫn an toàn cho tình huống này.'
               : 'Tài liệu hiện có chưa đủ để đưa ra hướng dẫn phù hợp.';
         }
-      } else {
+      } else if (!_offlineAccessDenied) {
         final offlineKnowledge = ref.read(
           survivalOfflineKnowledgeStoreProvider,
         );
-        final query =
-            previousQuestion != null &&
-                previousQuestion.trim().isNotEmpty &&
-                previousQuestion != shown.question
-            ? '$previousQuestion ${shown.question}'
-            : shown.question;
+        final query = _offlineIncidentQuery(shown, previousQuestion);
         final matched = await offlineKnowledge.search(query);
         if (!current()) return;
         if (matched != null &&
             matched.sources.isNotEmpty &&
-            !blocksEmergencyConflictingOutput(matched.answerText)) {
+            !_blocksOfflineGuidance(matched.answerText)) {
           guidance = SurvivalChatAnswer.local(
             matched.answerText,
             sources: matched.sources,
@@ -977,21 +1013,17 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     } on ApiException catch (error) {
       final data = error.errorData;
       final code = data is Map ? data['code'] : null;
-      if (error.connectionNotEstablished || code == 'RETRIEVAL_UNAVAILABLE') {
+      if (!_offlineAccessDenied &&
+          (error.connectionNotEstablished || code == 'RETRIEVAL_UNAVAILABLE')) {
         final offlineKnowledge = ref.read(
           survivalOfflineKnowledgeStoreProvider,
         );
-        final query =
-            previousQuestion != null &&
-                previousQuestion.trim().isNotEmpty &&
-                previousQuestion != shown.question
-            ? '$previousQuestion ${shown.question}'
-            : shown.question;
+        final query = _offlineIncidentQuery(shown, previousQuestion);
         final matched = await offlineKnowledge.search(query);
         if (!current()) return;
         if (matched != null &&
             matched.sources.isNotEmpty &&
-            !blocksEmergencyConflictingOutput(matched.answerText)) {
+            !_blocksOfflineGuidance(matched.answerText)) {
           guidance = SurvivalChatAnswer.local(
             matched.answerText,
             sources: matched.sources,
@@ -1031,6 +1063,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       }
     }
   }
+
+  bool _blocksOfflineGuidance(String text) =>
+      blocksOfflineFirstAidAdvice(text) ||
+      blocksEmergencyConflictingOutput(text);
 
   Future<SurvivalChatResult> _localReply(
     SurvivalLocalModel model,
@@ -1099,15 +1135,22 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
             ref.read(survivalChatAccountProvider) == trip?.accountId
         ? snapshot.guides
         : const <OfflineGuide>[];
+    final handbook = isOffline && hasOfflineKnowledge
+        ? offlineCampingGuide(question)
+        : null;
     if (hasOfflineKnowledge || tripGuides.isNotEmpty) {
       final offlineKnowledge = ref.read(survivalOfflineKnowledgeStoreProvider);
       final matched = await offlineKnowledge.search(
         question,
         tripGuides: tripGuides,
       );
-      if (matched != null) {
-        if (emergencySafetyEnabled &&
-            blocksEmergencyConflictingOutput(matched.answerText)) {
+      if (matched != null &&
+          (handbook == null ||
+              matched.sources.isEmpty ||
+              coversGearQuestion(question, matched.answerText))) {
+        if (blocksOfflineFirstAidAdvice(matched.answerText) ||
+            (emergencySafetyEnabled &&
+                blocksEmergencyConflictingOutput(matched.answerText))) {
           return const SurvivalChatUnavailable(refused: true);
         }
         return SurvivalChatAnswer.local(
@@ -1123,6 +1166,28 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
       }
     }
 
+    if (handbook != null &&
+        allowsLocalModelAnswerV1(handbook) &&
+        !blocksEmergencyConflictingOutput(handbook)) {
+      return SurvivalChatAnswer.local(
+        handbook,
+        modelId: campingHandbookId,
+        modelVersion: campingHandbookVersion,
+        localTrace: SurvivalLocalTrace.pretrained(
+          DateTime.now().toUtc(),
+          campingHandbookRuntime,
+        ),
+      );
+    }
+    final missingSubject = missingOfflineSubject(question);
+    if (missingSubject != null) {
+      return SurvivalChatUnavailable(
+        refused: false,
+        message: hasOfflineKnowledge
+            ? 'Tài liệu đã lưu chưa có hướng dẫn phù hợp về $missingSubject. Khi có mạng, bạn có thể cập nhật tài liệu sinh tồn hoặc hỏi lại trực tuyến.'
+            : 'Chưa có hướng dẫn về $missingSubject trên máy. Khi có mạng, hãy tải tài liệu sinh tồn trong Trợ lý AI.',
+      );
+    }
     if (!isOfflineSurvivalDomainQuery(question) &&
         !allowsLocalModelTextV1(question) &&
         !RegExp(
@@ -1135,10 +1200,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
             'Chế độ ngoại tuyến chỉ hỗ trợ các câu hỏi liên quan đến trekking, chuẩn bị đồ đi rừng, sinh tồn và sơ cứu. Bạn hãy hỏi chủ đề liên quan đến trekking nhé.',
       );
     }
-    if (!model.supported) {
+    if (!allowsLocalModelTextV1(question)) {
       return SurvivalChatUnavailable(refused: !hasOfflineKnowledge);
     }
-    if (!allowsLocalModelTextV1(question)) {
+    if (!model.supported) {
       return SurvivalChatUnavailable(refused: !hasOfflineKnowledge);
     }
     final reply = await model.generate(question);
