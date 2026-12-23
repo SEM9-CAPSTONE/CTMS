@@ -441,6 +441,11 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     final model = ref.read(survivalLocalModelProvider);
     final offlineKnowledge = ref.read(survivalOfflineKnowledgeStoreProvider);
     final connectivity = ref.read(connectivitySourceProvider);
+    final incidentDenial = standaloneIncidentDenial(pending.question) != null;
+    const offlineConversationFailure = SurvivalChatFailure(
+      'Hãy kết nối mạng để tiếp tục trò chuyện với trợ lý.',
+      retryable: true,
+    );
     SurvivalChatTurn result;
     try {
       final isOnline = await connectivity.isConnected();
@@ -458,6 +463,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
             ),
           );
         }
+        return;
+      }
+      if (!isOnline && incidentDenial) {
+        _replace(pending.withResult(failure: offlineConversationFailure));
         return;
       }
       final checkpointQuestion = savedCheckpointQuestionV1.hasMatch(
@@ -611,6 +620,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               current() &&
               error.connectionNotEstablished &&
               await _handleLocalSafety(pending, account, current)) {
+            return;
+          }
+          if (current() && error.connectionNotEstablished && incidentDenial) {
+            _replace(pending.withResult(failure: offlineConversationFailure));
             return;
           }
           final errorData = error.errorData;

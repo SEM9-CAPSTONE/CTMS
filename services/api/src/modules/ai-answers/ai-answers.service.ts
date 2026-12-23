@@ -58,7 +58,6 @@ import {
 	generalConversationMessages,
 	guardedRoute,
 	hasGroundedFollowUp,
-	isAccidentCorrection,
 	isContextualActionQuestion,
 	isPureGreeting,
 	isShortGeneralReply,
@@ -402,14 +401,14 @@ export class AiAnswersService {
 				};
 			}
 		}
-		const accidentCorrection =
+		const incidentDenial =
 			!emergencyGuidance &&
 			!input.emergencyContext &&
 			/^vi(-|$)/u.test(locale) &&
-			isAccidentCorrection(question);
-		if (accidentCorrection && !generalEnabled) throw aiUnavailable();
+			standaloneIncidentDenial(question) !== null;
+		if (incidentDenial && !generalEnabled) throw aiUnavailable();
 		const initialRealtimeContext: RealtimeTripContext | undefined =
-			!webWindow && !accidentCorrection && chat && contextualChat && this.realtimeTrips
+			!webWindow && !incidentDenial && chat && contextualChat && this.realtimeTrips
 				? await withinDeadline(this.realtimeTrips.resolve(actor.userId), signal).catch(() => {
 						throw aiUnavailable();
 					})
@@ -438,7 +437,7 @@ export class AiAnswersService {
 								: {}),
 						}
 					: { status: "NONE" as const }
-			: !webWindow && !accidentCorrection && chat && contextualChat && this.activeTrips
+			: !webWindow && !incidentDenial && chat && contextualChat && this.activeTrips
 				? await withinDeadline(this.activeTrips.resolve(actor.userId), signal).catch(() => {
 						throw aiUnavailable();
 					})
@@ -647,20 +646,16 @@ export class AiAnswersService {
 						actor.userId,
 						acquired,
 						requestId,
-						turn(minimizeConversationText(directAnswer)),
+						turn(minimizeConversationText(answer)),
 						signal
 					),
 					signal
 				);
 				telemetry.outcome = "CONVERSATION";
-				telemetry.answerPath = acknowledgement
-					? "INCIDENT_DENIAL_V1"
-					: isRealtimeQuery
-						? "REALTIME_TRIP_FACTS_V1"
-						: "CURRENT_TRIP_FACTS_V1";
+				telemetry.answerPath = isRealtimeQuery ? "REALTIME_TRIP_FACTS_V1" : "CURRENT_TRIP_FACTS_V1";
 				return {
 					status: "CONVERSATION" as const,
-					answer: directAnswer,
+					answer,
 					sources: [],
 					...conversationMetadata,
 				};
@@ -756,9 +751,9 @@ export class AiAnswersService {
 					return { ...formatted, ...conversationMetadata };
 				}
 			}
-			if (accidentCorrection || (generalChat && !profileTopic && /^(vi|en)(-|$)/u.test(locale))) {
+			if (incidentDenial || (generalChat && !profileTopic && /^(vi|en)(-|$)/u.test(locale))) {
 				const semantic =
-					accidentCorrection || tripQuestion
+					incidentDenial || tripQuestion
 						? "GENERAL"
 						: groundedFollowUp || retrievalQuestion !== question
 							? "SURVIVAL"
@@ -780,12 +775,12 @@ export class AiAnswersService {
 				const conversationalClarification =
 					semantic === "UNCERTAIN" && canClarifyConversation(question, history);
 				const route =
-					accidentCorrection || tripQuestion
+					incidentDenial || tripQuestion
 						? "GENERAL"
 						: groundedFollowUp
 							? "SURVIVAL"
 							: guardedRoute(retrievalQuestion, conversationalClarification ? "GENERAL" : semantic);
-				if (accidentCorrection) telemetry.answerPath = "ACCIDENT_CORRECTION_V1";
+				if (incidentDenial) telemetry.answerPath = "INCIDENT_DENIAL_V1";
 				else if (conversationalClarification && route === "GENERAL")
 					telemetry.answerPath = "CONTEXTUAL_SHORT_REPLY_CLARIFICATION_V1";
 				telemetry.route = route;
@@ -798,7 +793,7 @@ export class AiAnswersService {
 								)
 							: history
 					);
-					if (accidentCorrection && !conversationHistory.length) {
+					if (incidentDenial && !conversationHistory.length) {
 						const prior = history.find(
 							(entry) =>
 								entry.answer_id &&
@@ -880,7 +875,7 @@ export class AiAnswersService {
 					telemetry.reason = answer
 						? "GENERAL_OUTPUT_SAFETY_REJECTED"
 						: "GENERAL_REQUIRES_GROUNDING";
-					if (accidentCorrection) {
+					if (incidentDenial) {
 						telemetry.outcome = "REFUSED";
 						return this.fallback("AI_SAFETY_REFUSAL", locale, safetyEnabled);
 					}

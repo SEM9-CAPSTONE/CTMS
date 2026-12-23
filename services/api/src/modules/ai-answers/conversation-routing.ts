@@ -16,10 +16,6 @@ export function isPureGreeting(question: string): boolean {
 	);
 }
 
-export function isAccidentCorrection(question: string): boolean {
-	return /^(?:toi|minh|em) khong bi tai nan[.!…]*$/u.test(plain(question).trim());
-}
-
 export function chatWebSearchWindow(question: string) {
 	const text = plain(question);
 	if (

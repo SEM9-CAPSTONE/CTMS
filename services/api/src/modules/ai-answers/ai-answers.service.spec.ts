@@ -1087,12 +1087,50 @@ it("acknowledges a standalone accident correction after a grounded turn without 
 	expect(repo.saveGeneralTurn).toHaveBeenCalledTimes(1);
 });
 
-it("acknowledges an unaccented accident correction through the legacy answer endpoint", async () => {
-	const { service, rag } = setup(chatConfig());
-	await expect(
-		service.ask(actor, { ...input, question: "Toi khong bi tai nan." })
-	).resolves.toMatchObject({ status: "CONVERSATION", sources: [] });
+it.each([
+	"tôi ko bị thương",
+	"tôi ko bị tai nạn",
+	"TÔI KHÔNG BỊ THƯƠNG!",
+	"minh k bi thuong",
+	"Toi  khong bi tai nan.",
+])("generates a reply without retrieving documents for %s", async (question) => {
+	const { service, provider, rag, repo } = setup(chatConfig());
+	const answer = "Mình hiểu rồi. Bạn muốn mình giúp gì tiếp theo?";
+	provider.generateGeneral.mockResolvedValue(answer);
+	expect(assessEmergency(question).severity).toBe("NORMAL");
+	const request = { ...input, question };
+	await expect(service.ask(actor, request)).resolves.toMatchObject({
+		status: "CONVERSATION",
+		answer,
+		sources: [],
+	});
+	const result = await service.ask(actor, request, undefined, {});
+	expect(result).toMatchObject({ status: "CONVERSATION", answer, sources: [] });
+	const saved = repo.saveGeneralTurn.mock.calls[0][3];
+	expect(saved.general_answer).toBe(answer);
+	repo.findChatTurn.mockResolvedValue(saved);
+	await expect(service.ask(actor, request, undefined, {})).resolves.toEqual(result);
+	expect(provider.generateGeneral).toHaveBeenCalledTimes(2);
+	expect(repo.saveGeneralTurn).toHaveBeenCalledTimes(1);
 	expect(rag.retrieve).not.toHaveBeenCalled();
+	expect(provider.generate).not.toHaveBeenCalled();
+});
+
+it.each([
+	"tôi bị thương",
+	"tôi bị tai nạn",
+	"tôi ko bị thương?",
+	"tôi không bị thương nhưng đau đầu",
+	"tôi ko bị tai nạn, bạn tôi bất tỉnh",
+	"tôi không thở được",
+	"bạn tôi ko bị thương",
+])("does not route an ambiguous or mixed report as a standalone denial: %s", (question) => {
+	expect(standaloneIncidentDenial(question)).toBeNull();
+});
+
+it("keeps a prior emergency active when the speaker denies an injury", () => {
+	const previous = assessEmergency("Bạn tôi bất tỉnh");
+	expect(assessEmergency("tôi ko bị thương", previous).severity).toBe("EMERGENCY");
 });
 
 it("does not fall back to retrieval when general chat cannot answer an accident correction", async () => {
