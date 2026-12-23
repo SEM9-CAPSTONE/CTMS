@@ -186,11 +186,16 @@ export function CreateTrekkingRouteForm({
 					submitter instanceof HTMLButtonElement && submitter.value === ROUTE_SAVE_INTENTS.SUBMIT
 						? ROUTE_SAVE_INTENTS.SUBMIT
 						: ROUTE_SAVE_INTENTS.SAVE;
+				if (accessReport?.accessReviewToken && lastIntent.current === ROUTE_SAVE_INTENTS.SUBMIT)
+					return;
 				const action =
 					lastIntent.current === ROUTE_SAVE_INTENTS.SUBMIT ? onSubmitForApproval : onSubmit;
 				await action?.({
 					...toCreateTrekkingRouteInput(values),
 					...(incidentContext.token ? { incidentSelectionToken: incidentContext.token } : {}),
+					...(accessReport?.accessReviewToken
+						? { accessReviewToken: accessReport.accessReviewToken }
+						: {}),
 					...(source && !route ? { sourceRouteId: source } : {}),
 					...(drawingRef.current ? { drawing: drawingRef.current } : {}),
 				});
@@ -415,12 +420,18 @@ export function CreateTrekkingRouteForm({
 				</div>
 			)}
 			<div className="col-span-full">
+				{accessReport?.accessReviewToken && (
+					<p className="mb-3 text-sm text-amber-900">
+						Bạn có thể lưu nháp. Cần xác minh vị trí áp dụng của cảnh báo trước khi gửi duyệt.
+					</p>
+				)}
 				<RouteFormActions
 					isEditing={Boolean(route)}
 					isSubmitting={isSubmitting}
 					geometryBlocked={geometryBlocked || waitingForDuration}
 					isSendingForApproval={isSendingForApproval}
 					canSubmitForApproval={Boolean(onSubmitForApproval)}
+					approvalBlocked={Boolean(accessReport?.accessReviewToken)}
 				/>
 			</div>
 			{onCancel && (

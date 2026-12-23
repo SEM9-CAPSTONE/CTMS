@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AccessDiscoveryReport } from "./AccessDiscoveryNotice";
 import { IncidentReferencePanel } from "./IncidentReferencePanel";
 import { type IncidentDiscovery, IncidentNotices, RoutePlanner } from "./RoutePlanner";
 const post = vi.hoisted(() => vi.fn());
@@ -12,6 +14,170 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 const referenceLinks = () => screen.queryAllByRole("link").map((link) => link.getAttribute("href"));
+it("looks up access for stable Vietnamese text while the input method is still composing", async () => {
+	const sourceUrl = "https://example.com/article";
+	const report: AccessDiscoveryReport = {
+		status: "COMPLETE",
+		findings: [
+			{
+				status: "SEARCH_LEAD",
+				sourceDomain: "example.com",
+				sourceUrl,
+				activities: ["PEDESTRIAN"],
+				reportedRestrictions: [
+					{
+						scope: "Hục Lỡ",
+						matchedName: "Ghềnh Bàng",
+						activities: ["SELF_GUIDED_TREK"],
+						restriction: "PROHIBITED",
+					},
+				],
+			},
+		],
+		mappedRestrictions: [],
+	};
+	post.mockImplementation(async (url) =>
+		url === "/trekking-routes/access-discovery"
+			? report
+			: { state: "LOCATION_NOT_FOUND", items: [] }
+	);
+	function PlannerWithAccess() {
+		const [accessReport, setAccessReport] = useState<AccessDiscoveryReport>();
+		return (
+			<RoutePlanner onUse={vi.fn()} accessReport={accessReport} onAccessContext={setAccessReport} />
+		);
+	}
+	render(<PlannerWithAccess />);
+	const input = screen.getByRole("textbox");
+	fireEvent.compositionStart(input);
+	fireEvent.change(input, { target: { value: "ghềnh bàng" } });
+	await act(async () => vi.advanceTimersByTimeAsync(1600));
+	expect(post).toHaveBeenCalledWith(
+		"/trekking-routes/access-discovery",
+		{ query: "ghềnh bàng" },
+		expect.objectContaining({ signal: expect.any(AbortSignal) })
+	);
+	expect(screen.getByText(/Chưa xác định được vị trí chính xác trên bản đồ/)).toBeTruthy();
+	expect(screen.getByRole("heading", { name: /Ghềnh Bàng \(Hục Lỡ\)/ })).toBeTruthy();
+	expect(screen.getByText("Trekking tự phát")).toBeTruthy();
+	expect(referenceLinks()).toContain(sourceUrl);
+});
+it("waits for a place name before looking up a generic location type", async () => {
+	post.mockResolvedValue({ items: [], state: "LOCATION_NOT_FOUND" });
+	render(<RoutePlanner onUse={vi.fn()} onAccessContext={vi.fn()} />);
+	const input = screen.getByRole("textbox");
+
+	for (const query of ["vườn", "VUON QUOC"]) {
+		fireEvent.change(input, { target: { value: query } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		await act(async () => vi.advanceTimersByTimeAsync(1500));
+		expect(screen.getByText("Nhập thêm tên địa điểm để tìm kiếm.")).toBeTruthy();
+		expect(screen.queryByRole("button")).toBeNull();
+		expect(post).not.toHaveBeenCalled();
+	}
+
+	fireEvent.change(input, { target: { value: "Vườn quốc gia Núi Gió" } });
+	await act(async () => vi.advanceTimersByTimeAsync(1500));
+	expect(post.mock.calls.map(([url]) => url)).toContain("/trekking-routes/locations/resolve");
+	expect(post.mock.calls.map(([url]) => url)).toContain("/trekking-routes/access-discovery");
+});
+it("lists national parks and starts access discovery only after a park is chosen", async () => {
+	const label = "Vườn quốc gia Núi Gió";
+	post.mockResolvedValueOnce({
+		items: [
+			{ source: "MAP", label, token: "park" },
+			{ source: "MAP", label: "Vườn quốc gia Rừng Mây", token: "another-park" },
+		],
+	});
+	post.mockResolvedValue({ items: [] });
+	render(<RoutePlanner onUse={vi.fn()} onAccessContext={vi.fn()} />);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "VUON QUOC GIA" } });
+	await act(async () => vi.advanceTimersByTimeAsync(1500));
+
+	expect(post).toHaveBeenCalledTimes(1);
+	expect(screen.getByRole("button", { name: "Vườn quốc gia Rừng Mây" })).toBeTruthy();
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: label })));
+	expect(post).toHaveBeenCalledWith(
+		"/trekking-routes/access-discovery",
+		{ query: label, token: "park" },
+		expect.objectContaining({ signal: expect.any(AbortSignal) })
+	);
+});
+it("focuses a single map result immediately and waits for a choice between multiple results", async () => {
+	const center = [108.8, 15.1];
+	const bbox = [107.3, 13.9, 109.4, 15.8];
+	const city = { source: "MAP", label: "Quảng Ngãi", token: "city", center };
+	const province = {
+		source: "MAP",
+		label: "Tỉnh Quảng Ngãi",
+		token: "province",
+		center,
+		bbox,
+		mapOnly: true,
+	};
+	const onView = vi.fn();
+	post.mockResolvedValueOnce({ items: [city] }).mockResolvedValueOnce({ items: [city, province] });
+	render(<RoutePlanner onUse={vi.fn()} onView={onView} />);
+
+	const input = screen.getByRole("textbox");
+	fireEvent.change(input, { target: { value: "quảng ngãi" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	expect(onView).toHaveBeenLastCalledWith(expect.objectContaining({ center, locationPin: center }));
+	expect(post).toHaveBeenCalledTimes(1);
+
+	fireEvent.change(input, { target: { value: "Quảng Ngãi" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	expect(onView).toHaveBeenLastCalledWith();
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: province.label })));
+	expect(onView).toHaveBeenLastCalledWith(
+		expect.objectContaining({ center, bbox, locationPin: undefined })
+	);
+	expect(post).toHaveBeenCalledTimes(2);
+	expect(screen.getByText(/Chọn một điểm trekking cụ thể/)).toBeTruthy();
+});
+it("hides the access note and reference list once the map lookup finds a location", async () => {
+	post.mockResolvedValue({ state: "LOCATION_NOT_FOUND", items: [] });
+	render(
+		<RoutePlanner
+			onUse={vi.fn()}
+			accessReport={{
+				status: "PARTIAL",
+				mappedRestrictions: [],
+				findings: [
+					{
+						status: "SEARCH_LEAD",
+						sourceUrl: "https://example.com/article",
+						sourceDomain: "example.com",
+						activities: ["TOURISM"],
+					},
+				],
+			}}
+		/>
+	);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Đỉnh Gió" } });
+	await act(async () => vi.advanceTimersByTimeAsync(1100));
+	expect(screen.queryByText("Nguồn tin về hạn chế tiếp cận")).toBeNull();
+	expect(screen.getByText("Xem nguồn tham khảo")).toBeTruthy();
+	const unresolvedNotice = /Chưa đủ thông tin để xác định hạn chế/;
+	expect(screen.getByText(unresolvedNotice)).toBeTruthy();
+
+	post.mockResolvedValueOnce({ items: [{ source: "MAP", label: "Đỉnh Gió", token: "location" }] });
+	expect(screen.queryByRole("button")).toBeNull();
+	fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+	expect(post).toHaveBeenLastCalledWith(
+		"/trekking-routes/locations/resolve",
+		{ query: "Đỉnh Gió", explicit: true },
+		expect.objectContaining({ signal: expect.any(AbortSignal) })
+	);
+	await act(async () => vi.advanceTimersByTimeAsync(0));
+	const place = screen.getByRole("button", { name: "Đỉnh Gió" });
+	expect(screen.queryByText(unresolvedNotice)).toBeNull();
+	expect(screen.queryByText("Xem nguồn tham khảo")).toBeNull();
+
+	await act(async () => fireEvent.click(place));
+	expect(screen.queryByText(unresolvedNotice)).toBeNull();
+	expect(screen.queryByText("Xem nguồn tham khảo")).toBeNull();
+});
 it("shows a single incomplete search notice while retaining the references", () => {
 	const report: IncidentDiscovery = {
 		status: "PARTIAL",
@@ -203,8 +369,47 @@ it("does not merge variants", async () => {
 it("shows insufficient data without forcing import", async () => {
 	await search();
 	await choose([]);
-	expect(screen.getByText(/Chưa đủ dữ liệu/)).toBeTruthy();
+	expect(screen.getByText(/Chưa có tuyến đi bộ gợi ý/)).toBeTruthy();
 	expect(screen.queryByText("Sử dụng tuyến")).toBeNull();
+});
+it("shows the search error without a retry button and supports a new search with Enter", async () => {
+	const onView = vi.fn();
+	const center = [108.8, 15.1];
+	post.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({
+		items: [{ label: "Quảng Ngãi", source: "MAP", token: "city", center }],
+	});
+	render(
+		<RoutePlanner
+			onUse={vi.fn()}
+			onView={onView}
+			accessReport={{ status: "UNAVAILABLE", findings: [], mappedRestrictions: [] }}
+		/>
+	);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Quảng Ngãi" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+
+	expect(screen.getByText("Không thể tra cứu địa điểm lúc này.")).toBeTruthy();
+	expect(screen.queryByText("Tra cứu quyền tiếp cận")).toBeNull();
+	expect(screen.queryByRole("button", { name: "Thử lại" })).toBeNull();
+	await act(async () => fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" }));
+	expect(onView).toHaveBeenLastCalledWith(expect.objectContaining({ center }));
+	expect(screen.queryByRole("button", { name: "Thử lại" })).toBeNull();
+});
+it("focuses and pins a reference location without requesting a trekking route", async () => {
+	const onView = vi.fn();
+	const center = [108.31163, 16.11243];
+	const label = "Ghềnh Bàng (Hục Lỡ), Sơn Trà, Đà Nẵng";
+	post.mockResolvedValue({
+		items: [{ label, source: "MAP", referenceOnly: true, mapOnly: true, token: "ref", center }],
+	});
+	render(<RoutePlanner onUse={vi.fn()} onView={onView} />);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hục Lỡ" } });
+	await act(async () => vi.advanceTimersByTimeAsync(400));
+	expect(onView).toHaveBeenLastCalledWith(expect.objectContaining({ center, locationPin: center }));
+	expect(screen.queryByText(/vị trí tham khảo/i)).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: label }));
+	expect(screen.queryByText(/vị trí tham khảo/i)).toBeNull();
+	expect(post).toHaveBeenCalledTimes(1);
 });
 it("cannot use a restricted suggestion", async () => {
 	await search();
@@ -298,19 +503,19 @@ it("moves to the confirmed location before discovery and keeps it on outage", as
 		.mockResolvedValueOnce({ items: [{ label: "Đồi Đá", center, source: "MAP", token: "test" }] })
 		.mockResolvedValueOnce({
 			items: [],
-			discovery: "OVERPASS_GATEWAY",
+			discovery: "INCOMPLETE",
 			sources: { maptiler: "NO_START" },
 		});
 	render(<RoutePlanner onUse={vi.fn()} onView={onView} />);
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Đồi Đá" } });
 	await act(async () => vi.advanceTimersByTimeAsync(400));
-	expect(screen.queryByText(/Chưa đủ dữ liệu/)).toBeNull();
+	expect(screen.queryByText(/Chưa có tuyến đi bộ gợi ý/)).toBeNull();
 	await act(async () => {
 		fireEvent.click(screen.getByRole("button", { name: /Đồi Đá/ }));
 	});
 	expect(onView).toHaveBeenLastCalledWith(expect.objectContaining({ center }));
-	expect(screen.getByText(/MapTiler chưa xác định được lối vào/)).toBeTruthy();
-	expect(screen.getByText(/Máy chủ Overpass/)).toBeTruthy();
+	expect(screen.getByText(/Chưa có tuyến đi bộ gợi ý/)).toBeTruthy();
+	expect(screen.queryByText(/MapTiler|Dữ liệu đường mòn chưa đầy đủ/)).toBeNull();
 });
 
 it("shows incident sources independently of route selection and hides rejected facts", async () => {
@@ -562,10 +767,25 @@ it("selects a matching destination landmark without replacing the confirmed area
 	post.mockResolvedValueOnce({
 		items: [first, second],
 		context: {
-			points: [{ ...from, start: true }, first.to, second.to],
+			points: [
+				{ ...from, start: true },
+				{ ...first.to, start: false },
+				{ name: "Unrouted peak", start: false, position: [109.05, 11.05] },
+			],
 		},
 	});
 	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Confirmed Park" })));
+	expect(screen.queryByRole("button", { name: /Unrouted peak/ })).toBeNull();
+	expect(screen.getAllByRole("button", { name: "Lối vào · Entrance" })).toHaveLength(1);
+	expect(onView).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			points: [
+				{ ...from, start: true },
+				{ ...first.to, start: false },
+				{ ...second.to, start: false },
+			],
+		})
+	);
 	fireEvent.click(screen.getByRole("button", { name: /First waterfall/ }));
 	fireEvent.click(screen.getByRole("button", { name: /Other waterfall/ }));
 	expect(onView).toHaveBeenLastCalledWith(

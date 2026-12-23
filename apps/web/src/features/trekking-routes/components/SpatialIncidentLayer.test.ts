@@ -49,7 +49,10 @@ it("renders verified location, red blocked edge and alternative without inventin
 	expect(features.filter((f) => f.properties.kind === "blocked")).toHaveLength(1);
 	expect(
 		features.filter((f) => f.properties.kind === "hazard").map((f) => f.properties.id)
-	).toEqual(["1", "3", "4"]);
+	).toEqual(["1", "4"]);
+	expect(
+		features.filter((f) => f.properties.kind === "access").map((f) => f.properties.id)
+	).toEqual(["3"]);
 	expect(features.filter((f) => f.properties.kind === "alternative")).toHaveLength(1);
 });
 

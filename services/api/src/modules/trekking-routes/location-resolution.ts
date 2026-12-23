@@ -25,6 +25,7 @@ type Options = {
 	allowWebHints?: boolean;
 	allowNominatim?: boolean;
 	regionalOnly?: boolean;
+	nationalParks?: boolean;
 };
 type Result = { provider: string; features: LocationFeature[] };
 type ItineraryReference = {
@@ -185,6 +186,8 @@ const geographicTypes = new Set([
 	"street",
 ]);
 function restrict(f: LocationFeature, text: string, options: Options) {
+	if (options.nationalParks)
+		return (f.properties.categories ?? []).some((category) => fold(category) === "national park");
 	if (options.regionalOnly) {
 		const [target, ...qualifiers] = text.split(",").map(fold);
 		const address = ` ${fold(f.place_name)} `;
@@ -230,7 +233,7 @@ async function maptiler(
 	const key = process.env.MAPTILER_API_KEY;
 	if (!key) return { provider: "NOT_CONFIGURED", features: [] };
 	return cached(
-		`planning:geocode:maptiler:v3:${hash([text, lookupText, options.center, options.bbox, options.landmarkOnly, options.roadOnly, ...(options.regionalOnly ? ["regional"] : [])])}`,
+		`planning:geocode:maptiler:v3:${hash([text, lookupText, options.center, options.bbox, options.landmarkOnly, options.roadOnly, ...(options.regionalOnly ? ["regional"] : []), ...(options.nationalParks ? ["nationalParks"] : [])])}`,
 		300,
 		store,
 		async () => {
@@ -512,6 +515,7 @@ export async function resolveLocationFeatures(
 	store?: Store,
 	options: Options = {}
 ): Promise<Result> {
+	if (options.nationalParks) return maptiler("Vườn quốc gia", options, store);
 	const primary = await maptiler(text, options, store);
 	if (primary.features.length) return primary;
 	// Public Nominatim is not an autocomplete service. Previously resolved

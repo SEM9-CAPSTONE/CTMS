@@ -67,10 +67,16 @@ const mapClick = ([lng, lat]: Position) =>
 const settle = () => act(() => vi.advanceTimersByTimeAsync(400));
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
-function setup(existing?: CreatedTrekkingRoute) {
+function setup(existing?: CreatedTrekkingRoute, onSubmitForApproval?: () => Promise<unknown>) {
 	const submit = vi.fn().mockResolvedValue(undefined);
 	render(
-		<CreateTrekkingRouteForm route={existing} isSubmitting={false} error={null} onSubmit={submit} />
+		<CreateTrekkingRouteForm
+			route={existing}
+			isSubmitting={false}
+			error={null}
+			onSubmit={submit}
+			onSubmitForApproval={onSubmitForApproval}
+		/>
 	);
 	const surface = screen.getByTestId("route-map-surface").firstElementChild;
 	if (!surface) throw new Error("Missing map container");
@@ -96,12 +102,19 @@ afterEach(() => {
 });
 
 it("previews and adopts a suggestion on the same map, above the route information", async () => {
-	const post = vi
-		.spyOn(httpClient, "post")
-		.mockResolvedValueOnce({
-			items: [{ label: "Lối mòn ven hồ", source: "MAP", token: "fixture", center: a }],
-		})
-		.mockResolvedValueOnce({ items: [{ ...route, source: "MAPTILER", eligible: true }] });
+	const post = vi.spyOn(httpClient, "post");
+	post.mockImplementation(async (url) => {
+		switch (url) {
+			case "/trekking-routes/locations/resolve":
+				return { items: [{ label: "Lối mòn ven hồ", source: "MAP", token: "fixture", center: a }] };
+			case "/trekking-routes/access-discovery":
+				return { status: "EMPTY", findings: [], mappedRestrictions: [] };
+			case "/trekking-routes/suggestions":
+				return { items: [{ ...route, source: "MAPTILER", eligible: true }] };
+			default:
+				throw new Error(`Unexpected request: ${url}`);
+		}
+	});
 	setup();
 	const map = screen.getByTestId("route-map-surface");
 	const info = screen.getByRole("heading", { name: "Thông tin tuyến đường" });
@@ -119,14 +132,52 @@ it("previews and adopts a suggestion on the same map, above the route informatio
 	expect(screen.queryByText("Chưa rõ mức độ")).toBeNull();
 	expect(screen.getByLabelText("Tên tuyến")).toHaveValue("");
 	expect(useRouteSafety).toHaveBeenLastCalledWith(hybrid, undefined);
-	await act(async () => click("Sử dụng tuyến này"));
+	await act(async () => click("Sử dụng tuyến"));
 	expect(screen.getAllByTestId("route-map-surface")).toEqual([map]);
 	expect(screen.getByRole("heading", { name: "Vẽ tuyến đường" })).toBeTruthy();
 	expect(screen.getByLabelText("Tên tuyến")).toHaveValue(route.name);
 	expect(screen.getByLabelText("Thời lượng dự kiến (phút)")).toHaveValue("120");
 	expect(screen.queryByText("Cách tính thời lượng")).toBeNull();
 	expect(screen.getByLabelText("Mô tả")).toBeVisible();
-	expect(post).toHaveBeenCalledTimes(2);
+	expect(post.mock.calls.map(([url]) => url)).toEqual([
+		"/trekking-routes/locations/resolve",
+		"/trekking-routes/access-discovery",
+		"/trekking-routes/suggestions",
+	]);
+});
+
+it("retains a server review hold on the manual draft and disables sending it for approval", async () => {
+	vi.spyOn(httpClient, "post").mockImplementation(async (url) => {
+		if (url === "/trekking-routes/access-discovery")
+			return {
+				status: "COMPLETE",
+				findings: [],
+				mappedRestrictions: [],
+				accessReviewToken: "review",
+			};
+		return { items: [], state: "LOCATION_NOT_FOUND" };
+	});
+	directions.mockResolvedValueOnce(line(a, b));
+	const sendForApproval = vi.fn().mockResolvedValue(undefined);
+	const submit = setup(undefined, sendForApproval);
+	fireEvent.change(screen.getByLabelText("Tìm cung trekking hoặc địa điểm"), {
+		target: { value: "Ghềnh Mây" },
+	});
+	await act(async () => vi.advanceTimersByTimeAsync(1600));
+	fireEvent.change(screen.getByLabelText("Tên tuyến"), { target: { value: "Tuyến ven biển" } });
+	fireEvent.change(screen.getByLabelText("Thời lượng dự kiến (phút)"), {
+		target: { value: "120" },
+	});
+	mapClick(a);
+	await settle();
+	mapClick(b);
+	await settle();
+
+	expect(screen.getByRole("button", { name: "Gửi duyệt" })).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Lưu nháp" })).toBeEnabled();
+	await submitForm();
+	expect(submit).toHaveBeenCalledWith(expect.objectContaining({ accessReviewToken: "review" }));
+	expect(sendForApproval).not.toHaveBeenCalled();
 });
 
 it("routes each appended point in click order and saves the segment boundaries", async () => {

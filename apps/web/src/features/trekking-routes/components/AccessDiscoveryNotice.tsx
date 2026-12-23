@@ -19,6 +19,7 @@ type Finding = {
 };
 type ReportedRestriction = {
 	scope: string;
+	matchedName?: string;
 	restriction: string;
 	activities: string[];
 	effectiveFrom?: string | null;
@@ -27,6 +28,7 @@ type ReportedRestriction = {
 	effectiveUntilLabel?: string;
 };
 export type AccessDiscoveryReport = {
+	accessReviewToken?: string;
 	status: "COMPLETE" | "PARTIAL" | "UNAVAILABLE" | "DISABLED" | "EMPTY";
 	findings: Finding[];
 	mappedRestrictions: (SpatialIncident & {
@@ -116,10 +118,16 @@ function SourceLink({
 export function AccessDiscoveryNotice({
 	report,
 	unlocated = false,
-}: { report: AccessDiscoveryReport; unlocated?: boolean }) {
+	showReferences = true,
+}: { report: AccessDiscoveryReport; unlocated?: boolean; showReferences?: boolean }) {
 	if (report.status === "DISABLED" || report.status === "EMPTY") return null;
+	if (
+		report.status === "UNAVAILABLE" &&
+		!report.findings.length &&
+		!report.mappedRestrictions.length
+	)
+		return null;
 	const documented = report.findings.filter((finding) => finding.status === "DOCUMENTED");
-	const leads = report.findings.filter((finding) => finding.status === "SEARCH_LEAD");
 	const reported = report.findings.flatMap((source) =>
 		(source.reportedRestrictions ?? [])
 			.filter(
@@ -130,9 +138,6 @@ export function AccessDiscoveryNotice({
 			)
 			.map((claim) => ({ source, claim }))
 	);
-	const leadTopics = [...new Set(leads.flatMap((finding) => finding.activities))]
-		.map((activity) => activityNames[activity])
-		.join(" · ");
 	const hasDocumentedRestriction = documented.length > 0 || report.mappedRestrictions.length > 0;
 	const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).format(
 		new Date()
@@ -142,6 +147,7 @@ export function AccessDiscoveryNotice({
 		finding.matchesQueryScope &&
 		finding.authority &&
 		["CLOSED", "PROHIBITED"].includes(finding.restriction ?? "") &&
+		(finding.effectiveFrom || finding.effectiveUntil) &&
 		(!finding.effectiveFrom || finding.effectiveFrom <= today) &&
 		(!finding.effectiveUntil || finding.effectiveUntil >= today);
 	const sources = [
@@ -159,7 +165,7 @@ export function AccessDiscoveryNotice({
 			}
 		}),
 	];
-	const references = sources.length > 0 && (
+	const references = showReferences && sources.length > 0 && (
 		<details className="text-emerald-900">
 			<summary className="cursor-pointer font-semibold">Xem nguồn tham khảo</summary>
 			<div className="mt-2">
@@ -167,13 +173,24 @@ export function AccessDiscoveryNotice({
 			</div>
 		</details>
 	);
+	if (!hasDocumentedRestriction && !reported.length && sources.length > 0) {
+		if (!references) return null;
+		return (
+			<div className="grid gap-2 text-sm text-slate-600">
+				{unlocated && (
+					<p>Chưa đủ thông tin để xác định hạn chế áp dụng cho kết quả tìm kiếm này.</p>
+				)}
+				{references}
+			</div>
+		);
+	}
 	return (
 		<section className="grid gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800">
 			<h2 className="flex items-center gap-2 font-bold text-amber-950">
 				<ShieldAlert size={18} aria-hidden="true" />{" "}
 				{hasDocumentedRestriction
 					? "Hạn chế tiếp cận"
-					: leads.length
+					: reported.length
 						? "Nguồn tin về hạn chế tiếp cận"
 						: "Tra cứu quyền tiếp cận"}
 			</h2>
@@ -229,7 +246,8 @@ export function AccessDiscoveryNotice({
 					className="grid gap-1 rounded-lg border border-amber-100 bg-white p-3"
 				>
 					<h3 className="font-bold text-amber-950">
-						{restrictionLabel(claim.restriction)} · {claim.scope}
+						{restrictionLabel(claim.restriction)} ·{" "}
+						{claim.matchedName ? `${claim.matchedName} (${claim.scope})` : claim.scope}
 					</h3>
 					<p>
 						<strong>Phạm vi theo nguồn:</strong> {claim.scope}
@@ -255,10 +273,8 @@ export function AccessDiscoveryNotice({
 					trước khi tổ chức chuyến.
 				</p>
 			)}
-			{!reported.length && leadTopics && !hasDocumentedRestriction && (
-				<p>Chủ đề được đề cập: {leadTopics}.</p>
-			)}
 			{sources.length > 0 ? (
+				showReferences &&
 				!reported.length && (
 					<p>Xem nguồn để đối chiếu hoạt động, phạm vi và thời gian áp dụng cho tuyến dự kiến.</p>
 				)
@@ -266,7 +282,7 @@ export function AccessDiscoveryNotice({
 				<p>
 					{report.status === "COMPLETE"
 						? "Chưa có thông tin về quyền tiếp cận. Hãy hỏi đơn vị quản lý khu vực trước khi tổ chức chuyến."
-						: "Tra cứu chưa hoàn tất. Hãy thử lại hoặc hỏi đơn vị quản lý khu vực trước khi tổ chức chuyến."}
+						: "Tra cứu chưa hoàn tất. Hãy hỏi đơn vị quản lý khu vực trước khi tổ chức chuyến."}
 				</p>
 			)}
 			{references}

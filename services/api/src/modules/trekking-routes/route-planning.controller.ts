@@ -88,6 +88,7 @@ type Place = {
 	featureTypes?: string[];
 	provenance?: unknown;
 	regionalMatch?: boolean;
+	referenceOnly?: boolean;
 };
 type Feature = {
 	id?: string;
@@ -108,6 +109,8 @@ export const foldPlace = (s: string) =>
 		.replace(/[^a-z0-9]+/g, " ")
 		.trim();
 const matches = (s: string, q: string) => ` ${foldPlace(s)} `.includes(` ${q} `);
+const genericLocationInput =
+	/^(?:vuon(?: quoc(?: gia)?)?|khu(?: bao(?: ton(?: thien(?: nhien)?)?)?)?|ban dao|bai bien|rung(?: dac dung)?|nui|dinh|thac|suoi|mui|deo|hang dong|duong mon|cung trekking)$/;
 export function relevantPlace(
 	f: Feature,
 	q: string
@@ -230,13 +233,18 @@ export class RoutePlanningController {
 		await this.check(host);
 		const text = body.query.normalize("NFC").trim().replace(/\s+/g, " ");
 		const q = foldPlace(text);
-		if (q.length < 3 || !/[a-z]/.test(q)) return { state: "LOCATION_NOT_FOUND", items: [] };
+		const nationalParks = q === "vuon quoc gia";
+		if (q.length < 3 || !/[a-z]/.test(q) || (!nationalParks && genericLocationInput.test(q)))
+			return { state: "LOCATION_NOT_FOUND", items: [] };
 		const [owned, resolved] = await Promise.all([
-			this.db.query<{ id: string; name: string }[]>(
-				`SELECT id,name FROM trekking_routes WHERE ${eligible} ORDER BY updated_at DESC,id`,
-				[host]
-			),
+			nationalParks
+				? []
+				: this.db.query<{ id: string; name: string }[]>(
+						`SELECT id,name FROM trekking_routes WHERE ${eligible} ORDER BY updated_at DESC,id`,
+						[host]
+					),
 			resolveLocationFeatures(text, this.redis, {
+				nationalParks,
 				allowNominatim: body.explicit === true,
 				allowWebHints: body.explicit === true || body.automaticFallback === true,
 			}),
@@ -271,9 +279,27 @@ export class RoutePlanningController {
 				ids: [],
 			});
 		}
+		if (
+			!resolved.features.length &&
+			/^(?:ghenh bang(?: huc lo)?|huc lo)(?: (?:ban dao )?son tra)?(?: da nang)?(?: viet nam)?$/.test(
+				q
+			)
+		) {
+			places.push({
+				label: "Ghềnh Bàng (Hục Lỡ), Sơn Trà, Đà Nẵng",
+				canonicalName: "Ghềnh Bàng",
+				aliases: ["Hục Lỡ"],
+				center: [108.31163, 16.11243],
+				source: "MAP",
+				provider: "REFERENCE",
+				provenance: { sourceUrl: "https://vietlume.com/map?place=ghenh-bang" },
+				referenceOnly: true,
+				ids: [],
+			});
+		}
 		const items = await Promise.all(
 			places.map(async (place) => {
-				if (incidentDiscoveryEnabled() && place.source === "MAP") {
+				if (incidentDiscoveryEnabled() && place.source === "MAP" && !place.referenceOnly) {
 					place.discoveryScope = await resolveIncidentGeographicScope(this.db, {
 						text: place.canonicalName === place.label ? undefined : place.canonicalName,
 						place_name: place.label,
@@ -306,6 +332,24 @@ export class RoutePlanningController {
 					source: place.source,
 					provider: place.provider,
 					regionalMatch: place.regionalMatch,
+					referenceOnly: place.referenceOnly,
+					mapOnly:
+						place.source === "MAP" &&
+						(!!place.referenceOnly ||
+							!!place.regionalMatch ||
+							(!!place.featureTypes?.length &&
+								place.featureTypes.every((type) =>
+									[
+										"country",
+										"region",
+										"subregion",
+										"district",
+										"municipality",
+										"place",
+										"locality",
+										"neighbourhood",
+									].includes(type)
+								))),
 					provenance: place.provenance,
 					...(incidentDiscoveryEnabled()
 						? { incidentDiscoveryAvailable: !!place.discoveryScope }
@@ -328,7 +372,20 @@ export class RoutePlanningController {
 	}
 	private accessSearches = new Map<
 		string,
-		{ until: number; report: Promise<{ status: string; findings: unknown[] }> }
+		{
+			until: number;
+			report: Promise<{
+				status: string;
+				findings: {
+					sourceUrl: string;
+					status: string;
+					scope?: string;
+					restriction?: string;
+					matchesQueryScope?: boolean;
+					reportedRestrictions?: { scope: string; restriction: string; matchedName?: string }[];
+				}[];
+			}>;
+		}
 	>();
 
 	@Post("access-discovery")
@@ -340,7 +397,9 @@ export class RoutePlanningController {
 		const host = req.user.userId;
 		await this.check(host);
 		const query = body.query.normalize("NFC").trim().replace(/\s+/g, " ");
-		if (foldPlace(query).length < 3) return { ...empty, status: "EMPTY", mappedRestrictions: [] };
+		const foldedQuery = foldPlace(query);
+		if (foldedQuery.length < 3 || (!body.token && genericLocationInput.test(foldedQuery)))
+			return { ...empty, status: "EMPTY", mappedRestrictions: [] };
 		const local = body.token ? this.selections.get(body.token) : undefined;
 		const selection =
 			local && local.until > Date.now()
@@ -368,7 +427,7 @@ export class RoutePlanningController {
 				? cached.routes.find((route) => route.id === body.routeId)
 				: undefined;
 		const [canonical, ...parent] = place?.discoveryScope?.split("|") ?? [];
-		const labels = [canonical ?? place?.canonicalName, ...(place?.aliases ?? [])];
+		const labels = [place?.canonicalName, canonical, ...(place?.aliases ?? [])];
 		const context = [
 			...parent,
 			...(place?.administrativeContext ?? [])
@@ -395,7 +454,7 @@ export class RoutePlanningController {
 				const oldest = this.accessSearches.keys().next().value;
 				if (oldest !== undefined) this.accessSearches.delete(oldest);
 			}
-			const report = internal<{ status: string; findings: unknown[] }>(
+			const report: NonNullable<typeof lookup>["report"] = internal(
 				"/route-access-discovery",
 				request,
 				empty
@@ -411,7 +470,9 @@ export class RoutePlanningController {
 		// Search results never supply locations or enter the enforcement tables.
 		const geometry =
 			itinerary?.geometry ??
-			(place?.center ? { type: "Point", coordinates: place.center } : undefined);
+			(place?.center && !place.referenceOnly
+				? { type: "Point", coordinates: place.center }
+				: undefined);
 		const mapped = isSafetyGeometry(geometry)
 			? this.db
 					.query(
@@ -436,6 +497,28 @@ export class RoutePlanningController {
 					.catch(() => [])
 			: Promise.resolve([]);
 		const [report, mappedRestrictions] = await Promise.all([lookup.report, mapped]);
+		const holdKinds = ["PROHIBITED", "CLOSED", "SUSPENDED", "OUTSIDE_AUTHORIZED_TOURISM"];
+		for (const finding of report.findings) {
+			const claim = finding.reportedRestrictions?.find((item) =>
+				holdKinds.includes(item.restriction)
+			);
+			const scope =
+				claim?.scope ??
+				(finding.status === "DOCUMENTED" &&
+				finding.matchesQueryScope &&
+				holdKinds.includes(finding.restriction ?? "")
+					? finding.scope
+					: undefined);
+			if (!scope || !finding.sourceUrl) continue;
+			const [{ id: accessReviewToken }] = await this.db.query<{ id: string }[]>(
+				`INSERT INTO route_access_review_leads(host_id,query_name,scope_name,source_url)
+VALUES ($1,$2,$3,$4)
+ON CONFLICT (host_id,query_name,scope_name,source_url)
+DO UPDATE SET recorded_at=now() RETURNING id`,
+				[host, (claim?.matchedName ?? query).toLocaleLowerCase("vi"), scope, finding.sourceUrl]
+			);
+			return { ...report, mappedRestrictions, accessReviewToken };
+		}
 		return { ...report, mappedRestrictions };
 	}
 
@@ -759,6 +842,8 @@ export class RoutePlanningController {
 				code: "LOCATION_UNCONFIRMED",
 				message: "Vui lòng chọn lại địa điểm.",
 			});
+		if (selection.place.referenceOnly)
+			throw new BadRequestException("Vị trí tham khảo chưa dùng được để tạo tuyến tự động.");
 		let job = this.pendingSuggestions.get(key);
 		if (!job) {
 			job = { until: Date.now() + 120000 };

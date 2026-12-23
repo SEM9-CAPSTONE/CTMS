@@ -19,6 +19,8 @@ const pointProvenance = (point?: NamedPoint) =>
 		? [point.provider, point.rawName ?? point.name, point.ref].filter(Boolean).join(" · ")
 		: undefined;
 const namedEndpoint = (name?: string) => name?.trim().replace(/^[-–—]+$/, "") || undefined;
+const genericLocationInput =
+	/^(?:vuon(?: quoc(?: gia)?)?|khu(?: bao(?: ton(?: thien(?: nhien)?)?)?)?|ban dao|bai bien|rung(?: dac dung)?|nui|dinh|thac|suoi|mui|deo|hang dong|duong mon|cung trekking)$/;
 const suggestionName = (name: string) =>
 	name
 		.replace(/^[-–—]\s+[–—-]\s+/, "Điểm xuất phát chưa có tên – ")
@@ -26,6 +28,7 @@ const suggestionName = (name: string) =>
 export type DestinationView = {
 	bbox?: [number, number, number, number];
 	center: XY;
+	locationPin?: XY;
 	edges?: XY[][];
 	points?: (NamedPoint & { start: boolean; approach?: boolean })[];
 	line?: XY[];
@@ -47,8 +50,14 @@ type Choice = {
 	token: string;
 	source: "MAP" | "CTMS";
 	regionalMatch?: boolean;
+	referenceOnly?: boolean;
+	mapOnly?: boolean;
 	incidentDiscoveryAvailable?: boolean;
 };
+function locationView({ center, bbox }: Choice): DestinationView | undefined {
+	if (!center || !center.every(Number.isFinite)) return undefined;
+	return { center, bbox, locationPin: bbox ? undefined : center };
+}
 type Option = Omit<CreatedTrekkingRoute, "status"> & {
 	estimatedDurationMinutes?: number;
 	minimumDurationMinutes?: number;
@@ -79,6 +88,21 @@ type Option = Omit<CreatedTrekkingRoute, "status"> & {
 	access: string;
 	reason?: string;
 };
+function suggestionPoints(routes: Option[]): NonNullable<DestinationView["points"]> {
+	const points = new Map<string, NonNullable<DestinationView["points"]>[number]>();
+	for (const { from, to } of routes) {
+		for (const { point, start } of [
+			{ point: from, start: true },
+			{ point: to, start: false },
+		]) {
+			const name = namedEndpoint(point?.name);
+			if (!point?.position || !name) continue;
+			const key = JSON.stringify([start, point.position]);
+			if (!points.has(key)) points.set(key, { ...point, name, start });
+		}
+	}
+	return [...points.values()];
+}
 function routeAlerts(route: Option) {
 	const mapped = new Set(
 		route.spatialIncidents
@@ -466,11 +490,10 @@ type Suggestions = {
 	discovery?: string;
 	analysisStatus?: "PENDING" | "COMPLETE";
 	incidentRouteContextAvailable?: boolean;
-	sources?: { maptiler?: string; maptilerDetails?: string };
 };
 const MAX_SUGGESTION_POLLS = 40;
 const SUGGESTION_POLL_MS = 1500;
-const missing = "Chưa đủ dữ liệu để nối các điểm trên tuyến.";
+const missing = "Chưa có tuyến đi bộ gợi ý. Bạn có thể tự vẽ tuyến trên bản đồ.";
 export function RoutePlanner({
 	onUse,
 	onView,
@@ -602,12 +625,20 @@ export function RoutePlanner({
 		return !keepIncident.current || (isIncidentContextCurrent?.(corridor) ?? true);
 	}
 	const input = text.trim().normalize("NFC").replace(/\s+/g, " ");
-	const waitingForAccess =
-		locationNotFound && !!onAccessContext && !confirmed && input.length >= 3 && !accessReport;
-	const locationStatus = waitingForAccess
-		? "Đang tra cứu thông tin tiếp cận…"
-		: locationNotFound && accessReport && accessReport.status !== "DISABLED"
-			? "Chưa xác định được vị trí chính xác trên bản đồ."
+	const foldedInput = input
+		.normalize("NFD")
+		.replace(/\p{M}/gu, "")
+		.toLowerCase()
+		.replace(/đ/g, "d")
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim();
+	const listingNationalParks = foldedInput === "vuon quoc gia";
+	const needsPlaceName = !listingNationalParks && genericLocationInput.test(foldedInput);
+	const canSearchAccess = !listingNationalParks && !needsPlaceName;
+	const locationStatus = needsPlaceName
+		? "Nhập thêm tên địa điểm để tìm kiếm."
+		: locationNotFound
+			? "Chưa xác định được vị trí chính xác trên bản đồ. Thử tìm tên xã hoặc tỉnh để xem khu vực."
 			: message;
 	const accessRequest = useRef<AbortController>();
 	const accessKey = useRef<string>();
@@ -631,11 +662,15 @@ export function RoutePlanner({
 					{ signal: controller.signal }
 				)
 				.then((report) => {
+					if (!Array.isArray(report?.findings) || !Array.isArray(report?.mappedRestrictions))
+						throw new Error("Invalid access discovery response");
 					if (
 						!controller.signal.aborted &&
 						(!keepIncident.current || (isIncidentContextCurrent?.(true) ?? true))
-					)
+					) {
+						if (report.status === "UNAVAILABLE") accessKey.current = undefined;
 						onAccessContext(report);
+					}
 				})
 				.catch(() => {
 					if (
@@ -650,10 +685,11 @@ export function RoutePlanner({
 		[isIncidentContextCurrent, onAccessContext]
 	);
 	useEffect(() => {
-		if (!onAccessContext || confirmed || composing || input.length < 3) return;
+		if (!onAccessContext || confirmed || input.length < 3 || !canSearchAccess) return;
+		// Like geocoding, use stable visible text even if the input method has not committed it.
 		const timer = setTimeout(() => lookupAccess(input), 1200);
 		return () => clearTimeout(timer);
-	}, [confirmed, composing, input, lookupAccess, onAccessContext]);
+	}, [confirmed, input, lookupAccess, canSearchAccess, onAccessContext]);
 	useEffect(
 		() => () => {
 			if (!keepIncident.current) accessRequest.current?.abort();
@@ -674,9 +710,12 @@ export function RoutePlanner({
 				if (signal.aborted) return;
 				if (
 					!explicit &&
+					!listingNationalParks &&
 					!result.items.some((item) => item.source === "MAP") &&
 					result.provider !== "RATE_LIMITED"
 				) {
+					setLocations(result.items);
+					if (result.items.length) notify("");
 					// Deepen the automatic search only after a second quiet period.
 					// Public Nominatim remains reserved for explicit requests.
 					await new Promise<void>((resolve) => {
@@ -699,32 +738,51 @@ export function RoutePlanner({
 					if (signal.aborted) return;
 				}
 				setLocations(result.items);
-				setLocationNotFound(result.state === "LOCATION_NOT_FOUND" && !result.items.length);
+				const mapResults = result.items.filter((item) => item.source === "MAP");
+				const location =
+					!listingNationalParks && mapResults.length === 1 && !mapResults[0].regionalMatch
+						? locationView(mapResults[0])
+						: undefined;
+				if (location || view.current) {
+					view.current = location;
+					onView?.(location);
+				}
+				setLocationNotFound(
+					!listingNationalParks && result.state === "LOCATION_NOT_FOUND" && !result.items.length
+				);
+				const referenceOnly = mapResults.length === 1 && mapResults[0].referenceOnly;
 				notify(
-					result.provider === "RATE_LIMITED"
-						? "Dịch vụ bản đồ đang bận. Vui lòng thử lại sau."
-						: result.state === "PROVIDER_UNAVAILABLE"
-							? "Không kết nối được dịch vụ bản đồ. Bạn vẫn có thể tự vẽ tuyến."
-							: result.items.length
-								? ""
-								: "Không tìm thấy địa điểm phù hợp. Thử thêm tên xã hoặc tỉnh."
+					referenceOnly
+						? ""
+						: result.provider === "RATE_LIMITED"
+							? "Dịch vụ bản đồ đang bận."
+							: result.state === "PROVIDER_UNAVAILABLE"
+								? "Không kết nối được dịch vụ bản đồ. Bạn vẫn có thể tự vẽ tuyến."
+								: result.items.length
+									? ""
+									: listingNationalParks
+										? "Chưa tìm thấy vườn quốc gia. Thử nhập tên vườn."
+										: "Không tìm thấy địa điểm phù hợp. Thử thêm tên xã hoặc tỉnh."
 				);
 			} catch {
-				if (!signal.aborted) notify("Không thể tìm địa điểm lúc này. Vui lòng thử lại.");
+				if (!signal.aborted) notify("Không thể tra cứu địa điểm lúc này.");
 			}
 		},
-		[]
+		[listingNationalParks, onView]
 	);
 	function submitLocationSearch() {
-		if (confirmed || composing || input.length < 3) return;
+		if (confirmed || composing || input.length < 3 || needsPlaceName) return;
 		current.current?.abort();
 		const controller = new AbortController();
 		current.current = controller;
 		void resolveLocations(input, controller.signal, true);
-		lookupAccess(input);
+		if (canSearchAccess) {
+			if (accessReport?.status === "UNAVAILABLE") onAccessContext?.();
+			lookupAccess(input);
+		}
 	}
 	useEffect(() => {
-		if (confirmed || input.length < 3) return;
+		if (confirmed || input.length < 3 || needsPlaceName) return;
 		const controller = new AbortController();
 		current.current = controller;
 		const { signal } = controller;
@@ -735,7 +793,7 @@ export function RoutePlanner({
 			clearTimeout(timeout);
 			controller.abort();
 		};
-	}, [input, confirmed, composing, resolveLocations]);
+	}, [input, confirmed, composing, needsPlaceName, resolveLocations]);
 	useEffect(
 		() => () => {
 			current.current?.abort();
@@ -787,7 +845,8 @@ export function RoutePlanner({
 			);
 		select(item);
 		selectedRef.current = item;
-		if (choice && canDiscover) lookupAccess(input || choice.label, choice.token, item.id);
+		if (choice && canDiscover)
+			lookupAccess(canSearchAccess && input ? input : choice.label, choice.token, item.id);
 		const coordinates = item.geometry.coordinates;
 		if (coordinates.length < 2) return;
 		const origin = { name: item.from?.name, position: coordinates[0] };
@@ -860,7 +919,17 @@ export function RoutePlanner({
 	async function discover(choice: Choice) {
 		clear(true);
 		setConfirmed(choice);
-		lookupAccess(input || choice.label, choice.token);
+		lookupAccess(canSearchAccess && input ? input : choice.label, choice.token);
+		const focusedLocation = locationView(choice);
+		if (focusedLocation) {
+			view.current = focusedLocation;
+			onView?.(view.current);
+		}
+		if (choice.mapOnly || choice.regionalMatch) {
+			if (!choice.referenceOnly)
+				notify("Chọn một điểm trekking cụ thể để tìm tuyến, hoặc tự vẽ tuyến trên bản đồ.");
+			return;
+		}
 		areaToken.current = choice.incidentDiscoveryAvailable ? choice.token : undefined;
 		const controller = new AbortController();
 		current.current = controller;
@@ -886,10 +955,6 @@ export function RoutePlanner({
 					}
 				}
 			);
-		}
-		if (choice.center) {
-			view.current = { center: choice.center, bbox: choice.bbox };
-			onView?.(view.current);
 		}
 		notify("Đang tìm đường mòn, điểm xuất phát và kiểm tra các tuyến kết nối…");
 		let attempts = 0;
@@ -941,9 +1006,11 @@ export function RoutePlanner({
 				routeContextAvailable.current = !!result.incidentRouteContextAvailable;
 				setCorridorAvailable(routeContextAvailable.current);
 				if (choice.center) {
+					const points = suggestionPoints(result.items);
 					view.current = {
 						...view.current,
 						...result.context,
+						points,
 						center: view.current?.center ?? choice.center,
 						bbox: choice.bbox,
 						...(currentRoute
@@ -991,8 +1058,12 @@ export function RoutePlanner({
 					corridorReport.current = undefined;
 					selectedRef.current = undefined;
 					select(undefined);
-					if (choice.center)
-						view.current = { ...result.context, center: choice.center, bbox: choice.bbox };
+					if (focusedLocation)
+						view.current = {
+							...focusedLocation,
+							...result.context,
+							points: suggestionPoints(result.items),
+						};
 					else view.current = undefined;
 					onView?.(view.current);
 					publishIncidents();
@@ -1020,43 +1091,11 @@ export function RoutePlanner({
 					notify("Tra cứu tuyến chưa hoàn tất; các tuyến đã tìm được vẫn được giữ lại.");
 					return;
 				}
-				const note: Record<string, string> = {
-					OVERPASS_TIMEOUT:
-						"Quá thời gian tải mạng đường mòn. Vị trí đã chọn vẫn được giữ trên bản đồ.",
-					SPATIAL_ERROR: "Đã tải mạng đường nhưng chưa kiểm tra được vùng hạn chế.",
-					SPATIAL_TIMEOUT: "Quá thời gian kiểm tra vùng hạn chế của tuyến.",
-					OVERPASS_HTML: "Overpass trả về trang web thay vì dữ liệu đường mòn.",
-					OVERPASS_GATEWAY: "Máy chủ Overpass tạm thời không phản hồi.",
-					NO_START: "Có đường đi nhưng chưa xác định được lối vào.",
-					NO_END: "Chưa xác định được đích đến trên mạng đường.",
-					DISCONNECTED: "Không có đường đi bộ liên tục giữa các điểm đã tìm thấy.",
-					NO_NETWORK: "Không tìm thấy đoạn đường đi bộ phù hợp trong vùng tìm kiếm.",
-					RATE_LIMITED: "Nguồn đường mòn đang giới hạn lượt tìm. Vui lòng thử lại sau.",
-					PROVIDER_UNAVAILABLE:
-						"Không tải được mạng đường từ Overpass. Vị trí đã chọn vẫn được giữ trên bản đồ.",
-					SOURCE_NOT_AUTHORIZED: "Chưa có nguồn đường mòn được cấp quyền sử dụng.",
-					INCOMPLETE: "Dữ liệu đường mòn chưa đầy đủ.",
-					NO_VALID_ALTERNATIVE: "Chưa tìm thấy đường thay thế phù hợp.",
-				};
-				notify(
-					[
-						choice.label,
-						!result.items.length &&
-							result.sources?.maptiler &&
-							(result.sources.maptilerDetails?.includes("GEOCODING_")
-								? "MapTiler chưa tải đủ các mốc trên đường."
-								: result.sources.maptiler === "NO_START"
-									? "MapTiler chưa xác định được lối vào."
-									: result.sources.maptiler === "NO_END"
-										? "MapTiler chưa xác định được đích đến."
-										: result.sources.maptiler === "ENDPOINT_MISMATCH"
-											? "Lộ trình đi bộ lệch khỏi điểm đã tìm thấy."
-											: "Chưa có lộ trình đi bộ phù hợp từ MapTiler."),
-						note[result.discovery ?? ""] || (!result.items.length ? missing : ""),
-					]
-						.filter(Boolean)
-						.join(" ")
-				);
+				if (result.discovery === "SPATIAL_ERROR" || result.discovery === "SPATIAL_TIMEOUT") {
+					notify("Chưa kiểm tra được vùng hạn chế của tuyến.");
+				} else {
+					notify(result.items.length ? "" : missing);
+				}
 			} catch {
 				if (!controller.signal.aborted)
 					notify("Không thể tải thêm tuyến. Bản đồ và các tuyến đã tìm được vẫn được giữ lại.");
@@ -1102,9 +1141,13 @@ export function RoutePlanner({
 			<p aria-live="polite" className={locationNotFound ? "text-sm text-slate-600" : undefined}>
 				{locationStatus}
 			</p>
-			{accessReport && (
-				<div className="mt-2">
-					<AccessDiscoveryNotice report={accessReport} unlocated={!confirmed && locationNotFound} />
+			{accessReport && (canSearchAccess || confirmed) && (
+				<div className="mt-2 empty:hidden">
+					<AccessDiscoveryNotice
+						report={accessReport}
+						unlocated={!confirmed && locationNotFound}
+						showReferences={!confirmed && !locations.length}
+					/>
 				</div>
 			)}
 			<div className="absolute inset-x-0 top-full max-h-72 overflow-auto rounded-xl bg-white shadow-lg">
@@ -1136,38 +1179,34 @@ export function RoutePlanner({
 						)
 				)}
 			</div>
-			{view.current && (
+			{!!view.current?.points?.length && (
 				<div className="flex flex-wrap gap-2">
-					{view.current.points
-						?.filter((pt) => namedEndpoint(pt.name))
-						.slice(0, 8)
-						.map((pt) => (
-							<button
-								key={JSON.stringify([pt.name, pt.position, pt.start])}
-								type="button"
-								title={pointProvenance(pt)}
-								className="underline"
-								onClick={() => {
-									// A landmark may identify an existing suggestion, not a new route.
-									const samePoint = (a?: XY, b?: XY) =>
-										!!a && !!b && a[0] === b[0] && a[1] === b[1];
-									const matching = routes.filter((r) => {
-										const endpoint = pt.start ? r.from : r.to;
-										const fixed = pt.start ? r.to : r.from;
-										const currentFixed = pt.start ? selected?.to : selected?.from;
-										return (
-											!!endpoint &&
-											samePoint(endpoint.position, pt.position) &&
-											(!currentFixed || samePoint(fixed?.position, currentFixed.position))
-										);
-									});
-									if (matching.length === 1) preview(matching[0]);
-									else onView?.({ ...view.current, center: pt.position });
-								}}
-							>
-								{pt.start ? (pt.approach ? "Điểm xuất phát" : "Lối vào") : "Điểm đến"} · {pt.name}
-							</button>
-						))}
+					{view.current.points.map((pt) => (
+						<button
+							key={JSON.stringify([pt.name, pt.position, pt.start])}
+							type="button"
+							title={pointProvenance(pt)}
+							className="underline"
+							onClick={() => {
+								// A landmark may identify an existing suggestion, not a new route.
+								const samePoint = (a?: XY, b?: XY) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
+								const matching = routes.filter((r) => {
+									const endpoint = pt.start ? r.from : r.to;
+									const fixed = pt.start ? r.to : r.from;
+									const currentFixed = pt.start ? selected?.to : selected?.from;
+									return (
+										!!endpoint &&
+										samePoint(endpoint.position, pt.position) &&
+										(!currentFixed || samePoint(fixed?.position, currentFixed.position))
+									);
+								});
+								if (matching.length === 1) preview(matching[0]);
+								else onView?.({ ...view.current, center: pt.position });
+							}}
+						>
+							{pt.start ? (pt.approach ? "Điểm xuất phát" : "Lối vào") : "Điểm đến"} · {pt.name}
+						</button>
+					))}
 				</div>
 			)}
 			{incidents && selected && !onIncidentContext && <IncidentNotices result={incidents} />}
