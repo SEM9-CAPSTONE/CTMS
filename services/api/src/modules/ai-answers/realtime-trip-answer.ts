@@ -127,6 +127,16 @@ export function realtimeTripAnswer(
 			: "Mình chưa tìm thấy chuyến đang diễn ra mà bạn đang tham gia nên không thể cung cấp dữ liệu thời tiết, vị trí, tiến độ hay cảnh báo realtime.";
 	}
 	if (context.status === "AMBIGUOUS") {
+		if (context.candidateTrips?.length) {
+			const list = context.candidateTrips
+				.map((item) =>
+					en ? `• ${item.title} (${item.routeName})` : `• ${item.title} (tuyến ${item.routeName})`
+				)
+				.join("\n");
+			return en
+				? `You are currently participating in ${context.candidateTrips.length} ongoing trips:\n${list}\n\nWhich trip would you like to ask about? Mention the trip name to check its live details.`
+				: `Bạn đang tham gia ${context.candidateTrips.length} chuyến cùng diễn ra:\n${list}\n\nBạn muốn hỏi thông tin của chuyến nào? Hãy nhắn tên chuyến để mình kiểm tra chi tiết.`;
+		}
 		return en
 			? "You participate in several ongoing trips. Which trip are you asking about?"
 			: "Bạn đang tham gia nhiều chuyến cùng diễn ra. Bạn muốn hỏi thông tin của chuyến nào?";

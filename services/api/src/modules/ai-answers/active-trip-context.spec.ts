@@ -50,6 +50,13 @@ it("projects only readable facts into generation, without UUIDs or tracking perm
 	expect(JSON.stringify(context)).not.toContain(activeTripFixture.id);
 	expect(JSON.stringify(context)).not.toContain("joined");
 	expect(JSON.stringify(context)).toContain("Sơn Trà");
+
+	expect(
+		tripGenerationContext({
+			status: "AMBIGUOUS",
+			candidateTrips: [{ id: "trip-1", title: "Sơn Trà", routeName: "Hải Vân" }],
+		})
+	).toEqual({ status: "AMBIGUOUS" });
 });
 
 it("sends the current context through the authenticated generation adapter", async () => {

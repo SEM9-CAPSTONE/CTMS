@@ -542,7 +542,11 @@ class _CamperAiAssistantScreenState
               children: [
                 if (turn.emergencyGuidance
                     case final SurvivalChatAnswer answer) ...[
-                  SelectableText(answer.text, style: AppTypography.body),
+                  _FormattedAssistantText(
+                    text: answer.text,
+                    style: AppTypography.body,
+                    selectable: true,
+                  ),
                   _AnswerSources(sources: answer.sources),
                 ] else if (showActions && turn.emergencyGuidancePending)
                   const Text(
@@ -1151,6 +1155,143 @@ class _ChatScrollArea extends StatelessWidget {
   }
 }
 
+final _uiInlineNumberedStep = RegExp(r'(?<=[:.!?;])[ \t]+(?=\d+[.)][ \t])');
+final _uiMarkdownHeading = RegExp(r'^#{1,6}\s+', multiLine: true);
+final _uiMarkdownBullet = RegExp(r'^[-*+]\s+', multiLine: true);
+final _uiInlineCode = RegExp(r'`([^`\n]+)`');
+final _uiUnderlineBold = RegExp(r'__([^_\n]+)__');
+final _uiLetteredSectionPrefix = RegExp(
+  r'^(?:[a-z][.)]\s+)([^\n:]{2,60}:)\s*$',
+  caseSensitive: false,
+  multiLine: true,
+);
+final _uiBoldPattern = RegExp(r'\*\*(.+?)\*\*');
+final _uiSectionHeaderLine = RegExp(
+  r'^(?:Chuẩn bị|Tiến hành|Các bước(?: thực hiện| xử lý| sơ cứu)?|Cách (?:làm|xử lý|thực hiện|sơ cứu)|Dấu hiệu(?: nhận biết| cảnh báo)?|Lưu ý|Cảnh báo|Không nên|Tuyệt đối không|TUYỆT ĐỐI KHÔNG|CẢNH BÁO|Warning|Note|Steps|Preparation)\s*[:!]',
+  caseSensitive: false,
+);
+
+/// Formats AI assistant replies (online, cached, offline knowledge pack, or
+/// emergency guidance) for clean mobile reading: strips residual PDF figure
+/// labels ("Hình 1 2 3", "Hình a b", "(xem hình 1, 2)"), normalizes raw
+/// textbook outline markers and Markdown bullets, and separates steps/warnings.
+String formatAssistantDisplayText(String rawText) {
+  return cleanOfflineDisplayText(rawText)
+      .replaceAll(_uiMarkdownHeading, '')
+      .replaceAllMapped(_uiInlineCode, (match) => match[1]!)
+      .replaceAllMapped(_uiUnderlineBold, (match) => match[1]!)
+      .replaceAllMapped(
+        _uiLetteredSectionPrefix,
+        (match) => match[1]!.trim(),
+      )
+      .replaceAll(_uiMarkdownBullet, '• ')
+      .replaceAll(_uiInlineNumberedStep, '\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+
+class _FormattedAssistantText extends StatelessWidget {
+  const _FormattedAssistantText({
+    required this.text,
+    required this.style,
+    this.selectable = false,
+  });
+
+  final String text;
+  final TextStyle style;
+  final bool selectable;
+
+  List<InlineSpan> _inlineSpans(String line, TextStyle baseStyle) {
+    if (!_uiBoldPattern.hasMatch(line)) {
+      return [TextSpan(text: line, style: baseStyle)];
+    }
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final match in _uiBoldPattern.allMatches(line)) {
+      if (match.start > cursor) {
+        spans.add(
+          TextSpan(
+            text: line.substring(cursor, match.start),
+            style: baseStyle,
+          ),
+        );
+      }
+      spans.add(
+        TextSpan(
+          text: match.group(1),
+          style: baseStyle.copyWith(fontWeight: FontWeight.w600),
+        ),
+      );
+      cursor = match.end;
+    }
+    if (cursor < line.length) {
+      spans.add(TextSpan(text: line.substring(cursor), style: baseStyle));
+    }
+    return spans;
+  }
+
+  bool _isStandaloneTitleLine(List<String> lines, int index) {
+    if (lines.length < 2) return false;
+    final trimmed = lines[index].trim();
+    if (trimmed.isEmpty || trimmed.length > 110) return false;
+    if (index == 0) {
+      if (trimmed.startsWith('[') ||
+          trimmed.startsWith('•') ||
+          RegExp(r'^\d+[.)]\s').hasMatch(trimmed) ||
+          RegExp(r'[.!?…]$').hasMatch(trimmed)) {
+        return false;
+      }
+      return true;
+    }
+    return index == 1 &&
+        lines[0].trim().startsWith('[') &&
+        !trimmed.startsWith('•') &&
+        !RegExp(r'^\d+[.)]\s').hasMatch(trimmed) &&
+        !RegExp(r'[.!?…]$').hasMatch(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final formatted = formatAssistantDisplayText(text);
+    final lines = formatted.split('\n');
+    final hasRichFormatting =
+        _uiBoldPattern.hasMatch(formatted) ||
+        _isStandaloneTitleLine(lines, 0) ||
+        (lines.length > 1 && _isStandaloneTitleLine(lines, 1)) ||
+        lines.any((line) => _uiSectionHeaderLine.hasMatch(line.trim()));
+
+    if (!hasRichFormatting) {
+      return selectable
+          ? SelectableText(formatted, style: style)
+          : Text(formatted, style: style);
+    }
+
+    final boldStyle = style.copyWith(fontWeight: FontWeight.w600);
+    final spans = <InlineSpan>[];
+    for (var i = 0; i < lines.length; i++) {
+      if (i > 0) spans.add(const TextSpan(text: '\n'));
+      final line = lines[i];
+      final trimmed = line.trim();
+      final headerMatch = _uiSectionHeaderLine.firstMatch(trimmed);
+      if (headerMatch != null && !_uiBoldPattern.hasMatch(line)) {
+        final prefixEnd = line.indexOf(headerMatch.group(0)!) + headerMatch.end;
+        spans.add(TextSpan(text: line.substring(0, prefixEnd), style: boldStyle));
+        if (prefixEnd < line.length) {
+          spans.add(TextSpan(text: line.substring(prefixEnd), style: style));
+        }
+      } else if (_isStandaloneTitleLine(lines, i) &&
+          !_uiBoldPattern.hasMatch(line)) {
+        spans.add(TextSpan(text: line, style: boldStyle));
+      } else {
+        spans.addAll(_inlineSpans(line, style));
+      }
+    }
+
+    final span = TextSpan(style: style, children: spans);
+    return selectable ? SelectableText.rich(span) : Text.rich(span);
+  }
+}
+
 class _ChatBubble extends StatelessWidget {
   const _ChatBubble({
     required this.message,
@@ -1164,10 +1305,6 @@ class _ChatBubble extends StatelessWidget {
   final Widget? feedback;
   final List<String> healthProfileAdvice;
   static final _timeFormat = DateFormat('HH:mm');
-  static final _inlineNumberedStep = RegExp(r'(?<=[:.!?])\s+(?=\d+[.)]\s)');
-  static final _markdownHeading = RegExp(r'^#{1,3}\s+', multiLine: true);
-  static final _markdownBullet = RegExp(r'^[-*]\s+', multiLine: true);
-  static final _boldPattern = RegExp(r'\*\*(.+?)\*\*');
 
   Widget _buildBubbleText(
     String rawText, {
@@ -1177,36 +1314,7 @@ class _ChatBubble extends StatelessWidget {
     if (isUser) {
       return Text(rawText, style: style);
     }
-    var formatted = rawText
-        .replaceAll('\r\n', '\n')
-        .replaceAll(_markdownHeading, '')
-        .replaceAll(_markdownBullet, '• ')
-        .replaceAll(_inlineNumberedStep, '\n')
-        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-        .trim();
-
-    if (!_boldPattern.hasMatch(formatted)) {
-      return Text(formatted, style: style);
-    }
-
-    final spans = <InlineSpan>[];
-    var cursor = 0;
-    for (final match in _boldPattern.allMatches(formatted)) {
-      if (match.start > cursor) {
-        spans.add(TextSpan(text: formatted.substring(cursor, match.start)));
-      }
-      spans.add(
-        TextSpan(
-          text: match.group(1),
-          style: style.copyWith(fontWeight: FontWeight.w600),
-        ),
-      );
-      cursor = match.end;
-    }
-    if (cursor < formatted.length) {
-      spans.add(TextSpan(text: formatted.substring(cursor)));
-    }
-    return Text.rich(TextSpan(style: style, children: spans));
+    return _FormattedAssistantText(text: rawText, style: style);
   }
 
   @override

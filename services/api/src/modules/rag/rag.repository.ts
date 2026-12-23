@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Injectable, ServiceUnavailableException } from "@nestjs/common";
 // biome-ignore lint/style/useImportType: Nest injection
 import { DataSource, type EntityManager } from "typeorm";
+import { stripPdfFigureArtifacts } from "../ai-answers/grounded-answer-format";
 import {
 	ChunkSetStatus,
 	INTEGRITY_PIPELINES,
@@ -459,6 +460,12 @@ export class RagRepository {
 								.filter((heading) => heading.length > 0)
 						: [];
 				documentIds.add(source.documentId);
+				const rawHeadings = translatedHeadings.length > 0 ? translatedHeadings : chunk.headings;
+				const rawContent = translatedContent ?? chunk.content;
+				const cleanedHeadings = rawHeadings
+					.map((heading) => stripPdfFigureArtifacts(heading))
+					.filter((heading) => heading.length > 0);
+				const cleanedContent = stripPdfFigureArtifacts(rawContent) || rawContent;
 				entries.push({
 					chunkId: chunk.chunkId,
 					chunkSetId: source.chunkSetId,
@@ -470,8 +477,8 @@ export class RagRepository {
 					classification: source.classification,
 					locale: translatedContent ? resolvedLocale : source.locale,
 					...(translatedContent ? { originalLocale: source.locale, translated: true } : {}),
-					headings: translatedHeadings.length > 0 ? translatedHeadings : chunk.headings,
-					content: translatedContent ?? chunk.content,
+					headings: cleanedHeadings.length > 0 ? cleanedHeadings : rawHeadings,
+					content: cleanedContent,
 					...(source.attribution ? { attribution: source.attribution } : {}),
 					...(source.licenseUrl ? { licenseUrl: source.licenseUrl } : {}),
 					locations: chunk.locations,
@@ -549,11 +556,14 @@ export class RagRepository {
 				if (!set || !source) continue;
 				const chunk = asChunk({ ...row, score: 1 }, set, source);
 				if (!chunk) continue;
+				const cleanedHeadings = chunk.headings
+					.map((heading) => stripPdfFigureArtifacts(heading))
+					.filter((heading) => heading.length > 0);
 				candidates.push({
 					chunkId: chunk.chunkId,
 					sourceLocale: source.locale,
-					headings: chunk.headings,
-					content: chunk.content,
+					headings: cleanedHeadings.length > 0 ? cleanedHeadings : chunk.headings,
+					content: stripPdfFigureArtifacts(chunk.content) || chunk.content,
 				});
 			}
 			return { candidates, totalRemaining };
@@ -566,10 +576,11 @@ export class RagRepository {
 		return this.db.transaction(async (manager) => {
 			let saved = 0;
 			for (const record of records) {
-				const content = record.translatedContent.trim();
+				const content =
+					stripPdfFigureArtifacts(record.translatedContent) || record.translatedContent.trim();
 				if (!content || !RAG_LOCALE_PATTERN.test(record.targetLocale)) continue;
 				const headings = record.translatedHeadings
-					.map((heading) => heading.trim())
+					.map((heading) => stripPdfFigureArtifacts(heading))
 					.filter((heading) => heading.length > 0);
 				await manager.query(
 					`INSERT INTO knowledge_chunk_translations

@@ -18,7 +18,10 @@ export type ActiveTrip = {
 
 export type ActiveTripContext =
 	| { status: "NONE" }
-	| { status: "AMBIGUOUS" }
+	| {
+			status: "AMBIGUOUS";
+			candidateTrips?: Array<{ id: string; title: string; routeName: string }>;
+	  }
 	| { status: "ACTIVE"; trip: ActiveTrip };
 
 /** Server-owned, read-only facts. Never infer live position from participation. */
@@ -69,7 +72,7 @@ export class ActiveTripContextSource {
 /** Only operational questions may bypass semantic routing; safety still runs first. */
 export function asksAboutActiveTrip(question: string): boolean {
 	const text = question.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/giu, "d").toLowerCase();
-	return /\b(?:chuyen (?:nay|do|di|nao|gi)|dang (?:di|tham gia|trong) chuyen|lich trinh|diem (?:dung|tap trung|tiep theo)|(?:bao nhieu|may) (?:diem|checkpoint)|ket thuc|xuat phat|khoi hanh|lo trinh|tuyen duong|chu chuyen|ai to chuc|current trip|this trip|my trip|(?:which|what) trip|itinerary|meeting (?:point|time)|next (?:stop|checkpoint)|how many (?:stops|checkpoints)|trip (?:ends?|starts?)|route (?:name|length))\b/u.test(
+	return /\b(?:chuyen (?:nay|do|di|nao|gi|tham gia|dang dien ra|dang on[- ]?going|hien tai)|(?:nhung|cac|nhieu|danh sach) chuyen|on[- ]?going|dang (?:di|tham gia|trong) chuyen|lich trinh|diem (?:dung|tap trung|tiep theo)|(?:bao nhieu|may) (?:diem|checkpoint)|ket thuc|xuat phat|khoi hanh|lo trinh|tuyen duong|chu chuyen|ai to chuc|current trip|this trip|my trips?|(?:which|what) trips?|ongoing trips?|itinerary|meeting (?:point|time)|next (?:stop|checkpoint)|how many (?:stops|checkpoints)|trip (?:ends?|starts?)|route (?:name|length))\b/u.test(
 		text
 	);
 }
@@ -85,10 +88,21 @@ export function activeTripAnswer(
 		return en
 			? "I couldn't find an ongoing trip you currently participate in. Which trip are you asking about?"
 			: "Mình chưa tìm thấy chuyến đang diễn ra mà bạn đang tham gia. Bạn đang hỏi về chuyến nào?";
-	if (context.status === "AMBIGUOUS")
+	if (context.status === "AMBIGUOUS") {
+		if (context.candidateTrips?.length) {
+			const list = context.candidateTrips
+				.map((item) =>
+					en ? `• ${item.title} (${item.routeName})` : `• ${item.title} (tuyến ${item.routeName})`
+				)
+				.join("\n");
+			return en
+				? `You are currently participating in ${context.candidateTrips.length} ongoing trips:\n${list}\n\nWhich trip would you like to ask about? Mention the trip name to view its details.`
+				: `Bạn đang tham gia ${context.candidateTrips.length} chuyến cùng diễn ra:\n${list}\n\nBạn muốn hỏi thông tin của chuyến nào? Hãy nhắn tên chuyến để mình kiểm tra chi tiết.`;
+		}
 		return en
 			? "You participate in several ongoing trips. Which trip do you mean?"
 			: "Bạn có nhiều chuyến đang diễn ra. Bạn đang hỏi về chuyến nào?";
+	}
 	const { trip } = context;
 	const time = (value: string | null) =>
 		value
@@ -148,7 +162,7 @@ export function activeTripAnswer(
 }
 
 export function tripGenerationContext(context: ActiveTripContext) {
-	if (context.status !== "ACTIVE") return context;
+	if (context.status !== "ACTIVE") return { status: context.status };
 	const {
 		title,
 		startsAt,

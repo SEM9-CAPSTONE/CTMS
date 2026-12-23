@@ -244,16 +244,40 @@ const List<List<String>> _survivalSynonymGroups = [
     'te dap dau',
     'nga dap dau',
     'gay xuong',
+    'gay tay',
+    'gay chan',
+    'gay canh tay',
+    'gay cang tay',
+    'gay xuong tay',
+    'gay xuong chan',
+    'gay xuong canh tay',
+    'gay xuong cang tay',
+    'gay xuong dui',
+    'gay xuong cang chan',
+    'gay xuong don',
+    'gay xuong suon',
+    'co dinh gay xuong',
+    'co dinh xuong',
+    'nep co dinh',
     'nut xuong',
     'chan thuong cot song',
     'cot song',
     'chan thuong nang',
+    'fracture',
     'broken bones',
     'broken bone',
     'spinal injuries',
     'spinal injury',
     'major injuries',
     'major injury',
+  ],
+  [
+    'dien giat',
+    'bi dien giat',
+    'giat dien',
+    'ngat dien',
+    'electric shock',
+    'electrocution',
   ],
   [
     'bi te',
@@ -491,14 +515,56 @@ bool isOfflineSurvivalDomainQuery(String question) {
   return _offlineDomainSignalPattern.hasMatch(normalized);
 }
 
+const _figureIdPattern = r'(?:\d+(?:\.\d+)*[a-z]?|[a-z](?!\p{L}))\)?';
+const _figurePrefixPattern =
+    r'(?:h[ìi]nh(?:\s+minh\s*h[ọo]a)?|h\.|fig(?:ure)?\.?)';
+const _figureListPattern =
+    '$_figureIdPattern(?:(?:\\s*(?:,|;|\\/|-|–|—|và|va|&|and)\\s*|\\s+)(?:$_figurePrefixPattern\\s*)?$_figureIdPattern)*';
+const _figurePositionPattern =
+    r'(?:(?:bên\s+)?(?:dưới|trên|trái|phải|cạnh)|bên|minh\s*h[ọo]a|below|above)';
+const _figureRefTargetPattern =
+    '(?:$_figureListPattern|$_figurePositionPattern)';
+const _inlineBracketedFigureBody =
+    '(?:(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?|see|shown\\s+in|in)\\s+)?$_figurePrefixPattern\\s*$_figureRefTargetPattern';
+
 final _orphanFigureLine = RegExp(
-  r'^\s*(?:h[ìi]nh|fig(?:ure)?\.?)\s*(?:minh\s*h[ọo]a\s*)?[a-z0-9]{1,3}(?:\.[0-9]+)?\s*[:.\-–]?\s*$',
+  '^\\s*(?:$_figurePrefixPattern\\s*(?:$_figureListPattern)?\\s*[:.\\-–—]?|$_figurePrefixPattern\\s*$_figureListPattern(?:\\s*[:.\\-–—]\\s+.*|\\s+\\p{Lu}.*))\$',
   caseSensitive: false,
+  unicode: true,
+);
+
+final _bareDiagramIndexLine = RegExp(
+  r'^\s*(?:\([a-z0-9]{1,2}\)|[1-9][a-z]?[.)]?|[a-z][.)]?)(?:(?:\s*,\s*|\s+)(?:\([a-z0-9]{1,2}\)|[1-9][a-z]?[.)]?|[a-z][.)]?))+\s*$',
+  caseSensitive: false,
+  unicode: true,
+);
+
+final _emergencyNumberLine = RegExp(
+  r'^\s*(?:000|112|113|114|115|911|999)\s*$',
 );
 
 final _orphanPageNumberLine = RegExp(
-  r'^\s*(?:trang\s*)?\d{1,4}\s*$',
+  r'^\s*(?:\([a-z]\)|[a-z][.)]?|(?:trang\s*)?\d{1,4})\s*$',
   caseSensitive: false,
+  unicode: true,
+);
+
+final _inlineParenFigureRef = RegExp(
+  '\\s*(?:\\(\\s*$_inlineBracketedFigureBody\\s*\\)|\\[\\s*$_inlineBracketedFigureBody\\s*\\])',
+  caseSensitive: false,
+  unicode: true,
+);
+
+final _inlinePhraseFigureRef = RegExp(
+  '(?:[,;]\\s*|\\s+)(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?)\\s+$_figurePrefixPattern\\s*$_figureRefTargetPattern(?=\$|[\\s.,;:!?])',
+  caseSensitive: false,
+  unicode: true,
+);
+
+final _trailingFigureRef = RegExp(
+  '(?:(?<=[.!?])\\s+|\\s*[,;–—-]\\s*)$_figurePrefixPattern\\s*$_figureListPattern\\s*\\.?(?=\$|\\s*[.;!?]?\\s*\$)',
+  caseSensitive: false,
+  unicode: true,
 );
 
 final _pdfBrokenBulletAfterMarker = RegExp(
@@ -511,12 +577,31 @@ final _pdfBrokenBulletLineStart = RegExp(
 
 final _pdfStrayPrivateUseGlyph = RegExp(r'[\u0080-\u009F\uE000-\uF8FF\uFFFD]+');
 
+final _redundantOutlineBullet = RegExp(
+  r'^(\s*)[-•*]\s+([a-z][.)]\s+)',
+  caseSensitive: false,
+  multiLine: true,
+);
+
 final _leadingSectionNumberPattern = RegExp(
   r'^(?:(?:[IVXLCDM]+|\d+(?:\.\d+)*)\s*[.)]\s+)+',
   caseSensitive: false,
 );
 
 final _inlineNumberedStepPattern = RegExp(r'(?:^|\s)(\d+)\)\s+');
+final _inlineLetteredStepPattern = RegExp(
+  r'(?:^|\s)([a-f])\)\s+',
+  caseSensitive: false,
+);
+final _inlineDottedStepSplit = RegExp(r'(?<=[:.!?;])[ \t]+(?=\d+\.[ \t]+)');
+final _warningCalloutSplit = RegExp(
+  r'([^\n])\n((?:Lưu ý|Cảnh báo|Không nên|Tuyệt đối không|TUYỆT ĐỐI KHÔNG|CẢNH BÁO|Warning|Note|Do not)\s*[:!])',
+);
+final _letteredSubsectionSplit = RegExp(
+  r'([^\n])\n([a-z][.)]\s+\S.*:\s*$)',
+  caseSensitive: false,
+  multiLine: true,
+);
 
 /// Cleans a chunk heading for display by removing PDF artifacts, leading
 /// chapter/section numbers (e.g. "7. ", "2.1. ", "II. "), and trailing colons.
@@ -572,8 +657,10 @@ bool _shouldStitchNextChunk(
 }
 
 /// Cleans visual PDF extraction artifacts (broken Private-Use-Area bullet boxes,
-/// orphan "Hình a / Hình b / Hinhc" captions, and bare page numbers) without
-/// modifying any actual survival or first-aid instructions.
+/// standalone/multi-figure "Hình 1 2 3 / Hình a b / Hinhc" labels, inline figure
+/// references "(xem hình 1, 2)", bare diagram index rows, and bare page numbers)
+/// and formats inline steps/sections cleanly without modifying actual survival
+/// or first-aid instructions.
 String cleanOfflineDisplayText(String raw) {
   var text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   text = text.replaceAllMapped(
@@ -585,16 +672,33 @@ String cleanOfflineDisplayText(String raw) {
     (match) => '${match[1]}• ',
   );
   text = text.replaceAll(_pdfStrayPrivateUseGlyph, '');
+  text = text.replaceAllMapped(
+    _redundantOutlineBullet,
+    (match) => '${match[1]}${match[2]}',
+  );
 
   final cleanedLines = <String>[];
   for (final rawLine in text.split('\n')) {
     final trimmed = rawLine.trim();
     if (trimmed.isNotEmpty &&
+        !_emergencyNumberLine.hasMatch(trimmed) &&
         (_orphanFigureLine.hasMatch(trimmed) ||
+            _bareDiagramIndexLine.hasMatch(trimmed) ||
             _orphanPageNumberLine.hasMatch(trimmed))) {
       continue;
     }
-    cleanedLines.add(rawLine.trimRight());
+    var cleaned = rawLine
+        .replaceAll(_inlineParenFigureRef, '')
+        .replaceAll(_inlinePhraseFigureRef, '')
+        .replaceAll(_trailingFigureRef, '')
+        .replaceAllMapped(RegExp(r'[ \t]+([.,;:!?])'), (m) => m[1]!)
+        .replaceAllMapped(RegExp(r'([,;])\s*([.,;!?])'), (m) => m[2]!)
+        .replaceAll(RegExp(r'[ \t]{2,}'), ' ')
+        .trimRight();
+    if (trimmed.isNotEmpty && cleaned.trim().isEmpty) {
+      continue;
+    }
+    cleanedLines.add(cleaned);
   }
 
   var result = cleanedLines
@@ -602,15 +706,55 @@ String cleanOfflineDisplayText(String raw) {
       .replaceAll(RegExp(r'\n{3,}'), '\n\n')
       .trim();
 
-  // Convert inline numbered steps ("... 1) ... 2) ... 3) ...") into a clean
-  // multi-line bulleted list for readability on mobile screens.
+  // Convert inline numbered steps ("... 1) ... 2) ..." or "1. ... 2. ...")
+  // into a clean multi-line list for readability on mobile screens.
   if (RegExp(r'(?:^|\s)1\)\s+').hasMatch(result) &&
       RegExp(r'(?:^|\s)2\)\s+').hasMatch(result)) {
     result = result.replaceAllMapped(_inlineNumberedStepPattern, (match) {
       return match.start == 0 ? '• ' : '\n• ';
     });
-    result = result.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+  } else if (RegExp(r'(?:^|\n|(?<=[:.!?;])[ \t]+)1\.[ \t]+').hasMatch(result) &&
+      RegExp(r'(?<=[:.!?;])[ \t]+2\.[ \t]+').hasMatch(result)) {
+    result = result.replaceAll(_inlineDottedStepSplit, '\n');
   }
+
+  // Split inline lettered sub-items ("... a) ... b) ..." or "... a. ... b. ...") onto separate lines.
+  if (RegExp(r'(?:^|\s)a\)\s+', caseSensitive: false).hasMatch(result) &&
+      RegExp(r'(?:^|\s)b\)\s+', caseSensitive: false).hasMatch(result)) {
+    result = result.replaceAllMapped(_inlineLetteredStepPattern, (match) {
+      return match.start == 0 ? '• ' : '\n• ';
+    });
+  } else if (RegExp(
+        r'(?:^|\n|(?<=[:.!?;])[ \t]+)a\.[ \t]+',
+        caseSensitive: false,
+      ).hasMatch(result) &&
+      RegExp(
+        r'(?<=[:.!?;])[ \t]+b\.[ \t]+',
+        caseSensitive: false,
+      ).hasMatch(result)) {
+    result = result.replaceAll(
+      RegExp(r'(?<=[:.!?;])[ \t]+(?=[a-f]\.[ \t]+)', caseSensitive: false),
+      '\n',
+    );
+  }
+
+  // Split inline bullet chains ("... • ... • ...") onto separate lines.
+  if (RegExp(r'\S[ \t]+•\s+').hasMatch(result)) {
+    result = result.replaceAll(RegExp(r'[ \t]+•\s+'), '\n• ');
+  }
+
+  // Separate lettered sub-sections and warning callouts with blank lines.
+  result = result
+      .replaceAllMapped(
+        _letteredSubsectionSplit,
+        (match) => '${match[1]}\n\n${match[2]}',
+      )
+      .replaceAllMapped(
+        _warningCalloutSplit,
+        (match) => '${match[1]}\n\n${match[2]}',
+      )
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
 
   return result;
 }
@@ -1017,7 +1161,15 @@ class SurvivalOfflineKnowledgePack {
       }
 
       if (_isOutlineOrCoverChunk(doc)) {
-        score -= 15.0;
+        score -= 20.0;
+      }
+
+      if (_isActionableFirstAidQuery(normalizedQuery)) {
+        if (_isTheoryOnlyHeading(doc.normalizedHeadings)) {
+          score -= 5.0;
+        } else if (_isTreatmentHeadingOrBody(doc)) {
+          score += 5.0;
+        }
       }
 
       final hasLexicalCoverage = effectiveTokens.length <= 1
@@ -1111,7 +1263,7 @@ class SurvivalOfflineKnowledgePack {
             final appendHeading =
                 nextHeading.isNotEmpty && nextHeading != heading;
             blockBuffer.write(
-              appendHeading ? '\n$nextHeading\n$nextBody' : '\n$nextBody',
+              appendHeading ? '\n\n$nextHeading\n$nextBody' : '\n$nextBody',
             );
             itemSources.add(nextChunk.toSurvivalChatSource());
           }
@@ -1344,13 +1496,59 @@ final _outlineOrCoverPattern = RegExp(
   caseSensitive: false,
 );
 
+final _publisherOrReferenceBodyPattern = RegExp(
+  r'(?:\bisbn\b|mua sach tai|hieu sach uy tin|bang anh\s*\(goi|phien ban tai xuong mien phi|all rights reserved)',
+  caseSensitive: false,
+);
+
+final _referenceHeadingPattern = RegExp(
+  r'^(?:tai lieu tham khao|thong tin them|references|muc luc|table of contents)$',
+  caseSensitive: false,
+);
+
 bool _isOutlineOrCoverChunk(_IndexedDoc doc) {
+  if (_publisherOrReferenceBodyPattern.hasMatch(doc.normalizedBody)) {
+    return true;
+  }
+  if (_referenceHeadingPattern.hasMatch(doc.normalizedHeadings.trim())) {
+    return true;
+  }
+  if (doc.normalizedBody.length < 30 &&
+      !doc.normalizedBody.contains('buoc') &&
+      !doc.normalizedBody.contains('goi')) {
+    return true;
+  }
   final source = doc.source;
-  if (source != null && source.chunkIndex == 0 && _outlineOrCoverPattern.hasMatch(doc.normalizedBody)) {
+  if (source != null &&
+      source.chunkIndex == 0 &&
+      _outlineOrCoverPattern.hasMatch(doc.normalizedBody)) {
     return true;
   }
   return false;
 }
+
+final _actionableQueryPattern = RegExp(
+  r'\b(?:so cuu|cap cuu|xu ly|xu tri|lam sao|lam gi|cach|huong dan|first aid|how to|treat)\b',
+);
+
+bool _isActionableFirstAidQuery(String normalizedQuery) =>
+    _actionableQueryPattern.hasMatch(normalizedQuery);
+
+final _theoryOnlyHeadingPattern = RegExp(
+  r'^(?:\d+\s+)?(?:dinh nghia|nguyen nhan|phan loai|khai niem|tong quan|dich te)\b',
+);
+
+bool _isTheoryOnlyHeading(String normalizedHeadings) =>
+    _theoryOnlyHeadingPattern.hasMatch(normalizedHeadings.trim());
+
+final _treatmentHeadingPattern = RegExp(
+  r'\b(?:xu tri|xu ly|so cuu|cap cuu|huong dan|cach lam|tien hanh|co dinh|chan thuong nghiem trong|gay xuong va chan thuong)\b',
+);
+
+bool _isTreatmentHeadingOrBody(_IndexedDoc doc) =>
+    _treatmentHeadingPattern.hasMatch(doc.normalizedHeadings) ||
+    doc.normalizedBody.contains('buoc 1') ||
+    doc.normalizedBody.contains('co dinh');
 
 final _vietnameseDiacriticPattern = RegExp(
   r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]',

@@ -102,14 +102,103 @@ describe("RealtimeTripContextService", () => {
 			}
 		});
 
-		it("returns AMBIGUOUS and issues zero realtime queries when caller has multiple active trips", async () => {
-			const query = jest.fn().mockResolvedValue([baseTrip, { ...baseTrip, id: "trip-2" }]);
+		it("returns AMBIGUOUS with candidateTrips and issues zero realtime queries when caller has multiple active trips", async () => {
+			const secondTrip = {
+				...baseTrip,
+				id: "trip-2",
+				title: "Ngắm biển từ đỉnh Bàn Cờ",
+				routeName: "Bán Đảo Sơn Trà Discovery",
+			};
+			const query = jest.fn().mockResolvedValue([baseTrip, secondTrip]);
 			const service = new RealtimeTripContextService({ query } as unknown as DataSource);
 
 			const result = await service.resolve("camper-1", { now: NOW });
 
-			expect(result).toEqual({ status: "AMBIGUOUS", fetchedAt: NOW.toISOString() });
+			expect(result).toEqual({
+				status: "AMBIGUOUS",
+				fetchedAt: NOW.toISOString(),
+				candidateTrips: [
+					{ id: baseTrip.id, title: baseTrip.title, routeName: baseTrip.routeName },
+					{ id: secondTrip.id, title: secondTrip.title, routeName: secondTrip.routeName },
+				],
+			});
 			expect(query).toHaveBeenCalledTimes(1);
+		});
+
+		it("resolves a unique ongoing trip when selectionHint names one candidate trip", async () => {
+			const secondTrip = {
+				...baseTrip,
+				id: "trip-2",
+				routeId: "route-2",
+				title: "Trekking Sơn Trà – Hành trình ven biển",
+				routeName: "Hải Vân Pass - Nam Hải Vân Trail",
+			};
+			const query = createQueryRouter({
+				"WITH candidates AS": () => [baseTrip, secondTrip],
+				"FROM trip_weather_forecasts": () => [],
+				"FROM weather_risk_assessments": () => [],
+				"FROM gps_logs": () => [],
+				"FROM safety_events": () => [],
+				"FROM checkpoints": () => [],
+				"FROM emergency_broadcasts": () => [],
+				"FROM trip_incidents": () => [],
+				"FROM sos_alerts": () => [],
+				"FROM verified_zones": () => [],
+			});
+			const service = new RealtimeTripContextService({ query } as unknown as DataSource);
+
+			const result = await service.resolveSelectedTrip(
+				"camper-1",
+				"chuyến Hải Vân thời tiết thế nào?",
+				{ now: NOW }
+			);
+
+			expect(result.status).toBe("ACTIVE");
+			if (result.status === "ACTIVE") {
+				expect(result.trip.id).toBe("trip-2");
+				expect(result.trip.title).toBe(secondTrip.title);
+			}
+		});
+
+		it("prefers exact title segment match even when routeName of another trip shares words", async () => {
+			const sonTraTrip = {
+				...baseTrip,
+				id: "trip-son-tra",
+				routeId: "route-hai-van",
+				title: "Trekking Sơn Trà – Hành trình ven biển",
+				routeName: "Hải Vân Pass - Nam Hải Vân Trail",
+			};
+			const banCoTrip = {
+				...baseTrip,
+				id: "trip-ban-co",
+				routeId: "route-son-tra",
+				title: "Ngắm biển từ đỉnh Bàn Cờ",
+				routeName: "Bán Đảo Sơn Trà Discovery",
+			};
+			const query = createQueryRouter({
+				"WITH candidates AS": () => [sonTraTrip, banCoTrip],
+				"FROM trip_weather_forecasts": () => [],
+				"FROM weather_risk_assessments": () => [],
+				"FROM gps_logs": () => [],
+				"FROM safety_events": () => [],
+				"FROM checkpoints": () => [],
+				"FROM emergency_broadcasts": () => [],
+				"FROM trip_incidents": () => [],
+				"FROM sos_alerts": () => [],
+				"FROM verified_zones": () => [],
+			});
+			const service = new RealtimeTripContextService({ query } as unknown as DataSource);
+
+			const result = await service.resolveSelectedTrip(
+				"camper-1",
+				"tôi muốn hỏi chuyến trekking sơn trà, chuyến này có bao nhiêu checkpoint",
+				{ now: NOW }
+			);
+
+			expect(result.status).toBe("ACTIVE");
+			if (result.status === "ACTIVE") {
+				expect(result.trip.id).toBe("trip-son-tra");
+			}
 		});
 
 		it("enforces camper-only scoping on GPS, SOS, broadcasts, and checkpoint visits", async () => {

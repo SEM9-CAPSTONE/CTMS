@@ -159,6 +159,33 @@ describe("realtimeTripAnswer", () => {
 				"Vị trí hiện tại?"
 			)
 		).toContain("nhiều chuyến cùng diễn ra");
+
+		expect(asksAboutRealtimeTrip("tôi đang có nhiều chuyến tham gia tên gì")).toBe(true);
+		expect(asksAboutRealtimeTrip("những chuyến đang on going")).toBe(true);
+		expect(asksAboutRealtimeTrip("đưa ra những chuyến tôi đang on going hiện tại")).toBe(true);
+
+		const listed = realtimeTripAnswer(
+			{
+				status: "AMBIGUOUS",
+				fetchedAt: activeRealtimeFixture.fetchedAt,
+				candidateTrips: [
+					{
+						id: "trip-1",
+						title: "Trekking Sơn Trà – Hành trình ven biển",
+						routeName: "Hải Vân Pass - Nam Hải Vân Trail",
+					},
+					{
+						id: "trip-2",
+						title: "Ngắm biển từ đỉnh Bàn Cờ",
+						routeName: "Bán Đảo Sơn Trà Discovery",
+					},
+				],
+			},
+			"vi",
+			"những chuyến đang on going"
+		);
+		expect(listed).toContain("Trekking Sơn Trà – Hành trình ven biển");
+		expect(listed).toContain("Ngắm biển từ đỉnh Bàn Cờ");
 	});
 
 	it("answers weather, location, checkpoints, and alerts with Vietnam timestamps (UTC+7)", () => {

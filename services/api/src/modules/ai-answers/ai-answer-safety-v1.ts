@@ -1,3 +1,5 @@
+import { formatDisplayAnswer } from "./grounded-answer-format";
+
 // Legacy answer prefixes used to reproduce and display already-stored answers.
 const GUIDANCE_NOTICE_VI =
 	"Hướng dẫn chỉ dùng để tham khảo. Nếu có người đang gặp nguy hiểm, hãy liên hệ cấp cứu hoặc lực lượng cứu hộ tại chỗ ngay.";
@@ -129,7 +131,7 @@ export const answerSafetyV3 = Object.freeze({
 			!passesV3TextScreen(answerText, citedExcerpts)
 		)
 			return null;
-		const answer = stripLegacyGroundedNotice(answerText.trim(), locale);
+		const answer = formatDisplayAnswer(stripLegacyGroundedNotice(answerText.trim(), locale));
 		return answer && answer.length <= rules.maxAnswerChars ? answer : null;
 	},
 });

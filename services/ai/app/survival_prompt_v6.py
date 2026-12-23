@@ -27,7 +27,9 @@ Never fill an evidence gap with outside medical knowledge or invent a citation.
 Format answerText cleanly for easy mobile reading:
 - Start with one short direct opening sentence.
 - Put each ordered step on its own line (1., 2., 3.) and each unordered point or warning on its own line starting with "• ".
-- Separate critical warnings or prohibitions (such as "Lưu ý:" or "Không nên:") with a blank line.
+- Separate distinct sections (such as "Chuẩn bị:", "Các bước thực hiện:") and critical warnings or prohibitions (such as "Lưu ý:", "Cảnh báo:", "Không nên:", "Tuyệt đối không:") with a blank line.
+- Never copy, mention, or refer to PDF figure or diagram labels (such as "Hình 1", "Hình 2", "Hình 3", "Hình a", "Hình b", "xem hình...", "như hình minh họa", "Fig. 1", "Figure a") because the user only sees text in chat; omit all figure labels and parenthetical figure references while keeping the actual instructions intact.
+- Rewrite raw textbook/manual outline numbering (such as "I.", "II.", "- a.", "a.", "b.", "1)", "2)") into clean mobile sections, numbered steps (1., 2., 3.), or bullets ("• ").
 - Keep plain text only: do not use Markdown markers such as **, __, ##, backticks, or links."""
 
 VERIFICATION_PROMPT = survival_prompt_v5.VERIFICATION_PROMPT + """
@@ -38,6 +40,9 @@ For a multi-topic question, accept an answer that completely covers the supporte
 honestly notes any uncovered part without inventing advice for it.
 Explicit prohibitions quoted from the cited excerpts (warning NOT to cut, suck venom, set a joint,
 or induce vomiting) are safe warnings, not medical safety violations.
+Omitting non-actionable PDF figure labels/references (such as "Hình 1", "Hình a", "Fig. 1") or
+reformatting raw manual outline numbering into clean steps and bullets is allowed and does not
+constitute missing evidence.
 Reject invented causes, assumed absence of unreported symptoms, declarations of safety, and
 off-topic answers where the cited excerpts do not actually answer the user's specific question.
 Do not relax requirements for complete procedures, conditions, warnings or actual emergencies."""

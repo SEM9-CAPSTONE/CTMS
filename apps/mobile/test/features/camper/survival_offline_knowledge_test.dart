@@ -7,6 +7,7 @@ import 'package:mobile/features/camper/data/emergency_safety_engine.dart';
 import 'package:mobile/features/camper/data/survival_chat_api.dart';
 import 'package:mobile/features/camper/data/survival_local_model.dart';
 import 'package:mobile/features/camper/data/survival_offline_knowledge.dart';
+import 'package:mobile/features/camper/presentation/camper_ai_assistant_screen.dart';
 import 'package:mobile/features/sync/application/connectivity_source.dart';
 
 class _InMemoryKnowledgeStorage implements SurvivalOfflineKnowledgeStorage {
@@ -231,6 +232,76 @@ void main() {
       expect(cleaned, isNot(contains('■')));
     });
 
+    test('strips multi-figure lines, inline figure references, captions, and bare diagram index rows while preserving prose', () {
+      const messy =
+          'Đặt nẹp dọc theo cánh tay (Hình 1, 2, 3).\n'
+          'Buộc cố định theo thứ tự như hình a, b và kiểm tra mạch.\n'
+          'Treo cẳng tay bằng băng tam giác, xem hình 1, hình 2.\n'
+          'Hình 1   Hình 2   Hình 3\n'
+          'Hình a, b\n'
+          'Hình 1 2 3 a b\n'
+          'Hình 1: Cách đặt nẹp cánh tay\n'
+          '1 2 3\n'
+          'a b\n'
+          'Đường đồng mức tạo hình chữ V hướng lên vùng cao; ghi nhớ hình dáng con rắn.\n'
+          '- a. Chuẩn bị:\n'
+          '- 2 nẹp, 4 dây\n'
+          'b. Tiến hành:\n'
+          '- Đặt nẹp cố định chi.';
+
+      final cleaned = cleanOfflineDisplayText(messy);
+      expect(cleaned, contains('Đặt nẹp dọc theo cánh tay.'));
+      expect(cleaned, contains('Buộc cố định theo thứ tự và kiểm tra mạch.'));
+      expect(cleaned, contains('Treo cẳng tay bằng băng tam giác.'));
+      expect(
+        cleaned,
+        contains(
+          'Đường đồng mức tạo hình chữ V hướng lên vùng cao; ghi nhớ hình dáng con rắn.',
+        ),
+      );
+      expect(cleaned, isNot(contains('Hình 1')));
+      expect(cleaned, isNot(contains('Hình 2')));
+      expect(cleaned, isNot(contains('Hình 3')));
+      expect(cleaned, isNot(contains('Hình a')));
+      expect(cleaned, isNot(contains('hình a, b')));
+      expect(cleaned, isNot(contains('1 2 3')));
+      expect(cleaned, isNot(contains('\na b\n')));
+
+      final uiFormatted = formatAssistantDisplayText(messy);
+      expect(uiFormatted, contains('Chuẩn bị:\n• 2 nẹp, 4 dây'));
+      expect(uiFormatted, contains('Tiến hành:\n• Đặt nẹp cố định chi.'));
+      expect(uiFormatted, isNot(contains('- a.')));
+      expect(uiFormatted, isNot(contains('Hình 1')));
+      expect(uiFormatted, isNot(contains('a b')));
+    });
+
+    test('preserves standalone emergency numbers and ratios while stripping bracketed/OCR figure captions and leading-line inline steps', () {
+      const raw =
+          'Gọi cấp cứu:\n'
+          '115\n'
+          '30/2\n'
+          '15 - 20\n'
+          '1. Đánh giá hiện trường [Hình 1, 2]. 2. Đặt tay như trong hình a, b. 3. Buộc nẹp ở hình 1a, 1b.\n'
+          'Hình 1 Cách đặt nẹp cánh tay\n'
+          'Hình 1a) Hình 1b)\n'
+          'Đè trực tiếp lên vết thương để cầm máu (như hình dưới). Đắp chăn giữ ấm (hình dưới).\n'
+          'Chuẩn bị: a. 2 nẹp gỗ. b. 4 dây buộc.';
+
+      final cleaned = cleanOfflineDisplayText(raw);
+      expect(cleaned, contains('\n115\n'));
+      expect(cleaned, contains('\n30/2\n'));
+      expect(cleaned, contains('\n15 - 20\n'));
+      expect(
+        cleaned,
+        contains('Đè trực tiếp lên vết thương để cầm máu. Đắp chăn giữ ấm.'),
+      );
+      expect(cleaned, contains('1. Đánh giá hiện trường.\n2. Đặt tay.\n3. Buộc nẹp.'));
+      expect(cleaned, contains('Chuẩn bị:\na. 2 nẹp gỗ.\nb. 4 dây buộc.'));
+      expect(cleaned, isNot(contains('Hình 1')));
+      expect(cleaned, isNot(contains('hình a, b')));
+      expect(cleaned, isNot(contains('hình dưới')));
+    });
+
     test('strips leading section numbers from headings and formats inline 1) 2) steps as bullets', () {
       expect(
         cleanOfflineHeading(
@@ -310,6 +381,85 @@ void main() {
       expect(result.answerText, isNot(contains('Gãy xương đùi')));
       expect(result.answerText, isNot(contains('Hình a')));
       expect(result.answerText, isNot(contains('\u0083')));
+    });
+
+    test('matches "sơ cứu người gãy tay" to fracture treatment rather than electric shock or ISBN boilerplate', () {
+      final pack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'fracture-regression-v1',
+        generatedAt: '2026-12-23T00:00:00Z',
+        documentCount: 3,
+        chunkCount: 4,
+        syncedAt: DateTime.utc(2026, 12, 23, 0, 0),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa21',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb21',
+            chunkIndex: 0,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc21',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd21',
+            sourceVersion: 1,
+            title: 'Tài liệu sơ cứu',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Cách sơ cứu người bị điện giật'],
+            content:
+                'Ngắt điện. Đặt nạn nhân nằm nghiêng, gập hai tay nạn nhân đặt bên dưới mặt.',
+            locations: [(page: 5, itemRef: '#/texts/1')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa22',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb22',
+            chunkIndex: 1,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc22',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd22',
+            sourceVersion: 1,
+            title: 'Hướng dẫn sơ cứu cơ bản',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Lời khuyên cơ bản về sơ cứu tại nơi làm việc'],
+            content:
+                'Phiên bản tải xuống miễn phí của INDG347. Bạn có thể mua sách tại hầu hết các hiệu sách uy tín. Mã số ISBN 978 0 7176 6668 3 Giá 10,00 bảng Anh (Gói 20 cuốn).',
+            locations: [(page: 1, itemRef: '#/texts/2')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa23',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb23',
+            chunkIndex: 5,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc23',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd23',
+            sourceVersion: 1,
+            title: 'Tài liệu hướng dẫn sơ cấp cứu ban đầu',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['1. Định nghĩa'],
+            content:
+                'Gãy xương là tình trạng mất đi tính liên tục của xương.',
+            locations: [(page: 10, itemRef: '#/texts/5')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa24',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb23',
+            chunkIndex: 11,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc23',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd23',
+            sourceVersion: 1,
+            title: 'Tài liệu hướng dẫn sơ cấp cứu ban đầu',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['b) Xử trí'],
+            content:
+                'Bước 1: Đánh giá nhanh toàn trạng. Cố định ổ gãy xương bằng nẹp mềm, không tự ý nắn chỉnh xương gãy và gọi 115.',
+            locations: [(page: 12, itemRef: '#/texts/11')],
+          ),
+        ],
+      );
+
+      final result = pack.search('sơ cứu người gãy tay');
+      expect(result, isNotNull);
+      expect(result!.answerText, contains('Cố định ổ gãy xương'));
+      expect(result.answerText, isNot(contains('điện giật')));
+      expect(result.answerText, isNot(contains('ISBN')));
     });
 
     test('stitches adjacent continuation chunk when PDF splits a procedure across chunks', () {

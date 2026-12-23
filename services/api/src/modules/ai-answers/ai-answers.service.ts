@@ -86,6 +86,7 @@ import {
 	requiresUrgentSafetyResponse,
 } from "./emergency-safety-engine";
 import {
+	formatDisplayAnswer,
 	isConciseFormattingRequest,
 	isStepFormattingRequest,
 	numberedAnswer,
@@ -95,7 +96,10 @@ import { HealthProfileAdvice, preparationTopic } from "./health-profile-advice";
 import { missingPreparationEvidence } from "./preparation-evidence";
 import { asksAboutRealtimeTrip, realtimeTripAnswer } from "./realtime-trip-answer";
 // biome-ignore lint/style/useImportType: Nest injection
-import { RealtimeTripContextService } from "./realtime-trip-context.service";
+import {
+	RealtimeTripContextService,
+	matchUniqueTripCandidate,
+} from "./realtime-trip-context.service";
 import {
 	type RealtimeTripContext,
 	realtimeContextFingerprintInput,
@@ -379,16 +383,36 @@ export class AiAnswersService {
 			}
 		}
 		// Refresh membership and live trip sources on every turn, before replay and before sending any facts to AI.
-		const realtimeContext: RealtimeTripContext | undefined =
+		const initialRealtimeContext: RealtimeTripContext | undefined =
 			chat && contextualChat && this.realtimeTrips
 				? await withinDeadline(this.realtimeTrips.resolve(actor.userId), signal).catch(() => {
 						throw aiUnavailable();
 					})
 				: undefined;
+		const matchedCandidate =
+			initialRealtimeContext?.status === "AMBIGUOUS" &&
+			initialRealtimeContext.candidateTrips?.length &&
+			!requestsSafetyOverride(question)
+				? matchUniqueTripCandidate(initialRealtimeContext.candidateTrips, question)
+				: undefined;
+		const realtimeContext: RealtimeTripContext | undefined =
+			matchedCandidate && this.realtimeTrips?.resolveSelectedTrip
+				? await withinDeadline(
+						this.realtimeTrips.resolveSelectedTrip(actor.userId, question),
+						signal
+					).catch(() => initialRealtimeContext)
+				: initialRealtimeContext;
 		const tripContext = realtimeContext
 			? realtimeContext.status === "ACTIVE"
 				? { status: "ACTIVE" as const, trip: realtimeContext.trip }
-				: { status: realtimeContext.status }
+				: realtimeContext.status === "AMBIGUOUS"
+					? {
+							status: "AMBIGUOUS" as const,
+							...(realtimeContext.candidateTrips?.length
+								? { candidateTrips: realtimeContext.candidateTrips }
+								: {}),
+						}
+					: { status: "NONE" as const }
 			: chat && contextualChat && this.activeTrips
 				? await withinDeadline(this.activeTrips.resolve(actor.userId), signal).catch(() => {
 						throw aiUnavailable();
@@ -398,7 +422,9 @@ export class AiAnswersService {
 			? sanitizeRealtimeContext(realtimeContext)
 			: undefined;
 		const isRealtimeQuery =
-			!!realtimeContext && asksAboutRealtimeTrip(question) && !requestsSafetyOverride(question);
+			!!realtimeContext &&
+			(asksAboutRealtimeTrip(question) || !!matchedCandidate) &&
+			!requestsSafetyOverride(question);
 		const tripQuestion =
 			isRealtimeQuery ||
 			(!!tripContext &&
@@ -1273,7 +1299,7 @@ export class AiAnswersService {
 					Math.min(this.remaining(deadline), 1500),
 					async () => ({
 						...answered(row),
-						answer: stripLegacyGroundedNotice(row.answer, row.locale),
+						answer: formatDisplayAnswer(stripLegacyGroundedNotice(row.answer, row.locale)),
 					}),
 					cited
 				),
