@@ -1325,6 +1325,142 @@ void main() {
         expect(pack.search('ăn nhầm nấm rừng bị ngộ độc'), isNull);
       },
     );
+
+    test(
+      'blocks cross-topic black-hole false positives and recovers eye, cut, choking, and English water queries',
+      () {
+        final pack = SurvivalOfflineKnowledgePack(
+          schemaVersion: 1,
+          packVersion: '2026-12-23T00:00:00Z',
+          generatedAt: '2026-12-23T00:00:00Z',
+          documentCount: 4,
+          chunkCount: 8,
+          syncedAt: DateTime.utc(2026, 12, 23),
+          entries: const [
+            OfflineKnowledgeChunk(
+              chunkId: 'cccccccc-1111-4111-8111-111111111101',
+              chunkSetId: 'cccccccc-2222-4222-8222-222222222201',
+              chunkIndex: 1,
+              documentId: 'cccccccc-3333-4333-8333-333333333301',
+              documentVersionId: 'cccccccc-4444-4444-8444-444444444401',
+              sourceVersion: 1,
+              title: 'Rắn độc cắn — Tài liệu chuyên đề',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['Triệu chứng rắn cắn'],
+              content:
+                  'Đau bụng, buồn nôn, tụt huyết áp, nổi mề đay, tiêu chảy, mùa mưa.',
+              locations: [(page: 1, itemRef: '#/texts/1')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'cccccccc-1111-4111-8111-111111111102',
+              chunkSetId: 'cccccccc-2222-4222-8222-222222222202',
+              chunkIndex: 11,
+              documentId: 'cccccccc-3333-4333-8333-333333333302',
+              documentVersionId: 'cccccccc-4444-4444-8444-444444444402',
+              sourceVersion: 1,
+              title: 'An toàn khi có sấm sét',
+              classification: 'HAZARDS',
+              locale: 'vi',
+              headings: ['TRÁNH NGUY CƠ TỪ SÉT'],
+              content: 'Khi trời tối hoặc có sấm sét, trưởng đoàn cần hỗ trợ nạn nhân.',
+              locations: [(page: 2, itemRef: '#/texts/11')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'cccccccc-1111-4111-8111-111111111103',
+              chunkSetId: 'cccccccc-2222-4222-8222-222222222203',
+              chunkIndex: 20,
+              documentId: 'cccccccc-3333-4333-8333-333333333303',
+              documentVersionId: 'cccccccc-4444-4444-8444-444444444403',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['12. Xử trí côn trùng chui vào tai'],
+              content: 'Nhỏ cồn hoặc rượu vào tai để xử lý côn trùng.',
+              locations: [(page: 5, itemRef: '#/texts/20')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'cccccccc-1111-4111-8111-111111111104',
+              chunkSetId: 'cccccccc-2222-4222-8222-222222222203',
+              chunkIndex: 22,
+              documentId: 'cccccccc-3333-4333-8333-333333333303',
+              documentVersionId: 'cccccccc-4444-4444-8444-444444444403',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['Trường hợp 1: Dị vật vào mắt (bụi, cát...)'],
+              content: 'Lật mi mắt ra rồi dùng khăn sạch tẩm nước lọc đưa hạt bụi về phía góc mũi.',
+              locations: [(page: 6, itemRef: '#/texts/22')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'cccccccc-1111-4111-8111-111111111105',
+              chunkSetId: 'cccccccc-2222-4222-8222-222222222203',
+              chunkIndex: 2,
+              documentId: 'cccccccc-3333-4333-8333-333333333303',
+              documentVersionId: 'cccccccc-4444-4444-8444-444444444403',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['1. Trục xuất vật lạ khỏi đường hô hấp'],
+              content: 'Gây lực ép đột ngột để khí ở phổi đẩy vật lạ ra ngoài.',
+              locations: [(page: 1, itemRef: '#/texts/2')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'cccccccc-1111-4111-8111-111111111106',
+              chunkSetId: 'cccccccc-2222-4222-8222-222222222203',
+              chunkIndex: 22,
+              documentId: 'cccccccc-3333-4333-8333-333333333303',
+              documentVersionId: 'cccccccc-4444-4444-8444-444444444403',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['1.6. Sử dụng băng, gạc cầm máu'],
+              content: 'Giữ chặt vết thương bằng băng gạc sạch cho vết cắt nhỏ như đứt tay.',
+              locations: [(page: 7, itemRef: '#/texts/23')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'cccccccc-1111-4111-8111-111111111107',
+              chunkSetId: 'cccccccc-2222-4222-8222-222222222204',
+              chunkIndex: 1,
+              documentId: 'cccccccc-3333-4333-8333-333333333304',
+              documentVersionId: 'cccccccc-4444-4444-8444-444444444404',
+              sourceVersion: 1,
+              title: 'Emergency Disinfection of Drinking Water',
+              classification: 'WATER_SAFETY',
+              locale: 'vi',
+              headings: ['CHỈ SỬ DỤNG NƯỚC ĐÃ ĐƯỢC KHỬ TRÙNG ĐÚNG CÁCH'],
+              content: 'Lọc qua vải sạch rồi đun sôi nước ít nhất một phút.',
+              locations: [(page: 1, itemRef: '#/texts/1')],
+            ),
+          ],
+        );
+
+        expect(pack.search('bị tiêu chảy đau bụng giữa rừng'), isNull);
+        expect(pack.search('sương mù dày đặc không nhìn thấy đường'), isNull);
+        expect(pack.search('bị kiến lửa muỗi côn trùng đốt sưng ngứa'), isNull);
+        expect(pack.search('nấu ăn trong rừng cần lưu ý cháy rừng không'), isNull);
+
+        final eye = pack.search('bị bụi bay vào mắt cay xè không mở được');
+        expect(eye, isNotNull);
+        expect(eye!.answerText, contains('Dị vật vào mắt'));
+
+        final cut = pack.search('bị đứt tay do dao cắt');
+        expect(cut, isNotNull);
+        expect(cut!.answerText, contains('đứt tay'));
+
+        final choke = pack.search('bị sặc nước nghẹn thức ăn');
+        expect(choke, isNotNull);
+        expect(choke!.answerText, contains('Trục xuất vật lạ'));
+
+        final waterEn = pack.search('how to purify stream water');
+        expect(waterEn, isNotNull);
+        expect(waterEn!.answerText, contains('đun sôi nước'));
+      },
+    );
   });
 
   group('survivalChatAccountProvider role access', () {
