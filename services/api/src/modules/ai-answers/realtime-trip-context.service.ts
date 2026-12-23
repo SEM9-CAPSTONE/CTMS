@@ -112,7 +112,17 @@ export function matchUniqueTripCandidate<T extends { title: string; routeName: s
 	});
 	if (directMatches.length === 1) return directMatches[0];
 
-	// 2. Distinctive token overlap (words unique to a single ongoing trip's title/route).
+	// 2. Title segment match (e.g. "Trekking Sơn Trà" from "Trekking Sơn Trà – Hành trình ven biển").
+	const titleSegmentMatches = candidates.filter((candidate) => {
+		const segments = candidate.title
+			.split(/[–—\-:|()]/u)
+			.map((segment) => normalizeTripSelectionText(segment))
+			.filter((segment) => segment.split(" ").length >= 2 && segment.length >= 4);
+		return segments.some((segment) => paddedHint.includes(` ${segment} `));
+	});
+	if (titleSegmentMatches.length === 1) return titleSegmentMatches[0];
+
+	// 3. Token overlap prioritizing title matches and distinctive tokens.
 	const hintTokens = new Set(
 		normHint
 			.split(" ")
@@ -120,34 +130,62 @@ export function matchUniqueTripCandidate<T extends { title: string; routeName: s
 	);
 	if (!hintTokens.size) return undefined;
 
-	const candidateTokenSets = candidates.map((candidate) => {
-		const tokens = new Set(
-			`${normalizeTripSelectionText(candidate.title)} ${normalizeTripSelectionText(candidate.routeName)}`
-				.split(" ")
-				.filter((token) => token.length >= 2 && !TRIP_SELECTION_STOP_WORDS.has(token))
-		);
-		return tokens;
-	});
+	const titleTokenSets = candidates.map(
+		(candidate) =>
+			new Set(
+				normalizeTripSelectionText(candidate.title)
+					.split(" ")
+					.filter((token) => token.length >= 2 && !TRIP_SELECTION_STOP_WORDS.has(token))
+			)
+	);
+	const allTokenSets = candidates.map(
+		(candidate) =>
+			new Set(
+				`${normalizeTripSelectionText(candidate.title)} ${normalizeTripSelectionText(candidate.routeName)}`
+					.split(" ")
+					.filter((token) => token.length >= 2 && !TRIP_SELECTION_STOP_WORDS.has(token))
+			)
+	);
 
 	const scored = candidates
 		.map((candidate, index) => {
-			let distinctiveHits = 0;
-			let totalHits = 0;
-			for (const token of candidateTokenSets[index]) {
+			let distinctiveTitleHits = 0;
+			let titleHits = 0;
+			for (const token of titleTokenSets[index]) {
 				if (!hintTokens.has(token)) continue;
-				totalHits++;
-				const appearsElsewhere = candidateTokenSets.some(
+				titleHits++;
+				const inOtherTitle = titleTokenSets.some(
 					(other, otherIndex) => otherIndex !== index && other.has(token)
 				);
-				if (!appearsElsewhere) distinctiveHits++;
+				if (!inOtherTitle) distinctiveTitleHits++;
 			}
-			return { candidate, distinctiveHits, totalHits };
+			let distinctiveAllHits = 0;
+			let totalHits = 0;
+			for (const token of allTokenSets[index]) {
+				if (!hintTokens.has(token)) continue;
+				totalHits++;
+				const appearsElsewhere = allTokenSets.some(
+					(other, otherIndex) => otherIndex !== index && other.has(token)
+				);
+				if (!appearsElsewhere) distinctiveAllHits++;
+			}
+			return { candidate, distinctiveTitleHits, titleHits, distinctiveAllHits, totalHits };
 		})
-		.filter((entry) => entry.distinctiveHits > 0)
-		.sort((a, b) => b.distinctiveHits - a.distinctiveHits || b.totalHits - a.totalHits);
+		.filter((entry) => entry.distinctiveTitleHits > 0 || entry.distinctiveAllHits > 0)
+		.sort(
+			(a, b) =>
+				b.distinctiveAllHits - a.distinctiveAllHits ||
+				b.distinctiveTitleHits - a.distinctiveTitleHits ||
+				b.titleHits - a.titleHits ||
+				b.totalHits - a.totalHits
+		);
 
 	if (scored.length === 1) return scored[0].candidate;
-	if (scored.length > 1 && scored[0].distinctiveHits > scored[1].distinctiveHits) {
+	if (
+		scored.length > 1 &&
+		(scored[0].distinctiveAllHits > scored[1].distinctiveAllHits ||
+			scored[0].distinctiveTitleHits > scored[1].distinctiveTitleHits)
+	) {
 		return scored[0].candidate;
 	}
 	return undefined;
