@@ -119,8 +119,8 @@ describe("RagRetrievalService", () => {
 		}
 	);
 
-	it("requires an active Camper and an exact configured locale", async () => {
-		const { service, embed } = setup();
+	it("requires an active Camper or Porter and an exact configured locale", async () => {
+		const { service, embed, search } = setup();
 		for (const denied of [
 			{ ...actor, roles: [UserRole.HOST] },
 			{ ...actor, status: UserStatus.SUSPENDED },
@@ -133,6 +133,15 @@ describe("RagRetrievalService", () => {
 			response: { code: "RAG_INVALID_QUERY" },
 		});
 		expect(embed).not.toHaveBeenCalled();
+
+		const evidence = chunk("porter-a", "Kiểm tra dây buộc lều trước khi dựng.");
+		search.mockResolvedValue({ candidates: [evidence], candidateCount: 1 });
+		await expect(
+			service.retrieve({ ...actor, userId: "porter", roles: [UserRole.PORTER] }, query)
+		).resolves.toMatchObject({
+			status: "GROUNDED",
+			selectedChunks: [evidence],
+		});
 	});
 
 	it("retains complete evidence at the exact budget and filters duplicates and false positives", async () => {

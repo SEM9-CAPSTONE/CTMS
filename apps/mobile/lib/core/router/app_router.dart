@@ -195,8 +195,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: '/porter/ai-assistant',
-                builder: (context, state) => const CamperAiAssistantScreen(
+                builder: (context, state) => CamperAiAssistantScreen(
                   tripsRoutePath: '/porter/trips',
+                  trip: switch (state.extra) {
+                    final OfflineTripSelection selection => selection,
+                    _ => null,
+                  },
                 ),
               ),
             ],

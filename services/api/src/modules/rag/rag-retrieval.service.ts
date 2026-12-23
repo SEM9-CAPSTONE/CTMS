@@ -56,11 +56,9 @@ export class RagRetrievalService {
 		reusePublicInputs = false,
 		signal?: AbortSignal
 	): Promise<RagResult> {
-		if (
-			!actor?.userId ||
-			actor.status !== UserStatus.ACTIVE ||
-			!actor.roles?.includes(UserRole.CAMPER)
-		) {
+		const allowedRole =
+			actor?.roles?.includes(UserRole.CAMPER) || actor?.roles?.includes(UserRole.PORTER);
+		if (!actor?.userId || actor.status !== UserStatus.ACTIVE || !allowedRole) {
 			throw new ForbiddenException({ code: "RAG_FORBIDDEN" });
 		}
 		const settings = this.config.settings();

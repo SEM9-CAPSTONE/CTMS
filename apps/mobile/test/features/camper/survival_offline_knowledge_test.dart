@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/features/auth/application/auth_controller.dart';
+import 'package:mobile/features/auth/domain/auth_user.dart';
+import 'package:mobile/features/auth/domain/user_role.dart';
 import 'package:mobile/features/camper/application/survival_chat_controller.dart';
 import 'package:mobile/features/camper/data/emergency_safety_engine.dart';
 import 'package:mobile/features/camper/data/survival_chat_api.dart';
@@ -1070,5 +1073,315 @@ void main() {
         startsWith('[Trích tài liệu gốc tiếng Anh — chế độ ngoại tuyến chưa có bản dịch]'),
       );
     });
+
+    test(
+      'does not falsely match heat stroke when asking about hypoglycemia',
+      () {
+        final pack = SurvivalOfflineKnowledgePack(
+          schemaVersion: 1,
+          packVersion: '2026-12-23T00:00:00Z',
+          generatedAt: '2026-12-23T00:00:00Z',
+          documentCount: 1,
+          chunkCount: 1,
+          syncedAt: DateTime.utc(2026, 12, 23),
+          entries: const [
+            OfflineKnowledgeChunk(
+              chunkId: '99999999-1111-4111-8111-111111111111',
+              chunkSetId: '99999999-2222-4222-8222-222222222222',
+              chunkIndex: 3,
+              documentId: '99999999-3333-4333-8333-333333333333',
+              documentVersionId: '99999999-4444-4444-8444-444444444444',
+              sourceVersion: 1,
+              title: 'NIOSH Fast Facts: Protecting Yourself from Heat Stress',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['Các vấn đề sức khỏe do môi trường nóng'],
+              content:
+                  'Sốc nhiệt có các triệu chứng: lú lẫn, mất ý thức, co giật, thân nhiệt rất cao.',
+              locations: [(page: 1, itemRef: '#/texts/10')],
+            ),
+          ],
+        );
+
+        expect(pack.search('hạ đường huyết'), isNull);
+        expect(pack.search('sơ cứu hạ đường huyết'), isNull);
+      },
+    );
+
+    test(
+      'prioritizes actionable water filtering and boiling over supplementary home guidance',
+      () {
+        final pack = SurvivalOfflineKnowledgePack(
+          schemaVersion: 1,
+          packVersion: '2026-12-23T00:00:00Z',
+          generatedAt: '2026-12-23T00:00:00Z',
+          documentCount: 1,
+          chunkCount: 2,
+          syncedAt: DateTime.utc(2026, 12, 23),
+          entries: const [
+            OfflineKnowledgeChunk(
+              chunkId: 'aaaaaaaa-1111-4111-8111-111111111111',
+              chunkSetId: 'aaaaaaaa-2222-4222-8222-222222222222',
+              chunkIndex: 1,
+              documentId: 'aaaaaaaa-3333-4333-8333-333333333333',
+              documentVersionId: 'aaaaaaaa-4444-4444-8444-444444444444',
+              sourceVersion: 1,
+              title: 'Emergency Disinfection of Drinking Water',
+              classification: 'WATER_SAFETY',
+              locale: 'vi',
+              headings: [
+                'CHỈ SỬ DỤNG NƯỚC ĐÃ ĐƯỢC KHỬ TRÙNG ĐÚNG CÁCH ĐỂ UỐNG',
+              ],
+              content:
+                  '- Nếu nước bị đục, hãy để lắng và lọc qua một miếng vải sạch, khăn giấy hoặc bộ lọc cà phê.\n'
+                  '- Đun sôi nước trong ít nhất một phút. Ở độ cao trên 1.000 mét, đun sôi trong ba phút.',
+              locations: [(page: 1, itemRef: '#/texts/2')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'aaaaaaaa-1111-4111-8111-111111111112',
+              chunkSetId: 'aaaaaaaa-2222-4222-8222-222222222222',
+              chunkIndex: 6,
+              documentId: 'aaaaaaaa-3333-4333-8333-333333333333',
+              documentVersionId: 'aaaaaaaa-4444-4444-8444-444444444444',
+              sourceVersion: 1,
+              title: 'Emergency Disinfection of Drinking Water',
+              classification: 'WATER_SAFETY',
+              locale: 'vi',
+              headings: ['HƯỚNG DẪN BỔ SUNG VỀ NƯỚC TRONG TÌNH HUỐNG KHẨN CẤP'],
+              content:
+                  'Truy cập FEMA. Xả nước từ bình nước nóng trong nhà. Xem xét cách lọc nước đục trong các容器 sạch.',
+              locations: [(page: 2, itemRef: '#/texts/8')],
+            ),
+          ],
+        );
+
+        final result = pack.search('cách lọc nước trong rừng');
+        expect(result, isNotNull);
+        expect(result!.answerText, contains('Đun sôi nước'));
+        expect(result.answerText, isNot(contains('FEMA')));
+        expect(result.answerText, isNot(contains('容器')));
+      },
+    );
+
+    test(
+      'disambiguates burns from sprains, severe bleeding from nosebleed, bee sting from rabies, and stitches heat-stroke treatment',
+      () {
+        final pack = SurvivalOfflineKnowledgePack(
+          schemaVersion: 1,
+          packVersion: '2026-12-23T00:00:00Z',
+          generatedAt: '2026-12-23T00:00:00Z',
+          documentCount: 3,
+          chunkCount: 9,
+          syncedAt: DateTime.utc(2026, 12, 23),
+          entries: const [
+            OfflineKnowledgeChunk(
+              chunkId: 'bbbbbbbb-1111-4111-8111-111111111101',
+              chunkSetId: 'bbbbbbbb-2222-4222-8222-222222222201',
+              chunkIndex: 10,
+              documentId: 'bbbbbbbb-3333-4333-8333-333333333301',
+              documentVersionId: 'bbbbbbbb-4444-4444-8444-444444444401',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['2. Cấp cứu bỏng'],
+              content: 'Làm mát vùng bỏng dưới vòi nước sạch 15 - 20 phút.',
+              locations: [(page: 3, itemRef: '#/texts/10')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'bbbbbbbb-1111-4111-8111-111111111102',
+              chunkSetId: 'bbbbbbbb-2222-4222-8222-222222222201',
+              chunkIndex: 13,
+              documentId: 'bbbbbbbb-3333-4333-8333-333333333301',
+              documentVersionId: 'bbbbbbbb-4444-4444-8444-444444444401',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['Xử trí bong gân'],
+              content: 'Chườm lạnh ngay khi bị bong gân và băng ép khớp.',
+              locations: [(page: 4, itemRef: '#/texts/13')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'bbbbbbbb-1111-4111-8111-111111111103',
+              chunkSetId: 'bbbbbbbb-2222-4222-8222-222222222201',
+              chunkIndex: 18,
+              documentId: 'bbbbbbbb-3333-4333-8333-333333333301',
+              documentVersionId: 'bbbbbbbb-4444-4444-8444-444444444401',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['10. Sơ cứu khi chảy máu cam'],
+              content: 'Ngồi thẳng lưng, bóp chặt mũi 5-10 phút để cầm máu.',
+              locations: [(page: 5, itemRef: '#/texts/18')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'bbbbbbbb-1111-4111-8111-111111111104',
+              chunkSetId: 'bbbbbbbb-2222-4222-8222-222222222201',
+              chunkIndex: 21,
+              documentId: 'bbbbbbbb-3333-4333-8333-333333333301',
+              documentVersionId: 'bbbbbbbb-4444-4444-8444-444444444401',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['1.5. Kiểm soát chảy máu'],
+              content: 'Ấn mạnh trực tiếp vào vết thương để cầm máu nhiều.',
+              locations: [(page: 6, itemRef: '#/texts/21')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'bbbbbbbb-1111-4111-8111-111111111105',
+              chunkSetId: 'bbbbbbbb-2222-4222-8222-222222222201',
+              chunkIndex: 7,
+              documentId: 'bbbbbbbb-3333-4333-8333-333333333301',
+              documentVersionId: 'bbbbbbbb-4444-4444-8444-444444444401',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['* Biểu hiện khi bị say nắng, say nóng'],
+              content: 'Tăng thân nhiệt, hoa mắt chóng mặt, nhức đầu.',
+              locations: [(page: 2, itemRef: '#/texts/7')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'bbbbbbbb-1111-4111-8111-111111111106',
+              chunkSetId: 'bbbbbbbb-2222-4222-8222-222222222201',
+              chunkIndex: 8,
+              documentId: 'bbbbbbbb-3333-4333-8333-333333333301',
+              documentVersionId: 'bbbbbbbb-4444-4444-8444-444444444401',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['* Cách xử trí'],
+              content: 'Chuyển nạn nhân vào chỗ mát, cởi bớt quần áo và chườm khăn mát.',
+              locations: [(page: 2, itemRef: '#/texts/8')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'bbbbbbbb-1111-4111-8111-111111111107',
+              chunkSetId: 'bbbbbbbb-2222-4222-8222-222222222201',
+              chunkIndex: 16,
+              documentId: 'bbbbbbbb-3333-4333-8333-333333333301',
+              documentVersionId: 'bbbbbbbb-4444-4444-8444-444444444401',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['8. Xử trí khi bị ong châm'],
+              content: 'Lấy vòi chích nhẹ bằng nhíp, rửa xà bông và đắp khăn lạnh.',
+              locations: [(page: 4, itemRef: '#/texts/16')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'bbbbbbbb-1111-4111-8111-111111111108',
+              chunkSetId: 'bbbbbbbb-2222-4222-8222-222222222201',
+              chunkIndex: 17,
+              documentId: 'bbbbbbbb-3333-4333-8333-333333333301',
+              documentVersionId: 'bbbbbbbb-4444-4444-8444-444444444401',
+              sourceVersion: 1,
+              title: 'Tài liệu hướng dẫn sơ cứu y tế ban đầu',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['9. Cách xử trí khi bị động vật cắn'],
+              content: 'Rửa vết cắn diệt virus dại. Trường hợp chó cắn theo dõi 7-15 ngày.',
+              locations: [(page: 4, itemRef: '#/texts/17')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'bbbbbbbb-1111-4111-8111-111111111109',
+              chunkSetId: 'bbbbbbbb-2222-4222-8222-222222222202',
+              chunkIndex: 6,
+              documentId: 'bbbbbbbb-3333-4333-8333-333333333302',
+              documentVersionId: 'bbbbbbbb-4444-4444-8444-444444444402',
+              sourceVersion: 1,
+              title: 'Chuẩn bị cho Lũ lụt',
+              classification: 'HAZARDS',
+              locale: 'vi',
+              headings: ['KHI LŨ LỤT ĐE DỌA'],
+              content: 'Đặt máy phát điện ngoài trời để tránh ngộ độc khí carbon monoxide.',
+              locations: [(page: 2, itemRef: '#/texts/6')],
+            ),
+          ],
+        );
+
+        final burn = pack.search('bị bỏng nước sôi làm sao?');
+        expect(burn, isNotNull);
+        expect(burn!.answerText, contains('Làm mát vùng bỏng'));
+        expect(burn.answerText, isNot(contains('bong gân')));
+
+        final bleed = pack.search('chảy máu nhiều không cầm được');
+        expect(bleed, isNotNull);
+        expect(bleed!.answerText, contains('Ấn mạnh trực tiếp'));
+        expect(bleed.answerText, isNot(contains('chảy máu cam')));
+
+        final heat = pack.search('bị say nắng kiệt sức vì nóng');
+        expect(heat, isNotNull);
+        expect(heat!.answerText, contains('chỗ mát'));
+
+        final bee = pack.search('bị ong đốt sưng phù phản vệ');
+        expect(bee, isNotNull);
+        expect(bee!.answerText, contains('vòi chích'));
+        expect(bee.answerText, isNot(contains('virus dại')));
+
+        expect(pack.search('ăn nhầm nấm rừng bị ngộ độc'), isNull);
+      },
+    );
   });
+
+  group('survivalChatAccountProvider role access', () {
+    test('enables AI assistant for both camper and porter accounts', () async {
+      AuthUser makeUser(UserRole role) => AuthUser(
+        id: 'user-${role.name}',
+        email: '${role.name}@ctms.local',
+        fullName: role.name,
+        role: role,
+        roles: [role],
+      );
+
+      for (final (role, expectedRoute) in const [
+        (UserRole.camper, '/camper/ai'),
+        (UserRole.porter, '/porter/ai-assistant'),
+      ]) {
+        final container = ProviderContainer(
+          overrides: [
+            authControllerProvider.overrideWith(
+              () => _FixedAuthController(makeUser(role)),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(authControllerProvider.future);
+        expect(
+          container.read(survivalChatAccountProvider),
+          'user-${role.name}',
+          reason: 'Expected ${role.name} to be allowed in AI assistant',
+        );
+        expect(
+          container.read(survivalChatRoutePathProvider),
+          expectedRoute,
+          reason: 'Expected ${role.name} to route to $expectedRoute',
+        );
+      }
+
+      final hostContainer = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => _FixedAuthController(makeUser(UserRole.host)),
+          ),
+        ],
+      );
+      addTearDown(hostContainer.dispose);
+      await hostContainer.read(authControllerProvider.future);
+      expect(hostContainer.read(survivalChatAccountProvider), isNull);
+      expect(hostContainer.read(survivalChatRoutePathProvider), isNull);
+    });
+  });
+}
+
+class _FixedAuthController extends AuthController {
+  _FixedAuthController(this._user);
+
+  final AuthUser? _user;
+
+  @override
+  Future<AuthUser?> build() async => _user;
 }

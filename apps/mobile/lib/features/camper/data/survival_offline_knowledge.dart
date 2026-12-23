@@ -182,9 +182,12 @@ const List<List<String>> _survivalSynonymGroups = [
   [
     'loc nuoc',
     'dun soi',
+    'dun soi nuoc',
     'nuoc uong',
     'nuoc suoi',
     'khu trung nuoc',
+    'nuoc da duoc khu trung',
+    'vien khu trung nuoc',
     'vien loc',
     'chlorine',
     'water filter',
@@ -256,8 +259,10 @@ const List<List<String>> _survivalSynonymGroups = [
     'gay xuong cang chan',
     'gay xuong don',
     'gay xuong suon',
+    'xuong gay',
     'co dinh gay xuong',
     'co dinh xuong',
+    'co dinh xuong gay',
     'nep co dinh',
     'nut xuong',
     'chan thuong cot song',
@@ -318,6 +323,9 @@ const List<List<String>> _survivalSynonymGroups = [
     'bong nuoc soi',
     'bong hoa chat',
     'so cuu bong',
+    'cap cuu bong',
+    'vung bong',
+    'vet bong',
     'burns',
     'burn',
   ],
@@ -350,13 +358,12 @@ const List<List<String>> _survivalSynonymGroups = [
     'unconscious',
   ],
   [
-    'ngo doc',
     'ngo doc thuc pham',
+    'ngo doc nam',
     'nam rung',
+    'nam doc',
     'qua dai',
     'an nham',
-    'dau bung',
-    'tieu chay',
     'food poisoning',
     'mushroom',
   ],
@@ -380,16 +387,14 @@ const List<List<String>> _survivalSynonymGroups = [
   [
     'ha duong huyet',
     'tut duong huyet',
-    'hen suyen',
-    'con hen',
-    'co giat',
-    'dong kinh',
-    'di ung nang',
-    'soc phan ve',
-    'asthma',
-    'seizure',
-    'anaphylaxis',
+    'duong huyet thap',
+    'tieu duong',
+    'hypoglycemia',
+    'low blood sugar',
   ],
+  ['hen suyen', 'con hen', 'suyen', 'asthma'],
+  ['co giat', 'dong kinh', 'seizure', 'epilepsy'],
+  ['di ung nang', 'soc phan ve', 'anaphylaxis'],
   [
     'thu rung',
     'dong vat hoang da',
@@ -401,11 +406,14 @@ const List<List<String>> _survivalSynonymGroups = [
   [
     'nhom lua',
     'dot lua',
+    'da danh lua',
+    'campfire',
+  ],
+  [
     'tru an khan cap',
     'ket qua dem',
     'ngu lai rung',
     'shelter',
-    'campfire',
   ],
   [
     'dieu phoi doan',
@@ -419,13 +427,26 @@ const List<List<String>> _survivalSynonymGroups = [
     'ho tro nan nhan',
   ],
   [
+    'ong dot',
+    'ong cham',
+    'ong chich',
+    'bi ong',
+    'voi chich',
+    'bee sting',
+    'wasp sting',
+  ],
+  [
     'vat can',
     'vat rung',
     'dia can',
-    'ong dot',
-    'con trung',
-    'soc phan ve',
     'leech',
+  ],
+  [
+    '10 mon thiet yeu',
+    '10 vat dung thiet yeu',
+    'muoi vat dung thiet yeu',
+    'ten essentials',
+    '10 essentials',
   ],
   ['lu quet', 'lu ong', 'vuot suoi', 'loi suoi', 'nuoc dang', 'flash flood'],
   ['sat lo', 'lo dat', 'ta luy', 'da lan', 'landslide'],
@@ -646,6 +667,14 @@ bool _shouldStitchNextChunk(
       !RegExp(r'^\d+\.\s').hasMatch(currentHeading)) {
     return true;
   }
+  if (nextHeading.isNotEmpty &&
+      currentHeading.isNotEmpty &&
+      _symptomHeadingPattern.hasMatch(normalizeVietnameseText(currentHeading)) &&
+      _treatmentFollowUpHeadingPattern.hasMatch(
+        normalizeVietnameseText(nextHeading),
+      )) {
+    return true;
+  }
   if (nextHeading.isEmpty) {
     final cleanedCurrent = cleanOfflineDisplayText(current.content);
     if (cleanedCurrent.isNotEmpty &&
@@ -688,6 +717,7 @@ String cleanOfflineDisplayText(String raw) {
       continue;
     }
     var cleaned = rawLine
+        .replaceAll('容器', ' bình chứa ')
         .replaceAll(_inlineParenFigureRef, '')
         .replaceAll(_inlinePhraseFigureRef, '')
         .replaceAll(_trailingFigureRef, '')
@@ -1164,12 +1194,69 @@ class SurvivalOfflineKnowledgePack {
         score -= 20.0;
       }
 
+      // Disambiguate Vietnamese homographs after diacritic stripping ("bỏng" vs "bong gân").
+      final isBurnQuery =
+          (RegExp(r'\bbỏng\b', caseSensitive: false).hasMatch(question) ||
+              _containsPhrase(paddedQuery, 'bi bong') ||
+              _containsPhrase(paddedQuery, 'bong nuoc') ||
+              _containsPhrase(paddedQuery, 'bong lua') ||
+              _containsPhrase(paddedQuery, 'bong hoa chat') ||
+              _containsPhrase(paddedQuery, 'so cuu bong') ||
+              _containsPhrase(paddedQuery, 'burn') ||
+              _containsPhrase(paddedQuery, 'burns')) &&
+          !_containsPhrase(paddedQuery, 'bong gan');
+      final isSprainQuery =
+          _containsPhrase(paddedQuery, 'bong gan') ||
+          _containsPhrase(paddedQuery, 'trat khop') ||
+          _containsPhrase(paddedQuery, 'sprain');
+      if (isBurnQuery &&
+          (doc.normalizedHeadings.contains('bong gan') ||
+              doc.normalizedBody.contains('bong gan'))) {
+        score -= 25.0;
+      } else if (isSprainQuery &&
+          (doc.normalizedHeadings.contains('cap cuu bong') ||
+              doc.normalizedBody.contains('vet bong'))) {
+        score -= 25.0;
+      }
+
+      // Keep nosebleed / ear-bleed chunks out of general severe bleeding queries.
+      final asksAboutNoseOrEar =
+          _containsPhrase(paddedQuery, 'chay mau cam') ||
+          _containsPhrase(paddedQuery, 'mau cam') ||
+          _containsPhrase(paddedQuery, 'mui') ||
+          _containsPhrase(paddedQuery, 'tai');
+      if (!asksAboutNoseOrEar &&
+          (doc.normalizedHeadings.contains('chay mau cam') ||
+              doc.normalizedHeadings.contains('chay mau tai'))) {
+        score -= 20.0;
+      }
+
+      // Keep rabies / dog-bite chunks out of bee-sting or leech-bite queries.
+      final asksAboutMammalBite =
+          _containsPhrase(paddedQuery, 'cho') ||
+          _containsPhrase(paddedQuery, 'meo') ||
+          _containsPhrase(paddedQuery, 'dai') ||
+          _containsPhrase(paddedQuery, 'dong vat');
+      if (!asksAboutMammalBite &&
+          (doc.normalizedHeadings.contains('dong vat can') ||
+              doc.normalizedBody.contains('virus dai') ||
+              doc.normalizedBody.contains('cho can'))) {
+        score -= 18.0;
+      }
+
       if (_isActionableFirstAidQuery(normalizedQuery)) {
         if (_isTheoryOnlyHeading(doc.normalizedHeadings)) {
-          score -= 5.0;
+          score -= 10.0;
         } else if (_isTreatmentHeadingOrBody(doc)) {
-          score += 5.0;
+          score += 6.0;
         }
+      }
+
+      // Prefer numbered lists / step-by-step guides over brief summaries.
+      if (RegExp(r'\b1\.\s+[\s\S]+?\b2\.\s+[\s\S]+?\b3\.\s+').hasMatch(
+        doc.content,
+      )) {
+        score += 8.0;
       }
 
       final hasLexicalCoverage = effectiveTokens.length <= 1
@@ -1528,27 +1615,37 @@ bool _isOutlineOrCoverChunk(_IndexedDoc doc) {
 }
 
 final _actionableQueryPattern = RegExp(
-  r'\b(?:so cuu|cap cuu|xu ly|xu tri|lam sao|lam gi|cach|huong dan|first aid|how to|treat)\b',
+  r'\b(?:so cuu|cap cuu|xu ly|xu tri|lam sao|lam gi|cach|huong dan|loc nuoc|khu trung nuoc|dun soi|first aid|how to|treat)\b',
 );
 
 bool _isActionableFirstAidQuery(String normalizedQuery) =>
     _actionableQueryPattern.hasMatch(normalizedQuery);
 
 final _theoryOnlyHeadingPattern = RegExp(
-  r'^(?:\d+\s+)?(?:dinh nghia|nguyen nhan|phan loai|khai niem|tong quan|dich te)\b',
+  r'^(?:\d+\s+)?(?:dinh nghia|nguyen nhan|phan loai|khai niem|tong quan|dich te|huong dan bo sung|thong tin bo sung|additional\b)|^khu trung khan cap nuoc uong$',
 );
 
 bool _isTheoryOnlyHeading(String normalizedHeadings) =>
     _theoryOnlyHeadingPattern.hasMatch(normalizedHeadings.trim());
 
+final _symptomHeadingPattern = RegExp(
+  r'\b(?:bieu hien|trieu chung|dau hieu|warning signs?|symptoms?)\b',
+);
+
+final _treatmentFollowUpHeadingPattern = RegExp(
+  r'^(?:cach\s+)?(?:xu tri|xu ly|so cuu|cap cuu|what to do|treatment)\b',
+);
+
 final _treatmentHeadingPattern = RegExp(
-  r'\b(?:xu tri|xu ly|so cuu|cap cuu|huong dan|cach lam|tien hanh|co dinh|chan thuong nghiem trong|gay xuong va chan thuong)\b',
+  r'\b(?:xu tri|xu ly|so cuu|cap cuu|cach lam|tien hanh|co dinh|chan thuong nghiem trong|gay xuong va chan thuong|khu trung dung cach|phuong phap khu trung)\b',
 );
 
 bool _isTreatmentHeadingOrBody(_IndexedDoc doc) =>
     _treatmentHeadingPattern.hasMatch(doc.normalizedHeadings) ||
     doc.normalizedBody.contains('buoc 1') ||
-    doc.normalizedBody.contains('co dinh');
+    doc.normalizedBody.contains('co dinh') ||
+    (doc.normalizedBody.contains('dun soi') &&
+        doc.normalizedBody.contains('loc qua'));
 
 final _vietnameseDiacriticPattern = RegExp(
   r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]',

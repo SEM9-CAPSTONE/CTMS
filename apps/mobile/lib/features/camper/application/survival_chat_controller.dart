@@ -177,7 +177,19 @@ final survivalChatAccountProvider = Provider<String?>((ref) {
   final user = auth.isLoading ? null : auth.asData?.value;
   if (user == null) return null;
   final roles = user.roles.isEmpty ? [user.role] : user.roles;
-  return roles.contains(UserRole.camper) ? user.id : null;
+  return roles.contains(UserRole.camper) || roles.contains(UserRole.porter)
+      ? user.id
+      : null;
+});
+
+final survivalChatRoutePathProvider = Provider<String?>((ref) {
+  final auth = ref.watch(authControllerProvider);
+  final user = auth.isLoading ? null : auth.asData?.value;
+  if (user == null) return null;
+  final roles = user.roles.isEmpty ? [user.role] : user.roles;
+  if (roles.contains(UserRole.camper)) return '/camper/ai';
+  if (roles.contains(UserRole.porter)) return '/porter/ai-assistant';
+  return null;
 });
 
 // CTMS-009 has no emergency-assessment grant or authorized offline profile
