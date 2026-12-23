@@ -148,6 +148,7 @@ describe("formatDisplayAnswer", () => {
 			"1. Đánh giá hiện trường [Hình 1, 2]. 2. Đặt tay như trong hình a, b. 3. Buộc nẹp ở hình 1a, 1b.",
 			"Hình 1 Cách đặt nẹp cánh tay",
 			"Hình 1a) Hình 1b)",
+			"Đè trực tiếp lên vết thương để cầm máu (như hình dưới). Đắp chăn giữ ấm (hình dưới).",
 			"Chuẩn bị: a. 2 nẹp gỗ. b. 4 dây buộc.",
 		].join("\n");
 
@@ -155,8 +156,10 @@ describe("formatDisplayAnswer", () => {
 		expect(cleaned).toContain("\n115\n");
 		expect(cleaned).toContain("\n30/2\n");
 		expect(cleaned).toContain("\n15 - 20\n");
+		expect(cleaned).toContain("Đè trực tiếp lên vết thương để cầm máu. Đắp chăn giữ ấm.");
 		expect(cleaned).not.toContain("Hình 1");
 		expect(cleaned).not.toContain("hình a, b");
+		expect(cleaned).not.toContain("hình dưới");
 
 		const formatted = formatDisplayAnswer(raw);
 		expect(formatted).toContain("115");

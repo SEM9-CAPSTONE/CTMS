@@ -284,16 +284,22 @@ void main() {
           '1. Đánh giá hiện trường [Hình 1, 2]. 2. Đặt tay như trong hình a, b. 3. Buộc nẹp ở hình 1a, 1b.\n'
           'Hình 1 Cách đặt nẹp cánh tay\n'
           'Hình 1a) Hình 1b)\n'
+          'Đè trực tiếp lên vết thương để cầm máu (như hình dưới). Đắp chăn giữ ấm (hình dưới).\n'
           'Chuẩn bị: a. 2 nẹp gỗ. b. 4 dây buộc.';
 
       final cleaned = cleanOfflineDisplayText(raw);
       expect(cleaned, contains('\n115\n'));
       expect(cleaned, contains('\n30/2\n'));
       expect(cleaned, contains('\n15 - 20\n'));
+      expect(
+        cleaned,
+        contains('Đè trực tiếp lên vết thương để cầm máu. Đắp chăn giữ ấm.'),
+      );
       expect(cleaned, contains('1. Đánh giá hiện trường.\n2. Đặt tay.\n3. Buộc nẹp.'));
       expect(cleaned, contains('Chuẩn bị:\na. 2 nẹp gỗ.\nb. 4 dây buộc.'));
       expect(cleaned, isNot(contains('Hình 1')));
       expect(cleaned, isNot(contains('hình a, b')));
+      expect(cleaned, isNot(contains('hình dưới')));
     });
 
     test('strips leading section numbers from headings and formats inline 1) 2) steps as bullets', () {

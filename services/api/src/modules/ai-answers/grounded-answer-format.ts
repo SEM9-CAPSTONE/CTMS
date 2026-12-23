@@ -97,13 +97,15 @@ const BARE_DIAGRAM_INDEX_LINE =
 	/^\s*(?:\([a-z0-9]{1,2}\)|[1-9][a-z]?[.)]?|[a-z][.)]?)(?:(?:\s*,\s*|\s+)(?:\([a-z0-9]{1,2}\)|[1-9][a-z]?[.)]?|[a-z][.)]?))+\s*$/iu;
 const EMERGENCY_NUMBER_LINE = /^\s*(?:000|112|113|114|115|911|999)\s*$/u;
 const ORPHAN_SINGLE_LABEL_LINE = /^\s*(?:\([a-z]\)|[a-z][.)]?|(?:trang\s*)?\d{1,4})\s*$/iu;
-const INLINE_BRACKETED_FIGURE_BODY = `(?:(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?|see|shown\\s+in|in)\\s+)?${FIGURE_PREFIX}\\s*${FIGURE_LIST}`;
+const FIGURE_POSITION = String.raw`(?:(?:bên\s+)?(?:dưới|trên|trái|phải|cạnh)|bên|minh\s*h[ọo]a|below|above)`;
+const FIGURE_REF_TARGET = `(?:${FIGURE_LIST}|${FIGURE_POSITION})`;
+const INLINE_BRACKETED_FIGURE_BODY = `(?:(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?|see|shown\\s+in|in)\\s+)?${FIGURE_PREFIX}\\s*${FIGURE_REF_TARGET}`;
 const INLINE_PAREN_FIGURE_REF = new RegExp(
 	`\\s*(?:\\(\\s*${INLINE_BRACKETED_FIGURE_BODY}\\s*\\)|\\[\\s*${INLINE_BRACKETED_FIGURE_BODY}\\s*\\])`,
 	"giu"
 );
 const INLINE_PHRASE_FIGURE_REF = new RegExp(
-	`(?:[,;]\\s*|\\s+)(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?)\\s+${FIGURE_PREFIX}\\s*${FIGURE_LIST}(?=$|[\\s.,;:!?])`,
+	`(?:[,;]\\s*|\\s+)(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?)\\s+${FIGURE_PREFIX}\\s*${FIGURE_REF_TARGET}(?=$|[\\s.,;:!?])`,
 	"giu"
 );
 const TRAILING_FIGURE_REF = new RegExp(

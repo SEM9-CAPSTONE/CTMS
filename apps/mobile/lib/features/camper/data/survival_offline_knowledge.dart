@@ -496,8 +496,12 @@ const _figurePrefixPattern =
     r'(?:h[ìi]nh(?:\s+minh\s*h[ọo]a)?|h\.|fig(?:ure)?\.?)';
 const _figureListPattern =
     '$_figureIdPattern(?:(?:\\s*(?:,|;|\\/|-|–|—|và|va|&|and)\\s*|\\s+)(?:$_figurePrefixPattern\\s*)?$_figureIdPattern)*';
+const _figurePositionPattern =
+    r'(?:(?:bên\s+)?(?:dưới|trên|trái|phải|cạnh)|bên|minh\s*h[ọo]a|below|above)';
+const _figureRefTargetPattern =
+    '(?:$_figureListPattern|$_figurePositionPattern)';
 const _inlineBracketedFigureBody =
-    '(?:(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?|see|shown\\s+in|in)\\s+)?$_figurePrefixPattern\\s*$_figureListPattern';
+    '(?:(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?|see|shown\\s+in|in)\\s+)?$_figurePrefixPattern\\s*$_figureRefTargetPattern';
 
 final _orphanFigureLine = RegExp(
   '^\\s*(?:$_figurePrefixPattern\\s*(?:$_figureListPattern)?\\s*[:.\\-–—]?|$_figurePrefixPattern\\s*$_figureListPattern(?:\\s*[:.\\-–—]\\s+.*|\\s+\\p{Lu}.*))\$',
@@ -528,7 +532,7 @@ final _inlineParenFigureRef = RegExp(
 );
 
 final _inlinePhraseFigureRef = RegExp(
-  '(?:[,;]\\s*|\\s+)(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?)\\s+$_figurePrefixPattern\\s*$_figureListPattern(?=\$|[\\s.,;:!?])',
+  '(?:[,;]\\s*|\\s+)(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?)\\s+$_figurePrefixPattern\\s*$_figureRefTargetPattern(?=\$|[\\s.,;:!?])',
   caseSensitive: false,
   unicode: true,
 );
