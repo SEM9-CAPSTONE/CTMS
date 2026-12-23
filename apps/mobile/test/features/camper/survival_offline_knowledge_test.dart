@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/features/auth/application/auth_controller.dart';
+import 'package:mobile/features/auth/domain/auth_user.dart';
+import 'package:mobile/features/auth/domain/user_role.dart';
 import 'package:mobile/features/camper/application/survival_chat_controller.dart';
 import 'package:mobile/features/camper/data/emergency_safety_engine.dart';
 import 'package:mobile/features/camper/data/survival_chat_api.dart';
@@ -1071,4 +1074,62 @@ void main() {
       );
     });
   });
+
+  group('survivalChatAccountProvider role access', () {
+    test('enables AI assistant for both camper and porter accounts', () async {
+      AuthUser makeUser(UserRole role) => AuthUser(
+        id: 'user-${role.name}',
+        email: '${role.name}@ctms.local',
+        fullName: role.name,
+        role: role,
+        roles: [role],
+      );
+
+      for (final (role, expectedRoute) in const [
+        (UserRole.camper, '/camper/ai'),
+        (UserRole.porter, '/porter/ai-assistant'),
+      ]) {
+        final container = ProviderContainer(
+          overrides: [
+            authControllerProvider.overrideWith(
+              () => _FixedAuthController(makeUser(role)),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(authControllerProvider.future);
+        expect(
+          container.read(survivalChatAccountProvider),
+          'user-${role.name}',
+          reason: 'Expected ${role.name} to be allowed in AI assistant',
+        );
+        expect(
+          container.read(survivalChatRoutePathProvider),
+          expectedRoute,
+          reason: 'Expected ${role.name} to route to $expectedRoute',
+        );
+      }
+
+      final hostContainer = ProviderContainer(
+        overrides: [
+          authControllerProvider.overrideWith(
+            () => _FixedAuthController(makeUser(UserRole.host)),
+          ),
+        ],
+      );
+      addTearDown(hostContainer.dispose);
+      await hostContainer.read(authControllerProvider.future);
+      expect(hostContainer.read(survivalChatAccountProvider), isNull);
+      expect(hostContainer.read(survivalChatRoutePathProvider), isNull);
+    });
+  });
+}
+
+class _FixedAuthController extends AuthController {
+  _FixedAuthController(this._user);
+
+  final AuthUser? _user;
+
+  @override
+  Future<AuthUser?> build() async => _user;
 }
