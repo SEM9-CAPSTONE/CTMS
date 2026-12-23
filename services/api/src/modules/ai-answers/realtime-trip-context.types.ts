@@ -121,9 +121,15 @@ export interface RealtimeAlertsSlice {
 	dangerZones: RealtimeDangerZoneSummary[];
 }
 
+export interface AmbiguousTripCandidate {
+	id: string;
+	title: string;
+	routeName: string;
+}
+
 export type RealtimeTripContext =
 	| { status: "NONE"; fetchedAt: string }
-	| { status: "AMBIGUOUS"; fetchedAt: string }
+	| { status: "AMBIGUOUS"; fetchedAt: string; candidateTrips?: AmbiguousTripCandidate[] }
 	| {
 			status: "ACTIVE";
 			fetchedAt: string;

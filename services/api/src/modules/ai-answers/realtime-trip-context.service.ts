@@ -4,6 +4,7 @@ import { DataSource } from "typeorm";
 import { VERIFIED_DANGER_ZONES_CTE } from "../route-safety/verified-danger-zones.sql";
 import { SafetyEventType } from "../safety-events/safety-events.enums";
 import {
+	type AmbiguousTripCandidate,
 	type AuthorizedActiveTrip,
 	type CompletedCheckpointSummary,
 	LOCATION_STALE_MS,
@@ -25,6 +26,132 @@ import {
 } from "./realtime-trip-context.types";
 
 const MAX_TEXT_LENGTH = 280;
+
+const TRIP_SELECTION_STOP_WORDS = new Set([
+	"chuyen",
+	"di",
+	"tuyen",
+	"duong",
+	"cung",
+	"hanh",
+	"trinh",
+	"dang",
+	"tham",
+	"gia",
+	"dien",
+	"ra",
+	"hien",
+	"tai",
+	"toi",
+	"minh",
+	"cua",
+	"nay",
+	"nao",
+	"thoi",
+	"tiet",
+	"vi",
+	"tri",
+	"canh",
+	"bao",
+	"su",
+	"co",
+	"diem",
+	"dung",
+	"tiep",
+	"theo",
+	"lich",
+	"check",
+	"in",
+	"on",
+	"going",
+	"ongoing",
+	"trip",
+	"route",
+	"trail",
+	"trekking",
+	"cho",
+	"xem",
+	"hoi",
+	"ve",
+	"thong",
+	"tin",
+	"chi",
+	"nhung",
+	"cac",
+	"ten",
+	"gi",
+]);
+
+function normalizeTripSelectionText(value: string): string {
+	return value
+		.normalize("NFD")
+		.replace(/\p{M}/gu, "")
+		.replace(/đ/giu, "d")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/gu, " ")
+		.trim();
+}
+
+export function matchUniqueTripCandidate<T extends { title: string; routeName: string }>(
+	candidates: T[],
+	selectionHint: string
+): T | undefined {
+	if (candidates.length < 2) return candidates[0];
+	const normHint = normalizeTripSelectionText(selectionHint);
+	if (normHint.length < 2) return undefined;
+	const paddedHint = ` ${normHint} `;
+
+	// 1. Direct normalized title or routeName substring match.
+	const directMatches = candidates.filter((candidate) => {
+		const normTitle = normalizeTripSelectionText(candidate.title);
+		const normRoute = normalizeTripSelectionText(candidate.routeName);
+		return (
+			(normTitle.length >= 3 && paddedHint.includes(` ${normTitle} `)) ||
+			(normRoute.length >= 3 && paddedHint.includes(` ${normRoute} `))
+		);
+	});
+	if (directMatches.length === 1) return directMatches[0];
+
+	// 2. Distinctive token overlap (words unique to a single ongoing trip's title/route).
+	const hintTokens = new Set(
+		normHint
+			.split(" ")
+			.filter((token) => token.length >= 2 && !TRIP_SELECTION_STOP_WORDS.has(token))
+	);
+	if (!hintTokens.size) return undefined;
+
+	const candidateTokenSets = candidates.map((candidate) => {
+		const tokens = new Set(
+			`${normalizeTripSelectionText(candidate.title)} ${normalizeTripSelectionText(candidate.routeName)}`
+				.split(" ")
+				.filter((token) => token.length >= 2 && !TRIP_SELECTION_STOP_WORDS.has(token))
+		);
+		return tokens;
+	});
+
+	const scored = candidates
+		.map((candidate, index) => {
+			let distinctiveHits = 0;
+			let totalHits = 0;
+			for (const token of candidateTokenSets[index]) {
+				if (!hintTokens.has(token)) continue;
+				totalHits++;
+				const appearsElsewhere = candidateTokenSets.some(
+					(other, otherIndex) => otherIndex !== index && other.has(token)
+				);
+				if (!appearsElsewhere) distinctiveHits++;
+			}
+			return { candidate, distinctiveHits, totalHits };
+		})
+		.filter((entry) => entry.distinctiveHits > 0)
+		.sort((a, b) => b.distinctiveHits - a.distinctiveHits || b.totalHits - a.totalHits);
+
+	if (scored.length === 1) return scored[0].candidate;
+	if (scored.length > 1 && scored[0].distinctiveHits > scored[1].distinctiveHits) {
+		return scored[0].candidate;
+	}
+	return undefined;
+}
 
 interface TripForecastRow {
 	riskLevel: string | null;
@@ -179,16 +306,24 @@ export class RealtimeTripContextService {
 
 	async resolve(
 		userId: string,
-		options?: { now?: Date; sourceTimeoutMs?: number }
+		options?: { now?: Date; sourceTimeoutMs?: number; selectionHint?: string }
 	): Promise<RealtimeTripContext> {
 		const now = options?.now ?? new Date();
 		const nowMs = now.getTime();
 		const fetchedAt = now.toISOString();
 		const timeoutMs = options?.sourceTimeoutMs ?? REALTIME_SOURCE_TIMEOUT_MS;
 
-		const authorized = await this.resolveAuthorizedTrip(userId, fetchedAt);
+		const authorized = await this.resolveAuthorizedTrip(userId, fetchedAt, options?.selectionHint);
 		if (authorized.status !== "ACTIVE") {
-			return { status: authorized.status, fetchedAt };
+			return authorized.status === "AMBIGUOUS"
+				? {
+						status: "AMBIGUOUS",
+						fetchedAt,
+						...(authorized.candidateTrips?.length
+							? { candidateTrips: authorized.candidateTrips }
+							: {}),
+					}
+				: { status: "NONE", fetchedAt };
 		}
 
 		const { trip } = authorized;
@@ -226,11 +361,22 @@ export class RealtimeTripContextService {
 		};
 	}
 
+	async resolveSelectedTrip(
+		userId: string,
+		selectionHint: string,
+		options?: { now?: Date; sourceTimeoutMs?: number }
+	): Promise<RealtimeTripContext> {
+		return this.resolve(userId, { ...options, selectionHint });
+	}
+
 	private async resolveAuthorizedTrip(
 		userId: string,
-		fetchedAt: string
+		fetchedAt: string,
+		selectionHint?: string
 	): Promise<
-		{ status: "NONE" } | { status: "AMBIGUOUS" } | { status: "ACTIVE"; trip: AuthorizedActiveTrip }
+		| { status: "NONE" }
+		| { status: "AMBIGUOUS"; candidateTrips?: AmbiguousTripCandidate[] }
+		| { status: "ACTIVE"; trip: AuthorizedActiveTrip }
 	> {
 		const trips: AuthorizedActiveTrip[] = await this.db.query(
 			`WITH candidates AS (
@@ -254,7 +400,7 @@ export class RealtimeTripContextService {
 			       AND b.status IN ('confirmed','completed')
 			       AND m.member_status IN ('registered','joined') AND m.left_at IS NULL)
 			 )
-			 ORDER BY joined DESC, t.starts_at DESC, t.id LIMIT 2
+			 ORDER BY joined DESC, t.starts_at DESC, t.id LIMIT 5
 			)
 			SELECT t.id, t.route_id AS "routeId", t.participant_role AS "participantRole",
 			 t.title, t.starts_at AS "startsAt", t.ends_at AS "endsAt",
@@ -271,8 +417,13 @@ export class RealtimeTripContextService {
 			[userId]
 		);
 		const confirmed = trips.filter((trip) => trip.joined);
+		const pool = confirmed.length > 0 ? confirmed : trips;
 		const ongoingTrip =
-			confirmed.length === 1 ? confirmed[0] : trips.length === 1 ? trips[0] : undefined;
+			pool.length === 1
+				? pool[0]
+				: selectionHint
+					? matchUniqueTripCandidate(pool, selectionHint)
+					: undefined;
 		if (ongoingTrip) {
 			return {
 				status: "ACTIVE",
@@ -283,7 +434,10 @@ export class RealtimeTripContextService {
 			};
 		}
 		if (trips.length > 1) {
-			return { status: "AMBIGUOUS" };
+			return {
+				status: "AMBIGUOUS",
+				candidateTrips: pool.map(({ id, title, routeName }) => ({ id, title, routeName })),
+			};
 		}
 
 		// No ongoing trip: check for an authorized upcoming published trip within the 24h check-in window.
@@ -313,7 +467,7 @@ export class RealtimeTripContextService {
 				         AND b.status IN ('confirmed','completed')
 				         AND m.member_status IN ('registered','joined') AND m.left_at IS NULL)
 				   )
-				 ORDER BY COALESCE(t.meeting_at, t.starts_at) ASC, t.id LIMIT 2
+				 ORDER BY COALESCE(t.meeting_at, t.starts_at) ASC, t.id LIMIT 5
 				)
 				SELECT t.id, t.route_id AS "routeId", t.participant_role AS "participantRole",
 				 t.title, t.starts_at AS "startsAt", t.ends_at AS "endsAt",
@@ -331,13 +485,25 @@ export class RealtimeTripContextService {
 			)
 			.catch(() => []);
 		const upcomingConfirmed = upcomingTrips.filter((trip) => trip.joined);
+		const upcomingPool = upcomingConfirmed.length > 0 ? upcomingConfirmed : upcomingTrips;
 		const upcomingTrip =
-			upcomingConfirmed.length === 1
-				? upcomingConfirmed[0]
-				: upcomingTrips.length === 1
-					? upcomingTrips[0]
+			upcomingPool.length === 1
+				? upcomingPool[0]
+				: selectionHint
+					? matchUniqueTripCandidate(upcomingPool, selectionHint)
 					: undefined;
-		if (!upcomingTrip) return { status: upcomingTrips.length ? "AMBIGUOUS" : "NONE" };
+		if (!upcomingTrip) {
+			return upcomingTrips.length
+				? {
+						status: "AMBIGUOUS",
+						candidateTrips: upcomingPool.map(({ id, title, routeName }) => ({
+							id,
+							title,
+							routeName,
+						})),
+					}
+				: { status: "NONE" };
+		}
 		return {
 			status: "ACTIVE",
 			trip: {
