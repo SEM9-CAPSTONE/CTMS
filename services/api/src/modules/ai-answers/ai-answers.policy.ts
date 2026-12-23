@@ -20,6 +20,7 @@ import {
 } from "./ai-answers.types";
 import { MODEL_IDENTIFIER, parseProviderInferenceTrace } from "./ai-inference-trace";
 import { publisherEvidenceText } from "./ai-publisher-evidence";
+import { stripPdfFigureArtifacts } from "./grounded-answer-format";
 
 const MAX_CITED_CHUNKS = 5;
 
@@ -64,14 +65,23 @@ export function generationInput(
 		)
 	)
 		throw aiUnavailable("RETRIEVAL_UNAVAILABLE");
-	const evidence = selectedChunks.map(({ chunkId, source, headings, content, publisherUrl }) => ({
-		chunkId,
-		locale: source.locale,
-		headings: headings
+	const evidence = selectedChunks.map(({ chunkId, source, headings, content, publisherUrl }) => {
+		const projectedContent = publisherEvidenceText(content, publisherUrl);
+		const cleanedContent = stripPdfFigureArtifacts(projectedContent) || projectedContent;
+		const cleanedHeadings = headings
 			.filter((heading) => !content.split(/\r?\n/u).some((line) => line.trim() === heading.trim()))
-			.map((heading) => publisherEvidenceText(heading, publisherUrl)),
-		content: publisherEvidenceText(content, publisherUrl),
-	}));
+			.map((heading) => {
+				const projected = publisherEvidenceText(heading, publisherUrl);
+				return stripPdfFigureArtifacts(projected) || projected;
+			})
+			.filter((heading) => heading.trim().length > 0);
+		return {
+			chunkId,
+			locale: source.locale,
+			headings: cleanedHeadings,
+			content: cleanedContent,
+		};
+	});
 	if (evidence.some(({ content }) => !content.trim())) return null;
 	const body = JSON.stringify({ question, locale, evidence });
 	return Buffer.byteLength(body) <= MAX_AI_PAYLOAD_BYTES ? body : null;

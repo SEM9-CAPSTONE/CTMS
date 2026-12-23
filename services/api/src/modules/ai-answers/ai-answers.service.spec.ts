@@ -119,6 +119,25 @@ it("projects a publisher reference without changing the stored excerpt or citati
 	expect(hse.content).toContain("https://books.hse.gov.uk/");
 });
 
+it("projects PDF figure artifacts out of LLM evidence without mutating stored chunk content", () => {
+	const pdfChunk = {
+		...chunk,
+		headings: ["2. Gãy xương cánh tay (Hình 1, 2)"],
+		content:
+			"Đặt nẹp cố định cánh tay (Hình 1, 2, 3).\nHình a   Hình b\nHinhc\n36\nGọi cấp cứu:\n115",
+	};
+	const result = grounded(pdfChunk);
+	if (result.status !== "GROUNDED") throw new Error("Expected grounded evidence.");
+	const payload = generationInput(result, "Sơ cứu gãy xương cánh tay thế nào?", "vi");
+	expect(payload).not.toBeNull();
+	expect(payload).toContain("Đặt nẹp cố định cánh tay.");
+	expect(payload).toContain("115");
+	expect(payload).not.toContain("Hình 1");
+	expect(payload).not.toContain("Hình a");
+	expect(payload).not.toContain("Hinhc");
+	expect(pdfChunk.content).toContain("Hình 1, 2, 3");
+});
+
 it.each([
 	"https://books.hse.gov.uk.attacker.example.com/",
 	"https://books.hse.gov.uk@attacker.example.com/",

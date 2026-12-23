@@ -86,6 +86,7 @@ import {
 	requiresUrgentSafetyResponse,
 } from "./emergency-safety-engine";
 import {
+	formatDisplayAnswer,
 	isConciseFormattingRequest,
 	isStepFormattingRequest,
 	numberedAnswer,
@@ -1273,7 +1274,7 @@ export class AiAnswersService {
 					Math.min(this.remaining(deadline), 1500),
 					async () => ({
 						...answered(row),
-						answer: stripLegacyGroundedNotice(row.answer, row.locale),
+						answer: formatDisplayAnswer(stripLegacyGroundedNotice(row.answer, row.locale)),
 					}),
 					cited
 				),

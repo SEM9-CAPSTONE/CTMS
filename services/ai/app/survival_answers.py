@@ -1244,6 +1244,9 @@ CHUNK_TRANSLATION_PROMPT = (
     "- When the source mentions a country-specific emergency number like '911', translate it "
     "faithfully while keeping context clear (e.g. 'gọi số khẩn cấp tại địa phương (911 trong "
     "tài liệu gốc)').\n"
+    "- Omit non-actionable PDF figure/diagram labels or references (such as 'Fig. 1', 'Figure 2a', "
+    "'See figure 1', 'Hình 1', 'Hình a, b') because offline mobile display is text-only.\n"
+    "- Put each step or bullet on its own line using clean numbering (1., 2., 3.) or '• '.\n"
     "- Keep plain text only: do not add Markdown (** / ## / backticks) or external URLs.\n"
     "- Return ONLY a valid JSON object matching: "
     '{"translations":[{"chunkId":"<exact input uuid>","headings":["..."],"content":"..."}]}.'

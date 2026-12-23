@@ -7,6 +7,7 @@ import 'package:mobile/features/camper/data/emergency_safety_engine.dart';
 import 'package:mobile/features/camper/data/survival_chat_api.dart';
 import 'package:mobile/features/camper/data/survival_local_model.dart';
 import 'package:mobile/features/camper/data/survival_offline_knowledge.dart';
+import 'package:mobile/features/camper/presentation/camper_ai_assistant_screen.dart';
 import 'package:mobile/features/sync/application/connectivity_source.dart';
 
 class _InMemoryKnowledgeStorage implements SurvivalOfflineKnowledgeStorage {
@@ -229,6 +230,70 @@ void main() {
       expect(cleaned, isNot(contains('\uF0D8')));
       expect(cleaned, isNot(contains('\u0083')));
       expect(cleaned, isNot(contains('■')));
+    });
+
+    test('strips multi-figure lines, inline figure references, captions, and bare diagram index rows while preserving prose', () {
+      const messy =
+          'Đặt nẹp dọc theo cánh tay (Hình 1, 2, 3).\n'
+          'Buộc cố định theo thứ tự như hình a, b và kiểm tra mạch.\n'
+          'Treo cẳng tay bằng băng tam giác, xem hình 1, hình 2.\n'
+          'Hình 1   Hình 2   Hình 3\n'
+          'Hình a, b\n'
+          'Hình 1 2 3 a b\n'
+          'Hình 1: Cách đặt nẹp cánh tay\n'
+          '1 2 3\n'
+          'a b\n'
+          'Đường đồng mức tạo hình chữ V hướng lên vùng cao; ghi nhớ hình dáng con rắn.\n'
+          '- a. Chuẩn bị:\n'
+          '- 2 nẹp, 4 dây\n'
+          'b. Tiến hành:\n'
+          '- Đặt nẹp cố định chi.';
+
+      final cleaned = cleanOfflineDisplayText(messy);
+      expect(cleaned, contains('Đặt nẹp dọc theo cánh tay.'));
+      expect(cleaned, contains('Buộc cố định theo thứ tự và kiểm tra mạch.'));
+      expect(cleaned, contains('Treo cẳng tay bằng băng tam giác.'));
+      expect(
+        cleaned,
+        contains(
+          'Đường đồng mức tạo hình chữ V hướng lên vùng cao; ghi nhớ hình dáng con rắn.',
+        ),
+      );
+      expect(cleaned, isNot(contains('Hình 1')));
+      expect(cleaned, isNot(contains('Hình 2')));
+      expect(cleaned, isNot(contains('Hình 3')));
+      expect(cleaned, isNot(contains('Hình a')));
+      expect(cleaned, isNot(contains('hình a, b')));
+      expect(cleaned, isNot(contains('1 2 3')));
+      expect(cleaned, isNot(contains('\na b\n')));
+
+      final uiFormatted = formatAssistantDisplayText(messy);
+      expect(uiFormatted, contains('Chuẩn bị:\n• 2 nẹp, 4 dây'));
+      expect(uiFormatted, contains('Tiến hành:\n• Đặt nẹp cố định chi.'));
+      expect(uiFormatted, isNot(contains('- a.')));
+      expect(uiFormatted, isNot(contains('Hình 1')));
+      expect(uiFormatted, isNot(contains('a b')));
+    });
+
+    test('preserves standalone emergency numbers and ratios while stripping bracketed/OCR figure captions and leading-line inline steps', () {
+      const raw =
+          'Gọi cấp cứu:\n'
+          '115\n'
+          '30/2\n'
+          '15 - 20\n'
+          '1. Đánh giá hiện trường [Hình 1, 2]. 2. Đặt tay như trong hình a, b. 3. Buộc nẹp ở hình 1a, 1b.\n'
+          'Hình 1 Cách đặt nẹp cánh tay\n'
+          'Hình 1a) Hình 1b)\n'
+          'Chuẩn bị: a. 2 nẹp gỗ. b. 4 dây buộc.';
+
+      final cleaned = cleanOfflineDisplayText(raw);
+      expect(cleaned, contains('\n115\n'));
+      expect(cleaned, contains('\n30/2\n'));
+      expect(cleaned, contains('\n15 - 20\n'));
+      expect(cleaned, contains('1. Đánh giá hiện trường.\n2. Đặt tay.\n3. Buộc nẹp.'));
+      expect(cleaned, contains('Chuẩn bị:\na. 2 nẹp gỗ.\nb. 4 dây buộc.'));
+      expect(cleaned, isNot(contains('Hình 1')));
+      expect(cleaned, isNot(contains('hình a, b')));
     });
 
     test('strips leading section numbers from headings and formats inline 1) 2) steps as bullets', () {

@@ -84,3 +84,130 @@ export function numberedAnswer(answer: string, locale: string): string | undefin
 	const result = sentences.map((sentence, index) => `${index + 1}. ${sentence}`).join("\n\n");
 	return result.length <= 3000 ? result : undefined;
 }
+
+const FIGURE_ID = String.raw`(?:\d+(?:\.\d+)*[a-z]?|[a-z](?!\p{L}))\)?`;
+const FIGURE_PREFIX = String.raw`(?:h[ìi]nh(?:\s+minh\s*h[ọo]a)?|h\.|fig(?:ure)?\.?)`;
+const FIGURE_LIST = `${FIGURE_ID}(?:(?:\\s*(?:,|;|\\/|-|–|—|và|va|&|and)\\s*|\\s+)(?:${FIGURE_PREFIX}\\s*)?${FIGURE_ID})*`;
+
+const STANDALONE_FIGURE_LINE = new RegExp(
+	`^\\s*(?:${FIGURE_PREFIX}\\s*(?:${FIGURE_LIST})?\\s*[:.\\-–—]?|${FIGURE_PREFIX}\\s*${FIGURE_LIST}(?:\\s*[:.\\-–—]\\s+.*|\\s+\\p{Lu}.*))$`,
+	"iu"
+);
+const BARE_DIAGRAM_INDEX_LINE =
+	/^\s*(?:\([a-z0-9]{1,2}\)|[1-9][a-z]?[.)]?|[a-z][.)]?)(?:(?:\s*,\s*|\s+)(?:\([a-z0-9]{1,2}\)|[1-9][a-z]?[.)]?|[a-z][.)]?))+\s*$/iu;
+const EMERGENCY_NUMBER_LINE = /^\s*(?:000|112|113|114|115|911|999)\s*$/u;
+const ORPHAN_SINGLE_LABEL_LINE = /^\s*(?:\([a-z]\)|[a-z][.)]?|(?:trang\s*)?\d{1,4})\s*$/iu;
+const INLINE_BRACKETED_FIGURE_BODY = `(?:(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?|see|shown\\s+in|in)\\s+)?${FIGURE_PREFIX}\\s*${FIGURE_LIST}`;
+const INLINE_PAREN_FIGURE_REF = new RegExp(
+	`\\s*(?:\\(\\s*${INLINE_BRACKETED_FIGURE_BODY}\\s*\\)|\\[\\s*${INLINE_BRACKETED_FIGURE_BODY}\\s*\\])`,
+	"giu"
+);
+const INLINE_PHRASE_FIGURE_REF = new RegExp(
+	`(?:[,;]\\s*|\\s+)(?:xem(?:\\s+thêm)?|(?:như\\s+)?(?:ở|tại|trong)|như|theo|minh\\s*h[ọo]a(?:\\s+(?:ở|tại|trong))?)\\s+${FIGURE_PREFIX}\\s*${FIGURE_LIST}(?=$|[\\s.,;:!?])`,
+	"giu"
+);
+const TRAILING_FIGURE_REF = new RegExp(
+	`(?:(?<=[.!?])\\s+|\\s*[,;–—-]\\s*)${FIGURE_PREFIX}\\s*${FIGURE_LIST}\\s*\\.?(?=$|\\s*[.;!?]?\\s*$)`,
+	"giu"
+);
+const PDF_BROKEN_BULLET_AFTER_MARKER =
+	/((?:^|\n)\s*(?:[-•*]|\d+[.)])\s*)[\u0080-\u009F\uE000-\uF8FF\uFFFD■▪▫●○◆◇➢➣➤►▸]+\s*/gu;
+const PDF_BROKEN_BULLET_LINE_START = /(^|\n)\s*[\u0080-\u009F\uE000-\uF8FF\uFFFD■▪▫➢➣➤►▸]+\s*/gu;
+const PDF_STRAY_GLYPHS = /[\u0080-\u009F\uE000-\uF8FF\uFFFD]+/gu;
+const WARNING_SECTION_LINE =
+	/([^\n])\n((?:Lưu ý|Cảnh báo|Không nên|Tuyệt đối không|TUYỆT ĐỐI KHÔNG|CẢNH BÁO|Warning|Note|Do not)\s*[:!])/gu;
+
+/**
+ * Removes non-actionable PDF visual artifacts (broken PUA bullet boxes, standalone/multi-figure
+ * labels like "Hình 1 2 3 / Hình a b / [Hình 1]", OCR figure captions, inline figure references,
+ * bare diagram index rows, and bare page numbers while preserving emergency numbers and ratios)
+ * without altering any survival instructions, safety conditions, or quantities.
+ */
+export function stripPdfFigureArtifacts(raw: string): string {
+	const text = raw
+		.replace(/\r\n?/gu, "\n")
+		.replace(PDF_BROKEN_BULLET_AFTER_MARKER, "$1")
+		.replace(PDF_BROKEN_BULLET_LINE_START, "$1• ")
+		.replace(PDF_STRAY_GLYPHS, "");
+
+	const keptLines: string[] = [];
+	for (const rawLine of text.split("\n")) {
+		const trimmed = rawLine.trim();
+		if (
+			trimmed &&
+			!EMERGENCY_NUMBER_LINE.test(trimmed) &&
+			(STANDALONE_FIGURE_LINE.test(trimmed) ||
+				BARE_DIAGRAM_INDEX_LINE.test(trimmed) ||
+				ORPHAN_SINGLE_LABEL_LINE.test(trimmed))
+		) {
+			continue;
+		}
+		const cleanedLine = rawLine
+			.replace(INLINE_PAREN_FIGURE_REF, "")
+			.replace(INLINE_PHRASE_FIGURE_REF, "")
+			.replace(TRAILING_FIGURE_REF, "")
+			.replace(/[ \t]+([.,;:!?])/gu, "$1")
+			.replace(/([,;])\s*([.,;!?])/gu, "$2")
+			.replace(/[ \t]{2,}/gu, " ")
+			.trimEnd();
+		if (trimmed && !cleanedLine.trim()) continue;
+		keptLines.push(cleanedLine);
+	}
+
+	return keptLines
+		.join("\n")
+		.replace(/\n{3,}/gu, "\n\n")
+		.trim();
+}
+
+/**
+ * Cleans non-actionable PDF figure artifacts ("Hình 1", "Hình a, b", "(xem hình 1, 2, 3)",
+ * bare diagram index rows) and normalizes plain-text list/section formatting for mobile reading
+ * without removing any safety instructions, conditions, or quantities.
+ */
+export function formatDisplayAnswer(answer: string): string {
+	let result = stripPdfFigureArtifacts(answer)
+		.replace(/^#{1,6}\s+/gmu, "")
+		.replace(/\*\*([^*\n]+)\*\*/gu, "$1")
+		.replace(/__([^_\n]+)__/gu, "$1")
+		.replace(/`([^`\n]+)`/gu, "$1")
+		.replace(/^(\s*)[-•*]\s+([a-z][.)]\s+)/gimu, "$1$2")
+		.replace(/^(\s*)[-*]\s+•\s+/gmu, "$1• ");
+
+	// Split inline numbered steps ("... 1) ... 2) ..." or "1. ... 2. ...") onto separate lines.
+	if (/(?:^|\s)1\)\s+/u.test(result) && /(?:^|\s)2\)\s+/u.test(result)) {
+		result = result.replace(/(?:^|\s)(\d+)\)\s+/gu, (_match, num: string, offset: number) =>
+			offset === 0 ? `${num}. ` : `\n${num}. `
+		);
+	} else if (
+		/(?:^|\n|(?<=[:.!?;])[ \t]+)1\.[ \t]+/u.test(result) &&
+		/(?<=[:.!?;])[ \t]+2\.[ \t]+/u.test(result)
+	) {
+		result = result.replace(/(?<=[:.!?;])[ \t]+(?=\d+\.[ \t]+)/gu, "\n");
+	}
+
+	// Split inline lettered items ("... a) ... b) ..." or "... a. ... b. ...") onto separate lines.
+	if (/(?:^|\s)a\)\s+/iu.test(result) && /(?:^|\s)b\)\s+/iu.test(result)) {
+		result = result.replace(/(?:^|\s)[a-f]\)\s+/giu, (_match, offset: number) =>
+			offset === 0 ? "• " : "\n• "
+		);
+	} else if (
+		/(?:^|\n|(?<=[:.!?;])[ \t]+)a\.[ \t]+/iu.test(result) &&
+		/(?<=[:.!?;])[ \t]+b\.[ \t]+/iu.test(result)
+	) {
+		result = result.replace(/(?<=[:.!?;])[ \t]+(?=[a-f]\.[ \t]+)/giu, "\n");
+	}
+
+	// Split inline bullet chains ("... • ... • ...") onto separate lines.
+	if (/\S[ \t]+•\s+/u.test(result)) {
+		result = result.replace(/[ \t]+•\s+/gu, "\n• ");
+	}
+
+	// Separate critical warning headers with a blank line for readability.
+	result = result
+		.replace(WARNING_SECTION_LINE, "$1\n\n$2")
+		.replace(/\n{3,}/gu, "\n\n")
+		.trim();
+
+	return result;
+}

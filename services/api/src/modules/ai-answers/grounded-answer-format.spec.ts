@@ -1,7 +1,9 @@
 import {
+	formatDisplayAnswer,
 	isConciseFormattingRequest,
 	isStepFormattingRequest,
 	numberedAnswer,
+	stripPdfFigureArtifacts,
 } from "./grounded-answer-format";
 
 it.each([
@@ -94,4 +96,73 @@ it("splits a single-sentence enumeration while retaining the shared context and 
 it("does not detach a condition following a comma from its action", () => {
 	const text = "Bạn nên: kiểm tra đường đi, nếu không an toàn thì dừng lại, gọi người hỗ trợ.";
 	expect(numberedAnswer(text, "vi")).toBe(`1. ${text}`);
+});
+
+describe("formatDisplayAnswer", () => {
+	it("strips standalone, multi-figure, caption, and inline PDF figure references without altering real prose", () => {
+		const raw = [
+			"Đặt nẹp cố định cánh tay (Hình 1, 2, 3).",
+			"Buộc dây theo thứ tự như hình a, b và kiểm tra mạch.",
+			"Đặt nạn nhân ngồi thẳng, xem hình 1, hình 2.",
+			"Hình 1   Hình 2   Hình 3",
+			"Hình a, b",
+			"Hinhc",
+			"Hình 1: Cách đặt nẹp cánh tay",
+			"1 2 3",
+			"a b",
+			"Đường đồng mức tạo hình chữ V hướng lên vùng cao; ghi nhớ hình dáng con rắn.",
+		].join("\n");
+
+		const formatted = formatDisplayAnswer(raw);
+		expect(formatted).toContain("Đặt nẹp cố định cánh tay.");
+		expect(formatted).toContain("Buộc dây theo thứ tự và kiểm tra mạch.");
+		expect(formatted).toContain("Đặt nạn nhân ngồi thẳng.");
+		expect(formatted).toContain(
+			"Đường đồng mức tạo hình chữ V hướng lên vùng cao; ghi nhớ hình dáng con rắn."
+		);
+		expect(formatted).not.toMatch(/hình\s*(?:[0-9]|[a-z](?!\p{L}))|hinhc|\b1 2 3\b|\ba b\b/iu);
+	});
+
+	it("formats inline numbered steps, markdown markers, and warning separation cleanly", () => {
+		const raw =
+			"### **Sơ cứu gãy xương**\n" +
+			"Các bước xử lý: 1) Giữ nạn nhân nằm yên. 2) Cố định chi bằng nẹp mềm (xem hình 1a, 1b). 3) Gọi 115.\n" +
+			"Lưu ý: Không tự ý nắn xương.";
+
+		expect(formatDisplayAnswer(raw)).toBe(
+			"Sơ cứu gãy xương\n" +
+				"Các bước xử lý:\n" +
+				"1. Giữ nạn nhân nằm yên.\n" +
+				"2. Cố định chi bằng nẹp mềm.\n" +
+				"3. Gọi 115.\n\n" +
+				"Lưu ý: Không tự ý nắn xương."
+		);
+	});
+
+	it("preserves standalone emergency numbers and numeric ratios while stripping OCR figure captions, brackets, and leading-line inline steps", () => {
+		const raw = [
+			"Gọi cấp cứu:",
+			"115",
+			"30/2",
+			"15 - 20",
+			"1. Đánh giá hiện trường [Hình 1, 2]. 2. Đặt tay như trong hình a, b. 3. Buộc nẹp ở hình 1a, 1b.",
+			"Hình 1 Cách đặt nẹp cánh tay",
+			"Hình 1a) Hình 1b)",
+			"Chuẩn bị: a. 2 nẹp gỗ. b. 4 dây buộc.",
+		].join("\n");
+
+		const cleaned = stripPdfFigureArtifacts(raw);
+		expect(cleaned).toContain("\n115\n");
+		expect(cleaned).toContain("\n30/2\n");
+		expect(cleaned).toContain("\n15 - 20\n");
+		expect(cleaned).not.toContain("Hình 1");
+		expect(cleaned).not.toContain("hình a, b");
+
+		const formatted = formatDisplayAnswer(raw);
+		expect(formatted).toContain("115");
+		expect(formatted).toContain("30/2");
+		expect(formatted).toContain("15 - 20");
+		expect(formatted).toContain("1. Đánh giá hiện trường.\n2. Đặt tay.\n3. Buộc nẹp.");
+		expect(formatted).toContain("Chuẩn bị:\na. 2 nẹp gỗ.\nb. 4 dây buộc.");
+	});
 });
