@@ -21,7 +21,15 @@ sealed class SurvivalChatResult {
         if (text is! String || text.trim().isEmpty) {
           throw const FormatException('Invalid conversation response');
         }
-        return SurvivalChatAnswer.conversation(text);
+        final webSources = json['webSources'];
+        return SurvivalChatAnswer.conversation(
+          text,
+          webSources: webSources is List
+              ? List.unmodifiable(
+                  webSources.map(SurvivalWebSource.tryParse).nonNulls.take(5),
+                )
+              : const [],
+        );
       case 'SAFETY_ASSESSMENT':
         final severity = EmergencySeverity.values
             .where((value) => value.code == json['severity'])
@@ -103,13 +111,14 @@ class SurvivalChatAnswer extends SurvivalChatResult {
     required this.sources,
     this.healthProfileAdvice = const [],
   }) : snapshotVersion = null,
+       webSources = const [],
        packageId = null,
        modelId = null,
        modelVersion = null,
        localTrace = null,
        isConversation = false;
 
-  const SurvivalChatAnswer.conversation(this.text)
+  const SurvivalChatAnswer.conversation(this.text, {this.webSources = const []})
     : id = null,
       sources = const [],
       healthProfileAdvice = const [],
@@ -129,12 +138,14 @@ class SurvivalChatAnswer extends SurvivalChatResult {
     this.modelVersion,
     this.localTrace,
   }) : id = null,
+       webSources = const [],
        healthProfileAdvice = const [],
        isConversation = false;
 
   final String? id;
   final String text;
   final List<SurvivalChatSource> sources;
+  final List<SurvivalWebSource> webSources;
   final List<String> healthProfileAdvice;
   final int? snapshotVersion;
   final String? packageId;
@@ -144,6 +155,34 @@ class SurvivalChatAnswer extends SurvivalChatResult {
   final bool isConversation;
 
   bool get isLocal => id == null && !isConversation;
+}
+
+class SurvivalWebSource {
+  const SurvivalWebSource(this.url, this.title, this.publishedDate);
+
+  final Uri url;
+  final String title;
+  final DateTime publishedDate;
+
+  static SurvivalWebSource? tryParse(Object? value) {
+    if (value is! Map) return null;
+    final rawUrl = value['url'];
+    final title = value['title'];
+    final rawDate = value['publishedDate'];
+    if (rawUrl is! String || title is! String || rawDate is! String) return null;
+    final url = Uri.tryParse(rawUrl);
+    final date = DateTime.tryParse(rawDate);
+    if (url == null ||
+        url.scheme != 'https' ||
+        url.host.isEmpty ||
+        url.userInfo.isNotEmpty ||
+        url.port != 443 ||
+        date == null ||
+        title.trim().isEmpty) {
+      return null;
+    }
+    return SurvivalWebSource(url, title.trim(), date);
+  }
 }
 
 class SurvivalLocalTrace {

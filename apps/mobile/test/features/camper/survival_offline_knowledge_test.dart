@@ -1335,9 +1335,12 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 50));
           final turn = container.read(survivalChatControllerProvider).last;
           expect(turn.question, question);
-          expect(turn.failure, isNull);
-          expect(turn.answer!.isConversation, isTrue);
-          expect(turn.answer!.text, startsWith('Mừng là bạn không'));
+          expect(turn.answer, isNull);
+          expect(turn.failure!.retryable, isTrue);
+          expect(
+            turn.failure!.message,
+            'Hãy kết nối mạng để tiếp tục trò chuyện với trợ lý.',
+          );
         }
       },
     );
@@ -1491,24 +1494,19 @@ void main() {
   });
 
   group('offlineSmallTalkReply', () {
-    test('acknowledges standalone denials without a knowledge pack', () {
-      for (final entry in {
-        'tôi ko bị thương': 'không bị thương',
-        'tôi ko bị tai nạn': 'không gặp tai nạn',
-        'TÔI KHÔNG BỊ THƯƠNG!': 'không bị thương',
-        'minh k bi thuong': 'không bị thương',
-        'Toi  khong bi tai nan.': 'không gặp tai nạn',
-      }.entries) {
-        expect(assessEmergency(entry.key).severity, EmergencySeverity.normal);
-        final answer = offlineSmallTalkReply(
-          entry.key,
-          hasOfflineKnowledge: false,
-        );
+    test('does not return canned acknowledgements for incident denials', () {
+      for (final input in [
+        'tôi ko bị thương',
+        'tôi ko bị tai nạn',
+        'TÔI KHÔNG BỊ THƯƠNG!',
+        'minh k bi thuong',
+        'Toi  khong bi tai nan.',
+      ]) {
+        expect(assessEmergency(input).severity, EmergencySeverity.normal);
         expect(
-          answer,
-          'Mừng là bạn ${entry.value}. Bạn có cần mình hỗ trợ gì thêm không?',
+          offlineSmallTalkReply(input, hasOfflineKnowledge: false),
+          isNull,
         );
-        expect(blocksEmergencyConflictingOutput(answer!), isFalse);
       }
     });
 

@@ -542,6 +542,69 @@ it("maps even a single explicit search road token only with independent chainage
 	});
 	expect(roadReference.blockedGeometry).toBeUndefined();
 });
+it("reuses a previously mapped chainage during a provider failure only near the selected route", async () => {
+	const candidate = {
+		sourceUrl: "https://example.invalid/a",
+		physicalSearchSignal: true,
+		searchRoadTokens: [{ scope: spatialScope, road: alignment.name, meters: 9000 }],
+	};
+	const stored = new Map<string, string>();
+	const cache = {
+		get: jest.fn(async (key: string) => stored.get(key) ?? null),
+		set: jest.fn(async (key: string, value: string) => stored.set(key, value)),
+		del: jest.fn(async (key: string) => Number(stored.delete(key))),
+	};
+	const diagnostics: import("./spatial-incident").SearchReferenceDiagnostic[] = [];
+	const read = jest.fn().mockResolvedValue([
+		{ type: "node", id: 1, lon: 105.005, lat: 21, tags: { highway: "milestone", ref: "Km9" } },
+		{ type: "node", id: 2, lon: 105.01, lat: 21 },
+		{ type: "way", id: 10, nodes: [1, 2], tags: { highway: "track", name: alignment.name } },
+	]);
+	const resolve = (candidates = [candidate]) =>
+		resolveDiscoverySearchReferences(
+			db,
+			alignment.geometry,
+			spatialScope,
+			candidates,
+			spatialBbox,
+			read,
+			diagnostics,
+			[],
+			[],
+			cache
+		);
+	query.mockResolvedValue([{ nearby: true }]);
+	await expect(resolve()).resolves.toMatchObject([{ geometry: point }]);
+	expect(cache.set).toHaveBeenCalledWith(expect.any(String), expect.any(String), "EX", 604800);
+	expect(cache.get).not.toHaveBeenCalled();
+
+	read.mockRejectedValue(new TrailReadError("OVERPASS_TIMEOUT", "HTTP_502"));
+	await expect(resolve()).resolves.toMatchObject([
+		{
+			geometry: point,
+			precision: "ESTIMATED_POINT",
+			verificationStatus: "UNVERIFIED",
+			applicability: "POTENTIAL_APPLICABILITY",
+			reason: expect.stringContaining("dữ liệu định vị đã lưu"),
+		},
+	]);
+	expect(diagnostics.at(-1)).toMatchObject({
+		status: "CACHED_REFERENCE",
+		providerFailure: "HTTP_502",
+	});
+	expect(cache.set).toHaveBeenCalledTimes(1);
+	await expect(resolve([])).resolves.toEqual([]);
+	query.mockResolvedValue([{ nearby: false }]);
+	await expect(resolve()).resolves.toEqual([]);
+	expect(diagnostics.at(-1)?.status).toBe("OUTSIDE_CORRIDOR");
+
+	read.mockResolvedValue([]);
+	await expect(resolve()).resolves.toEqual([]);
+	expect(stored.size).toBe(0);
+	read.mockRejectedValue(new TrailReadError("OVERPASS_TIMEOUT", "HTTP_502"));
+	await expect(resolve()).resolves.toEqual([]);
+});
+
 it("estimates from a documented Km0 on a unique named road, never the Host origin", async () => {
 	const fact = {
 		...spatialFact,

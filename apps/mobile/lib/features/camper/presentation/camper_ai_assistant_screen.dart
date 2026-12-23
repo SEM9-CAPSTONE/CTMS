@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/api/api_client.dart';
@@ -534,14 +535,16 @@ class _CamperAiAssistantScreenState
       showLocation: _showCurrentLocation,
       onStartNewConversation: startNewChat,
       guidance:
-          reportedIncident && assessment.severity == EmergencySeverity.emergency
-          ? const Text(incidentQuestion, style: AppTypography.body)
-          : assessment.severity == EmergencySeverity.emergency && showActions
+          assessment.severity == EmergencySeverity.emergency &&
+              (reportedIncident || showActions)
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (reportedIncident)
+                  const Text(incidentQuestion, style: AppTypography.body),
                 if (turn.emergencyGuidance
                     case final SurvivalChatAnswer answer) ...[
+                  if (reportedIncident) const SizedBox(height: AppSpacing.sm),
                   _FormattedAssistantText(
                     text: answer.text,
                     style: AppTypography.body,
@@ -795,6 +798,7 @@ class _CamperAiAssistantScreenState
                                   sources: answer.sources.isNotEmpty
                                       ? answer.sources
                                       : null,
+                                  webSources: answer.webSources,
                                   message: _ChatMessage(
                                     text: answer.text,
                                     isUser: false,
@@ -1296,12 +1300,14 @@ class _ChatBubble extends StatelessWidget {
   const _ChatBubble({
     required this.message,
     this.sources,
+    this.webSources = const [],
     this.feedback,
     this.healthProfileAdvice = const [],
   });
 
   final _ChatMessage message;
   final List<SurvivalChatSource>? sources;
+  final List<SurvivalWebSource> webSources;
   final Widget? feedback;
   final List<String> healthProfileAdvice;
   static final _timeFormat = DateFormat('HH:mm');
@@ -1400,6 +1406,37 @@ class _ChatBubble extends StatelessWidget {
                       ],
                       if (sources case final sources? when sources.isNotEmpty)
                         _AnswerSources(sources: sources),
+                      for (final source in webSources)
+                        Material(
+                          type: MaterialType.transparency,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            title: Text(source.title),
+                            subtitle: Text(
+                              '${source.url.host} · ${DateFormat('dd/MM/yyyy').format(source.publishedDate)}',
+                            ),
+                            trailing: const Icon(Icons.open_in_new, size: 16),
+                            onTap: () async {
+                              try {
+                                if (await launchUrl(
+                                  source.url,
+                                  mode: LaunchMode.externalApplication,
+                                )) {
+                                  return;
+                                }
+                              } catch (_) {
+                                // The device may not have a browser available.
+                              }
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text('Không mở được bài viết.'),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                     ],
                   ),
                 ),

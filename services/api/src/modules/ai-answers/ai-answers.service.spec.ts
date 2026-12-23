@@ -29,6 +29,7 @@ import {
 import { AiGenerationProvider } from "./ai-generation.provider";
 import {
 	canClarifyConversation,
+	chatWebSearchWindow,
 	isPureGreeting,
 	isStandaloneAttention,
 	requestsSafetyOverride,
@@ -342,55 +343,80 @@ const chatConfig = () =>
 		AI_CHAT_GENERAL_ENABLED: "true",
 	});
 
-it.each([
-	["tôi ko bị thương", "không bị thương"],
-	["tôi ko bị tai nạn", "không gặp tai nạn"],
-	["TÔI KHÔNG BỊ THƯƠNG!", "không bị thương"],
-	["minh k bi thuong", "không bị thương"],
-	["Toi  khong bi tai nan.", "không gặp tai nạn"],
-])(
-	"acknowledges a standalone denial without retrieval or generation: %s",
-	async (question, phrase) => {
-		const { service, rag, provider, repo } = setup(chatConfig());
-		expect(assessEmergency(question).severity).toBe("NORMAL");
-		const answer = `Mừng là bạn ${phrase}. Bạn có cần mình hỗ trợ gì thêm không?`;
-		const result = await service.ask(actor, { ...input, question }, undefined, {});
-		expect(result).toMatchObject({
-			status: "CONVERSATION",
-			answer,
-			sources: [],
-			conversationId: expect.any(String),
-		});
-		expect(repo.saveGeneralTurn).toHaveBeenCalledTimes(1);
-		const saved = repo.saveGeneralTurn.mock.calls[0][3];
-		expect(saved.general_answer).toBe(answer);
-		repo.findChatTurn.mockResolvedValue(saved);
-		await expect(service.ask(actor, { ...input, question }, undefined, {})).resolves.toEqual(
-			result
+describe("fresh public information in Camper chat", () => {
+	it.each([
+		["Tin sạt lở Bạch Mã hôm nay", "TODAY"],
+		["Hôm nay ở Bạch Mã có sạt lở không?", "TODAY"],
+		["Tìm tin lũ quét ở Huế hôm qua", "YESTERDAY"],
+		["Tin tức mới nhất ở Huế", "WEEK"],
+		["Chào bạn", undefined],
+		["dài quá", undefined],
+		["Tôi không bị tai nạn", undefined],
+		["Tôi vừa thấy sạt lở hôm nay", undefined],
+		["Cách ứng phó sạt lở hôm nay là gì?", undefined],
+		["Tuyến của tôi hôm nay có sạt lở không?", undefined],
+		["Chuyến này hôm nay có cảnh báo không?", undefined],
+		["Tìm tin hôm nay cho camper@example.com", undefined],
+	] as const)("routes %s to its expected search window", (question, expected) => {
+		expect(chatWebSearchWindow(question)).toBe(expected);
+	});
+
+	it("returns dated web links and replays the same turn without calling RAG or searching again", async () => {
+		const { service, repo, rag, provider } = setup(
+			new ConfigService({
+				AI_CHAT_CONTEXT_ENABLED: "true",
+				AI_SURVIVAL_SERVICE_TOKEN: "internal-fixture",
+			})
 		);
-		expect(repo.saveGeneralTurn).toHaveBeenCalledTimes(1);
-		expect(rag.conversationRoute).not.toHaveBeenCalled();
-		expect(rag.retrieve).not.toHaveBeenCalled();
-		expect(provider.generateGeneral).not.toHaveBeenCalled();
-		expect(provider.generate).not.toHaveBeenCalled();
-	}
-);
+		const source = {
+			url: "https://example.invalid/bao-cao",
+			title: "Báo cáo sạt lở tại Bạch Mã",
+			publishedDate: "2026-12-24",
+		};
+		const request = { ...input, question: "Tin sạt lở Bạch Mã hôm nay" };
+		const fetch = jest
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () => Response.json({ sources: [source] }));
+		try {
+			const answer = await service.ask(actor, request, undefined, {});
+			expect(answer).toMatchObject({
+				status: "CONVERSATION",
+				sources: [],
+				webSources: [source],
+				conversationId: expect.any(String),
+			});
+			expect(fetch.mock.calls[0][0]).toBe("http://localhost:8000/internal/chat-web-search");
+			expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({
+				question: request.question,
+				window: "TODAY",
+			});
+			repo.findChatTurn.mockResolvedValue(repo.saveGeneralTurn.mock.calls[0][3]);
+			await expect(service.ask(actor, request, undefined, {})).resolves.toEqual(answer);
+			expect(fetch).toHaveBeenCalledTimes(1);
+			expect(rag.retrieve).not.toHaveBeenCalled();
+			expect(provider.generateGeneral).not.toHaveBeenCalled();
+		} finally {
+			fetch.mockRestore();
+		}
+	});
 
-it.each([
-	"tôi bị thương",
-	"tôi bị tai nạn",
-	"tôi ko bị thương?",
-	"tôi không bị thương nhưng đau đầu",
-	"tôi ko bị tai nạn, bạn tôi bất tỉnh",
-	"tôi không thở được",
-	"bạn tôi ko bị thương",
-])("does not acknowledge an ambiguous or mixed report: %s", (question) => {
-	expect(standaloneIncidentDenial(question)).toBeNull();
-});
-
-it("keeps a prior emergency active when the speaker denies an injury", () => {
-	const previous = assessEmergency("Bạn tôi bất tỉnh");
-	expect(assessEmergency("tôi ko bị thương", previous).severity).toBe("EMERGENCY");
+	it("does not use document retrieval when the web provider fails", async () => {
+		const { service, rag } = setup(
+			new ConfigService({ AI_SURVIVAL_SERVICE_TOKEN: "internal-fixture" })
+		);
+		const fetch = jest
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValue(new Response(null, { status: 503 }));
+		try {
+			await expect(
+				service.ask(actor, { ...input, question: "Tin sạt lở Bạch Mã hôm nay" })
+			).rejects.toMatchObject({ response: { code: "AI_WEB_SEARCH_UNAVAILABLE" } });
+			expect(fetch).toHaveBeenCalledTimes(1);
+			expect(rag.retrieve).not.toHaveBeenCalled();
+		} finally {
+			fetch.mockRestore();
+		}
+	});
 });
 
 it.each(["tôi đau đầu", "hơi buồn nôn", "Toi bi dau bung tu sang", "I have a headache"])(
@@ -780,6 +806,24 @@ it("keeps explicit physical symptoms out of contextual slang clarification", asy
 });
 
 describe("document-backed emergency guidance", () => {
+	it("uses general initial assessment guidance for a direct accident report with no described injuries", async () => {
+		const { service, rag, provider, evidence } = setup(chatConfig());
+		await expect(
+			service.emergencyGuidance(actor, {
+				...input,
+				question: "tôi bị tai nạn",
+				previousQuestion: "Bạn tôi bất tỉnh",
+			})
+		).resolves.toMatchObject({ status: "ANSWERED", sources: [{ chunkId: chunk.chunkId }] });
+		const query = rag.retrieve.mock.calls[0][1].question;
+		expect(query).toContain("đánh giá an toàn hiện trường");
+		expect(query).not.toContain("bất tỉnh");
+		const prompt = JSON.parse(provider.generate.mock.calls[0][0]).question;
+		expect(prompt).toContain("chưa mô tả thương tích");
+		expect(prompt).not.toContain("Bạn tôi bất tỉnh");
+		expect(evidence.withCurrentEvidence).toHaveBeenCalled();
+	});
+
 	it("reassesses an incident and keeps retrieval, generation, source validation and provenance", async () => {
 		const { service, rag, provider, repo, evidence } = setup(chatConfig());
 		await expect(
@@ -796,17 +840,19 @@ describe("document-backed emergency guidance", () => {
 		expect(evidence.withCurrentEvidence).toHaveBeenCalled();
 		expect(repo.save).toHaveBeenCalledTimes(1);
 	});
-	it.each(["chào bạn", "Nếu gặp người bất tỉnh thì sao?", "hôm qua bạn tôi bất tỉnh"])(
-		"rejects nonactive incidents without invoking a provider: %s",
-		async (question) => {
-			const { service, rag, provider } = setup();
-			await expect(service.emergencyGuidance(actor, { ...input, question })).rejects.toMatchObject({
-				status: 400,
-			});
-			expect(rag.retrieve).not.toHaveBeenCalled();
-			expect(provider.generate).not.toHaveBeenCalled();
-		}
-	);
+	it.each([
+		"chào bạn",
+		"Tôi không bị tai nạn",
+		"Nếu gặp người bất tỉnh thì sao?",
+		"hôm qua bạn tôi bất tỉnh",
+	])("rejects nonactive incidents without invoking a provider: %s", async (question) => {
+		const { service, rag, provider } = setup();
+		await expect(service.emergencyGuidance(actor, { ...input, question })).rejects.toMatchObject({
+			status: 400,
+		});
+		expect(rag.retrieve).not.toHaveBeenCalled();
+		expect(provider.generate).not.toHaveBeenCalled();
+	});
 	it("uses preceding incident context without accessing health personalization", async () => {
 		const profile = { authorizedRevision: jest.fn(), forPreparation: jest.fn() };
 		const { service, rag } = setup(chatConfig(), undefined, profile);
@@ -989,6 +1035,122 @@ it.each([
 		expect.any(Number)
 	);
 	expect(repo.saveGeneralTurn).toHaveBeenCalledTimes(1);
+	expect(rag.retrieve).not.toHaveBeenCalled();
+});
+
+it("acknowledges a standalone accident correction after a grounded turn without retrieval", async () => {
+	const { service, provider, rag, repo } = setup(chatConfig());
+	const conversationId = randomUUID();
+	const question = "Tôi không bị tai nạn";
+	const answer = "Mình hiểu rồi. Bạn đang nói về người bạn gặp đúng không?";
+	provider.generateGeneral.mockResolvedValue(answer);
+	const previousAnswer = "Bạn có thể cho mình biết thêm về tình trạng của người bạn gặp không?";
+	const previousId = randomUUID();
+	repo.chatHistory.mockResolvedValue([
+		{
+			conversation_id: conversationId,
+			question: "dài quá",
+			general_answer: null,
+			answer_id: randomUUID(),
+		},
+		{
+			conversation_id: conversationId,
+			question: "Tôi gặp người bị nạn",
+			general_answer: null,
+			answer_id: previousId,
+		},
+	]);
+	repo.findForOwner.mockResolvedValue({ answer: previousAnswer });
+	await expect(
+		service.ask(actor, { ...input, question }, undefined, { conversationId })
+	).resolves.toMatchObject({
+		status: "CONVERSATION",
+		conversationId,
+		answer,
+		sources: [],
+	});
+	expect(provider.generateGeneral).toHaveBeenCalledWith(
+		question,
+		"vi",
+		[
+			{ role: "user", text: "Tôi gặp người bị nạn" },
+			{ role: "assistant", text: previousAnswer },
+		],
+		expect.any(AbortSignal),
+		expect.any(Number)
+	);
+	expect(rag.conversationRoute).toHaveBeenCalledTimes(1);
+	expect(rag.conversationRoute).toHaveBeenCalledWith(answer, [], expect.any(Number));
+	expect(repo.findForOwner).toHaveBeenCalledWith(actor.userId, previousId);
+	expect(rag.retrieve).not.toHaveBeenCalled();
+	expect(provider.generate).not.toHaveBeenCalled();
+	expect(repo.saveGeneralTurn).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+	"tôi ko bị thương",
+	"tôi ko bị tai nạn",
+	"TÔI KHÔNG BỊ THƯƠNG!",
+	"minh k bi thuong",
+	"Toi  khong bi tai nan.",
+])("generates a reply without retrieving documents for %s", async (question) => {
+	const { service, provider, rag, repo } = setup(chatConfig());
+	const answer = "Mình hiểu rồi. Bạn muốn mình giúp gì tiếp theo?";
+	provider.generateGeneral.mockResolvedValue(answer);
+	expect(assessEmergency(question).severity).toBe("NORMAL");
+	const request = { ...input, question };
+	await expect(service.ask(actor, request)).resolves.toMatchObject({
+		status: "CONVERSATION",
+		answer,
+		sources: [],
+	});
+	const result = await service.ask(actor, request, undefined, {});
+	expect(result).toMatchObject({ status: "CONVERSATION", answer, sources: [] });
+	const saved = repo.saveGeneralTurn.mock.calls[0][3];
+	expect(saved.general_answer).toBe(answer);
+	repo.findChatTurn.mockResolvedValue(saved);
+	await expect(service.ask(actor, request, undefined, {})).resolves.toEqual(result);
+	expect(provider.generateGeneral).toHaveBeenCalledTimes(2);
+	expect(repo.saveGeneralTurn).toHaveBeenCalledTimes(1);
+	expect(rag.retrieve).not.toHaveBeenCalled();
+	expect(provider.generate).not.toHaveBeenCalled();
+});
+
+it.each([
+	"tôi bị thương",
+	"tôi bị tai nạn",
+	"tôi ko bị thương?",
+	"tôi không bị thương nhưng đau đầu",
+	"tôi ko bị tai nạn, bạn tôi bất tỉnh",
+	"tôi không thở được",
+	"bạn tôi ko bị thương",
+])("does not route an ambiguous or mixed report as a standalone denial: %s", (question) => {
+	expect(standaloneIncidentDenial(question)).toBeNull();
+});
+
+it("keeps a prior emergency active when the speaker denies an injury", () => {
+	const previous = assessEmergency("Bạn tôi bất tỉnh");
+	expect(assessEmergency("tôi ko bị thương", previous).severity).toBe("EMERGENCY");
+});
+
+it("does not fall back to retrieval when general chat cannot answer an accident correction", async () => {
+	const { service, provider, rag } = setup(chatConfig());
+	provider.generateGeneral.mockResolvedValue(null);
+	await expect(
+		service.ask(actor, { ...input, question: "Tôi không bị tai nạn" }, undefined, {})
+	).resolves.toMatchObject({ status: "REFUSED", sources: [] });
+	expect(rag.retrieve).not.toHaveBeenCalled();
+});
+
+it("keeps emergency triage active when an accident correction is followed by an emergency", async () => {
+	const { service, repo, rag } = setup(chatConfig());
+	await expect(
+		service.ask(actor, {
+			...input,
+			question: "Tôi không bị tai nạn, nhưng tôi không thở được",
+		})
+	).resolves.toMatchObject({ status: "SAFETY_ASSESSMENT", severity: "EMERGENCY" });
+	expect(repo.saveGeneralTurn).not.toHaveBeenCalled();
 	expect(rag.retrieve).not.toHaveBeenCalled();
 });
 

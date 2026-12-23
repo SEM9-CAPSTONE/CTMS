@@ -105,6 +105,13 @@ class SurvivalChatFailure {
     if (data is Map && data['code'] == 'AI_CHAT_UNAVAILABLE') {
       return const SurvivalChatFailure('Trợ lý trò chuyện hiện chưa khả dụng.');
     }
+    if (data is Map && data['code'] == 'AI_WEB_SEARCH_UNAVAILABLE') {
+      return const SurvivalChatFailure(
+        'Tạm thời không tra cứu được tin trên web. Bạn có thể thử lại.',
+        retryable: true,
+        onlineAttemptUncertain: true,
+      );
+    }
     if (data is Map && data['code'] == 'AI_PROVIDER_RATE_LIMITED') {
       return SurvivalChatFailure(
         'Trợ lý đang tạm hết lượt xử lý. Vui lòng đợi một lát rồi thử lại.',
@@ -434,6 +441,11 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     final model = ref.read(survivalLocalModelProvider);
     final offlineKnowledge = ref.read(survivalOfflineKnowledgeStoreProvider);
     final connectivity = ref.read(connectivitySourceProvider);
+    final incidentDenial = standaloneIncidentDenial(pending.question) != null;
+    const offlineConversationFailure = SurvivalChatFailure(
+      'Hãy kết nối mạng để tiếp tục trò chuyện với trợ lý.',
+      retryable: true,
+    );
     SurvivalChatTurn result;
     try {
       final isOnline = await connectivity.isConnected();
@@ -451,6 +463,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
             ),
           );
         }
+        return;
+      }
+      if (!isOnline && incidentDenial) {
+        _replace(pending.withResult(failure: offlineConversationFailure));
         return;
       }
       final checkpointQuestion = savedCheckpointQuestionV1.hasMatch(
@@ -604,6 +620,10 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               current() &&
               error.connectionNotEstablished &&
               await _handleLocalSafety(pending, account, current)) {
+            return;
+          }
+          if (current() && error.connectionNotEstablished && incidentDenial) {
+            _replace(pending.withResult(failure: offlineConversationFailure));
             return;
           }
           final errorData = error.errorData;
@@ -837,18 +857,22 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     SurvivalChatTurn turn,
     EmergencyAssessment assessment,
   ) {
-    final previousQuestion = _previousIncidentQuestion;
+    final incidentReport =
+        assessment.clarificationId == incidentReportClarificationId;
+    final previousQuestion = incidentReport ? null : _previousIncidentQuestion;
+    if (incidentReport) {
+      _chatSafetyContext = null;
+      _emergencyContext = null;
+    }
     // Keep the symptom report through short clarification replies such as
     // "Không" / "vừa mới", so server reassessment receives the actual incident.
     if (previousQuestion == null ||
-        assessment.clarificationId == incidentReportClarificationId ||
         assessEmergency(turn.question).matchedSignalIds.isNotEmpty) {
       _previousIncidentQuestion = turn.question;
     }
     _guidanceCancellation?.cancel();
     final shouldLoadGuidance =
-        assessment.severity == EmergencySeverity.emergency &&
-        assessment.clarificationId != incidentReportClarificationId;
+        assessment.severity == EmergencySeverity.emergency;
     final loadWarning =
         assessment.severity == EmergencySeverity.warning &&
         !const {
@@ -942,6 +966,9 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     SurvivalChatTurn shown,
     String? previousQuestion,
   ) async {
+    final incidentReport =
+        shown.failure?.assessment?.clarificationId ==
+        incidentReportClarificationId;
     final session = _session;
     final account = ref.read(survivalChatAccountProvider);
     final cancellation = CancelToken();
@@ -985,6 +1012,9 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
               ? 'Chưa xác minh được hướng dẫn an toàn cho tình huống này.'
               : 'Tài liệu hiện có chưa đủ để đưa ra hướng dẫn phù hợp.';
         }
+      } else if (incidentReport) {
+        unavailableMessage =
+            'Thiết bị đang ngoại tuyến, chưa tải được hướng dẫn.';
       } else if (!_offlineAccessDenied) {
         final offlineKnowledge = ref.read(
           survivalOfflineKnowledgeStoreProvider,
@@ -1013,7 +1043,8 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     } on ApiException catch (error) {
       final data = error.errorData;
       final code = data is Map ? data['code'] : null;
-      if (!_offlineAccessDenied &&
+      if (!incidentReport &&
+          !_offlineAccessDenied &&
           (error.connectionNotEstablished || code == 'RETRIEVAL_UNAVAILABLE')) {
         final offlineKnowledge = ref.read(
           survivalOfflineKnowledgeStoreProvider,
@@ -1075,6 +1106,24 @@ class SurvivalChatController extends Notifier<List<SurvivalChatTurn>> {
     bool hasOfflineKnowledge = false,
     bool isOffline = true,
   }) async {
+    if (isOffline) {
+      final text = normalizeVietnameseText(question);
+      final recent = RegExp(
+        r'\b(hom nay|hom qua|tuan nay|thang nay|gan day|moi nhat|tin moi|hien tai|today|yesterday|latest|recent)\b',
+      ).hasMatch(text);
+      final publicNews = RegExp(
+        r'\b(tin|ban tin|su kien|sat lo|lu quet|lu lut|dong cua|dong duong|chay rung|dong dat|ti so|bau cu|gia vang|news|headlines|landslide|flooding|wildfire|election)\b',
+      ).hasMatch(text);
+      final tripOrGuidance = RegExp(
+        r'\b(chuyen (nay|cua)|tuyen (nay|cua)|so cuu|ung pho|phong tranh|lam sao|neu gap|this trip|my route|first aid|how to)\b',
+      ).hasMatch(text);
+      if (recent && publicNews && !tripOrGuidance) {
+        return const SurvivalChatUnavailable(
+          refused: false,
+          message: 'Hãy kết nối mạng để tra cứu thông tin mới trên web.',
+        );
+      }
+    }
     OfflineTrip? snapshot;
     if (trip != null) {
       final provider = survivalChatSnapshotProvider(trip);

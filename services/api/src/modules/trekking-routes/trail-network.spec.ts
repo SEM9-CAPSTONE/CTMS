@@ -300,7 +300,7 @@ it("requests milestone parent highways separately from the pedestrian graph", as
 	}
 });
 
-it("loads whole approach ways and their out-of-window junction only for permitted, fresh chainage queries", async () => {
+it("uses a permitted road index for chainage and tolerates bounded staleness only after provider failure", async () => {
 	const dir = await mkdtemp(join(tmpdir(), "ctms-index-"));
 	const folder = "roads-index";
 	const root = join(dir, folder);
@@ -363,6 +363,8 @@ it("loads whole approach ways and their out-of-window junction only for permitte
 		expect(mock).not.toHaveBeenCalled();
 		await expect(new TrailNetwork().read(center)).rejects.toThrow("offline");
 		await publish(90000000);
+		await expect(read()).resolves.toMatchObject({ referenceFromSnapshot: true });
+		await publish(8 * 86400000);
 		await expect(read()).rejects.toThrow("offline");
 		await publish(1000);
 		await writeFile(join(root, "1049_210"), "");

@@ -43,6 +43,38 @@ def extractor_for(values):
 
 
 class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chat_web_search_returns_only_dated_public_article_metadata(self):
+        from app.incident_discovery_api import ChatWebSearchRequest, chat_web_search
+
+        today = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).date()
+        source = {
+            "url": "https://example.com/bach-ma",
+            "title": "Báo cáo sạt lở ở Bạch Mã",
+            "published_date": today.isoformat(),
+            "content": "Provider snippet should never become an answer or a citation.",
+        }
+        rows = [
+            source, source,
+            {**source, "url": "https://example.com/old", "published_date": "2025-10-12"},
+            {**source, "url": "https://example.com/undated", "published_date": None},
+            {**source, "url": "https://facebook.com/posts/1"},
+            {**source, "url": "http://localhost/internal"},
+        ]
+        mock_request = AsyncMock(return_value=({}, httpx.Response(200, json={"results": rows})))
+        with patch.dict(os.environ, {"TAVILY_API_KEY": "fixture"}), patch(
+            "app.incident_discovery_api.request", mock_request
+        ):
+            result = await chat_web_search(ChatWebSearchRequest(
+                question="Tin sạt lở Bạch Mã hôm nay", window="TODAY",
+            ))
+        self.assertEqual(result, {"sources": [{
+            "url": source["url"], "title": source["title"], "publishedDate": today.isoformat(),
+        }]})
+        sent = mock_request.await_args.kwargs["json"]
+        self.assertFalse(sent["include_raw_content"])
+        self.assertFalse(sent["include_answer"])
+        self.assertEqual(mock_request.await_count, 1)
+
     def test_incident_recording_dates_preserve_precision_and_require_incident_context(self):
         from app.incident_discovery import incident_recording_dates
         fact = {"incidentType": "sạt lở", "location": "Km12"}
