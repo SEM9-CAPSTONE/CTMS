@@ -34,10 +34,11 @@ final savedCheckpointQuestionV1 = RegExp(
 
 bool isUnsafeLocalTextV1(String text) => _unsafeLocal.hasMatch(text);
 
+bool blocksLocalTextV1(String text) =>
+    _unsafeLocal.hasMatch(text) || _tripOrLive.hasMatch(text);
+
 bool allowsLocalModelTextV1(String text) =>
-    _generalLocal.hasMatch(text) &&
-    !_unsafeLocal.hasMatch(text) &&
-    !_tripOrLive.hasMatch(text);
+    _generalLocal.hasMatch(text) && !blocksLocalTextV1(text);
 
 bool allowsLocalModelAnswerV1(String text) =>
     text.length <= 2600 && allowsLocalModelTextV1(text);

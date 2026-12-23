@@ -40,18 +40,30 @@ final _offlineAlertsPattern = RegExp(
 
 final _offlineSurvivalGuidancePattern = RegExp(
   r'\b(?:so cuu|cap cuu|ran can|chay mau|bong gan|ha than nhiet|say nang|'
+  r'dau hieu canh bao|(?:bao|gui|chia se) (?:vi tri|toa do) (?:cho|khi)|'
+  r'tru mua|(?:dung|neo|chang) leu|phong rop|soc nhiet|trat khop|run.{0,12}vi lanh|'
   r'loc nuoc|uong thuoc|lieu thuoc|first aid|cpr|snakebite|bleeding|'
   r'hypothermia|heatstroke|purify water|medicine|dosage|treatment)\b',
 );
+
+String _realtimeText(String question) => normalizeVietnameseText(
+  question.replaceAll(RegExp('giờ', caseSensitive: false), ' '),
+).replaceAll(RegExp(r'\b(?:bay gio|gio (?:lam sao|phai lam))\b'), ' ');
 
 /// True when the user asks about live/operational trip status while offline.
 /// Leaves `savedCheckpointQuestionV1` and survival/first-aid questions to their
 /// dedicated deterministic and knowledge-pack handlers.
 bool asksAboutOfflineRealtime(String question) {
   if (savedCheckpointQuestionV1.hasMatch(question.trim())) return false;
-  final text = normalizeVietnameseText(question);
+  final text = _realtimeText(question);
   if (_offlineSurvivalGuidancePattern.hasMatch(text)) return false;
-  return _offlineWeatherPattern.hasMatch(text) ||
+  final weatherText = text.replaceAll(
+    RegExp(
+      r'\b(?:mua mua|ao mua|chong mua|che mua|troi mua (?=(?:nen |can )?(?:mang|dem|chuan bi)\b))\b',
+    ),
+    ' ',
+  );
+  return _offlineWeatherPattern.hasMatch(weatherText) ||
       RegExp(r'\bbão\b', caseSensitive: false).hasMatch(question) ||
       _offlineLocationPattern.hasMatch(text) ||
       _offlineCheckpointPattern.hasMatch(text) ||
@@ -100,16 +112,17 @@ SurvivalChatAnswer? resolveOfflineRealtimeAnswer(
   OfflineRealtimeSnapshot snapshot,
 ) {
   if (!asksAboutOfflineRealtime(question)) return null;
-  final text = normalizeVietnameseText(question);
+  final text = _realtimeText(question);
   final selection = snapshot.tripSelection;
   final authorizedTrip =
       selection != null && selection.accountId == snapshot.accountId
-          ? snapshot.trip
-          : null;
+      ? snapshot.trip
+      : null;
   final packageVersion = authorizedTrip != null ? selection?.version : null;
   final packageId = authorizedTrip?.packageId;
-  final packageLabel =
-      packageVersion != null ? ' (gói ngoại tuyến v$packageVersion)' : '';
+  final packageLabel = packageVersion != null
+      ? ' (gói ngoại tuyến v$packageVersion)'
+      : '';
 
   // 1. Live alerts / broadcasts / danger zones / road status
   if (_offlineAlertsPattern.hasMatch(text)) {
@@ -167,7 +180,9 @@ SurvivalChatAnswer? resolveOfflineRealtimeAnswer(
         '\nBạn cũng chưa có gói chuyến đi ngoại tuyến nào trên máy để kiểm tra mốc cảnh báo thời tiết trước đó.',
       );
     } else if (authorizedTrip.hazardSources.isNotEmpty) {
-      buffer.write('\nThông tin nguồn cảnh báo đã lưu trước khi mất mạng$packageLabel:');
+      buffer.write(
+        '\nThông tin nguồn cảnh báo đã lưu trước khi mất mạng$packageLabel:',
+      );
       for (final h in authorizedTrip.hazardSources.take(3)) {
         final checked = h.checkedAt != null
             ? _formatVietnamTime(h.checkedAt!)
@@ -176,7 +191,8 @@ SurvivalChatAnswer? resolveOfflineRealtimeAnswer(
             h.validUntil != null && snapshot.now.isAfter(h.validUntil!);
         final outcomeText = switch (h.outcome) {
           OfflineHazardOutcome.activeAlerts => 'có cảnh báo tại mốc kiểm tra',
-          OfflineHazardOutcome.noActiveAlert => 'chưa ghi nhận cảnh báo tại mốc kiểm tra',
+          OfflineHazardOutcome.noActiveAlert =>
+            'chưa ghi nhận cảnh báo tại mốc kiểm tra',
           OfflineHazardOutcome.unknown => 'không rõ trạng thái',
         };
         buffer.write(
@@ -214,7 +230,8 @@ SurvivalChatAnswer? resolveOfflineRealtimeAnswer(
       );
     }
     final age = snapshot.now.difference(gps.eventTime);
-    final isStale = age.inMilliseconds >
+    final isStale =
+        age.inMilliseconds >
         const Duration(minutes: offlineLocationStaleMinutes).inMilliseconds;
     final coords =
         '${gps.latitude.toStringAsFixed(5)}, ${gps.longitude.toStringAsFixed(5)}';
@@ -266,7 +283,9 @@ SurvivalChatAnswer? resolveOfflineRealtimeAnswer(
         (record.userId.isEmpty || record.userId == snapshot.accountId) &&
         record.arrivals.isNotEmpty;
 
-    final reachedIds = hasValidArrivals ? record.reachedCheckpointIds : const <String>{};
+    final reachedIds = hasValidArrivals
+        ? record.reachedCheckpointIds
+        : const <String>{};
     final contextCheckpoints = record?.context?.checkpoints ?? const [];
     final reachedNames = <String>{
       for (final cp in contextCheckpoints)
@@ -294,10 +313,9 @@ SurvivalChatAnswer? resolveOfflineRealtimeAnswer(
             (a, b) => a.confirmedAt.isAfter(b.confirmedAt) ? a : b,
           )
         : null;
-    final pendingNote =
-        hasValidArrivals && record.pendingCount > 0
-            ? ' (ghi nhận cục bộ trên thiết bị, chưa đồng bộ mạng)'
-            : '';
+    final pendingNote = hasValidArrivals && record.pendingCount > 0
+        ? ' (ghi nhận cục bộ trên thiết bị, chưa đồng bộ mạng)'
+        : '';
     final lastLine = latestArrival != null
         ? ' Check-in gần nhất lúc ${_formatVietnamTime(latestArrival.confirmedAt)}$pendingNote.'
         : ' Chưa có ghi nhận check-in cục bộ nào trên thiết bị.';
@@ -348,8 +366,8 @@ final offlineRealtimeAnswerProvider = Provider<ResolveOfflineRealtimeAnswer>((
 
     final authorizedSelection =
         tripSelection != null && tripSelection.accountId == accountId
-            ? tripSelection
-            : null;
+        ? tripSelection
+        : null;
     if (authorizedSelection != null && trip != null) {
       final tripId = authorizedSelection.tripId;
       try {
