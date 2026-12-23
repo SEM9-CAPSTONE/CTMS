@@ -20,11 +20,13 @@ export class RouteAccessFilter extends BaseExceptionFilter {
 				statusCode: 409,
 				code: `ROUTE_ACCESS_${state}`,
 				message:
-					state === "BLOCKED"
-						? "Tuyến đi qua khu vực đang bị cấm. Vui lòng đổi tuyến."
-						: state === "RESTRICTED"
-							? "Tuyến yêu cầu giấy phép hoặc điều kiện tiếp cận."
-							: "Chưa xác minh được quyền đi qua khu vực này.",
+					driver.message === "REVIEW_HOLD"
+						? "Cần xác minh vị trí áp dụng của cảnh báo trước khi gửi duyệt, phê duyệt hoặc tạo chuyến."
+						: state === "BLOCKED"
+							? "Tuyến đi qua khu vực đang bị cấm. Vui lòng đổi tuyến."
+							: state === "RESTRICTED"
+								? "Tuyến yêu cầu giấy phép hoặc điều kiện tiếp cận."
+								: "Chưa xác minh được quyền đi qua khu vực này.",
 				reason: driver.detail,
 			}),
 			host

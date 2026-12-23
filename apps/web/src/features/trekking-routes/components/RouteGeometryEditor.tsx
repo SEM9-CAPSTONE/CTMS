@@ -67,7 +67,7 @@ export function RouteGeometryEditor({
 	useEffect(() => {
 		const m = map.map;
 		if (!m || !map.mapReady || !destination) return;
-		const { center, edges, points, line, bbox } = destination;
+		const { center, edges, points, line, bbox, locationPin } = destination;
 		if (line?.length) {
 			const xs = line.map((p) => p[0]);
 			const ys = line.map((p) => p[1]);
@@ -89,7 +89,7 @@ export function RouteGeometryEditor({
 		else
 			m.flyTo({
 				center,
-				zoom: points?.some((pt) => pt.position === center) ? 15 : 12,
+				zoom: locationPin || points?.some((pt) => pt.position === center) ? 15 : 12,
 				duration: 500,
 			});
 		const id = "trek-discovery";
@@ -117,6 +117,15 @@ export function RouteGeometryEditor({
 						properties: { start: pt.start },
 						geometry: { type: "Point" as const, coordinates: pt.position },
 					})),
+					...(locationPin && !line?.length && !points?.length
+						? [
+								{
+									type: "Feature" as const,
+									properties: { locationPin: true },
+									geometry: { type: "Point" as const, coordinates: locationPin },
+								},
+							]
+						: []),
 				],
 			},
 		});
@@ -136,8 +145,15 @@ export function RouteGeometryEditor({
 			type: "circle",
 			filter: ["==", "$type", "Point"],
 			paint: {
-				"circle-radius": 6,
-				"circle-color": ["case", ["==", ["get", "start"], true], "#15803d", "#7e22ce"],
+				"circle-radius": ["case", ["has", "locationPin"], 8, 6],
+				"circle-color": [
+					"case",
+					["has", "locationPin"],
+					"#2563eb",
+					["==", ["get", "start"], true],
+					"#15803d",
+					"#7e22ce",
+				],
 				"circle-stroke-width": 2,
 				"circle-stroke-color": "white",
 			},

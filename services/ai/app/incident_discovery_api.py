@@ -7,7 +7,7 @@ import json
 import os
 import re
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -15,7 +15,10 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.access_report_evidence import reported_access_claims
+from app.access_report_evidence import (
+    RESTRICTED_LINK_DOMAINS, access_article_link, current_access_report, recent_access_date,
+    replaced_visit_suspension, reported_access_claims, visit_reopening_dates,
+)
 from app.incident_discovery import (
     exact_phrase, geographic_relevance, gemini_extract, location_parts,
     discovery_url, public_url, query_plan, search, scope_phrase, build_evidence_index, incident_recording_dates,
@@ -937,14 +940,17 @@ async def route_access_discovery(payload: AccessSearchRequest):
     subject_prefixes = [] if re.search(r"[-–—]", subject) else [" ".join(words[:n]) for n in range(2, min(7, len(words)))]
     hints.extend(subject_prefixes)
     confirmed_names = labels or [query.split(",")[0]]
-    search_context = " ".join(dict.fromkeys([query, *labels[:2], *context[:3]]))[:270]
+    search_context = " ".join(dict.fromkeys([labels[0] if labels else query, *context[:3]]))[:270]
     queries = [
-        search_context + ' "không được phép" cấm trekking tổ chức tham quan',
-        search_context + " tạm dừng đóng đường hạn chế tham quan thông báo hiệu lực mở lại",
+        (search_context + " cấm trekking tự phát tổ chức tour thông báo quy định giấy phép", {}),
+        (search_context + " thông báo mới tạm dừng đóng đường hạn chế tham quan hiệu lực", {"time_range": "month"}),
+        (search_context + " thông báo mở cửa trở lại mở lại tham quan gỡ bỏ hạn chế", {"time_range": "year"}),
     ]
     manifest, scopes, authorized = source_manifest(), authorized_source_scopes(), authorized_sources()
     deadline = asyncio.get_running_loop().time() + 10
     findings = {}
+    reopenings = {}
+    today = datetime.now(timezone(timedelta(hours=7))).date()
 
     def activities(text):
         return [kind for kind, terms in ACCESS_ACTIVITIES.items() if has_phrase(text, terms)]
@@ -992,37 +998,45 @@ async def route_access_discovery(payload: AccessSearchRequest):
         return None
 
     async with _itinerary_slots, httpx.AsyncClient(timeout=4, follow_redirects=False, trust_env=False) as client:
-        async def search_access(search_query):
+        async def search_access(search_query, temporal_options):
             try:
                 async with asyncio.timeout_at(deadline):
                     _, response = await request(client, "POST", SEARCH, retries=0,
                         headers={"Authorization": "Bearer " + key},
                         json={"query": search_query[:390], "search_depth": "basic", "max_results": 6,
-                              "topic": "general", "include_answer": False, "include_raw_content": False})
+                              "topic": "general", "include_published_date": True,
+                              "exclude_domains": list(RESTRICTED_LINK_DOMAINS),
+                              "include_answer": False, "include_raw_content": False, **temporal_options})
                 rows = response.json().get("results") if response is not None and response.is_success else None
                 return rows[:6] if isinstance(rows, list) else None
             except (ValueError, TypeError, AttributeError, TimeoutError, httpx.HTTPError):
                 return None
 
-        batches = await asyncio.gather(*(search_access(q) for q in queries))
+        batches = await asyncio.gather(*(search_access(*plan) for plan in queries))
         for batch in batches:
             for row in batch or []:
                 if not isinstance(row, dict):
                     continue
                 url = discovery_url(row.get("url"))[0]
                 text = ". ".join(row[field] for field in ("title", "content") if isinstance(row.get(field), str))
-                matched = next((name for name in hints if name and scope_phrase(text, name)), None)
-                if not url or not matched or not has_phrase(text, ACCESS_TERMS) or not search_lookup_allowed(url, manifest, scopes):
+                if not url or not access_article_link(url) or not search_lookup_allowed(url, manifest, scopes):
                     continue
-                claims = findings.get(url, {}).get("reportedRestrictions", []).copy()
                 claim_labels = [subject, *labels, *(prefix for prefix in subject_prefixes
                                 if matches_query_scope(prefix, text))]
+                for scope, start in visit_reopening_dates(text, claim_labels, today).items():
+                    reopenings[scope] = max(start, reopenings.get(scope, start))
+                if not any(scope_phrase(text, name) for name in hints) or not has_phrase(text, ACCESS_TERMS):
+                    continue
+                prior = findings.get(url, {})
+                published = publication_date(row.get("published_date")) or prior.get("sourcePublishedDate")
+                claims = prior.get("reportedRestrictions", []).copy()
                 for claim in reported_access_claims(text, claim_labels):
-                    if claim not in claims and len(claims) < 4:
+                    if (claim not in claims and len(claims) < 4
+                            and current_access_report(claim, published, today)):
                         claims.append(claim)
                 findings[url] = {
                     "sourceUrl": url, "sourceDomain": urlsplit(url).hostname,
-                    "sourcePublishedDate": publication_date(row.get("published_date")),
+                    "sourcePublishedDate": published,
                     "status": "SEARCH_LEAD", "scope": None, "activities": activities(text),
                     "reportedRestrictions": claims,
                 }
@@ -1034,7 +1048,7 @@ async def route_access_discovery(payload: AccessSearchRequest):
         for url, content in authorized.items():
             if len(findings) >= 12:
                 break
-            if (url not in findings and discovery_url(url)[0] == url
+            if (url not in findings and discovery_url(url)[0] == url and access_article_link(url)
                     and (any(scope_phrase(content, name) for name in confirmed_names)
                          or any(scope_phrase(content, name) and matches_query_scope(name, content)
                                 for name in subject_prefixes))
@@ -1042,6 +1056,7 @@ async def route_access_discovery(payload: AccessSearchRequest):
                 findings[url] = {"sourceUrl": url, "sourceDomain": urlsplit(url).hostname,
                                  "status": "SEARCH_LEAD", "scope": None, "activities": activities(content)}
         eligible = [url for url in findings if url in authorized or source_extraction_grant(url, manifest, scopes)]
+        eligible.sort(key=lambda url: findings[url].get("sourcePublishedDate") or "", reverse=True)
         eligible.sort(key=lambda url: (url not in authorized, not urlsplit(url).hostname.endswith(".gov.vn")))
         for url in eligible[:2]:
             try:
@@ -1085,9 +1100,24 @@ async def route_access_discovery(payload: AccessSearchRequest):
                 }
                 break
 
+    for finding in findings.values():
+        published = finding.get("sourcePublishedDate")
+        finding["reportedRestrictions"] = [
+            claim for claim in finding.get("reportedRestrictions", [])
+            if not replaced_visit_suspension(claim, published, reopenings)
+        ]
+        if finding["status"] == "DOCUMENTED" and finding["restriction"] == "CLOSED":
+            if (not current_access_report(finding, published, today)
+                    or replaced_visit_suspension(finding, published, reopenings)):
+                finding.update(status="SEARCH_LEAD", scope=None)
+    relevant = [finding for finding in findings.values()
+                if (finding["status"] == "DOCUMENTED" or finding["reportedRestrictions"]
+                    or recent_access_date(finding.get("sourcePublishedDate"), today))]
+    ranked = sorted(relevant, key=lambda finding: finding.get("sourcePublishedDate") or "", reverse=True)
+    ranked.sort(key=lambda finding: (finding["status"] != "DOCUMENTED", not finding["reportedRestrictions"]))
     return {"status": "COMPLETE" if all(batch is not None for batch in batches)
             else "PARTIAL" if any(batch is not None for batch in batches) else "UNAVAILABLE",
-            "findings": list(findings.values())}
+            "findings": ranked}
 
 
 @router.post("/route-incident-discovery", dependencies=[Depends(require_token)])

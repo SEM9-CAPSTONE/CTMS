@@ -141,6 +141,62 @@ describe("owner discovery API with synthetic data", () => {
 	const key = process.env.MAPTILER_API_KEY;
 	const send = (path: string, body: object, host = "owner") =>
 		request(app.getHttpServer()).post(`/trekking-routes/${path}`).set("x-fixture", host).send(body);
+	it("locates Ghềnh Bàng and Hục Lỡ for map reference when the geocoder has no result", async () => {
+		const fetchMock = jest
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () => Response.json({ features: [] }));
+		try {
+			query.mockResolvedValue([]);
+			for (const name of ["Ghềnh Bàng", "Hục Lỡ, Sơn Trà"]) {
+				const { body } = await send("locations/resolve", { query: name }).expect(200);
+				expect(body.items[0]).toMatchObject({
+					canonicalName: "Ghềnh Bàng",
+					center: [108.31163, 16.11243],
+					referenceOnly: true,
+					mapOnly: true,
+				});
+				await send("suggestions", { token: body.items[0].token }).expect(400);
+			}
+		} finally {
+			fetchMock.mockRestore();
+			query.mockReset();
+		}
+	});
+	it("issues an owner-bound review token for a specific restriction without inventing map geometry", async () => {
+		const saved = { ...process.env };
+		process.env.ROUTE_INCIDENT_DISCOVERY_ENABLED = "true";
+		process.env.AI_SURVIVAL_SERVICE_TOKEN = "fixture-token";
+		const sourceUrl = "https://example.com/notice";
+		const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+			Response.json({
+				status: "COMPLETE",
+				findings: [
+					{
+						sourceUrl,
+						status: "SEARCH_LEAD",
+						reportedRestrictions: [
+							{ scope: "Hục Gió", matchedName: "Ghềnh Mây", restriction: "PROHIBITED" },
+						],
+					},
+				],
+			})
+		);
+		query.mockResolvedValueOnce([{ id: "hold-token" }]);
+		try {
+			const { body } = await send("access-discovery", { query: "Ghềnh Mây" }).expect(200);
+			expect(body).toMatchObject({ accessReviewToken: "hold-token", mappedRestrictions: [] });
+			expect(query).toHaveBeenCalledWith(expect.stringContaining("route_access_review_leads"), [
+				"owner",
+				"ghềnh mây",
+				"Hục Gió",
+				sourceUrl,
+			]);
+		} finally {
+			fetchMock.mockRestore();
+			query.mockReset();
+			process.env = saved;
+		}
+	});
 	it("passes an automatically enriched scope through an owner-confirmed selection to AI", async () => {
 		const saved = { ...process.env };
 		process.env.MAPTILER_API_KEY = "fixture";

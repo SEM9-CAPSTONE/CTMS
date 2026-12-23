@@ -8,6 +8,7 @@ interface Props {
 	geometryBlocked: boolean;
 	isSendingForApproval: boolean;
 	canSubmitForApproval: boolean;
+	approvalBlocked?: boolean;
 }
 
 export function RouteFormActions({
@@ -16,6 +17,7 @@ export function RouteFormActions({
 	geometryBlocked,
 	isSendingForApproval,
 	canSubmitForApproval,
+	approvalBlocked,
 }: Props) {
 	const messages = routeEditorMessages.vi;
 	let saveLabel: string = canSubmitForApproval ? messages.saveDraft : messages.save;
@@ -41,7 +43,7 @@ export function RouteFormActions({
 					type="submit"
 					name="routeAction"
 					value={ROUTE_SAVE_INTENTS.SUBMIT}
-					disabled={isSubmitting || geometryBlocked}
+					disabled={isSubmitting || geometryBlocked || approvalBlocked}
 					className="flex items-center justify-center gap-2 rounded-xl bg-[#164027] px-5 py-3 font-bold text-white disabled:opacity-60"
 				>
 					{isSendingForApproval ? (

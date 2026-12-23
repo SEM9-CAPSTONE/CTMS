@@ -225,6 +225,7 @@ export class TrekkingRoutesService {
 				difficulty: dto.difficulty,
 				expectedDurationMinutes: dto.expectedDurationMinutes,
 			});
+			await this.bindAccessReview(manager, route.id, hostId, dto.accessReviewToken);
 
 			if (discoveryEnabled() && dto.incidentSelectionToken)
 				await bindIncidentSelection(manager, route.id, hostId, dto.incidentSelectionToken);
@@ -273,6 +274,7 @@ export class TrekkingRoutesService {
 				hostId,
 				description: dto.description ?? null,
 			});
+			await this.bindAccessReview(manager, routeId, hostId, dto.accessReviewToken);
 			if (discoveryEnabled() && dto.incidentSelectionToken)
 				await bindIncidentSelection(manager, routeId, hostId, dto.incidentSelectionToken);
 			await manager.getRepository(AuditLog).save({
@@ -286,6 +288,24 @@ export class TrekkingRoutesService {
 			});
 			return updated;
 		});
+	}
+
+	private async bindAccessReview(
+		manager: EntityManager,
+		routeId: string,
+		hostId: string,
+		token?: string
+	) {
+		if (!token) return;
+		const [lead] = await manager.query<{ id: string }[]>(
+			"SELECT id FROM route_access_review_leads WHERE id=$1 AND host_id=$2",
+			[token, hostId]
+		);
+		if (!lead) throw new ConflictException("Không thể liên kết cảnh báo tiếp cận với tuyến.");
+		await manager.query(
+			"INSERT INTO route_access_review_bindings(route_id,lead_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+			[routeId, lead.id]
+		);
 	}
 
 	close(
