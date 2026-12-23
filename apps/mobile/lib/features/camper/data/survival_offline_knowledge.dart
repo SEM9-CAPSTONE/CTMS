@@ -244,16 +244,40 @@ const List<List<String>> _survivalSynonymGroups = [
     'te dap dau',
     'nga dap dau',
     'gay xuong',
+    'gay tay',
+    'gay chan',
+    'gay canh tay',
+    'gay cang tay',
+    'gay xuong tay',
+    'gay xuong chan',
+    'gay xuong canh tay',
+    'gay xuong cang tay',
+    'gay xuong dui',
+    'gay xuong cang chan',
+    'gay xuong don',
+    'gay xuong suon',
+    'co dinh gay xuong',
+    'co dinh xuong',
+    'nep co dinh',
     'nut xuong',
     'chan thuong cot song',
     'cot song',
     'chan thuong nang',
+    'fracture',
     'broken bones',
     'broken bone',
     'spinal injuries',
     'spinal injury',
     'major injuries',
     'major injury',
+  ],
+  [
+    'dien giat',
+    'bi dien giat',
+    'giat dien',
+    'ngat dien',
+    'electric shock',
+    'electrocution',
   ],
   [
     'bi te',
@@ -1137,7 +1161,15 @@ class SurvivalOfflineKnowledgePack {
       }
 
       if (_isOutlineOrCoverChunk(doc)) {
-        score -= 15.0;
+        score -= 20.0;
+      }
+
+      if (_isActionableFirstAidQuery(normalizedQuery)) {
+        if (_isTheoryOnlyHeading(doc.normalizedHeadings)) {
+          score -= 5.0;
+        } else if (_isTreatmentHeadingOrBody(doc)) {
+          score += 5.0;
+        }
       }
 
       final hasLexicalCoverage = effectiveTokens.length <= 1
@@ -1464,13 +1496,59 @@ final _outlineOrCoverPattern = RegExp(
   caseSensitive: false,
 );
 
+final _publisherOrReferenceBodyPattern = RegExp(
+  r'(?:\bisbn\b|mua sach tai|hieu sach uy tin|bang anh\s*\(goi|phien ban tai xuong mien phi|all rights reserved)',
+  caseSensitive: false,
+);
+
+final _referenceHeadingPattern = RegExp(
+  r'^(?:tai lieu tham khao|thong tin them|references|muc luc|table of contents)$',
+  caseSensitive: false,
+);
+
 bool _isOutlineOrCoverChunk(_IndexedDoc doc) {
+  if (_publisherOrReferenceBodyPattern.hasMatch(doc.normalizedBody)) {
+    return true;
+  }
+  if (_referenceHeadingPattern.hasMatch(doc.normalizedHeadings.trim())) {
+    return true;
+  }
+  if (doc.normalizedBody.length < 30 &&
+      !doc.normalizedBody.contains('buoc') &&
+      !doc.normalizedBody.contains('goi')) {
+    return true;
+  }
   final source = doc.source;
-  if (source != null && source.chunkIndex == 0 && _outlineOrCoverPattern.hasMatch(doc.normalizedBody)) {
+  if (source != null &&
+      source.chunkIndex == 0 &&
+      _outlineOrCoverPattern.hasMatch(doc.normalizedBody)) {
     return true;
   }
   return false;
 }
+
+final _actionableQueryPattern = RegExp(
+  r'\b(?:so cuu|cap cuu|xu ly|xu tri|lam sao|lam gi|cach|huong dan|first aid|how to|treat)\b',
+);
+
+bool _isActionableFirstAidQuery(String normalizedQuery) =>
+    _actionableQueryPattern.hasMatch(normalizedQuery);
+
+final _theoryOnlyHeadingPattern = RegExp(
+  r'^(?:\d+\s+)?(?:dinh nghia|nguyen nhan|phan loai|khai niem|tong quan|dich te)\b',
+);
+
+bool _isTheoryOnlyHeading(String normalizedHeadings) =>
+    _theoryOnlyHeadingPattern.hasMatch(normalizedHeadings.trim());
+
+final _treatmentHeadingPattern = RegExp(
+  r'\b(?:xu tri|xu ly|so cuu|cap cuu|huong dan|cach lam|tien hanh|co dinh|chan thuong nghiem trong|gay xuong va chan thuong)\b',
+);
+
+bool _isTreatmentHeadingOrBody(_IndexedDoc doc) =>
+    _treatmentHeadingPattern.hasMatch(doc.normalizedHeadings) ||
+    doc.normalizedBody.contains('buoc 1') ||
+    doc.normalizedBody.contains('co dinh');
 
 final _vietnameseDiacriticPattern = RegExp(
   r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]',

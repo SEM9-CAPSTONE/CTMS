@@ -1157,7 +1157,7 @@ class _ChatScrollArea extends StatelessWidget {
 
 final _uiInlineNumberedStep = RegExp(r'(?<=[:.!?;])[ \t]+(?=\d+[.)][ \t])');
 final _uiMarkdownHeading = RegExp(r'^#{1,6}\s+', multiLine: true);
-final _uiMarkdownBullet = RegExp(r'^[-*]\s+', multiLine: true);
+final _uiMarkdownBullet = RegExp(r'^[-*+]\s+', multiLine: true);
 final _uiInlineCode = RegExp(r'`([^`\n]+)`');
 final _uiUnderlineBold = RegExp(r'__([^_\n]+)__');
 final _uiLetteredSectionPrefix = RegExp(

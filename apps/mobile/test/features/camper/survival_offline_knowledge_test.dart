@@ -383,6 +383,85 @@ void main() {
       expect(result.answerText, isNot(contains('\u0083')));
     });
 
+    test('matches "sơ cứu người gãy tay" to fracture treatment rather than electric shock or ISBN boilerplate', () {
+      final pack = SurvivalOfflineKnowledgePack(
+        schemaVersion: 1,
+        packVersion: 'fracture-regression-v1',
+        generatedAt: '2026-12-23T00:00:00Z',
+        documentCount: 3,
+        chunkCount: 4,
+        syncedAt: DateTime.utc(2026, 12, 23, 0, 0),
+        entries: const [
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa21',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb21',
+            chunkIndex: 0,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc21',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd21',
+            sourceVersion: 1,
+            title: 'Tài liệu sơ cứu',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Cách sơ cứu người bị điện giật'],
+            content:
+                'Ngắt điện. Đặt nạn nhân nằm nghiêng, gập hai tay nạn nhân đặt bên dưới mặt.',
+            locations: [(page: 5, itemRef: '#/texts/1')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa22',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb22',
+            chunkIndex: 1,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc22',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd22',
+            sourceVersion: 1,
+            title: 'Hướng dẫn sơ cứu cơ bản',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['Lời khuyên cơ bản về sơ cứu tại nơi làm việc'],
+            content:
+                'Phiên bản tải xuống miễn phí của INDG347. Bạn có thể mua sách tại hầu hết các hiệu sách uy tín. Mã số ISBN 978 0 7176 6668 3 Giá 10,00 bảng Anh (Gói 20 cuốn).',
+            locations: [(page: 1, itemRef: '#/texts/2')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa23',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb23',
+            chunkIndex: 5,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc23',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd23',
+            sourceVersion: 1,
+            title: 'Tài liệu hướng dẫn sơ cấp cứu ban đầu',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['1. Định nghĩa'],
+            content:
+                'Gãy xương là tình trạng mất đi tính liên tục của xương.',
+            locations: [(page: 10, itemRef: '#/texts/5')],
+          ),
+          OfflineKnowledgeChunk(
+            chunkId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa24',
+            chunkSetId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb23',
+            chunkIndex: 11,
+            documentId: 'cccccccc-cccc-4ccc-8ccc-cccccccccc23',
+            documentVersionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddd23',
+            sourceVersion: 1,
+            title: 'Tài liệu hướng dẫn sơ cấp cứu ban đầu',
+            classification: 'FIRST_AID',
+            locale: 'vi',
+            headings: ['b) Xử trí'],
+            content:
+                'Bước 1: Đánh giá nhanh toàn trạng. Cố định ổ gãy xương bằng nẹp mềm, không tự ý nắn chỉnh xương gãy và gọi 115.',
+            locations: [(page: 12, itemRef: '#/texts/11')],
+          ),
+        ],
+      );
+
+      final result = pack.search('sơ cứu người gãy tay');
+      expect(result, isNotNull);
+      expect(result!.answerText, contains('Cố định ổ gãy xương'));
+      expect(result.answerText, isNot(contains('điện giật')));
+      expect(result.answerText, isNot(contains('ISBN')));
+    });
+
     test('stitches adjacent continuation chunk when PDF splits a procedure across chunks', () {
       final splitPack = SurvivalOfflineKnowledgePack(
         schemaVersion: 1,
