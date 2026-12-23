@@ -1299,7 +1299,7 @@ void main() {
     );
 
     test(
-      'replies to pure greeting offline even before syncing a knowledge pack',
+      'answers greetings and standalone denials offline without a knowledge pack',
       () async {
         final storage = _InMemoryKnowledgeStorage();
         final store = SurvivalOfflineKnowledgeStore(storage: storage);
@@ -1329,6 +1329,16 @@ void main() {
           turns.single.answer!.text,
           contains('tải gói tài liệu sinh tồn'),
         );
+
+        for (final question in ['tôi ko bị thương', 'tôi ko bị tai nạn']) {
+          expect(controller.send(question), isTrue);
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          final turn = container.read(survivalChatControllerProvider).last;
+          expect(turn.question, question);
+          expect(turn.failure, isNull);
+          expect(turn.answer!.isConversation, isTrue);
+          expect(turn.answer!.text, startsWith('Mừng là bạn không'));
+        }
       },
     );
 
@@ -1481,6 +1491,44 @@ void main() {
   });
 
   group('offlineSmallTalkReply', () {
+    test('acknowledges standalone denials without a knowledge pack', () {
+      for (final entry in {
+        'tôi ko bị thương': 'không bị thương',
+        'tôi ko bị tai nạn': 'không gặp tai nạn',
+        'TÔI KHÔNG BỊ THƯƠNG!': 'không bị thương',
+        'minh k bi thuong': 'không bị thương',
+        'Toi  khong bi tai nan.': 'không gặp tai nạn',
+      }.entries) {
+        expect(assessEmergency(entry.key).severity, EmergencySeverity.normal);
+        final answer = offlineSmallTalkReply(
+          entry.key,
+          hasOfflineKnowledge: false,
+        );
+        expect(
+          answer,
+          'Mừng là bạn ${entry.value}. Bạn có cần mình hỗ trợ gì thêm không?',
+        );
+        expect(blocksEmergencyConflictingOutput(answer!), isFalse);
+      }
+    });
+
+    test('preserves current and previous emergencies alongside a denial', () {
+      final previous = assessEmergency('Bạn tôi bất tỉnh');
+      expect(
+        assessEmergency(
+          'tôi ko bị thương',
+          previous: previous,
+        ).requiresUrgentSafetyResponse,
+        isTrue,
+      );
+      expect(
+        assessEmergency(
+          'tôi ko bị thương nhưng bạn tôi bất tỉnh',
+        ).requiresUrgentSafetyResponse,
+        isTrue,
+      );
+    });
+
     test('handles common Vietnamese and English greetings and small talk', () {
       for (final input in [
         'hi',
@@ -1512,6 +1560,13 @@ void main() {
         'Chào bạn, cách lọc nước suối',
         'Xin chào, tôi bị đau ngực khó thở',
         'Ok nhưng bị lạc đường phải làm gì',
+        'tôi bị thương',
+        'tôi bị tai nạn',
+        'tôi không bị thương?',
+        'tôi ko bị tai nạn, tôi không thở được',
+        'tôi ko bị thương nhưng bạn tôi bất tỉnh',
+        'tôi không bị thương nhưng đau đầu',
+        'bạn tôi ko bị thương',
       ]) {
         expect(
           offlineSmallTalkReply(input, hasOfflineKnowledge: true),

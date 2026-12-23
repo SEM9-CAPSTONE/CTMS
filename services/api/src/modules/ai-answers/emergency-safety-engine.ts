@@ -265,11 +265,24 @@ function evaluate(words: string[], onTrail = false, incident?: IncidentContext):
 
 const rank: Record<EmergencySeverity, number> = { NORMAL: 0, WARNING: 1, EMERGENCY: 2 };
 
+// Keep this whole-message match in sync with the offline engine. Never expand
+// a short negation across a second clause or treat a question as reassurance.
+export function standaloneIncidentDenial(question: string) {
+	const match =
+		/^(?:tôi|toi|mình|minh|em)\s+(?:không|khong|ko|k)\s+(?:bị|bi)\s+(thương|thuong|tai\s+(?:nạn|nan))[.!]*$/u.exec(
+			question.normalize("NFC").trim().toLowerCase()
+		);
+	if (!match) return null;
+	return match[1].startsWith("tai") ? "accident" : "injury";
+}
+
 export function assessEmergency(
 	question: string,
 	previous?: EmergencyAssessment
 ): EmergencyAssessment {
-	const parts = clauses(question);
+	const parts = clauses(
+		standaloneIncidentDenial(question) ? question.replace(/\b(?:ko|k)\b/iu, "không") : question
+	);
 	const onTrail = parts.some(trailActivityInProgress);
 	let incident: IncidentContext | undefined =
 		previous && previous.severity !== "NORMAL" && previous.temporalContext === "CURRENT"

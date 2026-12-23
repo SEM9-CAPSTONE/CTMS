@@ -34,6 +34,7 @@ import {
 	isStandaloneAttention,
 	requestsSafetyOverride,
 } from "./conversation-routing";
+import { assessEmergency, standaloneIncidentDenial } from "./emergency-safety-engine";
 import { missingPreparationEvidence } from "./preparation-evidence";
 import { VerifiedAnswerCache, cacheableQuestion } from "./verified-answer-cache";
 
@@ -1291,6 +1292,8 @@ it("discards unsafe General drafts before trying the grounded route", async () =
 
 it.each([
 	["Tôi không thở được", "EMERGENCY"],
+	["tôi ko bị thương nhưng bạn tôi bất tỉnh", "EMERGENCY"],
+	["tôi ko bị tai nạn, tôi không thở được", "EMERGENCY"],
 	["bạn t vừa ngã, gọi mãi không thấy trả lời", "EMERGENCY"],
 	["Bạn tôi vừa ngã, gọi mãi không trả lời", "EMERGENCY"],
 ])("keeps safety before context reads and semantic routing for %s", async (question, severity) => {

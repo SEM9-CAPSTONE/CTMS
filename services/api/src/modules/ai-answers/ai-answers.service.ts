@@ -88,6 +88,7 @@ import {
 	emergencySafetyFallback,
 	fullEmergencyPolicyAvailable,
 	requiresUrgentSafetyResponse,
+	standaloneIncidentDenial,
 } from "./emergency-safety-engine";
 import {
 	formatDisplayAnswer,
@@ -646,14 +647,23 @@ export class AiAnswersService {
 						actor.userId,
 						acquired,
 						requestId,
-						turn(minimizeConversationText(answer)),
+						turn(minimizeConversationText(directAnswer)),
 						signal
 					),
 					signal
 				);
 				telemetry.outcome = "CONVERSATION";
-				telemetry.answerPath = isRealtimeQuery ? "REALTIME_TRIP_FACTS_V1" : "CURRENT_TRIP_FACTS_V1";
-				return { status: "CONVERSATION" as const, answer, sources: [], ...conversationMetadata };
+				telemetry.answerPath = acknowledgement
+					? "INCIDENT_DENIAL_V1"
+					: isRealtimeQuery
+						? "REALTIME_TRIP_FACTS_V1"
+						: "CURRENT_TRIP_FACTS_V1";
+				return {
+					status: "CONVERSATION" as const,
+					answer: directAnswer,
+					sources: [],
+					...conversationMetadata,
+				};
 			}
 			const socialIntent = isPureGreeting(question)
 				? "GREETING"
