@@ -2328,6 +2328,7 @@ export async function seedSafetyHotspotScenarios(ds: DataSource): Promise<void> 
  */
 interface PorterDangerReportFixture {
 	clientRequestId: string;
+	tripIndex: number;
 	hazardType: string;
 	severity: RouteDangerZoneSeverity;
 	description: string;
@@ -2345,8 +2346,6 @@ interface PorterDangerReportFixture {
 const PORTER_DANGER_REPORT_PHOTOS = {
 	forest:
 		"https://images.unsplash.com/photo-1448375240586-882707db888b?auto=format&fit=crop&w=1200&q=80",
-	ridge:
-		"https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1200&q=80",
 	valley:
 		"https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1200&q=80",
 } as const;
@@ -2354,6 +2353,7 @@ const PORTER_DANGER_REPORT_PHOTOS = {
 const PORTER_DANGER_REPORTS: PorterDangerReportFixture[] = [
 	{
 		clientRequestId: "d2a50117-0000-4000-8117-000000000001",
+		tripIndex: 0,
 		hazardType: "SLIPPERY_OR_LANDSLIDE",
 		severity: RouteDangerZoneSeverity.HIGH,
 		description:
@@ -2365,6 +2365,7 @@ const PORTER_DANGER_REPORTS: PorterDangerReportFixture[] = [
 	},
 	{
 		clientRequestId: "d2a50117-0000-4000-8117-000000000002",
+		tripIndex: 1,
 		hazardType: "ROUTE_OBSTRUCTION",
 		severity: RouteDangerZoneSeverity.MEDIUM,
 		description:
@@ -2376,6 +2377,7 @@ const PORTER_DANGER_REPORTS: PorterDangerReportFixture[] = [
 	},
 	{
 		clientRequestId: "d2a50117-0000-4000-8117-000000000003",
+		tripIndex: 2,
 		hazardType: "WILDLIFE",
 		severity: RouteDangerZoneSeverity.MEDIUM,
 		description:
@@ -2386,24 +2388,8 @@ const PORTER_DANGER_REPORTS: PorterDangerReportFixture[] = [
 		photos: [],
 	},
 	{
-		clientRequestId: "d2a50117-0000-4000-8117-000000000004",
-		hazardType: "DAMAGED_BARRIER",
-		severity: RouteDangerZoneSeverity.HIGH,
-		description:
-			"Lan can gỗ ở điểm ngắm cảnh bị gãy hai thanh, mép vực phía dưới không còn rào chắn. Đoàn đã đứng lùi vào trong khi chụp ảnh.",
-		routeFraction: 0.82,
-		accuracyMeters: 5,
-		minutesAgo: 150,
-		photos: [PORTER_DANGER_REPORT_PHOTOS.ridge],
-		decision: {
-			kind: "approve",
-			description:
-				"Lan can gỗ tại điểm ngắm cảnh bị gãy, mép vực không có rào chắn. Đứng lùi vào trong khi chụp ảnh.",
-			reason: "Host đã xác nhận lan can gãy, chờ ban quản lý sửa chữa.",
-		},
-	},
-	{
 		clientRequestId: "d2a50117-0000-4000-8117-000000000005",
+		tripIndex: 4,
 		hazardType: "OTHER",
 		severity: RouteDangerZoneSeverity.LOW,
 		description:
@@ -2453,8 +2439,8 @@ export async function seedPorterDangerZoneReports(ds: DataSource): Promise<void>
 
 	const inserted: Array<{ id: string; fixture: PorterDangerReportFixture }> = [];
 	await ds.transaction(async (manager) => {
-		for (const [index, fixture] of PORTER_DANGER_REPORTS.entries()) {
-			const trip = trips[index % trips.length];
+		for (const fixture of PORTER_DANGER_REPORTS) {
+			const trip = trips[fixture.tripIndex % trips.length];
 			const windowStart = new Date(trip.windowStart).getTime();
 			const windowEnd = new Date(trip.windowEnd).getTime();
 			const observedAt = new Date(
