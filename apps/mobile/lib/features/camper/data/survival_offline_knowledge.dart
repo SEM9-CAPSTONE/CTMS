@@ -191,6 +191,12 @@ const List<List<String>> _survivalSynonymGroups = [
     'vien loc',
     'chlorine',
     'water filter',
+    'purify',
+    'purify water',
+    'stream water',
+    'drinking water',
+    'disinfect water',
+    'boil water',
   ],
   [
     'ha than nhiet',
@@ -226,20 +232,19 @@ const List<List<String>> _survivalSynonymGroups = [
   [
     'bong gan',
     'bong gan co chan',
-    'trat khop',
     'trat mat ca',
     'trat mat ca chan',
     'dau mat ca',
     'trat chan',
     'lat co chan',
     'nguyen tac rice',
-    'phong rop',
-    'blister',
-    'chuot rut',
     'muscle strain',
     'sprain',
     'ankle',
   ],
+  ['trat khop', 'dislocation'],
+  ['phong rop', 'blister'],
+  ['chuot rut', 'chuot rut do nhiet', 'heat cramps', 'cramp'],
   [
     'dap dau',
     'chan thuong dau',
@@ -306,6 +311,10 @@ const List<List<String>> _survivalSynonymGroups = [
     'chay mau',
     'cam mau',
     'vet thuong',
+    'dut tay',
+    'dao cat',
+    'vet cat',
+    'vet thuong be mat',
     'bang bo',
     'sat khuan',
     'nhiem trung',
@@ -332,7 +341,11 @@ const List<List<String>> _survivalSynonymGroups = [
   [
     'chan thuong mat',
     'di vat mat',
+    'di vat vao mat',
     'bui vao mat',
+    'bui bay vao mat',
+    'cat vao mat',
+    'vao mat',
     'hoa chat vao mat',
     'dau mat',
     'eye injuries',
@@ -341,6 +354,7 @@ const List<List<String>> _survivalSynonymGroups = [
   [
     'bat tinh',
     'ngat xiu',
+    'bi ngat',
     'mat y thuc',
     'khong phan ung',
     'ngung tho',
@@ -379,6 +393,11 @@ const List<List<String>> _survivalSynonymGroups = [
     'bi hoc',
     'nghet tho',
     'mac nghen',
+    'nghen thuc an',
+    'sac nuoc',
+    'truc xuat vat la',
+    'vat la khoi duong ho hap',
+    'di vat duong tho',
     'heimlich',
     'vo lung',
     'an bung',
@@ -395,6 +414,20 @@ const List<List<String>> _survivalSynonymGroups = [
   ['hen suyen', 'con hen', 'suyen', 'asthma'],
   ['co giat', 'dong kinh', 'seizure', 'epilepsy'],
   ['di ung nang', 'soc phan ve', 'anaphylaxis'],
+  ['say do cao', 'altitude sickness'],
+  ['tieu chay', 'dau bung', 'diarrhea'],
+  ['tut huyet ap', 'low blood pressure'],
+  [
+    'cho can',
+    'cho rung',
+    'cho dai',
+    'khi can',
+    'meo can',
+    'dong vat can',
+    'virus dai',
+    'rabies',
+    'animal bite',
+  ],
   [
     'thu rung',
     'dong vat hoang da',
@@ -420,12 +453,11 @@ const List<List<String>> _survivalSynonymGroups = [
     'chot doan',
     'diem danh',
     'tach nhom',
-    'suong mu',
-    'troi toi',
     'porter',
     'truong doan',
-    'ho tro nan nhan',
   ],
+  ['suong mu', 'fog'],
+  ['troi toi', 'sap toi'],
   [
     'ong dot',
     'ong cham',
@@ -435,6 +467,7 @@ const List<List<String>> _survivalSynonymGroups = [
     'bee sting',
     'wasp sting',
   ],
+  ['ret can', 'bi ret can', 'centipede'],
   [
     'vat can',
     'vat rung',
@@ -448,15 +481,31 @@ const List<List<String>> _survivalSynonymGroups = [
     'ten essentials',
     '10 essentials',
   ],
-  ['lu quet', 'lu ong', 'vuot suoi', 'loi suoi', 'nuoc dang', 'flash flood'],
+  [
+    'lu quet',
+    'lu ong',
+    'lu lut',
+    'nuoc lu',
+    'ngap lut',
+    'vuot suoi',
+    'loi suoi',
+    'nuoc dang',
+    'nuoc duc dang',
+    'flash flood',
+    'flood',
+  ],
   ['sat lo', 'lo dat', 'ta luy', 'da lan', 'landslide'],
   [
     'set danh',
     'giong set',
     'sam set',
+    'sam chop',
     'mua dong',
+    'giong bao',
+    'dong bao',
     'lightning',
     'thunder',
+    'thunderstorm',
     'struck',
     'indoors',
   ],
@@ -487,8 +536,6 @@ const List<List<String>> _survivalSynonymGroups = [
     'ban do',
     'la ban',
     'duong dong muc',
-    'dinh huong',
-    'phuong huong',
     'compass',
   ],
   ['mat nuoc', 'bu nuoc', 'dien giai', 'oresol', 'khat nuoc', 'dehydration'],
@@ -1152,13 +1199,23 @@ class SurvivalOfflineKnowledgePack {
 
       // Exact phrase/bigram boost (strong Vietnamese compound word matching).
       var matchedBigram = false;
+      var matchedHeadingOrTitle = false;
+      for (final token in effectiveTokens) {
+        if ((doc.headingTermFreq[token] ?? 0) > 0 ||
+            (doc.titleTermFreq[token] ?? 0) > 0) {
+          matchedHeadingOrTitle = true;
+          break;
+        }
+      }
       for (final bigram in queryBigrams) {
         if (doc.normalizedHeadings.contains(bigram)) {
           score += 7.5;
           matchedBigram = true;
+          matchedHeadingOrTitle = true;
         } else if (doc.normalizedTitle.contains(bigram)) {
           score += 4.0;
           matchedBigram = true;
+          matchedHeadingOrTitle = true;
         }
         if (doc.normalizedBody.contains(bigram)) {
           score += 3.5;
@@ -1192,6 +1249,124 @@ class SurvivalOfflineKnowledgePack {
 
       if (_isOutlineOrCoverChunk(doc)) {
         score -= 20.0;
+      }
+
+      // Guard against question-only / blank form prompt stubs (e.g. NPS planning worksheets).
+      final trimmedContent = doc.content.trim();
+      final contentLines = trimmedContent
+          .split('\n')
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .toList();
+      final questionLineCount = contentLines
+          .where((l) => l.endsWith('?'))
+          .length;
+      final looksLikeWorksheetStub =
+          (trimmedContent.length < 130 && trimmedContent.endsWith('?')) ||
+          RegExp(r'\n\?\n').hasMatch(trimmedContent) ||
+          (contentLines.length >= 2 &&
+              questionLineCount * 2 >= contentLines.length) ||
+          (trimmedContent.length < 90 &&
+              doc.normalizedHeadings.endsWith('?'));
+      if (looksLikeWorksheetStub) {
+        score -= 22.0;
+      }
+
+      // Prevent the 101-chunk specialist snakebite manual from hijacking non-snake queries.
+      final asksAboutSnake =
+          _containsPhrase(paddedQuery, 'ran') ||
+          _containsPhrase(paddedQuery, 'ran can') ||
+          _containsPhrase(paddedQuery, 'ran doc') ||
+          _containsPhrase(paddedQuery, 'noc doc') ||
+          _containsPhrase(paddedQuery, 'snake') ||
+          _containsPhrase(paddedQuery, 'snakebite');
+      final isSnakeDoc =
+          doc.normalizedTitle.contains('ran doc') ||
+          doc.normalizedTitle.contains('ran can') ||
+          doc.normalizedHeadings.contains('ran can') ||
+          doc.normalizedHeadings.contains('ran doc') ||
+          doc.normalizedHeadings.contains('khang noc') ||
+          doc.normalizedHeadings.contains('ran luc') ||
+          doc.normalizedHeadings.contains('ran ho');
+      if (!asksAboutSnake && isSnakeDoc) {
+        continue;
+      }
+
+      // Keep "insect in ear" guidance strictly for ear queries.
+      final asksAboutEar =
+          _containsPhrase(paddedQuery, 'tai') ||
+          _containsPhrase(paddedQuery, 'ear');
+      if (!asksAboutEar && doc.normalizedHeadings.contains('chui vao tai')) {
+        continue;
+      }
+
+      // Keep lightning/thunderstorm chunks from hijacking unrelated weather/porter/darkness queries.
+      final asksAboutStormOrLightning =
+          _containsPhrase(paddedQuery, 'set') ||
+          _containsPhrase(paddedQuery, 'sam') ||
+          _containsPhrase(paddedQuery, 'chop') ||
+          _containsPhrase(paddedQuery, 'giong') ||
+          _containsPhrase(paddedQuery, 'dong bao') ||
+          _containsPhrase(paddedQuery, 'mua lon') ||
+          _containsPhrase(paddedQuery, 'lightning') ||
+          _containsPhrase(paddedQuery, 'thunder') ||
+          _containsPhrase(paddedQuery, 'storm');
+      final isLightningDoc =
+          doc.normalizedTitle.contains('sam set') ||
+          doc.normalizedTitle.contains('lightning') ||
+          doc.normalizedTitle.contains('thunderstorm') ||
+          doc.normalizedHeadings.contains('tu set') ||
+          doc.normalizedHeadings.contains('set danh');
+      if (!asksAboutStormOrLightning && isLightningDoc) {
+        continue;
+      }
+
+      // Do not suggest CPR chest compressions for conscious chest-pain/shortness-of-breath queries.
+      final asksAboutUnconsciousOrCpr =
+          _containsPhrase(paddedQuery, 'bat tinh') ||
+          _containsPhrase(paddedQuery, 'ngat') ||
+          _containsPhrase(paddedQuery, 'ngat xiu') ||
+          _containsPhrase(paddedQuery, 'khong tho') ||
+          _containsPhrase(paddedQuery, 'ngung tho') ||
+          _containsPhrase(paddedQuery, 'ngung tim') ||
+          _containsPhrase(paddedQuery, 'ep tim') ||
+          _containsPhrase(paddedQuery, 'cpr') ||
+          _containsPhrase(paddedQuery, 'duoi nuoc') ||
+          _containsPhrase(paddedQuery, 'dien giat') ||
+          _containsPhrase(paddedQuery, 'unconscious');
+      final isCprChunk =
+          doc.normalizedHeadings.contains('ep tim') ||
+          doc.normalizedHeadings.contains('khong tho binh thuong') ||
+          doc.normalizedHeadings.contains('ho hap nhan tao') ||
+          doc.normalizedHeadings.contains('hoi suc tim phoi');
+      if (!asksAboutUnconsciousOrCpr && isCprChunk) {
+        score -= 22.0;
+      }
+
+      // Prevent heat-illness chunks from hijacking altitude sickness, seizures, or compass/map queries.
+      final asksAboutHeatOrDehydration =
+          _containsPhrase(paddedQuery, 'say nang') ||
+          _containsPhrase(paddedQuery, 'say nong') ||
+          _containsPhrase(paddedQuery, 'soc nhiet') ||
+          _containsPhrase(paddedQuery, 'nang') ||
+          _containsPhrase(paddedQuery, 'nong') ||
+          _containsPhrase(paddedQuery, 'kiet suc') ||
+          _containsPhrase(paddedQuery, 'chuot rut') ||
+          _containsPhrase(paddedQuery, 'mat nuoc') ||
+          _containsPhrase(paddedQuery, 'khat nuoc') ||
+          _containsPhrase(paddedQuery, 'chong mat') ||
+          _containsPhrase(paddedQuery, 'heat') ||
+          _containsPhrase(paddedQuery, 'dehydration');
+      final isHeatDoc =
+          doc.normalizedTitle.contains('heat') ||
+          doc.normalizedHeadings.contains('say nang') ||
+          doc.normalizedHeadings.contains('moi truong nong') ||
+          doc.normalizedHeadings.contains('phat ban do nhiet') ||
+          doc.normalizedHeadings.contains('chuot rut do nhiet') ||
+          doc.normalizedHeadings.contains('trung nhiet') ||
+          doc.normalizedHeadings.contains('met nhiet');
+      if (!asksAboutHeatOrDehydration && isHeatDoc) {
+        continue;
       }
 
       // Disambiguate Vietnamese homographs after diacritic stripping ("bỏng" vs "bong gân").
@@ -1231,17 +1406,92 @@ class SurvivalOfflineKnowledgePack {
         score -= 20.0;
       }
 
-      // Keep rabies / dog-bite chunks out of bee-sting or leech-bite queries.
+      // Keep rabies / dog-bite chunks strictly for mammal-bite queries.
       final asksAboutMammalBite =
           _containsPhrase(paddedQuery, 'cho') ||
           _containsPhrase(paddedQuery, 'meo') ||
+          _containsPhrase(paddedQuery, 'khi') ||
           _containsPhrase(paddedQuery, 'dai') ||
           _containsPhrase(paddedQuery, 'dong vat');
       if (!asksAboutMammalBite &&
           (doc.normalizedHeadings.contains('dong vat can') ||
               doc.normalizedBody.contains('virus dai') ||
               doc.normalizedBody.contains('cho can'))) {
-        score -= 18.0;
+        continue;
+      }
+
+      // Keep bee-sting chunks strictly for bee/wasp queries (avoid matching generic hives/rashes).
+      final asksAboutBeeSting =
+          _containsPhrase(paddedQuery, 'ong') ||
+          _containsPhrase(paddedQuery, 'ong dot') ||
+          _containsPhrase(paddedQuery, 'ong cham') ||
+          _containsPhrase(paddedQuery, 'ong chich') ||
+          _containsPhrase(paddedQuery, 'voi chich') ||
+          _containsPhrase(paddedQuery, 'bee') ||
+          _containsPhrase(paddedQuery, 'wasp');
+      if (!asksAboutBeeSting &&
+          (doc.normalizedHeadings.contains('ong cham') ||
+              doc.normalizedHeadings.contains('ong dot'))) {
+        continue;
+      }
+
+      // Keep drowning chunks strictly for drowning/water-immersion queries.
+      final asksAboutDrowning =
+          _containsPhrase(paddedQuery, 'duoi nuoc') ||
+          _containsPhrase(paddedQuery, 'chet duoi') ||
+          _containsPhrase(paddedQuery, 'ngat nuoc') ||
+          _containsPhrase(paddedQuery, 'roi xuong suoi') ||
+          _containsPhrase(paddedQuery, 'drowning');
+      if (!asksAboutDrowning &&
+          (doc.normalizedHeadings.contains('chet duoi') ||
+              doc.normalizedHeadings.contains('duoi nuoc'))) {
+        continue;
+      }
+
+      // Disambiguate "cháy rừng" (wildfire) vs "chảy máu" (bleeding) and skin blisters vs landslide ground cracks.
+      final isWildfireQuery =
+          RegExp(r'\bcháy\b', caseSensitive: false).hasMatch(question) ||
+          _containsPhrase(paddedQuery, 'chay rung');
+      if (isWildfireQuery &&
+          (doc.normalizedHeadings.contains('chay mau') ||
+              doc.normalizedHeadings.contains('cam mau'))) {
+        continue;
+      }
+      final asksAboutSkinBlister =
+          _containsPhrase(paddedQuery, 'phong rop') ||
+          _containsPhrase(paddedQuery, 'blister');
+      if (asksAboutSkinBlister &&
+          (doc.normalizedTitle.contains('landslide') ||
+              doc.normalizedTitle.contains('sat lo') ||
+              doc.normalizedTitle.contains('dat lo') ||
+              doc.normalizedBody.contains('lu luy'))) {
+        continue;
+      }
+
+      // Keep electric-shock chunks strictly for electrical queries.
+      final asksAboutElectricity =
+          _containsPhrase(paddedQuery, 'dien') ||
+          _containsPhrase(paddedQuery, 'dien giat') ||
+          _containsPhrase(paddedQuery, 'electric');
+      if (!asksAboutElectricity &&
+          doc.normalizedHeadings.contains('dien giat')) {
+        continue;
+      }
+
+      // Keep water-disinfection chunks out of unrelated cooking/campfire queries.
+      final asksAboutWater =
+          _containsPhrase(paddedQuery, 'nuoc') ||
+          _containsPhrase(paddedQuery, 'suoi') ||
+          _containsPhrase(paddedQuery, 'loc') ||
+          _containsPhrase(paddedQuery, 'dun soi') ||
+          _containsPhrase(paddedQuery, 'khu trung') ||
+          _containsPhrase(paddedQuery, 'water') ||
+          _containsPhrase(paddedQuery, 'purify');
+      if (!asksAboutWater &&
+          (doc.normalizedTitle.contains('drinking water') ||
+              doc.normalizedHeadings.contains('nuoc uong') ||
+              doc.normalizedHeadings.contains('khu trung dung cach'))) {
+        continue;
       }
 
       if (_isActionableFirstAidQuery(normalizedQuery)) {
@@ -1252,31 +1502,36 @@ class SurvivalOfflineKnowledgePack {
         }
       }
 
-      // Prefer numbered lists / step-by-step guides over brief summaries.
-      if (RegExp(r'\b1\.\s+[\s\S]+?\b2\.\s+[\s\S]+?\b3\.\s+').hasMatch(
-        doc.content,
-      )) {
-        score += 8.0;
-      }
-
       final hasLexicalCoverage = effectiveTokens.length <= 1
-          ? matchedTokens == 1 && score >= 4.0
-          : matchedTokens >= 2 &&
-                (matchedBigram ||
-                    matchedTokens / effectiveTokens.length >= 0.5) &&
-                score >= 5.5;
+          ? matchedTokens == 1 && matchedHeadingOrTitle && score >= 5.0
+          : (matchedHeadingOrTitle &&
+                    matchedTokens >= 2 &&
+                    (matchedBigram ||
+                        matchedTokens / effectiveTokens.length >= 0.5) &&
+                    score >= 8.0) ||
+                (matchedTokens >= 3 &&
+                    matchedBigram &&
+                    matchedTokens / effectiveTokens.length >= 0.6 &&
+                    score >= 11.0);
       // When the query names a specific survival/medical topic (synonym group),
-      // never fall back to an unrelated topic purely on generic words like "dấu hiệu"/"xử lý".
+      // require an actual topic match (never fall back to incidental words).
       final passesRelevance = matchedSynonymGroups.isNotEmpty
-          ? (matchedGroup && score >= 3.0)
+          ? (matchedGroup && score >= 4.0)
           : hasLexicalCoverage;
 
       if (passesRelevance) {
+        // Only apply checklist/locale tie-breaker bonuses AFTER relevance passes.
+        final listBonus =
+            RegExp(r'\b1\.\s+[\s\S]+?\b2\.\s+[\s\S]+?\b3\.\s+').hasMatch(
+              doc.content,
+            )
+            ? 8.0
+            : 0.0;
         final prefersVietnamese = _looksVietnameseQuery(question, rawTokens);
         final localeBonus = prefersVietnamese && doc.locale == 'vi' ? 2.0 : 0.0;
         scored.add((
           doc: doc,
-          score: score + localeBonus,
+          score: score + listBonus + localeBonus,
           matchedGroup: matchedGroup,
           matchedHeadingGroup: matchedHeadingGroup,
         ));
