@@ -37,8 +37,7 @@
 		"seed:weather-ai-review": "ts-node src/seeds/main.seed.ts --weather-ai-review-only",
 		"seed:bank-accounts": "ts-node src/seeds/main.seed.ts --bank-accounts-only",
 		"seed:group-bookings": "ts-node src/seeds/main.seed.ts --group-bookings-only",
-		"seed:da-nang": "ts-node src/seeds/main.seed.ts --da-nang-only",
-		"seed:survival-knowledge": "ts-node src/seeds/main.seed.ts --survival-knowledge-only"
+		"seed:da-nang": "ts-node src/seeds/main.seed.ts --da-nang-only"
 	},
 	"dependencies": {
 		"@mapbox/vector-tile": "3.0.0",

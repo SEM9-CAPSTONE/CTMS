@@ -117,6 +117,25 @@ describe("Master seed entry point", () => {
 		}
 	});
 
+	it("rejects the retired survival seed before any database work, even in fresh mode", async () => {
+		const argv = jest.replaceProperty(process, "argv", [
+			"node",
+			"main.seed.ts",
+			"--survival-knowledge-only",
+			"--fresh",
+		]);
+		const initialize = jest
+			.spyOn(dataSource, "initialize")
+			.mockRejectedValue(new Error("Unexpected connection"));
+		try {
+			await expect(runMasterSeed()).rejects.toThrow("Đã ngừng tạo tài liệu sinh tồn tự động");
+			expect(initialize).not.toHaveBeenCalled();
+		} finally {
+			initialize.mockRestore();
+			argv.restore();
+		}
+	});
+
 	it("closes the database when a financial-only seed fails without prerequisite accounts", async () => {
 		const environment = jest.replaceProperty(process, "env", {
 			...process.env,
