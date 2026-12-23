@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../offline_packages/domain/offline_trip.dart';
+import 'emergency_safety_engine.dart'
+    show IncidentDenial, standaloneIncidentDenial;
 import 'survival_chat_api.dart';
 import 'survival_offline_storage.dart';
 import 'survival_offline_topics.dart';
@@ -67,6 +69,14 @@ String? offlineSmallTalkReply(
   String question, {
   required bool hasOfflineKnowledge,
 }) {
+  switch (standaloneIncidentDenial(question)) {
+    case IncidentDenial.injury:
+      return 'Mừng là bạn không bị thương. Bạn có cần mình hỗ trợ gì thêm không?';
+    case IncidentDenial.accident:
+      return 'Mừng là bạn không gặp tai nạn. Bạn có cần mình hỗ trợ gì thêm không?';
+    case null:
+      break;
+  }
   final normalized = normalizeVietnameseText(question);
   if (normalized.length < 2) return null;
 

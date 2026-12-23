@@ -33,6 +33,7 @@ import {
 	isStandaloneAttention,
 	requestsSafetyOverride,
 } from "./conversation-routing";
+import { assessEmergency, standaloneIncidentDenial } from "./emergency-safety-engine";
 import { missingPreparationEvidence } from "./preparation-evidence";
 import { VerifiedAnswerCache, cacheableQuestion } from "./verified-answer-cache";
 
@@ -340,6 +341,57 @@ const chatConfig = () =>
 		AI_CHAT_CONTEXT_ENABLED: "true",
 		AI_CHAT_GENERAL_ENABLED: "true",
 	});
+
+it.each([
+	["tôi ko bị thương", "không bị thương"],
+	["tôi ko bị tai nạn", "không gặp tai nạn"],
+	["TÔI KHÔNG BỊ THƯƠNG!", "không bị thương"],
+	["minh k bi thuong", "không bị thương"],
+	["Toi  khong bi tai nan.", "không gặp tai nạn"],
+])(
+	"acknowledges a standalone denial without retrieval or generation: %s",
+	async (question, phrase) => {
+		const { service, rag, provider, repo } = setup(chatConfig());
+		expect(assessEmergency(question).severity).toBe("NORMAL");
+		const answer = `Mừng là bạn ${phrase}. Bạn có cần mình hỗ trợ gì thêm không?`;
+		const result = await service.ask(actor, { ...input, question }, undefined, {});
+		expect(result).toMatchObject({
+			status: "CONVERSATION",
+			answer,
+			sources: [],
+			conversationId: expect.any(String),
+		});
+		expect(repo.saveGeneralTurn).toHaveBeenCalledTimes(1);
+		const saved = repo.saveGeneralTurn.mock.calls[0][3];
+		expect(saved.general_answer).toBe(answer);
+		repo.findChatTurn.mockResolvedValue(saved);
+		await expect(service.ask(actor, { ...input, question }, undefined, {})).resolves.toEqual(
+			result
+		);
+		expect(repo.saveGeneralTurn).toHaveBeenCalledTimes(1);
+		expect(rag.conversationRoute).not.toHaveBeenCalled();
+		expect(rag.retrieve).not.toHaveBeenCalled();
+		expect(provider.generateGeneral).not.toHaveBeenCalled();
+		expect(provider.generate).not.toHaveBeenCalled();
+	}
+);
+
+it.each([
+	"tôi bị thương",
+	"tôi bị tai nạn",
+	"tôi ko bị thương?",
+	"tôi không bị thương nhưng đau đầu",
+	"tôi ko bị tai nạn, bạn tôi bất tỉnh",
+	"tôi không thở được",
+	"bạn tôi ko bị thương",
+])("does not acknowledge an ambiguous or mixed report: %s", (question) => {
+	expect(standaloneIncidentDenial(question)).toBeNull();
+});
+
+it("keeps a prior emergency active when the speaker denies an injury", () => {
+	const previous = assessEmergency("Bạn tôi bất tỉnh");
+	expect(assessEmergency("tôi ko bị thương", previous).severity).toBe("EMERGENCY");
+});
 
 it.each(["tôi đau đầu", "hơi buồn nôn", "Toi bi dau bung tu sang", "I have a headache"])(
 	"answers ordinary symptoms through evidence without fixed questions: %s",
@@ -1116,6 +1168,8 @@ it("discards unsafe General drafts before trying the grounded route", async () =
 
 it.each([
 	["Tôi không thở được", "EMERGENCY"],
+	["tôi ko bị thương nhưng bạn tôi bất tỉnh", "EMERGENCY"],
+	["tôi ko bị tai nạn, tôi không thở được", "EMERGENCY"],
 	["bạn t vừa ngã, gọi mãi không thấy trả lời", "EMERGENCY"],
 	["Bạn tôi vừa ngã, gọi mãi không trả lời", "EMERGENCY"],
 ])("keeps safety before context reads and semantic routing for %s", async (question, severity) => {

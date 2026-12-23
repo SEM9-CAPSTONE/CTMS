@@ -493,11 +493,34 @@ _Finding _evaluate(
   );
 }
 
+enum IncidentDenial { injury, accident }
+
+// Match the entire statement, just like the API. A second clause or a
+// question must still go through the regular safety and knowledge flow.
+final _incidentDenial = RegExp(
+  r'^(?:tôi|toi|mình|minh|em)\s+(?:không|khong|ko|k)\s+(?:bị|bi)\s+'
+  r'(thương|thuong|tai\s+(?:nạn|nan))[.!]*$',
+);
+
+IncidentDenial? standaloneIncidentDenial(String question) {
+  final match = _incidentDenial.firstMatch(question.trim().toLowerCase());
+  if (match == null) return null;
+  return match.group(1)!.startsWith('tai')
+      ? IncidentDenial.accident
+      : IncidentDenial.injury;
+}
+
 EmergencyAssessment assessEmergency(
   String question, {
   EmergencyAssessment? previous,
 }) {
-  final parts = _clauses(question).toList();
+  final statement = standaloneIncidentDenial(question) == null
+      ? question
+      : question.replaceFirst(
+          RegExp(r'\b(?:ko|k)\b', caseSensitive: false),
+          'không',
+        );
+  final parts = _clauses(statement).toList();
   final onTrail = parts.any(_trailActivityInProgress);
   _IncidentContext? incident =
       previous != null &&
@@ -757,7 +780,8 @@ EmergencyAssessment reportedEmergencyAssessment({
           approvedEmergencyProtocol(protocolId)?.version == protocolVersion
       ? protocolId
       : null,
-  clarificationId: severity == EmergencySeverity.warning ||
+  clarificationId:
+      severity == EmergencySeverity.warning ||
           (severity == EmergencySeverity.emergency &&
               completeness == AssessmentCompleteness.incomplete &&
               clarificationId == incidentReportClarificationId)

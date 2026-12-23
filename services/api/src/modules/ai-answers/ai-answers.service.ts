@@ -84,6 +84,7 @@ import {
 	emergencySafetyFallback,
 	fullEmergencyPolicyAvailable,
 	requiresUrgentSafetyResponse,
+	standaloneIncidentDenial,
 } from "./emergency-safety-engine";
 import {
 	formatDisplayAnswer,
@@ -574,21 +575,38 @@ export class AiAnswersService {
 				question: minimizeConversationText(question),
 				general_answer: generalAnswer,
 			});
-			if (tripAnswer && generalChat) {
-				const answer = tripAnswer;
+			const denial =
+				generalChat && !input.emergencyContext ? standaloneIncidentDenial(question) : null;
+			const acknowledgement =
+				denial === "injury"
+					? "Mừng là bạn không bị thương. Bạn có cần mình hỗ trợ gì thêm không?"
+					: denial === "accident"
+						? "Mừng là bạn không gặp tai nạn. Bạn có cần mình hỗ trợ gì thêm không?"
+						: undefined;
+			const directAnswer = acknowledgement ?? tripAnswer;
+			if (generalChat && directAnswer) {
 				await withinDeadline(
 					this.repository.saveGeneralTurn(
 						actor.userId,
 						acquired,
 						requestId,
-						turn(minimizeConversationText(answer)),
+						turn(minimizeConversationText(directAnswer)),
 						signal
 					),
 					signal
 				);
 				telemetry.outcome = "CONVERSATION";
-				telemetry.answerPath = isRealtimeQuery ? "REALTIME_TRIP_FACTS_V1" : "CURRENT_TRIP_FACTS_V1";
-				return { status: "CONVERSATION" as const, answer, sources: [], ...conversationMetadata };
+				telemetry.answerPath = acknowledgement
+					? "INCIDENT_DENIAL_V1"
+					: isRealtimeQuery
+						? "REALTIME_TRIP_FACTS_V1"
+						: "CURRENT_TRIP_FACTS_V1";
+				return {
+					status: "CONVERSATION" as const,
+					answer: directAnswer,
+					sources: [],
+					...conversationMetadata,
+				};
 			}
 			const socialIntent = isPureGreeting(question)
 				? "GREETING"
