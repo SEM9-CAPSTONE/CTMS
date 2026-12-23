@@ -34,7 +34,7 @@ const routeScopeReference =
 
 /** Questions asking for survival/first-aid/medical instructions or general hazard education must go through RAG, not trip facts. */
 const survivalGuidancePattern =
-	/\b(?:so cuu|cap cuu|ran can|chay mau|bong gan|ha than nhiet|say nang|loc nuoc|uong thuoc|lieu thuoc|dau hieu|phong tranh|cach (?:xu ly|ung pho|tranh|lam)|first aid|cpr|snakebite|bleeding|hypothermia|heatstroke|purify water|medicine|dosage|treat(?:ment)?|signs of|how to (?:prepare|survive|handle))\b/u;
+	/\b(?:so cuu|cap cuu|ran can|chay mau|bong gan|ha than nhiet|say nang|loc nuoc|uong thuoc|lieu thuoc|dau hieu|phong tranh|cach (?:xu ly|ung pho|tranh|lam)|lam sao (?:tranh|xu ly|ung pho|phong tranh|so cuu)|first aid|cpr|snakebite|bleeding|hypothermia|heatstroke|purify water|medicine|dosage|treat(?:ment)?|signs of|how to (?:prepare|survive|handle|avoid))\b/u;
 
 /** True when the question asks for live trip status (weather, GPS, checkpoints, check-in, alerts, or itinerary). */
 export function asksAboutRealtimeTrip(question: string): boolean {
