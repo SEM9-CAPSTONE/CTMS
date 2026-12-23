@@ -6,6 +6,7 @@ import { UserRole, UserStatus } from "../users/entities/user.entity";
 import type { AiAnswersRepository } from "./ai-answers.repository";
 import { AiAnswersService } from "./ai-answers.service";
 import { AiGenerationProvider } from "./ai-generation.provider";
+import { guardedRoute } from "./conversation-routing";
 import { asksAboutRealtimeTrip, realtimeTripAnswer } from "./realtime-trip-answer";
 import type { RealtimeTripContextService } from "./realtime-trip-context.service";
 import { type RealtimeTripContext, sanitizeRealtimeContext } from "./realtime-trip-context.types";
@@ -186,6 +187,10 @@ describe("realtimeTripAnswer", () => {
 		);
 		expect(listed).toContain("Trekking Sơn Trà – Hành trình ven biển");
 		expect(listed).toContain("Ngắm biển từ đỉnh Bàn Cờ");
+
+		expect(asksAboutRealtimeTrip("cảnh báo sạt lở đất làm sao tránh")).toBe(false);
+		expect(guardedRoute("bị bỏng nước sôi làm sao?", "UNCERTAIN")).toBe("SURVIVAL");
+		expect(guardedRoute("bị ong đốt sưng phù", "UNCERTAIN")).toBe("SURVIVAL");
 	});
 
 	it("answers weather, location, checkpoints, and alerts with Vietnam timestamps (UTC+7)", () => {
