@@ -1073,6 +1073,95 @@ void main() {
         startsWith('[Trích tài liệu gốc tiếng Anh — chế độ ngoại tuyến chưa có bản dịch]'),
       );
     });
+
+    test(
+      'does not falsely match heat stroke when asking about hypoglycemia',
+      () {
+        final pack = SurvivalOfflineKnowledgePack(
+          schemaVersion: 1,
+          packVersion: '2026-12-23T00:00:00Z',
+          generatedAt: '2026-12-23T00:00:00Z',
+          documentCount: 1,
+          chunkCount: 1,
+          syncedAt: DateTime.utc(2026, 12, 23),
+          entries: const [
+            OfflineKnowledgeChunk(
+              chunkId: '99999999-1111-4111-8111-111111111111',
+              chunkSetId: '99999999-2222-4222-8222-222222222222',
+              chunkIndex: 3,
+              documentId: '99999999-3333-4333-8333-333333333333',
+              documentVersionId: '99999999-4444-4444-8444-444444444444',
+              sourceVersion: 1,
+              title: 'NIOSH Fast Facts: Protecting Yourself from Heat Stress',
+              classification: 'FIRST_AID',
+              locale: 'vi',
+              headings: ['Các vấn đề sức khỏe do môi trường nóng'],
+              content:
+                  'Sốc nhiệt có các triệu chứng: lú lẫn, mất ý thức, co giật, thân nhiệt rất cao.',
+              locations: [(page: 1, itemRef: '#/texts/10')],
+            ),
+          ],
+        );
+
+        expect(pack.search('hạ đường huyết'), isNull);
+        expect(pack.search('sơ cứu hạ đường huyết'), isNull);
+      },
+    );
+
+    test(
+      'prioritizes actionable water filtering and boiling over supplementary home guidance',
+      () {
+        final pack = SurvivalOfflineKnowledgePack(
+          schemaVersion: 1,
+          packVersion: '2026-12-23T00:00:00Z',
+          generatedAt: '2026-12-23T00:00:00Z',
+          documentCount: 1,
+          chunkCount: 2,
+          syncedAt: DateTime.utc(2026, 12, 23),
+          entries: const [
+            OfflineKnowledgeChunk(
+              chunkId: 'aaaaaaaa-1111-4111-8111-111111111111',
+              chunkSetId: 'aaaaaaaa-2222-4222-8222-222222222222',
+              chunkIndex: 1,
+              documentId: 'aaaaaaaa-3333-4333-8333-333333333333',
+              documentVersionId: 'aaaaaaaa-4444-4444-8444-444444444444',
+              sourceVersion: 1,
+              title: 'Emergency Disinfection of Drinking Water',
+              classification: 'WATER_SAFETY',
+              locale: 'vi',
+              headings: [
+                'CHỈ SỬ DỤNG NƯỚC ĐÃ ĐƯỢC KHỬ TRÙNG ĐÚNG CÁCH ĐỂ UỐNG',
+              ],
+              content:
+                  '- Nếu nước bị đục, hãy để lắng và lọc qua một miếng vải sạch, khăn giấy hoặc bộ lọc cà phê.\n'
+                  '- Đun sôi nước trong ít nhất một phút. Ở độ cao trên 1.000 mét, đun sôi trong ba phút.',
+              locations: [(page: 1, itemRef: '#/texts/2')],
+            ),
+            OfflineKnowledgeChunk(
+              chunkId: 'aaaaaaaa-1111-4111-8111-111111111112',
+              chunkSetId: 'aaaaaaaa-2222-4222-8222-222222222222',
+              chunkIndex: 6,
+              documentId: 'aaaaaaaa-3333-4333-8333-333333333333',
+              documentVersionId: 'aaaaaaaa-4444-4444-8444-444444444444',
+              sourceVersion: 1,
+              title: 'Emergency Disinfection of Drinking Water',
+              classification: 'WATER_SAFETY',
+              locale: 'vi',
+              headings: ['HƯỚNG DẪN BỔ SUNG VỀ NƯỚC TRONG TÌNH HUỐNG KHẨN CẤP'],
+              content:
+                  'Truy cập FEMA. Xả nước từ bình nước nóng trong nhà. Xem xét cách lọc nước đục trong các容器 sạch.',
+              locations: [(page: 2, itemRef: '#/texts/8')],
+            ),
+          ],
+        );
+
+        final result = pack.search('cách lọc nước trong rừng');
+        expect(result, isNotNull);
+        expect(result!.answerText, contains('Đun sôi nước'));
+        expect(result.answerText, isNot(contains('FEMA')));
+        expect(result.answerText, isNot(contains('容器')));
+      },
+    );
   });
 
   group('survivalChatAccountProvider role access', () {
