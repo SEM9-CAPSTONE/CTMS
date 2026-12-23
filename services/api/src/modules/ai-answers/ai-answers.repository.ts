@@ -10,12 +10,15 @@ import {
 } from "./ai-answers.types";
 import type { FeedbackRating } from "./ai-feedback.policy";
 
+import type { ChatWebSource } from "./chat-web-search";
+
 export type ChatTurn = {
 	answer_id?: string | null;
 	request_hash: string;
 	conversation_id: string;
 	question: string;
 	general_answer: string | null;
+	web_sources?: ChatWebSource[] | null;
 };
 
 @Injectable()
@@ -87,11 +90,11 @@ export class AiAnswersRepository {
 		);
 		if (signal.aborted) throw signal.reason;
 		const written: Array<{ request_id: string }> = await manager.query(
-			`INSERT INTO ai_chat_turns(user_id,request_id,request_hash,conversation_id,question,general_answer,answer_id)
-			 VALUES($1,$2,$3,$4,$5,$6,$7)
+			`INSERT INTO ai_chat_turns(user_id,request_id,request_hash,conversation_id,question,general_answer,answer_id,web_sources)
+			 VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
 			 ON CONFLICT(user_id,request_id) DO UPDATE SET request_hash=excluded.request_hash,
 			   conversation_id=excluded.conversation_id, question=excluded.question,
-			   general_answer=excluded.general_answer, answer_id=excluded.answer_id,
+			   general_answer=excluded.general_answer, answer_id=excluded.answer_id, web_sources=excluded.web_sources,
 			   created_at=excluded.created_at, expires_at=excluded.expires_at,
 			   general_rating=NULL, general_feedback_id=NULL
 			 WHERE ai_chat_turns.expires_at<=clock_timestamp()
@@ -104,6 +107,7 @@ export class AiAnswersRepository {
 				row.question,
 				row.general_answer,
 				answerId,
+				row.web_sources ? JSON.stringify(row.web_sources) : null,
 			]
 		);
 		if (written.length !== 1) throw new Error("AI chat request is already recorded");

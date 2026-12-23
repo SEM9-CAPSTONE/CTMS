@@ -423,6 +423,50 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('shows dated public web links in a conversation reply', (
+    tester,
+  ) async {
+    await open(tester, conversationV2: true);
+    final controller = container.read(survivalChatControllerProvider.notifier);
+    expect(controller.send('Tin sạt lở Bạch Mã hôm nay'), isTrue);
+    await tester.pumpAndSettle();
+    transport.reply(0, {
+      'status': 'CONVERSATION',
+      'answer': 'Mình tìm thấy các bài dưới đây.',
+      'sources': [],
+      'webSources': [
+        {
+          'url': 'https://example.com/bach-ma',
+          'title': 'Báo cáo sạt lở tại Bạch Mã',
+          'publishedDate': '2026-12-24',
+        },
+        {
+          'url': 'javascript:void(0)',
+          'title': 'Invalid link',
+          'publishedDate': '2026-12-24',
+        },
+      ],
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Báo cáo sạt lở tại Bạch Mã'), findsOneWidget);
+    expect(find.text('example.com · 24/12/2026'), findsOneWidget);
+    expect(find.text('Invalid link'), findsNothing);
+  });
+
+  testWidgets('does not use the offline model for current public news', (
+    tester,
+  ) async {
+    final model = _LocalModel();
+    await open(tester, model: model);
+    network.online = false;
+    final controller = container.read(survivalChatControllerProvider.notifier);
+    expect(controller.send('Tin sạt lở Bạch Mã hôm nay'), isTrue);
+    await tester.pumpAndSettle();
+    expect(transport.requests, isEmpty);
+    expect(model.requests, 0);
+    expect(find.text('Hãy kết nối mạng để tra cứu thông tin mới trên web.'), findsOneWidget);
+  });
+
   testWidgets('shows and updates ratings on an online conversation reply', (
     tester,
   ) async {
@@ -1599,6 +1643,31 @@ void main() {
             ?.sources,
         isNotEmpty,
       );
+    },
+  );
+
+  testWidgets(
+    'shows cited general guidance alongside SOS for an accident report',
+    (tester) async {
+      await open(tester, conversationV2: true);
+      final controller = container.read(
+        survivalChatControllerProvider.notifier,
+      );
+      expect(controller.send('tôi bị tai nạn'), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('Gọi 115'), findsOneWidget);
+      expect(find.textContaining('bạn vừa gặp chuyện gì'), findsOneWidget);
+      expect(
+        find.text('Đang tìm hướng dẫn phù hợp trong tài liệu…'),
+        findsOneWidget,
+      );
+      expect(transport.requests.single.path, '/ai/chat/v2/emergency-guidance');
+      transport.reply(0, answered);
+      await tester.pumpAndSettle();
+      expect(find.text('Gọi 115'), findsOneWidget);
+      expect(find.textContaining('bạn vừa gặp chuyện gì'), findsOneWidget);
+      expect(find.text(answerText), findsOneWidget);
+      expect(find.text('Nguồn tham khảo (1)'), findsOneWidget);
     },
   );
 

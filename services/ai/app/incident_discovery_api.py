@@ -9,6 +9,7 @@ import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -32,7 +33,64 @@ router = APIRouter()
 # Bounded concurrently across discovery jobs in this AI process.
 _spatial_slots = asyncio.Semaphore(3)
 _itinerary_slots = asyncio.Semaphore(2)
+_chat_web_slots = asyncio.Semaphore(3)
 _CONTINUATION_MAX_BYTES = 262144
+
+
+class ChatWebSearchRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=300)
+    window: Literal["TODAY", "YESTERDAY", "WEEK", "MONTH"]
+
+
+@router.post("/internal/chat-web-search", dependencies=[Depends(require_token)])
+async def chat_web_search(payload: ChatWebSearchRequest):
+    key = os.getenv("TAVILY_API_KEY")
+    if not key:
+        raise HTTPException(status_code=503, detail="Web search unavailable")
+
+    today = datetime.now(timezone(timedelta(hours=7))).date()
+    last = today - timedelta(days=1) if payload.window == "YESTERDAY" else today
+    first = last - timedelta(days={"WEEK": 6, "MONTH": 29}.get(payload.window, 0))
+    try:
+        async with asyncio.timeout(8), _chat_web_slots, httpx.AsyncClient(
+            timeout=7, follow_redirects=False, trust_env=False
+        ) as client:
+            _, response = await request(
+                client, "POST", SEARCH, retries=0,
+                headers={"Authorization": "Bearer " + key},
+                json={
+                    "query": payload.question,
+                    "topic": "news",
+                    "search_depth": "basic",
+                    "max_results": 8,
+                    "start_date": (first - timedelta(days=1)).isoformat(),
+                    "end_date": (last + timedelta(days=1)).isoformat(),
+                    "include_published_date": True,
+                    "include_answer": False,
+                    "include_raw_content": False,
+                    "exclude_domains": list(RESTRICTED_LINK_DOMAINS),
+                },
+            )
+            rows = response.json().get("results") if response is not None and response.is_success else None
+        if not isinstance(rows, list):
+            raise ValueError("Missing web results")
+    except (ValueError, AttributeError, TimeoutError):
+        raise HTTPException(status_code=503, detail="Web search unavailable") from None
+
+    sources = {}
+    for row in rows[:8]:
+        if not isinstance(row, dict) or not isinstance(row.get("title"), str):
+            continue
+        url, _ = discovery_url(row.get("url"))
+        published = publication_date(row.get("published_date"))
+        title = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", row["title"]).split())[:200]
+        if (
+            not url or len(url) > 1000 or not access_article_link(url) or not title
+            or not published or not first.isoformat() <= published <= last.isoformat()
+        ):
+            continue
+        sources.setdefault(url, {"url": url, "title": title, "publishedDate": published})
+    return {"sources": list(sources.values())[:5]}
 
 
 def continuation_encode(location, aliases, hits, result, quota_blocked, secret):

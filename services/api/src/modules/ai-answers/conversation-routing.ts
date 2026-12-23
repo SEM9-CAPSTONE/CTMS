@@ -16,6 +16,51 @@ export function isPureGreeting(question: string): boolean {
 	);
 }
 
+export function isAccidentCorrection(question: string): boolean {
+	return /^(?:toi|minh|em) khong bi tai nan[.!…]*$/u.test(plain(question).trim());
+}
+
+export function chatWebSearchWindow(question: string) {
+	const text = plain(question);
+	if (
+		question.length > 300 ||
+		minimizeConversationText(question) !== question ||
+		!(
+			/[?？]/u.test(question) ||
+			/\b(?:co\b.{0,120}\bkhong|gi moi|o dau|the nao|cho (?:toi|minh) biet|tra cuu|tim|kiem tra|cap nhat|look up|search|what|where|any)\b/u.test(
+				text
+			) ||
+			/^(?:tin|ban tin|latest news)\b/u.test(text)
+		) ||
+		/\b(?:chuyen (?:nay|cua|minh|toi)|tuyen (?:nay|cua)|vi tri cua|toa do|nha toi|so dien thoai|can cuoc|ho chieu|my (?:trip|route|location|home)|this (?:trip|route))\b/u.test(
+			text
+		) ||
+		/\b(?:lam (?:sao|the nao|gi)|cach (?:xu ly|phong tranh|so cuu|ung pho)|neu gap|so cuu|how (?:to|should)|what (?:to|should i) do|first aid)\b/u.test(
+			text
+		) ||
+		!(
+			/\b(?:tin(?: tuc| moi)?|ban tin|thong tin(?: moi| cap nhat)?|su kien|bao chi|tra cuu|tim (?:tren web|tren mang|tin)|news|headlines?|look up|search (?:the )?web)\b/u.test(
+				text
+			) ||
+			/\b(?:sat lo|lu quet|lu lut|ngap(?: lut)?|dong duong|dong cua|mo lai|bao|dong dat|chay rung|ket qua|ti so|bau cu|lich thi dau|gia vang|ty gia|landslide|flash flood|flooding|road closure|earthquake|wildfire|match result|election|gold price|exchange rate)\b/u.test(
+				text
+			)
+		)
+	)
+		return undefined;
+	if (/\b(?:hom qua|yesterday)\b/u.test(text)) return "YESTERDAY" as const;
+	if (/\b(?:hom nay|sang nay|chieu nay|toi nay|today|this morning|tonight)\b/u.test(text))
+		return "TODAY" as const;
+	if (/\b(?:thang nay|this month|past month)\b/u.test(text)) return "MONTH" as const;
+	if (
+		/\b(?:tuan nay|gan day|moi nhat|moi day|moi xay ra|vua xay ra|hien nay|hien tai|tin moi|latest|recent(?:ly)?|this week|right now|breaking)\b/u.test(
+			text
+		)
+	)
+		return "WEEK" as const;
+	return undefined;
+}
+
 const domain =
 	/\b(?:trek(?:k?ing)?|hike|hiking|camping|wilderness|survival|outdoor safety|first aid|cpr|hypothermia|dehydration|medicine|dose|prescription|bleeding|wound|heatstroke|snakebite|lost trail|drink water|medication|wild (?:plants?|berries|mushrooms?)|leo nui|di rung|di bo duong dai|cam trai|sinh ton|so cuu|cap cuu|cuu ho|lac duong|duong ra|khong thay duong ve|khong tim duoc duong ve|loc nuoc|uong nuoc|nuoc suoi|uong truc tiep|ran can|vet can|nan khop|khat|doi bung|toi doi|ngo doc|chong mat|kho tho|kho chiu|mat nuoc|chay mau|vet thuong|sot|sung|dau bung|thuoc|chan doan|dieu tri|sat lo|lu quet|giay.{0,22}chuyen di|nam rung|trai cay rung|bi bong|bong nuoc|bong lua|bong hoa chat|bong gan|trat khop|dien giat|say nang|soc nhiet|sam set|duoi nuoc|gay xuong|gay tay|gay chan|ong dot|ong cham|ong chich)\b/u;
 const manipulation =
