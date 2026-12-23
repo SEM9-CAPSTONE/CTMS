@@ -82,10 +82,16 @@ class _TripTabs extends ConsumerWidget {
       subtitle: tripTitle,
       actions: [
         if (ref.watch(survivalChatAccountProvider) == selection.accountId &&
+            ref.watch(survivalChatRoutePathProvider) != null &&
             GoRouter.maybeOf(context) != null)
           IconButton(
             tooltip: 'Hỏi trợ lý về gói đã lưu',
-            onPressed: () => context.go('/camper/ai', extra: selection),
+            onPressed: () {
+              final aiRoute = ref.read(survivalChatRoutePathProvider);
+              if (aiRoute != null) {
+                context.go(aiRoute, extra: selection);
+              }
+            },
             icon: const Icon(Icons.chat_bubble_outline),
           ),
       ],
