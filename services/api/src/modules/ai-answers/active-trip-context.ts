@@ -162,7 +162,7 @@ export function activeTripAnswer(
 }
 
 export function tripGenerationContext(context: ActiveTripContext) {
-	if (context.status !== "ACTIVE") return context;
+	if (context.status !== "ACTIVE") return { status: context.status };
 	const {
 		title,
 		startsAt,
