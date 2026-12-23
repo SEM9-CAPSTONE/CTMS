@@ -1230,3 +1230,66 @@ def test_translate_chunks_falls_back_from_groq_to_gemini_and_filters_ids(monkeyp
     }]
     assert any("api.groq.com" in u for u in visited)
     assert any("generativelanguage.googleapis.com" in u for u in visited)
+
+
+def test_groq_estimated_token_budget_falls_back_to_gemini_exact_count(monkeypatch):
+    monkeypatch.setenv("AI_SURVIVAL_PROVIDER", "groq")
+    monkeypatch.setenv("AI_SURVIVAL_MODEL", "qwen/qwen3.8-27b")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_PROVIDER", "gemini")
+    monkeypatch.setenv("AI_SURVIVAL_FALLBACK_MODEL", "gemini-3.1-flash-lite")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("AI_SURVIVAL_SERVICE_TOKEN", headers["X-CTMS-Survival-Token"])
+
+    chunk_id = "aaaaaaaa-1111-4111-8111-111111111111"
+    visited = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        visited.append(str(request.url))
+        if request.url.path.endswith(":countTokens"):
+            return httpx.Response(200, json={"totalTokens": 2400})
+        body = json.loads(request.content)
+        is_verification = "answerText" in body["messages"][1]["content"]
+        content = (
+            '{"supported":true}'
+            if is_verification
+            else json.dumps({
+                "status": "ANSWERED",
+                "answerText": "Để lắng và lọc nước qua vải sạch rồi đun sôi ít nhất 1 phút.",
+                "usedEvidenceIds": [chunk_id],
+            })
+        )
+        return httpx.Response(200, json={
+            "model": "gemini-3.1-flash-lite",
+            "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+        })
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        survival_answers.httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_client(*args, transport=transport, **kwargs),
+    )
+
+    large_content = ("Boil water for at least 1 minute after filtering through clean cloth. " * 155).strip()
+    response = client.post(
+        endpoint,
+        headers=headers,
+        json={
+            "question": "cách lọc nước trong rừng",
+            "locale": "vi",
+            "evidence": [{
+                "chunkId": chunk_id,
+                "locale": "vi",
+                "headings": ["Khử trùng nước uống"],
+                "content": large_content,
+            }],
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "ANSWERED"
+    assert "đun sôi" in data["answerText"].lower()
+    assert any("generativelanguage.googleapis.com" in u for u in visited)
+    assert not any("api.groq.com" in u for u in visited)

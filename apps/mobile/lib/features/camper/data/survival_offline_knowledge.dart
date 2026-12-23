@@ -182,9 +182,12 @@ const List<List<String>> _survivalSynonymGroups = [
   [
     'loc nuoc',
     'dun soi',
+    'dun soi nuoc',
     'nuoc uong',
     'nuoc suoi',
     'khu trung nuoc',
+    'nuoc da duoc khu trung',
+    'vien khu trung nuoc',
     'vien loc',
     'chlorine',
     'water filter',
@@ -380,16 +383,14 @@ const List<List<String>> _survivalSynonymGroups = [
   [
     'ha duong huyet',
     'tut duong huyet',
-    'hen suyen',
-    'con hen',
-    'co giat',
-    'dong kinh',
-    'di ung nang',
-    'soc phan ve',
-    'asthma',
-    'seizure',
-    'anaphylaxis',
+    'duong huyet thap',
+    'tieu duong',
+    'hypoglycemia',
+    'low blood sugar',
   ],
+  ['hen suyen', 'con hen', 'suyen', 'asthma'],
+  ['co giat', 'dong kinh', 'seizure', 'epilepsy'],
+  ['di ung nang', 'soc phan ve', 'anaphylaxis'],
   [
     'thu rung',
     'dong vat hoang da',
@@ -424,7 +425,6 @@ const List<List<String>> _survivalSynonymGroups = [
     'dia can',
     'ong dot',
     'con trung',
-    'soc phan ve',
     'leech',
   ],
   ['lu quet', 'lu ong', 'vuot suoi', 'loi suoi', 'nuoc dang', 'flash flood'],
@@ -688,6 +688,7 @@ String cleanOfflineDisplayText(String raw) {
       continue;
     }
     var cleaned = rawLine
+        .replaceAll('容器', ' bình chứa ')
         .replaceAll(_inlineParenFigureRef, '')
         .replaceAll(_inlinePhraseFigureRef, '')
         .replaceAll(_trailingFigureRef, '')
@@ -1166,9 +1167,9 @@ class SurvivalOfflineKnowledgePack {
 
       if (_isActionableFirstAidQuery(normalizedQuery)) {
         if (_isTheoryOnlyHeading(doc.normalizedHeadings)) {
-          score -= 5.0;
+          score -= 10.0;
         } else if (_isTreatmentHeadingOrBody(doc)) {
-          score += 5.0;
+          score += 6.0;
         }
       }
 
@@ -1528,27 +1529,29 @@ bool _isOutlineOrCoverChunk(_IndexedDoc doc) {
 }
 
 final _actionableQueryPattern = RegExp(
-  r'\b(?:so cuu|cap cuu|xu ly|xu tri|lam sao|lam gi|cach|huong dan|first aid|how to|treat)\b',
+  r'\b(?:so cuu|cap cuu|xu ly|xu tri|lam sao|lam gi|cach|huong dan|loc nuoc|khu trung nuoc|dun soi|first aid|how to|treat)\b',
 );
 
 bool _isActionableFirstAidQuery(String normalizedQuery) =>
     _actionableQueryPattern.hasMatch(normalizedQuery);
 
 final _theoryOnlyHeadingPattern = RegExp(
-  r'^(?:\d+\s+)?(?:dinh nghia|nguyen nhan|phan loai|khai niem|tong quan|dich te)\b',
+  r'^(?:\d+\s+)?(?:dinh nghia|nguyen nhan|phan loai|khai niem|tong quan|dich te|huong dan bo sung|thong tin bo sung|additional\b)|^khu trung khan cap nuoc uong$',
 );
 
 bool _isTheoryOnlyHeading(String normalizedHeadings) =>
     _theoryOnlyHeadingPattern.hasMatch(normalizedHeadings.trim());
 
 final _treatmentHeadingPattern = RegExp(
-  r'\b(?:xu tri|xu ly|so cuu|cap cuu|huong dan|cach lam|tien hanh|co dinh|chan thuong nghiem trong|gay xuong va chan thuong)\b',
+  r'\b(?:xu tri|xu ly|so cuu|cap cuu|cach lam|tien hanh|co dinh|chan thuong nghiem trong|gay xuong va chan thuong|khu trung dung cach|phuong phap khu trung)\b',
 );
 
 bool _isTreatmentHeadingOrBody(_IndexedDoc doc) =>
     _treatmentHeadingPattern.hasMatch(doc.normalizedHeadings) ||
     doc.normalizedBody.contains('buoc 1') ||
-    doc.normalizedBody.contains('co dinh');
+    doc.normalizedBody.contains('co dinh') ||
+    (doc.normalizedBody.contains('dun soi') &&
+        doc.normalizedBody.contains('loc qua'));
 
 final _vietnameseDiacriticPattern = RegExp(
   r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]',

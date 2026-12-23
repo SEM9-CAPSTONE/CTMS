@@ -834,8 +834,8 @@ async def _request_completion_single(
                 request[output_token_parameter(provider)] = 768
             elif stage == "verification" and request[output_token_parameter(provider)] < 256:
                 request[output_token_parameter(provider)] = 256
-        # Conservative upper-bound token estimate for Vietnamese/English without an extra HTTP call.
-        tokens = max(1, (len(prompt) + len(evidence)) // 2)
+        # Conservative token estimate for Vietnamese/English without an extra HTTP call.
+        tokens = max(1, (len(prompt) + len(evidence)) // 3)
     elif provider == "gemini":
         root = "https://generativelanguage.googleapis.com/v1beta"
         url = f"{root}/openai/chat/completions"
@@ -1034,7 +1034,8 @@ async def generate_answer(
         if 800 <= primary_cap_ms <= 16000:
             primary_budget_ms = min(primary_budget_ms, max(primary_cap_ms, round(timeout * 500)))
     try:
-        return await _generate_answer_once(
+        probe_reasons = include_reasons or (provider == "groq" and cross_fallback is not None)
+        primary_result = await _generate_answer_once(
             payload,
             provider=provider,
             model=model,
@@ -1042,9 +1043,44 @@ async def generate_answer(
             timeout=primary_budget_ms / 1000,
             include_trace=include_trace,
             prompt_version=prompt_version,
-            include_reasons=include_reasons,
+            include_reasons=probe_reasons,
             use_verification_override=True,
         )
+        if (
+            provider == "groq"
+            and cross_fallback is not None
+            and primary_result.get("status") == "INSUFFICIENT_CONTEXT"
+            and primary_result.get("reason") == "GENERATION_TOKEN_BUDGET"
+        ):
+            remaining_ms = round((total_deadline - asyncio.get_running_loop().time()) * 1000)
+            if remaining_ms >= 1000:
+                logger.warning(
+                    "survival_cross_provider_fallback stage=answer primary_provider=%s primary_model=%s fallback_provider=%s fallback_model=%s status=TOKEN_ESTIMATE remaining_ms=%s",
+                    provider,
+                    model,
+                    cross_fallback[0],
+                    cross_fallback[1],
+                    remaining_ms,
+                )
+                return await _generate_answer_once(
+                    payload,
+                    provider=cross_fallback[0],
+                    model=cross_fallback[1],
+                    key=cross_fallback[2],
+                    timeout=remaining_ms / 1000,
+                    include_trace=include_trace,
+                    prompt_version=prompt_version,
+                    include_reasons=include_reasons,
+                    use_verification_override=False,
+                )
+        if (
+            probe_reasons
+            and not include_reasons
+            and primary_result.get("status") == "INSUFFICIENT_CONTEXT"
+            and "reason" in primary_result
+        ):
+            primary_result = {k: v for k, v in primary_result.items() if k != "reason"}
+        return primary_result
     except HTTPException as error:
         remaining_ms = round((total_deadline - asyncio.get_running_loop().time()) * 1000)
         if (
