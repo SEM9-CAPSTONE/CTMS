@@ -331,11 +331,13 @@ export class TrailReadError extends Error {
 	}
 }
 type Snapshot = { stamp: number; elements: Element[] };
-function usableSnapshot(data: Snapshot, now = Date.now()) {
+const REFERENCE_FALLBACK_MAX_AGE_MS = 7 * 86400000;
+type TrailElements = Element[] & { stamp: number; referenceFromSnapshot?: boolean };
+function usableSnapshot(data: Snapshot, now = Date.now(), maxAgeMs = 86400000) {
 	return (
 		Number.isFinite(data?.stamp) &&
 		data.stamp <= now &&
-		now - data.stamp < 86400000 &&
+		now - data.stamp < maxAgeMs &&
 		Array.isArray(data.elements) &&
 		data.elements.length <= 18000 &&
 		data.elements.every(
@@ -474,7 +476,7 @@ export class TrailNetwork {
 		}
 	}
 	private cache = new Map<string, { expires: number; data: Element[] & { stamp: number } }>();
-	private pending = new Map<string, Promise<Element[] & { stamp: number }>>();
+	private pending = new Map<string, Promise<TrailElements>>();
 	/** Independently mapped POIs in the confirmed area, including nodes not on a trail edge.
 	 * A bbox is a search bound, not proof of park membership or pedestrian access. */
 	async discoverPoints(center: number[], bbox: number[]): Promise<MappedDestination[]> {
@@ -776,6 +778,24 @@ export class TrailNetwork {
 						.catch((secondary) => {
 							throw new TrailReadError(primary, discoveryFailure(secondary));
 						});
+				})
+				.catch(async (error) => {
+					if (!roadIndex || !referenceBbox) throw error;
+					const previous = await indexedRoads(
+						roadIndex,
+						referenceBbox,
+						roads,
+						approachNames,
+						REFERENCE_FALLBACK_MAX_AGE_MS
+					).catch(() => undefined);
+					if (!previous || !usableSnapshot(previous, Date.now(), REFERENCE_FALLBACK_MAX_AGE_MS))
+						throw error;
+					return { ...previous, referenceFromSnapshot: true };
+				});
+			if ("referenceFromSnapshot" in snapshot)
+				return Object.assign(snapshot.elements, {
+					stamp: snapshot.stamp,
+					referenceFromSnapshot: true,
 				});
 			if (
 				this.store &&

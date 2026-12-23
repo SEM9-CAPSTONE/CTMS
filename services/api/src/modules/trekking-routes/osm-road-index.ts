@@ -23,7 +23,8 @@ export async function indexedRoads(
 	directory: string,
 	bounds: number[],
 	roads: string[],
-	approaches: string[]
+	approaches: string[],
+	maxAgeMs = 86400000
 ) {
 	const manifest = join(directory, "manifest.json");
 	if ((await stat(manifest)).size > 1024 * 1024) return;
@@ -34,7 +35,7 @@ export async function indexedRoads(
 		!/^roads-[a-z0-9_-]+$/.test(folder) ||
 		!Number.isFinite(stamp) ||
 		stamp > Date.now() ||
-		Date.now() - stamp >= 86400000
+		Date.now() - stamp >= maxAgeMs
 	)
 		return;
 	const loaded = new Set<string>();

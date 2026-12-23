@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { Redis } from "ioredis";
 import type { DataSource } from "typeorm";
 import type { GeoLineString } from "../trekking-routes/entities/trekking-route.entity";
 import { type Element, TrailReadError, discoveryFailure } from "../trekking-routes/trail-network";
@@ -920,6 +922,7 @@ export type SearchReferenceDiagnostic = {
 	sourceDomains: number;
 	status:
 		| "RESOLVED"
+		| "CACHED_REFERENCE"
 		| "ROAD_REFERENCE_ONLY"
 		| "OSM_UNAVAILABLE"
 		| "INVALID_BOUNDS"
@@ -936,6 +939,27 @@ export type SearchReferenceDiagnostic = {
 	providerFallbackFailure?: string;
 	accuracyKind?: SpatialIncident["accuracyKind"];
 };
+
+const CHAINAGE_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
+type ChainageCache = Pick<Redis, "get" | "set" | "del">;
+
+async function readCachedChainage(store: ChainageCache, key: string) {
+	try {
+		const raw = await store.get(key);
+		if (!raw) return;
+		const cached = JSON.parse(raw) as { place: SpatialResolution; estimatedOrigin?: string };
+		if (
+			isSafetyGeometry(cached.place?.geometry) &&
+			cached.place.geometry.type === "Point" &&
+			(!cached.place.uncertaintyGeometry || isSafetyGeometry(cached.place.uncertaintyGeometry)) &&
+			https(cached.place.referenceUrl) &&
+			(!cached.place.referenceUrls || cached.place.referenceUrls.every(https))
+		)
+			return cached;
+	} catch {
+		// A missing or unreadable cache cannot establish a location.
+	}
+}
 
 /** Independently map search lookup keys, never incident facts or closures. */
 function approachEvidence(road: string, scope: string, tokens: SearchCalibrationToken[]) {
@@ -1075,10 +1099,14 @@ export async function resolveDiscoverySearchReferences(
 		mentionedChainageMeters?: number[];
 	}[],
 	bbox?: number[],
-	readOsm?: (roads: string[], approaches?: string[]) => Promise<Element[]>,
+	readOsm?: (
+		roads: string[],
+		approaches?: string[]
+	) => Promise<Element[] & { referenceFromSnapshot?: boolean }>,
 	diagnostics?: SearchReferenceDiagnostic[],
 	calibrationRoutes: RouteChainageContext[] = [],
-	calibrationTokens: SearchCalibrationToken[] = []
+	calibrationTokens: SearchCalibrationToken[] = [],
+	chainageCache?: ChainageCache
 ): Promise<SpatialIncident[]> {
 	const [name, admin] = (scope ?? "").split("|");
 	if (!name || !admin) return [];
@@ -1126,7 +1154,7 @@ export async function resolveDiscoverySearchReferences(
 	const lookupRoads = [
 		...new Map(ranked.map((g) => [roadReferenceKey(g.road), g.road])).values(),
 	].slice(0, 3);
-	let osm: Promise<Element[]> | undefined;
+	let osm: ReturnType<NonNullable<typeof readOsm>> | undefined;
 	const result: SpatialIncident[] = [];
 	for (const group of ranked) {
 		const diagnostic: SearchReferenceDiagnostic = {
@@ -1140,6 +1168,8 @@ export async function resolveDiscoverySearchReferences(
 			const { road, meters } = group;
 			let roadOnly = false;
 			let estimatedOrigin: string | undefined;
+			let usedCachedReference = false;
+			let osmReferenceKey: string | undefined;
 			let place = await resolveSpatialReference(
 				db,
 				name,
@@ -1188,6 +1218,16 @@ export async function resolveDiscoverySearchReferences(
 					diagnostic.status = "LOOKUP_BUDGET";
 					continue;
 				}
+				const cacheKey = `ctms:incident-chainage:v1:${createHash("sha256")
+					.update(
+						JSON.stringify([
+							primary,
+							roadReferenceKey(road),
+							meters,
+							process.env.ROUTE_OSM_REUSE_POLICY,
+						])
+					)
+					.digest("hex")}`;
 				const selected = calibrationRoutes.some(
 					(r) => ["MAPTILER", "OSM"].includes(r.source ?? "") && r.geometry === line
 				);
@@ -1213,79 +1253,98 @@ export async function resolveDiscoverySearchReferences(
 				});
 				if (!elements) {
 					diagnostic.status = "OSM_UNAVAILABLE";
-					continue;
-				}
-				const nodes = elements.filter(
-					(element) => element.type !== "way" || !!element.tags?.highway
-				);
-				const mappedWays = nodes.filter(
-					(way) =>
-						way.type === "way" &&
-						!!way.tags?.highway &&
-						way.tags.area !== "yes" &&
-						roadReferenceMatches(way.tags, road)
-				);
-				const roadNodes = new Set(mappedWays.flatMap((way) => way.nodes ?? []));
-				diagnostic.mappedWays = mappedWays.length;
-				diagnostic.mappedMilestones = nodes.filter(
-					(node) =>
-						roadNodes.has(node.id) &&
-						!!referenceNode(node, bbox) &&
-						milestoneMeters(node.tags ?? {}) !== undefined
-				).length;
-				diagnostic.status = mappedWays.length ? "CHAINAGE_UNCALIBRATED" : "ROAD_NOT_MAPPED";
-				place =
-					resolveOsmIncidentReference(nodes, bbox, {
-						sourceUrl: [...group.urls.values()][0],
-						location: `Km${Math.floor(meters / 1000)}+${meters % 1000}`,
-						affectedRoadOrTrail: road,
-					}) ?? (await resolveOsmRoadReference(db, nodes, bbox, road, { fromMeters: meters }));
-				const approach = selected && approachEvidence(road, primary, calibrationTokens);
-				if (!place && approach && !mappedWays.length) {
-					place = await approachPoint(db, nodes, line, approach, meters);
-					if (place) estimatedOrigin = approach.highway.toUpperCase();
-				}
-				// When chainage calibration is missing, the actual mapped named road
-				// is still useful as reference coverage, never as a hazard footprint.
-				if (!place && mappedWays.length) {
-					const graph = osmRoadGraph(nodes, bbox, road);
-					if (graph) {
-						const ends = [...graph.adjacent].filter(([, neighbors]) => neighbors.size === 1);
-						const path =
-							ends.length === 2 &&
-							[...graph.adjacent.values()].every((neighbors) => neighbors.size <= 2)
-								? uniqueRoadPath(graph, ends[0][0], ends[1][0])
-								: undefined;
-						if (path && path.length === graph.adjacent.size) {
-							const coordinates = path.map((id) => {
-								const node = graph.nodes.get(id);
+					const cached = chainageCache && (await readCachedChainage(chainageCache, cacheKey));
+					if (!cached) continue;
+					place = cached.place;
+					estimatedOrigin = cached.estimatedOrigin;
+					usedCachedReference = true;
+				} else {
+					usedCachedReference = elements.referenceFromSnapshot === true;
+					if (!usedCachedReference) osmReferenceKey = cacheKey;
+					const nodes = elements.filter(
+						(element) => element.type !== "way" || !!element.tags?.highway
+					);
+					const mappedWays = nodes.filter(
+						(way) =>
+							way.type === "way" &&
+							!!way.tags?.highway &&
+							way.tags.area !== "yes" &&
+							roadReferenceMatches(way.tags, road)
+					);
+					const roadNodes = new Set(mappedWays.flatMap((way) => way.nodes ?? []));
+					diagnostic.mappedWays = mappedWays.length;
+					diagnostic.mappedMilestones = nodes.filter(
+						(node) =>
+							roadNodes.has(node.id) &&
+							!!referenceNode(node, bbox) &&
+							milestoneMeters(node.tags ?? {}) !== undefined
+					).length;
+					diagnostic.status = mappedWays.length ? "CHAINAGE_UNCALIBRATED" : "ROAD_NOT_MAPPED";
+					place =
+						resolveOsmIncidentReference(nodes, bbox, {
+							sourceUrl: [...group.urls.values()][0],
+							location: `Km${Math.floor(meters / 1000)}+${meters % 1000}`,
+							affectedRoadOrTrail: road,
+						}) ?? (await resolveOsmRoadReference(db, nodes, bbox, road, { fromMeters: meters }));
+					const approach = selected && approachEvidence(road, primary, calibrationTokens);
+					if (!place && approach && !mappedWays.length) {
+						place = await approachPoint(db, nodes, line, approach, meters);
+						if (place) estimatedOrigin = approach.highway.toUpperCase();
+					}
+					// When chainage calibration is missing, the actual mapped named road
+					// is still useful as reference coverage, never as a hazard footprint.
+					if (!place && mappedWays.length) {
+						const graph = osmRoadGraph(nodes, bbox, road);
+						if (graph) {
+							const ends = [...graph.adjacent].filter(([, neighbors]) => neighbors.size === 1);
+							const path =
+								ends.length === 2 &&
+								[...graph.adjacent.values()].every((neighbors) => neighbors.size <= 2)
+									? uniqueRoadPath(graph, ends[0][0], ends[1][0])
+									: undefined;
+							if (path && path.length === graph.adjacent.size) {
+								const coordinates = path.map((id) => {
+									const node = graph.nodes.get(id);
 
-								if (!node) {
-									throw new Error(`Missing road graph node: ${id}`);
+									if (!node) {
+										throw new Error(`Missing road graph node: ${id}`);
+									}
+
+									return node.point;
+								});
+								const geometry: SafetyGeometry = { type: "LineString", coordinates };
+								const [check] = await db.query(
+									"WITH x AS (SELECT ST_GeomFromGeoJSON($1::text) g) SELECT ST_IsValid(g) AND ST_IsSimple(g) AND ST_Length(g::geography)>0 AS valid FROM x",
+									[JSON.stringify(geometry)]
+								);
+								if (check?.valid === true) {
+									roadOnly = true;
+									const refs = mappedWays
+										.slice(0, 3)
+										.map((way) => `https://www.openstreetmap.org/way/${way.id}`);
+									place = {
+										geometry,
+										precision: "APPROXIMATE_SEGMENT",
+										geometryRole: "REFERENCE_COVERAGE",
+										accuracyKind: "NAMED_ROAD_SECTION",
+										referenceUrl: refs[0],
+										referenceUrls: refs,
+									};
 								}
-
-								return node.point;
-							});
-							const geometry: SafetyGeometry = { type: "LineString", coordinates };
-							const [check] = await db.query(
-								"WITH x AS (SELECT ST_GeomFromGeoJSON($1::text) g) SELECT ST_IsValid(g) AND ST_IsSimple(g) AND ST_Length(g::geography)>0 AS valid FROM x",
-								[JSON.stringify(geometry)]
-							);
-							if (check?.valid === true) {
-								roadOnly = true;
-								const refs = mappedWays
-									.slice(0, 3)
-									.map((way) => `https://www.openstreetmap.org/way/${way.id}`);
-								place = {
-									geometry,
-									precision: "APPROXIMATE_SEGMENT",
-									geometryRole: "REFERENCE_COVERAGE",
-									accuracyKind: "NAMED_ROAD_SECTION",
-									referenceUrl: refs[0],
-									referenceUrls: refs,
-								};
+							} else diagnostic.status = "AMBIGUOUS_ROAD";
+						}
+					}
+					if ((!place || place.geometry.type !== "Point") && chainageCache) {
+						if (usedCachedReference) {
+							const cached = await readCachedChainage(chainageCache, cacheKey);
+							if (cached) {
+								place = cached.place;
+								estimatedOrigin = cached.estimatedOrigin;
+								roadOnly = false;
 							}
-						} else diagnostic.status = "AMBIGUOUS_ROAD";
+						} else {
+							await chainageCache.del(cacheKey).catch(() => undefined);
+						}
 					}
 				}
 			}
@@ -1303,7 +1362,20 @@ export async function resolveDiscoverySearchReferences(
 				diagnostic.status = "OUTSIDE_CORRIDOR";
 				continue;
 			}
-			diagnostic.status = roadOnly ? "ROAD_REFERENCE_ONLY" : "RESOLVED";
+			if (osmReferenceKey && place.geometry.type === "Point" && https(place.referenceUrl))
+				await chainageCache
+					?.set(
+						osmReferenceKey,
+						JSON.stringify({ place, estimatedOrigin }),
+						"EX",
+						CHAINAGE_CACHE_TTL_SECONDS
+					)
+					.catch(() => undefined);
+			diagnostic.status = usedCachedReference
+				? "CACHED_REFERENCE"
+				: roadOnly
+					? "ROAD_REFERENCE_ONLY"
+					: "RESOLVED";
 			diagnostic.accuracyKind = place.accuracyKind;
 			result.push({
 				...place,
@@ -1325,9 +1397,13 @@ export async function resolveDiscoverySearchReferences(
 						...group.urls.values(),
 					]),
 				],
-				reason: roadOnly
-					? `Đường được nguồn nhắc đến: ${road}. Chưa xác định được mốc Km${Math.floor(meters / 1000)}+${String(meters % 1000).padStart(3, "0")}. Nét đứt chỉ là đường tham chiếu, không phải phạm vi nguy hiểm.`
-					: `Mốc tham chiếu Km${Math.floor(meters / 1000)}+${String(meters % 1000).padStart(3, "0")} · ${road}. ${estimatedOrigin ? `Vị trí được tính từ nút giao với ${estimatedOrigin}. Chưa xác nhận đây là mốc Km0 chính thức.` : "Có tín hiệu sự cố từ kết quả tìm kiếm. Chưa xác minh vị trí thực tế và hiện trạng."}`,
+				reason:
+					(roadOnly
+						? `Đường được nguồn nhắc đến: ${road}. Chưa xác định được mốc Km${Math.floor(meters / 1000)}+${String(meters % 1000).padStart(3, "0")}. Nét đứt chỉ là đường tham chiếu, không phải phạm vi nguy hiểm.`
+						: `Mốc tham chiếu Km${Math.floor(meters / 1000)}+${String(meters % 1000).padStart(3, "0")} · ${road}. ${estimatedOrigin ? `Vị trí được tính từ nút giao với ${estimatedOrigin}. Chưa xác nhận đây là mốc Km0 chính thức.` : "Có tín hiệu sự cố từ kết quả tìm kiếm. Chưa xác minh vị trí thực tế và hiện trạng."}`) +
+					(usedCachedReference
+						? " Đang dùng dữ liệu định vị đã lưu vì nguồn bản đồ tạm thời gián đoạn."
+						: ""),
 			});
 		} catch {
 			diagnostic.status = "RESOLUTION_ERROR";

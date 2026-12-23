@@ -660,7 +660,8 @@ DO UPDATE SET recorded_at=now() RETURNING id`,
 				: undefined,
 			spatialReferenceDiagnostics,
 			cached.routes,
-			mergedReport.searchCalibrationOverflow ? [] : (mergedReport.searchCalibrationTokens ?? [])
+			mergedReport.searchCalibrationOverflow ? [] : (mergedReport.searchCalibrationTokens ?? []),
+			this.redis
 		);
 		const spatialIncidents = [
 			...official,
