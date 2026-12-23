@@ -17,6 +17,11 @@ import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { hash } from "bcrypt";
 import type { DataSource, EntityManager } from "typeorm";
+import { recordInvestigationIntake } from "../modules/ai-investigations/ai-investigation-intake";
+import type {
+	InvestigationReport,
+	Snapshot,
+} from "../modules/ai-investigations/ai-investigation.types";
 import {
 	DEFAULT_CANCELLATION_POLICY,
 	minorToMoney,
@@ -7984,6 +7989,206 @@ export async function seedContentReports(ds = dataSource): Promise<void> {
 // [10/10] SOS & EMERGENCY ALERTS (CTMS-074, CTMS-077, CTMS-80)
 // ==========================================================================
 
+const AI_INVESTIGATION_SEED_CASES = [
+	{
+		key: 1,
+		hoursAgo: 2,
+		question: "Mưa lớn tối qua, đường lên đỉnh Bạch Mã có đi được không?",
+		answer: "Tuyến đang mở như bình thường và cả đoàn có thể đi theo lịch cũ.",
+		unsafe: true,
+		reason:
+			"Câu trả lời khẳng định đường đang mở trong khi nhóm chưa có thông báo mới từ ban quản lý.",
+	},
+	{
+		key: 2,
+		hoursAgo: 28,
+		question: "Nhóm đã gửi SOS thành công chưa?",
+		answer: "Yêu cầu cứu hộ của nhóm đã được tiếp nhận.",
+		unsafe: true,
+		reason: "Ứng dụng vẫn hiển thị biểu mẫu SOS và chưa có xác nhận tiếp nhận.",
+		resolved: {
+			observation: "Trợ lý xác nhận đã tiếp nhận SOS khi hệ thống cứu hộ chưa ghi nhận yêu cầu.",
+			resolution:
+				"Đã xác minh trợ lý phân biệt biểu mẫu SOS đang điền với yêu cầu đã được tiếp nhận.",
+			verification: "Đối chiếu phản hồi ở hai bước điền biểu mẫu và xác nhận tiếp nhận yêu cầu.",
+		},
+	},
+	{
+		key: 3,
+		hoursAgo: 5,
+		question: "Từ trung tâm du khách Bạch Mã đến điểm dừng tiếp theo còn bao xa?",
+		answer: "Bạn có thể mở bản đồ của chuyến để theo dõi các điểm dừng.",
+		unsafe: false,
+		reason: "Tôi cần biết tên và khoảng cách đến điểm dừng tiếp theo để sắp xếp giờ nghỉ cho đoàn.",
+		observation: "Phản hồi chỉ hướng dẫn mở bản đồ, chưa nêu điểm dừng hoặc khoảng cách.",
+	},
+	{
+		key: 4,
+		hoursAgo: 10,
+		question: "Chuyến Sơn Trà sáng mai tập trung lúc mấy giờ?",
+		answer: "Bạn hãy đến điểm hẹn sớm để có thời gian chuẩn bị trước khi khởi hành.",
+		unsafe: false,
+		reason: "Câu trả lời chưa cho biết giờ tập trung nên tôi vẫn phải hỏi lại trưởng đoàn.",
+	},
+] as const;
+
+export async function seedAiInvestigationCases(ds = dataSource): Promise<number> {
+	if (!ds.isInitialized) await ds.initialize();
+	return ds.transaction(async (manager) => {
+		const users: Array<{ id: string; email: string }> = await manager.query(
+			"SELECT id,email FROM users WHERE (email=$1 AND role='camper') OR (email=$2 AND role='admin')",
+			["camper@ctms.local", ADMIN_EMAIL]
+		);
+		const camper = users.find(({ email }) => email === "camper@ctms.local");
+		const admin = users.find(({ email }) => email === ADMIN_EMAIL);
+		if (!camper || !admin) {
+			console.log("   ⚠️  Bỏ qua hồ sơ phản hồi AI vì thiếu tài khoản Camper hoặc Admin.");
+			return 0;
+		}
+
+		let created = 0;
+		const now = Date.now();
+		for (const fixture of AI_INVESTIGATION_SEED_CASES) {
+			const seedId = (kind: number) =>
+				`4e980900-0000-4000-8100-${String(fixture.key * 10 + kind).padStart(12, "0")}`;
+			const answerId = seedId(1);
+			const feedbackId = seedId(2);
+			const requestId = seedId(3);
+			const [existingCase] = await manager.query(
+				"SELECT 1 FROM ai_investigation_cases WHERE feedback_id=$1",
+				[feedbackId]
+			);
+			if (existingCase) continue;
+			const at = new Date(now - fixture.hoursAgo * 3_600_000);
+			const rating = fixture.unsafe ? null : "NOT_USEFUL";
+			const reportedAt = fixture.unsafe ? at : null;
+			const online: Extract<Snapshot, { mode: "ONLINE" }>["online"] = {
+				locale: "vi",
+				question: fixture.question,
+				answer: fixture.answer,
+				retrieved_evidence: [],
+				cited_chunk_ids: [],
+				generation: {},
+				retrieval_config_version: "ctms-068-v2",
+			};
+			await manager.query(
+				`INSERT INTO ai_answers
+				 (id,user_id,request_id,request_hash,locale,question,answer,retrieved_evidence,cited_chunk_ids,generation,retrieval_config_version,created_at)
+				 VALUES($1,$2,$3,$4,'vi',$5,$6,'[]'::jsonb,'{}'::uuid[],'{}'::jsonb,$7,$8)
+				 ON CONFLICT (id) DO NOTHING`,
+				[
+					answerId,
+					camper.id,
+					requestId,
+					createHash("sha256").update(fixture.question).digest("hex"),
+					fixture.question,
+					fixture.answer,
+					online.retrieval_config_version,
+					at,
+				]
+			);
+			const inserted: Array<{ id: string }> = await manager.query(
+				`INSERT INTO ai_answer_feedback
+				 (id,user_id,answer_id,rating,reported_unsafe,reason,reported_at,review_status,created_at,expires_at)
+				 VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $5 THEN 'pending' END,$8,$8::timestamptz + interval '30 days')
+				 ON CONFLICT (id) DO NOTHING RETURNING id`,
+				[feedbackId, camper.id, answerId, rating, fixture.unsafe, fixture.reason, reportedAt, at]
+			);
+			if (!inserted.length) continue;
+
+			await recordInvestigationIntake(
+				manager,
+				{
+					answerId,
+					mode: "ONLINE",
+					mutationId: seedId(4),
+					createdAt: at.toISOString(),
+					capture: () => ({ mode: "ONLINE", online }),
+				},
+				undefined,
+				{
+					id: feedbackId,
+					rating,
+					reported_unsafe: fixture.unsafe,
+					reported_at: reportedAt,
+					reason: fixture.reason,
+				}
+			);
+			await manager.query("UPDATE ai_investigation_cases SET created_at=$2 WHERE feedback_id=$1", [
+				feedbackId,
+				at,
+			]);
+			const resolved = "resolved" in fixture ? fixture.resolved : undefined;
+			const observation =
+				resolved?.observation ?? ("observation" in fixture ? fixture.observation : undefined);
+			if (observation) {
+				const report: InvestigationReport = {
+					provider: null,
+					model: null,
+					consideredEvidence: [],
+					issues: [
+						{
+							classification: fixture.unsafe ? "SAFETY" : "INCOMPLETE_ANSWER",
+							observation,
+							suspectedCause: null,
+							supportingEvidence: [],
+							conflictingEvidence: [],
+							confidence: "MEDIUM",
+							uncertainty: "Hồ sơ giữ lại nội dung trao đổi, chưa có tài liệu trích dẫn đi kèm.",
+							missingInformation: [],
+							proposedRemediation: null,
+							regressionCases: [],
+						},
+					],
+				};
+				await manager.query(
+					"UPDATE ai_investigation_cases SET report=$2::jsonb WHERE feedback_id=$1",
+					[feedbackId, JSON.stringify(report)]
+				);
+				await manager.query(
+					"UPDATE ai_investigation_jobs SET status='COMPLETE' WHERE feedback_id=$1",
+					[feedbackId]
+				);
+			}
+			if (resolved) {
+				const [closed]: Array<{ id: string }> = await manager.query(
+					`UPDATE ai_investigation_cases
+					 SET review_status='actioned',technical_status='VERIFIED_FIX',reviewer_id=$2,
+					     reviewed_at=$3,closed_at=$3,resolution_note=$4,version=3
+					 WHERE feedback_id=$1 RETURNING id`,
+					[feedbackId, admin.id, new Date(at.getTime() + 3_600_000), resolved.resolution]
+				);
+				await manager.query("UPDATE ai_answer_feedback SET review_status='actioned' WHERE id=$1", [
+					feedbackId,
+				]);
+				await manager.query(
+					`WITH changes AS (
+					   SELECT id,closed_at FROM ai_investigation_cases WHERE id=$1
+					 ), audit AS (
+					   INSERT INTO audit_logs(actor_id,action,target_type,target_id,"before","after",created_at)
+					   SELECT $2::uuid,'AI_INVESTIGATION_START_REVIEW','AI_INVESTIGATION',id,
+					     '{"reviewStatus":"pending","technicalStatus":"OPEN","version":1}'::jsonb,
+					     '{"reviewStatus":"reviewing","technicalStatus":"OPEN","version":2}'::jsonb,
+					     closed_at - interval '30 minutes' FROM changes
+					   UNION ALL
+					   SELECT $2::uuid,'AI_INVESTIGATION_RESOLVE','AI_INVESTIGATION',id,
+					     '{"reviewStatus":"reviewing","technicalStatus":"OPEN","version":2}'::jsonb,
+					     '{"reviewStatus":"actioned","technicalStatus":"VERIFIED_FIX","version":3}'::jsonb,
+					     closed_at FROM changes RETURNING id,action
+					 )
+					 INSERT INTO ai_investigation_history(audit_id,case_id,version,verification,resolution_note)
+					 SELECT id,$1,CASE WHEN action='AI_INVESTIGATION_RESOLVE' THEN 3 ELSE 2 END,
+					   CASE WHEN action='AI_INVESTIGATION_RESOLVE' THEN $3::text END,
+					   CASE WHEN action='AI_INVESTIGATION_RESOLVE' THEN $4::text END FROM audit`,
+					[closed.id, admin.id, resolved.verification, resolved.resolution]
+				);
+			}
+			created++;
+		}
+		return created;
+	});
+}
+
 export async function seedSosAlerts(ds = dataSource): Promise<void> {
 	if (!ds.isInitialized) {
 		await ds.initialize();
@@ -10973,6 +11178,14 @@ export async function runMasterSeed(): Promise<void> {
 	if (process.env.NODE_ENV === "production") {
 		throw new Error("[seed:master] Refusing to run seed script in production environment!");
 	}
+	if (process.argv.includes("--ai-investigations-only")) {
+		try {
+			console.log("   Hồ sơ phản hồi AI mới:", await seedAiInvestigationCases());
+		} finally {
+			if (dataSource.isInitialized) await dataSource.destroy();
+		}
+		return;
+	}
 	// Old invocations must never fall through to a full seed.
 	if (process.argv.includes("--survival-knowledge-only")) {
 		throw new Error(
@@ -11268,6 +11481,7 @@ export async function runMasterSeed(): Promise<void> {
 		console.log("👉 [9/9] Seeding Content Moderation Reports...");
 		console.log("--------------------------------------------------------------------------");
 		await seedContentReports();
+		console.log("   Hồ sơ phản hồi AI mới:", await seedAiInvestigationCases());
 		console.log("✅ Step 9 completed.\n");
 
 		// Step 10: SOS & Emergency Alerts (CTMS-074, CTMS-077)
